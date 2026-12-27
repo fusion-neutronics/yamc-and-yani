@@ -21,23 +21,25 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{data_present, nuclide_material, point_neutrons};
+use crate::common::setup::{
+    centred_sphere, data_present, nuclide_material, one_thread, point_neutrons, quiet_model,
+    tally_of,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::gpu::{GpuDispatchError, GpuRunResult};
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 4242;
 const SOURCE_E: f64 = 14_060_000.0;
@@ -45,17 +47,6 @@ const INNER_R: f64 = 5.0;
 const OUTER_R: f64 = 15.0;
 const NUCLIDE: &str = "Fe56";
 const TOTAL: usize = 5_000;
-
-fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(
-        0.0,
-        0.0,
-        0.0,
-        radius,
-        Some(id),
-        Some(boundary),
-    ))
-}
 
 /// Iron, with the photon data of its element when `photon_data` is given.
 fn iron(photon_data: Option<&HashMap<String, String>>) -> Material {
@@ -75,9 +66,9 @@ fn iron(photon_data: Option<&HashMap<String, String>>) -> Material {
 /// cell, so every particle that reaches it is lost. `gap == 0.0` is the same
 /// model with the two cells flush, which must lose nothing.
 fn shells_with_gap(gap: f64, material: Material) -> Geometry {
-    let inner = sphere(1, INNER_R, BoundaryType::Transmission);
-    let shell_in = sphere(2, INNER_R + gap, BoundaryType::Transmission);
-    let outer = sphere(3, OUTER_R, BoundaryType::Vacuum);
+    let inner = centred_sphere(1, INNER_R, BoundaryType::Transmission);
+    let shell_in = centred_sphere(2, INNER_R + gap, BoundaryType::Transmission);
+    let outer = centred_sphere(3, OUTER_R, BoundaryType::Vacuum);
 
     let core = Region::new_from_halfspace(HalfspaceType::Below(inner));
     let shell = Region::new_from_halfspace(HalfspaceType::Below(outer))
@@ -90,35 +81,21 @@ fn shells_with_gap(gap: f64, material: Material) -> Geometry {
     Geometry::new(cells, vec![Arc::new(material)]).unwrap()
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(SOURCE_E)
-}
-
 fn cell_flux_tally() -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters
-        .push(Filter::Cell(CellFilter::from_ids(vec![1, 2])));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_ids(vec![1, 2]))],
+    ))
 }
 
 fn build(gap: f64, max_lost: usize) -> (Model, TransportSettings) {
-    let mut model = Model::new(
+    let mut model = quiet_model(
         shells_with_gap(gap, iron(None)),
-        vec![neutron_source()],
+        vec![point_neutrons(SOURCE_E)],
         vec![cell_flux_tally()],
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     model.max_lost_particles = max_lost;
-    let settings = TransportSettings {
-        total_particles: Some(TOTAL),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(TOTAL, SEED);
     (model, settings)
 }
 
@@ -236,7 +213,7 @@ fn neutrons_lost_beside_photons_are_counted() {
         model.geometry = yamc::GeometryKind::Csg(shells_with_gap(0.1, iron(Some(&photon_data))));
         model.transport_secondary_photons = true;
         if photon_source {
-            let ParticleSource::Neutron(source) = neutron_source() else {
+            let ParticleSource::Neutron(source) = point_neutrons(SOURCE_E) else {
                 unreachable!("the source emits neutrons")
             };
             model.sources.push(ParticleSource::Photon(source));

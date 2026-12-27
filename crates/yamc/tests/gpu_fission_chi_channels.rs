@@ -24,15 +24,16 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::run_gpu_retry;
-use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    loaded_material, point_neutrons, quiet_model, sphere_geometry, tally_of,
+};
 use std::sync::Arc;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20260913;
 const SOURCE_E: f64 = 14.06e6;
@@ -48,14 +49,13 @@ fn spectrum_edges() -> Vec<f64> {
 }
 
 fn spectrum_tally(cell_id: u32) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-    t.filters
-        .push(Filter::Energy(EnergyFilter::new(spectrum_edges())));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::Energy(EnergyFilter::new(spectrum_edges())),
+        ],
+    ))
 }
 
 fn build_model() -> (Model, Arc<Tally>, TransportSettings) {
@@ -64,9 +64,7 @@ fn build_model() -> (Model, Arc<Tally>, TransportSettings) {
     let geometry = sphere_geometry(RADIUS, material);
     let source = point_neutrons(SOURCE_E);
     let t = spectrum_tally(cell_id);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&t)]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&t)]);
     model.gpu_max_steps_per_particle = 10_000;
     let settings = TransportSettings {
         total_particles: Some(N_HISTORIES),

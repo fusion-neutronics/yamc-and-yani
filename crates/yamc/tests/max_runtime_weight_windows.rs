@@ -5,7 +5,7 @@
 //! count alone can run for minutes past the budget. Self-skips when the Fe56
 //! fixture is absent.
 
-use crate::common::setup::{loaded_material, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, tally_of, vacuum_sphere};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
@@ -14,17 +14,9 @@ use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds};
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
-use yamc_tallies::score::Score;
-use yamc_tallies::tally::Tally;
 
 const RADIUS: f64 = 50.0;
 
@@ -41,18 +33,8 @@ fn model(path: &str) -> Model {
         Some(0),
     );
     let geometry = Geometry::new(vec![cell], vec![Arc::new(iron)]).unwrap();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0; 3])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally.scores = vec!["flux".parse::<Score>().unwrap()];
-    tally.reset_accumulation();
+    let source = point_neutrons(14.06e6);
+    let tally = tally_of("flux", vec![Filter::Cell(CellFilter::from_id(1))]);
     let mut model = Model::new(geometry, vec![source], vec![Arc::new(tally)]);
     model.verbose = Verbose::silent();
 

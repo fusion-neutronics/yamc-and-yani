@@ -14,7 +14,10 @@
 //! covariance of a single transport instead. Self-skips when the nuclear-data
 //! fixtures are missing.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, one_thread, point_neutrons, read_data, sphere_geometry,
+};
+use crate::common::transmutation::{branch, chain, inventories, replica};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -37,25 +40,6 @@ fn b10() -> Option<String> {
         .then_some(path)
 }
 
-/// The chain fixture's branching table, which carries its (n,X) multiplicities.
-fn branch() -> Arc<yani::BranchTable> {
-    static BRANCH: std::sync::OnceLock<Arc<yani::BranchTable>> = std::sync::OnceLock::new();
-    Arc::clone(BRANCH.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        Arc::new(
-            yani::parse_chain_dir(&dir)
-                .expect("parse the chain fixture")
-                .1,
-        )
-    }))
-}
-
-fn chain() -> Option<Chain> {
-    let dir = yamc_test_cache::chain_dir()?;
-    Some(Arc::new(yani::parse_chain_dir(&dir).expect("chain").0))
-}
-
 /// A bare B10 sphere around a 1 keV point source.
 fn model(path: &str) -> Model {
     let mut m = nuclide_material("B10", 2.3);
@@ -72,12 +56,7 @@ fn model(path: &str) -> Model {
 }
 
 fn settings(seed: u64) -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(PARTICLES),
-        seed,
-        threads: Some(1),
-        ..Default::default()
-    }
+    one_thread(PARTICLES, seed)
 }
 
 /// Three pulses that each burn about a fifth of the B10, and a cooldown.
@@ -125,20 +104,6 @@ fn transmute(
             None,
         )
         .expect("transmute")
-}
-
-/// Every step's inventory of material 1.
-fn inventories(results: &TransmutationResults, steps: usize) -> Vec<HashMap<String, f64>> {
-    (1..=steps)
-        .map(|i| results.get_material(1, i).expect("step").nuclides.clone())
-        .collect()
-}
-
-/// Replica `k`'s every-step inventory, as the ensemble holds it.
-fn replica(results: &TransmutationResults, k: usize, steps: usize) -> Vec<HashMap<String, f64>> {
-    (1..=steps)
-        .map(|i| results.uncertainty_inventories(1, i).expect("replicas")[k].clone())
-        .collect()
 }
 
 /// The nominal results and the model left behind are those of a run without

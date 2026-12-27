@@ -16,7 +16,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{coupled_iron, point_photons, sphere_geometry};
+use crate::common::setup::{coupled_iron, point_photons, run_settings, sphere_geometry};
 use std::sync::Arc;
 
 use yamc::model::{Model, TransportSettings};
@@ -68,11 +68,7 @@ fn fe_sphere_with_component_tallies(
     let mut model = Model::new(geometry, vec![source], tallies.clone());
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, tallies, settings)
 }
 

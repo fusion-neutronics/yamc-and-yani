@@ -8,19 +8,14 @@
 //! geometry does not have, and a `current` score without surfaces are
 //! refused. No nuclear data is needed.
 
-use crate::common::setup::{above, below};
+use crate::common::setup::{above, below, isotropic, line};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{Score, Tally};
 use yamc_tallies::{CosineFilter, CurrentScore, Estimator, SurfaceFilter};
@@ -95,12 +90,7 @@ fn run(
     tallies: Vec<Arc<Tally>>,
     mode: TrackingMode,
 ) -> Result<Model, String> {
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new(source)),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = ParticleSource::Neutron(isotropic(source, line(14.1e6)));
     let mut model = Model::new(geometry, vec![source], tallies);
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;

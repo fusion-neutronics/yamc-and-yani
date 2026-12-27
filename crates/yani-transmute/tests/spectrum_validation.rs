@@ -12,7 +12,7 @@
 //!
 //! Needs no nuclear data: every case is refused before a cross section is read.
 
-use crate::common::{branch, chain, irradiation_step, nuclide_material};
+use crate::common::{branch, chain, group_spectrum, irradiation_step, nuclide_material};
 
 use yamc_materials::Material;
 use yani_transmute::{transmute_material, MultigroupSpectrum};
@@ -44,11 +44,7 @@ fn run_at_rate(spectrum: MultigroupSpectrum, rate: f64) -> Result<(), String> {
 }
 
 fn spectrum(boundaries: Vec<f64>, masses: Vec<f64>) -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries,
-        masses,
-        flux_error: None,
-    }
+    group_spectrum(boundaries, masses)
 }
 
 #[test]

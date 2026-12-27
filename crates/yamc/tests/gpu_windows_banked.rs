@@ -16,28 +16,23 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::{centred_sphere, isotropic, line, quiet_model, tally_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds, WindowChecks};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SHELL_ID: u32 = 2;
 
@@ -68,22 +63,11 @@ fn material(fissile: bool) -> Option<Material> {
     Some(m)
 }
 
-fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(
-        0.0,
-        0.0,
-        0.0,
-        radius,
-        Some(id),
-        Some(boundary),
-    ))
-}
-
 /// A point source at the centre of a sphere of radius `outer`, whose outer
 /// third is a cell of its own scored for neutron and photon flux.
 fn model(material: Material, outer: f64, photon_source: bool, photons: bool) -> Model {
-    let inner = sphere(1, outer * 2.0 / 3.0, BoundaryType::Transmission);
-    let edge = sphere(2, outer, BoundaryType::Vacuum);
+    let inner = centred_sphere(1, outer * 2.0 / 3.0, BoundaryType::Transmission);
+    let edge = centred_sphere(2, outer, BoundaryType::Vacuum);
     let core = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&inner)));
     let shell = Region::new_from_halfspace(HalfspaceType::Above(inner))
         .intersection(&Region::new_from_halfspace(HalfspaceType::Below(edge)));
@@ -95,12 +79,7 @@ fn model(material: Material, outer: f64, photon_source: bool, photons: bool) -> 
         vec![Arc::new(material)],
     )
     .unwrap();
-    let source = |energy: f64| Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    };
+    let source = |energy: f64| isotropic([0.0; 3], line(energy));
     let mut sources = vec![ParticleSource::Neutron(source(14.06e6))];
     if photon_source {
         sources.push(ParticleSource::Photon(source(8.0e6)));
@@ -112,19 +91,16 @@ fn model(material: Material, outer: f64, photon_source: bool, photons: bool) -> 
     let tallies = particles
         .into_iter()
         .map(|particle| {
-            let mut t = Tally::new();
-            t.filters.push(Filter::Cell(CellFilter::from_id(SHELL_ID)));
-            t.filters
-                .push(Filter::ParticleType(ParticleTypeFilter::new(particle)));
-            t.scores = vec!["flux".parse().unwrap()];
-            t.estimator = Estimator::TrackLength;
-            t.reset_accumulation();
-            Arc::new(t)
+            Arc::new(tally_of(
+                "flux",
+                vec![
+                    Filter::Cell(CellFilter::from_id(SHELL_ID)),
+                    Filter::ParticleType(ParticleTypeFilter::new(particle)),
+                ],
+            ))
         })
         .collect();
-    let mut model = Model::new(geometry, sources, tallies);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, sources, tallies);
     model.gpu_max_steps_per_particle = 10_000;
     model.transport_secondary_photons = photons;
     model

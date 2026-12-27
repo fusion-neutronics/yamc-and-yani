@@ -27,11 +27,13 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{point_neutrons, read_data, sphere_geometry};
+use crate::common::setup::{
+    load_nuclide, point_neutrons, quiet_model, read_data, spectrum_edges, sphere_geometry,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
@@ -55,10 +57,6 @@ fn cache_pair() -> Option<(String, String)> {
             None
         }
     }
-}
-
-fn spectrum_edges() -> Vec<f64> {
-    vec![1.0e3, 1.0e5, 5.0e5, 1.0e6, 2.0e6, 4.0e6, 8.0e6, 1.5e7]
 }
 
 fn tally(cell_id: u32, score: &str, edges: Option<Vec<f64>>) -> Arc<Tally> {
@@ -95,7 +93,7 @@ fn build_model(paths: &(String, String)) -> (Model, [Arc<Tally>; 3], TransportSe
     let flux = tally(cell_id, "flux", None);
     let fission = tally(cell_id, "fission", None);
     let spectrum = tally(cell_id, "flux", Some(spectrum_edges()));
-    let mut model = Model::new(
+    let mut model = quiet_model(
         geometry,
         vec![source],
         vec![
@@ -104,8 +102,6 @@ fn build_model(paths: &(String, String)) -> (Model, [Arc<Tally>; 3], TransportSe
             Arc::clone(&spectrum),
         ],
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     model.gpu_max_steps_per_particle = 10_000;
     assert!(model.gpu_fission_bank);
     let settings = TransportSettings {
@@ -117,21 +113,13 @@ fn build_model(paths: &(String, String)) -> (Model, [Arc<Tally>; 3], TransportSe
     (model, [flux, fission, spectrum], settings)
 }
 
-fn load(path: &str) -> yamc_nuclide::nuclide::Nuclide {
-    yamc_nuclide::nuclide_loader::load_nuclide(
-        std::path::PathBuf::from(path),
-        &yamc_nuclide::LoadScope::full(),
-    )
-    .expect("load")
-}
-
 /// The per-nuclide yield the kernel reads equals each nuclide's own fold, and
 /// the two nuclides differ at the source energy.
 #[test]
 fn per_nuclide_yield_matches_each_nuclides_own_fold() {
     let Some(paths) = cache_pair() else { return };
-    let u235 = load(&paths.0);
-    let u238 = load(&paths.1);
+    let u235 = load_nuclide(&paths.0);
+    let u238 = load_nuclide(&paths.1);
     let grid: Vec<f64> =
         yamc_gpu::neutron::xs::union_energy_grid(&[(&u235, 0.5), (&u238, 0.5)], "294", &[])
             .expect("union grid");

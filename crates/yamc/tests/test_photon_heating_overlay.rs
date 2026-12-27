@@ -15,13 +15,15 @@
 //! analog eV deposit into overlay tallies too (unit mixing with the eV*barn
 //! KERMA contributions).
 
-use crate::common::setup::{coupled_iron, point_photons, read_coupled_data, vacuum_sphere};
+use crate::common::setup::{
+    coupled_iron, point_photons, read_coupled_data, run_settings, vacuum_sphere,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_materials::Material;
 use yamc_tallies::tally::{HeatingScore, NuclideBin, Score, Tally};
 
@@ -67,13 +69,7 @@ fn overlay_photon_heating_matches_analog_deposit() {
     );
     model.verbose = yamc::model::Verbose::silent();
     model.transport_secondary_photons = true;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(40_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(40_000, 42)).unwrap();
 
     let analog_ev = model.tallies[0].total_mean();
     let overlay_ev_barn_cm = model.tallies[1].total_mean();
@@ -171,13 +167,7 @@ fn material_response_matches_nuclide_sum_workaround() {
     let mut model = Model::new(geometry, vec![source], tallies);
     model.verbose = yamc::model::Verbose::silent();
     model.transport_secondary_photons = true;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(40_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(40_000, 42)).unwrap();
 
     let material_ev = model.tallies[0].total_mean();
     let workaround: f64 = isotopes

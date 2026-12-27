@@ -16,14 +16,14 @@
 
 #![cfg(feature = "gpu")]
 
-use crate::common::setup::loaded_material;
+use crate::common::setup::{box_region, loaded_material, one_thread, plane, quiet_model, tally_of};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, Surface, SurfaceKind};
-use yamc::geo::{HalfspaceType, Region, RegionExpr};
+use yamc::geo::Region;
+use yamc::geo::{BoundaryType, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
@@ -33,41 +33,10 @@ use yamc_source::source::{
 };
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const N_PER_BATCH: usize = 4_000;
 const N_BATCHES: usize = 8;
-
-fn plane(id: usize, a: f64, b: f64, c: f64, d: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Plane { a, b, c, d },
-        boundary,
-        name: None,
-    })
-}
-
-/// `AND` a list of (surface, above?) halfspaces into one intersection region.
-/// `above == true` keeps `a·r > d` (the `Above` side), `false` the `Below`
-/// side. The result is a fully-bounded box-slab with a finite AABB the GPU
-/// can accept.
-fn box_region(parts: &[(Arc<Surface>, bool)]) -> Region {
-    let mut iter = parts.iter().map(|(s, above)| {
-        let hs = if *above {
-            HalfspaceType::Above(Arc::clone(s))
-        } else {
-            HalfspaceType::Below(Arc::clone(s))
-        };
-        RegionExpr::Halfspace(hs)
-    });
-    let first = iter.next().expect("at least one halfspace");
-    let expr = iter.fold(first, |acc, e| {
-        RegionExpr::Intersection(Box::new(acc), Box::new(e))
-    });
-    Region { expr }
-}
 
 fn fe56_material() -> Arc<Material> {
     let m = loaded_material("Fe56", 5.0, "tests/Fe56.arrow");
@@ -155,26 +124,15 @@ fn neutron_source() -> ParticleSource {
 }
 
 fn make_flux_tally(cell_id: u32) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-    t.scores = vec!["flux".parse::<Score>().unwrap()];
-    t.estimator = Estimator::TrackLength;
+    let mut t = tally_of("flux", vec![Filter::Cell(CellFilter::from_id(cell_id))]);
     t.name = Some(format!("flux_cell_{cell_id}"));
-    t.reset_accumulation();
     Arc::new(t)
 }
 
 fn model(geometry: Geometry, tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
-    let mut m = Model::new(geometry, vec![neutron_source()], tallies);
-    m.verbose = Verbose::silent();
-    m.tracking_mode = TrackingMode::Surface;
+    let mut m = quiet_model(geometry, vec![neutron_source()], tallies);
     m.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: 42,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PER_BATCH * N_BATCHES, 42);
     (m, settings)
 }
 

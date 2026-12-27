@@ -15,19 +15,21 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_coupled_data, sphere_geometry};
+use crate::common::mpi::{read_bits, under_mpi_launcher, write_bits};
+use crate::common::setup::{
+    nuclide_material, one_thread, point_neutrons, read_coupled_data, sphere_geometry, tally_of,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yamc::shutdown_dose::{simulate_decay_photons, Layout, ShutdownDose, Step};
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 const TEST_NAME: &str = "shutdown_dose_is_the_serial_one_on_every_rank";
@@ -75,17 +77,15 @@ fn model() -> Model {
 
 /// A photon flux spectrum in the sphere.
 fn tally() -> Arc<Tally> {
-    let mut t = Tally::new();
+    let mut t = tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+            Filter::Energy(EnergyFilter::new(vec![1.0e3, 1.0e6, 2.0e6, 1.0e7])),
+        ],
+    );
     t.name = Some("dose".into());
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        ParticleType::Photon,
-    )));
-    t.filters.push(Filter::Energy(EnergyFilter::new(vec![
-        1.0e3, 1.0e6, 2.0e6, 1.0e7,
-    ])));
-    t.scores = vec![Score::Flux(FluxScore)];
-    t.reset_accumulation();
     Arc::new(t)
 }
 
@@ -118,12 +118,7 @@ fn results() -> Vec<f64> {
             source: None,
         },
     ];
-    let settings = TransportSettings {
-        total_particles: Some(2000),
-        seed: 3,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(2000, 3);
     let model = model();
     let layouts = [Layout::new()];
     let n1s = simulate_decay_photons(&model, &layouts, &[], &steps, &[tally()], &settings, None)
@@ -152,26 +147,6 @@ fn results() -> Vec<f64> {
     out
 }
 
-fn write(path: &Path, values: &[f64]) {
-    let text: Vec<String> = values
-        .iter()
-        .map(|b| format!("{:016x}", b.to_bits()))
-        .collect();
-    std::fs::write(path, text.join("\n")).expect("write rank values");
-}
-
-fn read(path: &Path) -> Vec<f64> {
-    std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
-        .lines()
-        .map(|l| f64::from_bits(u64::from_str_radix(l, 16).expect("hex f64 bits")))
-        .collect()
-}
-
-fn under_mpi_launcher() -> bool {
-    std::env::var("OMPI_COMM_WORLD_SIZE").is_ok() || std::env::var("PMI_SIZE").is_ok()
-}
-
 #[test]
 fn shutdown_dose_is_the_serial_one_on_every_rank() {
     if !data_present() {
@@ -182,7 +157,7 @@ fn shutdown_dose_is_the_serial_one_on_every_rank() {
         let values = results();
         let out = PathBuf::from(std::env::var(OUT_DIR_ENV).expect("output directory"));
         let rank = yamc::mpi_context::mpi_rank();
-        write(&out.join(format!("rank{rank}.txt")), &values);
+        write_bits(&out.join(format!("rank{rank}.txt")), &values);
         yamc::mpi_context::mpi_finalize();
         return;
     }
@@ -197,7 +172,7 @@ fn shutdown_dose_is_the_serial_one_on_every_rank() {
         .expect("run mpirun: the mpi feature needs an MPI launcher on PATH");
     assert!(status.success(), "mpirun -np {RANKS} failed: {status}");
     let per_rank: Vec<Vec<f64>> = (0..RANKS)
-        .map(|r| read(&out.join(format!("rank{r}.txt"))))
+        .map(|r| read_bits(&out.join(format!("rank{r}.txt"))))
         .collect();
     std::fs::remove_dir_all(&out).ok();
     let serial = results();

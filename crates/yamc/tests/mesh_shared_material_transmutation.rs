@@ -13,7 +13,7 @@
 //! fixture is absent.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{nuclide_material, read_data};
+use crate::common::setup::{isotropic, line, nuclide_material, one_thread, read_data};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,14 +23,9 @@ use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::mesh::MeshGeometry;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yani_transmute::{Schedule, ScheduleStep, TransmutationResults};
 
 const TWO_REGION: &str = "../yamt/tests/data/two_region.arrow";
@@ -113,14 +108,10 @@ fn transmute(
 
 /// The pulse of [`transmute`] on any model.
 fn run(mut model: Model, method: &str, loaded: &yani::LoadedChain) -> TransmutationResults {
-    model.sources = vec![ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.25, 0.5, 0.5])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })];
+    model.sources = vec![ParticleSource::Neutron(isotropic(
+        [0.25, 0.5, 0.5],
+        line(14.06e6),
+    ))];
     model.verbose = Verbose::silent();
     let schedule = Schedule::new(vec![ScheduleStep {
         rate: 1.0e10,
@@ -135,12 +126,7 @@ fn run(mut model: Model, method: &str, loaded: &yani::LoadedChain) -> Transmutat
             Arc::clone(&loaded.chain),
             Arc::clone(&loaded.branch),
             loaded.parts,
-            &TransportSettings {
-                total_particles: Some(PARTICLES),
-                seed: SEED,
-                threads: Some(1),
-                ..Default::default()
-            },
+            &one_thread(PARTICLES, SEED),
             None,
             yani_transmute::DEFAULT_PRODUCT_THRESHOLD,
             None,

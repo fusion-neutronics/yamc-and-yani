@@ -9,24 +9,18 @@
 //! ([`perturbed_material`] with the replica's [`ResonanceChange`]). Self-skips
 //! when the nuclear-data fixtures are missing.
 
-use crate::common::setup::{loaded_material, sphere_geometry};
+use crate::common::setup::{isotropic, loaded_material, quiet_model, sphere_geometry, tally_of};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
+use yamc::model::{Model, TransportDataUncertainty, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::{ParticleSource, SourceEnergyDistribution};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 use yani_transmute::covariance_fold::transport_fields;
 use yani_transmute::covariance_sample::Sampler;
 use yani_transmute::resonance_rates::ResonanceMethod;
@@ -75,12 +69,7 @@ fn tungsten(dir: &Path) -> Material {
 }
 
 fn tally(score: &str) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.scores = vec![score.parse::<Score>().expect("score")];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(score, vec![Filter::Cell(CellFilter::from_id(1))]))
 }
 
 /// A sphere of `material` of `radius` cm with a point source at its centre,
@@ -88,21 +77,17 @@ fn tally(score: &str) -> Arc<Tally> {
 fn model(material: Material, radius: f64, lines: &[f64]) -> (Model, Vec<Arc<Tally>>) {
     let geometry = sphere_geometry(radius, material);
     let tallies: Vec<Arc<Tally>> = SCORES.iter().map(|s| tally(s)).collect();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
+    let source = ParticleSource::Neutron(isotropic(
+        [0.0; 3],
+        SourceEnergyDistribution::Discrete(
             Discrete::new(lines.to_vec(), vec![1.0; lines.len()]).unwrap(),
         ),
-        strength: 1.0,
-    });
-    let mut model = Model::new(
+    ));
+    let model = quiet_model(
         geometry,
         vec![source],
         tallies.iter().map(Arc::clone).collect(),
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     (model, tallies)
 }
 

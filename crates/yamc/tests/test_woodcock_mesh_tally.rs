@@ -22,7 +22,8 @@
 //! - The photon flight path scores the same way (Fe sphere).
 
 use crate::common::setup::{
-    coupled_iron, nuclide_material, point_neutrons, point_photons, vacuum_sphere,
+    coupled_iron, nuclide_material, one_thread, point_neutrons, point_photons, run_settings,
+    vacuum_sphere,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,7 +31,7 @@ use yamc::geo::Surface;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings};
+use yamc::model::{Model, TrackingMode};
 use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
@@ -140,11 +141,7 @@ fn run_mesh_flux(
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = mode;
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(particles),
-            seed,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(particles, seed))
         .unwrap();
     let t = &model.tallies[0];
     (
@@ -277,13 +274,7 @@ fn woodcock_energy_binned_mesh_flux_matches_surface() {
         let mut model = Model::new(geometry, vec![make_source_14mev()], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 42,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 42)).unwrap();
         let t = &model.tallies[0];
         (t.get_mean(), t.get_standard_deviation())
     };
@@ -347,13 +338,7 @@ fn woodcock_cylindrical_mesh_flux_matches_surface() {
         let mut model = Model::new(geometry, vec![make_source_14mev()], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 42,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 42)).unwrap();
         let t = &model.tallies[0];
         (t.get_mean(), t.get_standard_deviation(), t.total_mean())
     };
@@ -407,13 +392,7 @@ fn woodcock_track_length_variance_beats_collision_estimator() {
     );
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = TrackingMode::Woodcock;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(20_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(20_000, 42)).unwrap();
 
     let var_sum = |t: &Tally| -> f64 { t.get_standard_deviation().iter().map(|s| s * s).sum() };
     let var_tl = var_sum(&model.tallies[0]);
@@ -465,14 +444,7 @@ fn mesh_tally_presence_leaves_other_tallies_bit_identical() {
         let mut model = Model::new(geometry, vec![make_source_14mev()], tallies);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = TrackingMode::Woodcock;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(2_000),
-                seed: 42,
-                threads: Some(1),
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&one_thread(2_000, 42)).unwrap();
         format!("{:?}", model.tallies[0].get_mean())
     };
     let without = run(false);
@@ -517,13 +489,7 @@ fn ineligible_mesh_tallies_still_match_surface() {
         );
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 42,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 42)).unwrap();
         model
             .tallies
             .iter()
@@ -568,14 +534,7 @@ fn print_analog_woodcock_repr() {
     );
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = TrackingMode::Woodcock;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(5_000),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&one_thread(5_000, 42)).unwrap();
     println!(
         "repr {:?} {:?}",
         model.tallies[0].get_mean(),
@@ -604,11 +563,7 @@ fn print_analog_woodcock_time() {
     model.tracking_mode = TrackingMode::Woodcock;
     let t0 = std::time::Instant::now();
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(2_000_000),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(2_000_000, 42))
         .unwrap();
     println!("no_mesh_time_s {:.3}", t0.elapsed().as_secs_f64());
 }
@@ -632,11 +587,7 @@ fn print_mesh_variance_ab_numbers() {
     model.tracking_mode = TrackingMode::Woodcock;
     let t0 = std::time::Instant::now();
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(200_000),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(200_000, 42))
         .unwrap();
     let secs = t0.elapsed().as_secs_f64();
 
@@ -688,13 +639,7 @@ fn woodcock_photon_mesh_flux_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.transport_secondary_photons = true;
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 7,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 7)).unwrap();
         let t = &model.tallies[0];
         (t.get_mean(), t.total_mean(), t.total_std())
     };

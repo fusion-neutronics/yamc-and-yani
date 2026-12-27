@@ -21,10 +21,12 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, one_thread, point_neutrons, read_data, sphere_geometry,
+};
 
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds};
 use yamc_particle::ParticleType;
 use yamc_physics::util::bank::WeightWindowCounts;
@@ -92,12 +94,7 @@ fn run_windowed(
     let mut model = Model::new(bare_sphere(r), vec![source()], vec![]);
     model.verbose = Verbose::silent();
     model.variance_reduction = lower.map(|l| windows(r, l)).into_iter().collect();
-    let settings = TransportSettings {
-        total_particles: Some(n),
-        seed: 1234,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(n, 1234);
 
     // The budget fires from inside the rayon transport loop; swallow the
     // default hook so an expected abort does not spray a backtrace over the

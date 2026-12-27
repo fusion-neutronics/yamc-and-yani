@@ -12,11 +12,10 @@
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
-use crate::common::{branch, cooling_step, irradiation_step, nuclide_material};
+use crate::common::{branch, cached_iron, cooling_step, irradiation_step};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc_materials::Material;
 use yani_transmute::flux_uncertainty::FluxError;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 use yani_transmute::{transmute_material, MultigroupSpectrum};
@@ -35,17 +34,6 @@ fn chain(relative_sigma: f64) -> Arc<HashMap<String, yani::ChainNuclide>> {
     Arc::new(chain)
 }
 
-fn iron() -> Option<Material> {
-    let path = yamc_test_cache::nuclide("Fe56")?;
-    let mut m = nuclide_material("Fe56");
-    m.nuclides.insert("Fe56".to_string(), 8.5e-2);
-    m.volume = Some(1.0);
-    m.set_temperature("294");
-    m.read_nuclear_data(&HashMap::from([("Fe56".to_string(), path)]), None)
-        .expect("read Fe56");
-    Some(m)
-}
-
 fn run(attribution: bool) -> Option<yani_transmute::TransmutationResults> {
     run_with(
         attribution,
@@ -59,7 +47,7 @@ fn run_with(
     relative_sigma: f64,
     sources: Vec<Source>,
 ) -> Option<yani_transmute::TransmutationResults> {
-    let mut material = iron()?;
+    let mut material = cached_iron()?;
     let spectrum = MultigroupSpectrum {
         boundaries: vec![5.0e6, 1.0e7, 2.0e7],
         masses: vec![0.5, 0.5],

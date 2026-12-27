@@ -12,6 +12,9 @@ pub mod cell_geometries;
 pub mod gpu;
 #[cfg(all(feature = "gpu", not(target_os = "macos")))]
 pub mod gpu_twin;
+#[cfg(feature = "mpi")]
+pub mod mpi;
 #[cfg(all(feature = "gpu", not(target_os = "macos")))]
 pub mod relaunch;
 pub mod setup;
+pub mod transmutation;

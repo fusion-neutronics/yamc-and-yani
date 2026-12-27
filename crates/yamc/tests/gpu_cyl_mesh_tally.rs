@@ -16,19 +16,20 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::{gpu_available, run_gpu_retry};
-use crate::common::setup::{data_present, loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    data_present, loaded_material, one_thread, point_neutrons, quiet_model, sphere_geometry,
+    tally_of,
+};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
 
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_source::source::ParticleSource;
+use yamc::model::{Model, TransportSettings};
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::CylindricalMesh;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 90210;
 const RADIUS: f64 = 30.0;
@@ -41,19 +42,12 @@ fn nuclide_sphere(nuclide: &str, density: f64) -> Geometry {
     sphere_geometry(RADIUS, material)
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(SOURCE_E)
-}
-
 /// A `mesh=`-only flux tally (no CellFilter) over the given cylindrical mesh.
 fn cyl_mesh_flux_tally(mesh: CylindricalMesh) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters
-        .push(Filter::Mesh(MeshFilter::new_cylindrical(mesh)));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![Filter::Mesh(MeshFilter::new_cylindrical(mesh))],
+    ))
 }
 
 fn build_model(
@@ -61,16 +55,9 @@ fn build_model(
     tallies: Vec<Arc<Tally>>,
     total_particles: usize,
 ) -> (Model, TransportSettings) {
-    let mut model = Model::new(geometry, vec![neutron_source()], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![point_neutrons(SOURCE_E)], tallies);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(total_particles),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(total_particles, SEED);
     (model, settings)
 }
 

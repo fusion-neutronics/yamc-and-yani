@@ -119,11 +119,11 @@ pub(super) struct TransportInputs<'a> {
     pub pend_drain: PendDrain,
     // Particle inputs
     pub seeds: &'a [u32],
-    pub energies_in: &'a [f64],
-    pub positions_in: &'a [f64],
-    pub directions_in: &'a [f64],
-    /// Per-particle starting weight, the kernel's `weights_in`.
-    pub weights_in: &'a [f64],
+    pub energies: &'a [f64],
+    pub positions: &'a [f64],
+    pub directions: &'a [f64],
+    /// Per-particle starting weight.
+    pub weights: &'a [f64],
     // CSG geometry
     pub cell_aabbs: &'a [f64],
     pub cell_to_material: &'a [u32],
@@ -997,13 +997,13 @@ pub(super) fn transport_one_particle(
     mut trace: Option<&mut Vec<CollisionRecord>>,
 ) -> ParticleOutcome {
     let i3 = i * 3;
-    let mut energy = inputs.energies_in[i];
-    let mut px = inputs.positions_in[i3];
-    let mut py = inputs.positions_in[i3 + 1];
-    let mut pz = inputs.positions_in[i3 + 2];
-    let mut dx = inputs.directions_in[i3];
-    let mut dy = inputs.directions_in[i3 + 1];
-    let mut dz = inputs.directions_in[i3 + 2];
+    let mut energy = inputs.energies[i];
+    let mut px = inputs.positions[i3];
+    let mut py = inputs.positions[i3 + 1];
+    let mut pz = inputs.positions[i3 + 2];
+    let mut dx = inputs.directions[i3];
+    let mut dy = inputs.directions[i3 + 1];
+    let mut dz = inputs.directions[i3 + 2];
     // Expand the 32-bit per-history seed into the 64-bit PCG state via
     // splitmix64, exactly as the kernel does in-kernel.
     // `walk_seed` tracks whose stream the thread is on: the source particle's,
@@ -1013,7 +1013,7 @@ pub(super) fn transport_one_particle(
     let mut walk_secondaries = 0u32;
     let mut alive = 1u32;
     let mut n_steps = 0u32;
-    let mut weight = inputs.weights_in[i];
+    let mut weight = inputs.weights[i];
     // URR band held by this walk: the base uniform is drawn once
     // per ENERGY, not per step, so an isotope keeps one resonance realisation
     // across boundary crossings and void excursions until a collision moves

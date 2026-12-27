@@ -17,13 +17,13 @@
 //!
 //! Self-skips if the endf-b8.1 Fe56 fixture is absent.
 
-use crate::common::setup::{loaded_material, point_neutrons};
+use crate::common::setup::{data_present, loaded_material, one_thread, point_neutrons};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_materials::Material;
 
 const NUCLIDE: &str = "Fe56";
@@ -32,10 +32,6 @@ const SPHERE_ID: usize = 1;
 const IRON_CELL_ID: u32 = 1;
 const VOID_CELL_ID: u32 = 2;
 const PARTICLES: usize = 200;
-
-fn data_present() -> bool {
-    std::path::Path::new(&yamc_test_cache::nuclide_path(NUCLIDE)).is_dir()
-}
 
 fn iron() -> Material {
     loaded_material(NUCLIDE, 7.874, &yamc_test_cache::nuclide_path(NUCLIDE))
@@ -93,12 +89,7 @@ fn model(outside: Outside, mode: TrackingMode, max_lost: usize) -> Model {
 
 fn run(model: &mut Model) -> Result<(), String> {
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(PARTICLES),
-            seed: 7,
-            threads: Some(1),
-            ..Default::default()
-        })
+        .simulate_transport(&one_thread(PARTICLES, 7))
         .map(|_| ())
 }
 
@@ -141,7 +132,7 @@ fn assert_lost_in_void_cell(mode: TrackingMode) {
 
 #[test]
 fn no_boundary_ahead_is_lost_surface_tracking() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -150,7 +141,7 @@ fn no_boundary_ahead_is_lost_surface_tracking() {
 
 #[test]
 fn no_boundary_ahead_is_lost_hybrid() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -159,7 +150,7 @@ fn no_boundary_ahead_is_lost_hybrid() {
 
 #[test]
 fn no_boundary_ahead_trips_default_cap_surface_tracking() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -168,7 +159,7 @@ fn no_boundary_ahead_trips_default_cap_surface_tracking() {
 
 #[test]
 fn no_boundary_ahead_trips_default_cap_hybrid() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -180,7 +171,7 @@ fn no_boundary_ahead_trips_default_cap_hybrid() {
 /// as surface tracking reports the same particle after its crossing.
 #[test]
 fn woodcock_flight_into_no_cell_is_lost() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -202,7 +193,7 @@ fn woodcock_flight_into_no_cell_is_lost() {
 
 #[test]
 fn woodcock_flight_into_no_cell_trips_default_cap() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -213,7 +204,7 @@ fn woodcock_flight_into_no_cell_trips_default_cap() {
 /// normal termination in every mode.
 #[test]
 fn vacuum_boundary_loses_nothing() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }

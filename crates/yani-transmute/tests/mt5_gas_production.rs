@@ -18,14 +18,14 @@
 
 mod common;
 
-use crate::common::{cooling_step, irradiation_step};
+use crate::common::{cooling_step, group_spectrum, irradiation_step};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use yamc_materials::Material;
 use yamc_nuclide::load_scope::LoadScope;
 use yamc_nuclide::reaction::Reaction;
-use yani_transmute::{transmute_material, MultigroupSpectrum};
+use yani_transmute::transmute_material;
 
 /// The gases and the MT that states each one's production.
 const GASES: [(&str, i32); 5] = [
@@ -276,11 +276,10 @@ fn irradiate(
     const SECONDS: f64 = 1.0;
     let results = transmute_material(
         &mut material,
-        &[MultigroupSpectrum {
-            boundaries: spectrum.boundaries.clone(),
-            masses: spectrum.shape.clone(),
-            flux_error: None,
-        }],
+        &[group_spectrum(
+            spectrum.boundaries.clone(),
+            spectrum.shape.clone(),
+        )],
         &[irradiation_step(SECONDS, FLUX)],
         std::sync::Arc::clone(&loaded.chain),
         &loaded.branch,
@@ -646,11 +645,10 @@ fn tendl_under_dt_is_unchanged() {
                 .expect("cross sections load");
             transmute_material(
                 &mut material,
-                &[MultigroupSpectrum {
-                    boundaries: spectrum.boundaries.clone(),
-                    masses: spectrum.shape.clone(),
-                    flux_error: None,
-                }],
+                &[group_spectrum(
+                    spectrum.boundaries.clone(),
+                    spectrum.shape.clone(),
+                )],
                 &steps,
                 std::sync::Arc::clone(&loaded.chain),
                 &loaded.branch,
@@ -761,11 +759,10 @@ fn mt5_is_perturbed_where_its_covariance_is_given() {
     let spectrum = Spectrum::flat("14 MeV", 1.3e7, 1.5e7);
     let results = transmute_material(
         &mut material,
-        &[MultigroupSpectrum {
-            boundaries: spectrum.boundaries.clone(),
-            masses: spectrum.shape.clone(),
-            flux_error: None,
-        }],
+        &[group_spectrum(
+            spectrum.boundaries.clone(),
+            spectrum.shape.clone(),
+        )],
         &[irradiation_step(3600.0, 1.0e14)],
         std::sync::Arc::clone(&loaded.chain),
         &loaded.branch,

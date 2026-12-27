@@ -13,65 +13,12 @@
 // reads more clearly than zipped iterators here.
 #![allow(clippy::needless_range_loop)]
 
-use crate::common::setup::{point_neutrons, sphere_geometry};
-use std::collections::HashMap;
-use std::sync::Arc;
-use yamc_test_cache::nuclide_path;
+use crate::common::setup::half_decade_flux_model;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_tallies::filter::cell::CellFilter;
-use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
-use yamc_tallies::tally::Tally;
-
-fn build(comp: &[(&str, f64)], density: f64) -> Option<(Model, Arc<Tally>, TransportSettings)> {
-    if comp
-        .iter()
-        .any(|(n, _)| !std::path::Path::new(&nuclide_path(n)).exists())
-    {
-        return None;
-    }
-    let composition: HashMap<String, f64> = comp.iter().map(|(n, f)| (n.to_string(), *f)).collect();
-    let data: HashMap<String, String> = comp
-        .iter()
-        .map(|(n, _)| (n.to_string(), nuclide_path(n)))
-        .collect();
-    let mut material = Material::new(composition, "atom", "g/cm3", Some(density)).ok()?;
-    material.set_material_id(1);
-    material.set_temperature("294");
-    material.read_nuclear_data(&data, None).ok()?;
-    let geometry = sphere_geometry(20.0, material);
-    let source = point_neutrons(14.0e6);
-    let mut edges = vec![1.0e-5];
-    let mut e = 1.0e-1;
-    while e < 2.0e7 {
-        edges.push(e);
-        e *= 10f64.powf(0.5); // ~half-decade bins
-    }
-    edges.push(2.0e7);
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally.filters.push(Filter::Energy(EnergyFilter::new(edges)));
-    tally.scores = vec![Score::Flux(FluxScore)];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
-    model.gpu_max_steps_per_particle = 20_000;
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(400_000),
-        seed: 77_88,
-        threads: Some(1),
-        ..Default::default()
-    };
-    Some((model, tally, settings))
-}
 
 fn report(name: &str, comp: &[(&str, f64)], density: f64, baseline_sum: f64) {
-    let Some((mut cpu, ct, settings)) = build(comp, density) else {
+    let Some((mut cpu, ct, settings)) = half_decade_flux_model(comp, density) else {
         eprintln!("{name}: skip (data missing)");
         return;
     };

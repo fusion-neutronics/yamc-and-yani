@@ -13,12 +13,15 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::mpi::{rank_file, under_mpi_launcher};
+use crate::common::setup::{
+    nuclide_material, point_neutrons, read_data, run_settings, sphere_geometry,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
@@ -68,11 +71,7 @@ fn aggregate_statistics() -> Vec<Vec<u64>> {
         })
         .collect();
     iron_sphere_model(tallies.clone())
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(4000),
-            seed: 7,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(4000, 7))
         .expect("transport");
     let verdict = |c: Option<bool>| c.map_or(2, u64::from);
     tallies
@@ -126,14 +125,6 @@ fn read_statistics(path: &Path) -> Vec<Vec<u64>> {
                 .collect()
         })
         .collect()
-}
-
-fn under_mpi_launcher() -> bool {
-    std::env::var("OMPI_COMM_WORLD_SIZE").is_ok() || std::env::var("PMI_SIZE").is_ok()
-}
-
-fn rank_file(dir: &Path, rank: i32) -> PathBuf {
-    dir.join(format!("rank{rank}.txt"))
 }
 
 #[test]

@@ -6,54 +6,19 @@
 //! step. So the first step keeps the user's seed, later steps get their own,
 //! and a rerun repeats them.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
-use std::collections::HashMap;
+use crate::common::setup::{
+    nuclide_material, point_neutrons, read_data, run_settings, sphere_geometry, tally_of,
+};
+use crate::common::transmutation::tungsten_capture_chain;
 use std::sync::Arc;
 
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yamc::StepTallies;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
-use yani::{BranchTable, ChainNuclide, ChainReaction};
+use yani::BranchTable;
 use yani_transmute::{Schedule, ScheduleStep};
 
 const SEED: u64 = 3;
-
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        decay_energy: 0.0,
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-        half_life_uncertainty: None,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-    }
-}
-
-/// W186 captures to a stable W187, and nothing else happens.
-fn chain() -> Arc<HashMap<String, ChainNuclide>> {
-    let capture = ChainReaction {
-        kind: "(n,gamma)".to_string(),
-        target: Some("W187".to_string()),
-        branching: 1.0,
-        q_value: None,
-        branching_uncertainty: None,
-        evaluated_branching: None,
-        multiplicity: None,
-    };
-    Arc::new(HashMap::from([
-        ("W186".to_string(), nuclide("W186", vec![capture])),
-        ("W187".to_string(), nuclide("W187", vec![])),
-    ]))
-}
 
 /// Three coupled irradiation steps of a W186 sphere around a 14.1 MeV point
 /// source, with a decay-only step between the second and third, at a rate
@@ -75,16 +40,12 @@ fn run(path: &str, capture: &Arc<Tally>) -> StepTallies {
         is_pulse: rate > 0.0,
     };
     let schedule = Schedule::new(vec![step(1.0e6), step(1.0e6), step(0.0), step(1.0e6)]).unwrap();
-    let settings = TransportSettings {
-        total_particles: Some(2_000),
-        seed: SEED,
-        ..Default::default()
-    };
+    let settings = run_settings(2_000, SEED);
     model
         .transmute_with_tallies(
             "coupled",
             &schedule,
-            chain(),
+            tungsten_capture_chain(),
             Arc::new(BranchTable::new()),
             Default::default(),
             &settings,
@@ -103,10 +64,7 @@ fn every_coupled_step_transports_on_its_own_seed() {
         eprintln!("skipping: W186 fixture missing");
         return;
     };
-    let mut capture = Tally::new();
-    capture.scores = vec!["(n,gamma)".parse::<Score>().unwrap()];
-    capture.estimator = Estimator::TrackLength;
-    let capture = Arc::new(capture);
+    let capture = Arc::new(tally_of("(n,gamma)", vec![]));
 
     let tallies = run(&path, &capture);
     let seeds: Vec<u64> = tallies.runs.iter().map(|r| r.runs[0].seed).collect();

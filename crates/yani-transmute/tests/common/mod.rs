@@ -10,7 +10,8 @@ use std::sync::{Arc, OnceLock};
 use yamc_materials::Material;
 use yamc_nuclide::reaction::Reaction;
 use yani::{BranchState, BranchTable, ChainNuclide, ChainReaction};
-use yani_transmute::TransmuteStep;
+use yani_transmute::uncertainty::{DataUncertainty, Source as UqSource};
+use yani_transmute::{MultigroupSpectrum, TransmuteStep};
 
 type Loaded = (Arc<HashMap<String, ChainNuclide>>, BranchTable);
 
@@ -171,4 +172,132 @@ pub fn cooling_step(dt: f64) -> TransmuteStep {
         dt,
         irradiation: None,
     }
+}
+
+/// A normalised spectrum with no stated flux error.
+pub fn group_spectrum(boundaries: Vec<f64>, masses: Vec<f64>) -> MultigroupSpectrum {
+    MultigroupSpectrum {
+        boundaries,
+        masses,
+        flux_error: None,
+    }
+}
+
+/// `samples` replicas drawn from `sources`, without attribution.
+pub fn replicas(samples: usize, seed: u64, sources: Vec<UqSource>) -> DataUncertainty {
+    DataUncertainty {
+        seed,
+        samples: Some(samples),
+        sources,
+        attribution: false,
+        ..Default::default()
+    }
+}
+
+/// In115's (n,n') grafted to its isomer and its (n,2n) to the ground state at
+/// 1.0 with the isomer grafted at 0.0. Every product is stable, so over a
+/// short step each density is its production rate times the step.
+pub fn indium_chain() -> Arc<HashMap<String, ChainNuclide>> {
+    let edge = |kind: &str, target: &str, branching: f64| ChainReaction {
+        kind: kind.to_string(),
+        target: Some(target.to_string()),
+        branching,
+        branching_uncertainty: None,
+        evaluated_branching: None,
+        multiplicity: None,
+        q_value: Some(0.0),
+    };
+    let mut map = HashMap::new();
+    map.insert(
+        "In115".to_string(),
+        stable_nuclide(
+            "In115",
+            vec![
+                edge("(n,n')", "In115_m1", 0.0),
+                edge("(n,2n)", "In114", 1.0),
+                edge("(n,2n)", "In114_m1", 0.0),
+            ],
+        ),
+    );
+    for name in ["In115_m1", "In114", "In114_m1"] {
+        map.insert(name.to_string(), stable_nuclide(name, vec![]));
+    }
+    Arc::new(map)
+}
+
+/// Iron at 294 K with its data read from `data`.
+pub fn iron_from(data: impl AsRef<Path>) -> Material {
+    let mut m = nuclide_material("Fe56");
+    m.density = Some(7.87);
+    m.set_temperature("294");
+    m.read_nuclear_data(
+        &HashMap::from([(
+            "Fe56".to_string(),
+            data.as_ref().to_string_lossy().into_owned(),
+        )]),
+        None,
+    )
+    .expect("read Fe56");
+    m
+}
+
+/// A cm3 of Fe56 at 294 K, or `None` when its data is missing.
+pub fn cached_iron() -> Option<Material> {
+    let path = yamc_test_cache::nuclide("Fe56")?;
+    let mut m = nuclide_material("Fe56");
+    m.nuclides.insert("Fe56".to_string(), 8.5e-2);
+    m.volume = Some(1.0);
+    m.set_temperature("294");
+    m.read_nuclear_data(&HashMap::from([("Fe56".to_string(), path)]), None)
+        .expect("read Fe56");
+    Some(m)
+}
+
+/// The group average of a lin-lin tabulation, written out on its own: the
+/// trapezoid over the group's end points and every tabulated point between.
+pub fn group_average(reaction: &Reaction, lo: f64, hi: f64) -> f64 {
+    let mut points = vec![(lo, reaction.cross_section_at(lo).unwrap())];
+    for (&e, &xs) in reaction.energy.iter().zip(reaction.cross_section.iter()) {
+        if e > lo && e < hi {
+            points.push((e, xs));
+        }
+    }
+    points.push((hi, reaction.cross_section_at(hi).unwrap()));
+    let integral: f64 = points
+        .windows(2)
+        .map(|w| 0.5 * (w[0].1 + w[1].1) * (w[1].0 - w[0].0))
+        .sum();
+    integral / (hi - lo)
+}
+
+/// Say that a test needs a fixture that is missing.
+pub fn skip(what: &str) {
+    eprintln!("skipping: {what} (nuclear-data fixtures missing)");
+}
+
+/// A trace of Co60 in 1 cm3.
+pub fn cobalt() -> Material {
+    let mut m = nuclide_material("Co60");
+    m.nuclides.insert("Co60".to_string(), 1.0e-6);
+    m.volume = Some(1.0);
+    m
+}
+
+/// The fixture's chain, to change.
+pub fn owned_chain() -> HashMap<String, ChainNuclide> {
+    (*loaded().0).clone()
+}
+
+thread_local! {
+    /// Set by a test on its own thread, so the interrupt reaches only its run.
+    static INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with Ctrl-C pressed during its first block.
+pub fn interrupted<T>(f: impl FnOnce() -> T) -> T {
+    yani_transmute::uncertainty::set_interrupt_check(|| INTERRUPTED.with(|c| c.get()));
+    INTERRUPTED.with(|c| c.set(true));
+    let out = f();
+    INTERRUPTED.with(|c| c.set(false));
+    out
 }

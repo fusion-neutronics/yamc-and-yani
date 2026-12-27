@@ -7,13 +7,14 @@
 //! the normalisation's and its own sigma in quadrature, its energy by its dER,
 //! and a contact dose fed by one spectrum by the normalisation alone.
 
-use crate::common::{branch, clear_stated_uncertainties, cooling_step, nuclide_material};
+use crate::common::{
+    branch, clear_stated_uncertainties, cobalt, cooling_step, nuclide_material, replicas,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yamc_materials::Material;
-use yani_transmute::uncertainty::{DataUncertainty, Source};
+use yani_transmute::uncertainty::Source;
 use yani_transmute::{transmute_material, TransmutationResults};
 
 const LINE_1173: f64 = 1_173_228.0;
@@ -66,13 +67,6 @@ fn chain(fd: f64, own: bool) -> Arc<HashMap<String, yani::ChainNuclide>> {
     Arc::new(chain)
 }
 
-fn cobalt() -> Material {
-    let mut m = nuclide_material("Co60");
-    m.nuclides.insert("Co60".to_string(), 1.0e-6);
-    m.volume = Some(1.0);
-    m
-}
-
 fn run(
     chain: &Arc<HashMap<String, yani::ChainNuclide>>,
     sources: Vec<Source>,
@@ -80,13 +74,7 @@ fn run(
 ) -> TransmutationResults {
     let mut material = cobalt();
     let steps = vec![cooling_step(86400.0)];
-    let request = DataUncertainty {
-        seed: 11,
-        samples: Some(samples),
-        sources,
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(samples, 11, sources);
     transmute_material(
         &mut material,
         &[],
@@ -330,13 +318,7 @@ fn endf_b8_1_contact_dose_ranges_from_the_lines_alone() {
         material.nuclides.insert("Fe56".to_string(), 8.4e-2);
         material.nuclides.insert(emitter.to_string(), 1.0e-9);
         material.volume = Some(1.0);
-        let request = DataUncertainty {
-            seed: 5,
-            samples: Some(4096),
-            sources: vec![Source::DecayPhotonLines],
-            attribution: false,
-            ..Default::default()
-        };
+        let request = replicas(4096, 5, vec![Source::DecayPhotonLines]);
         let results = transmute_material(
             &mut material,
             &[],

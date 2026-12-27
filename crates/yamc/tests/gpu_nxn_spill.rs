@@ -36,18 +36,19 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{nuclide_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, point_neutrons, quiet_model, sphere_geometry, tally_of,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20260726;
 /// 8 mean free paths of beryllium at 14 MeV, so a history multiplies deep into
@@ -108,23 +109,20 @@ fn flux_tally(cell_id: u32) -> Arc<Tally> {
 }
 
 fn particle_flux_tally(cell_id: u32, particle: ParticleType) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-    t.filters
-        .push(Filter::ParticleType(ParticleTypeFilter::new(particle)));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(particle)),
+        ],
+    ))
 }
 
 fn build_model(total_particles: usize, energy_ev: f64, radius: f64) -> (Model, TransportSettings) {
     let (geometry, cell_id) = be9_sphere(radius);
     let source = point_neutrons(energy_ev);
-    let mut model = Model::new(geometry, vec![source], vec![flux_tally(cell_id)]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], vec![flux_tally(cell_id)]);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     let settings = TransportSettings {
         total_particles: Some(total_particles),
         seed: SEED,
@@ -148,10 +146,8 @@ fn build_coupled_model(
         particle_flux_tally(cell_id, ParticleType::Neutron),
         particle_flux_tally(cell_id, ParticleType::Photon),
     ];
-    let mut model = Model::new(geometry, vec![source], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], tallies);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     model.transport_secondary_photons = true;
     model.photon_cutoff_energy = 1000.0;
     let settings = TransportSettings {

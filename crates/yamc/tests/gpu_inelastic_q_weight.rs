@@ -22,13 +22,14 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    loaded_material, one_thread, point_neutrons, sphere_geometry, tally_of,
+};
 use std::sync::Arc;
 
 use yamc::model::{Model, TransportSettings};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 fn sphere(
@@ -41,19 +42,10 @@ fn sphere(
     let geometry = sphere_geometry(radius, material);
     let source = point_neutrons(14.06e6);
     let n_particles = 80_000;
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally.scores = vec![Score::Flux(FluxScore)];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
+    let tally = Arc::new(tally_of("flux", vec![Filter::Cell(CellFilter::from_id(1))]));
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(n_particles, seed);
     (model, tally, settings)
 }
 

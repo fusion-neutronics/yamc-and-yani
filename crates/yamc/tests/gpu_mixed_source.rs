@@ -17,7 +17,9 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{coupled_iron, point_neutrons, point_photons, sphere_geometry};
+use crate::common::setup::{
+    coupled_iron, iron_data_present, one_thread, point_neutrons, point_photons, sphere_geometry,
+};
 use std::sync::Arc;
 
 use yamc::model::{Model, TransportSettings, Verbose};
@@ -31,11 +33,6 @@ use yamc_tallies::tally::Tally;
 const SEED: u64 = 990_058;
 const N_PER_BATCH: usize = 20_000;
 const N_BATCHES: usize = 8;
-
-fn data_present() -> bool {
-    std::path::Path::new("tests/Fe56.arrow").exists()
-        && std::path::Path::new("tests/Fe.arrow").exists()
-}
 
 fn flux_tally(cell_id: u32, particle: Option<ParticleType>) -> Arc<Tally> {
     let mut t = Tally::new();
@@ -77,12 +74,7 @@ fn mixed_fe_sphere() -> (Model, Arc<Tally>, Arc<Tally>, Arc<Tally>, TransportSet
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = 5_000;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PER_BATCH * N_BATCHES, SEED);
     (model, neutron_t, photon_t, total_t, settings)
 }
 
@@ -92,7 +84,7 @@ fn sum(t: &Arc<Tally>) -> f64 {
 
 #[test]
 fn gpu_mixed_neutron_photon_source_matches_cpu() {
-    if !data_present() {
+    if !iron_data_present() {
         eprintln!("skipping gpu_mixed_neutron_photon_source_matches_cpu -- Fe data not found");
         return;
     }

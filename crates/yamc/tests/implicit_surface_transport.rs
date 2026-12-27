@@ -15,7 +15,9 @@
 //! cell's box still find the nearest crossing. The transport tests
 //! self-skip if the endf-b8.1 Fe56 fixture is absent.
 
-use crate::common::setup::{above, below, loaded_material};
+use crate::common::setup::{
+    above, below, data_present, isotropic, line, loaded_material, tally_of,
+};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -24,14 +26,9 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::tally::{FluxScore, Score, Tally};
+use yamc_tallies::tally::Tally;
 use yamc_tallies::CellFilter;
 
 const NUCLIDE: &str = "Fe56";
@@ -46,10 +43,6 @@ const PORT: &str = "((x - 15) / 15)^4 + (y / 4)^4 + (z / 6)^4 - 1";
 const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
 /// The magnetic axis of the tori, at y = 0.
 const AXIS: [f64; 3] = [600.0, 0.0, 0.0];
-
-fn data_present() -> bool {
-    std::path::Path::new(&yamc_test_cache::nuclide_path(NUCLIDE)).is_dir()
-}
 
 fn iron() -> Arc<Material> {
     let material = loaded_material(NUCLIDE, 7.8, &yamc_test_cache::nuclide_path(NUCLIDE));
@@ -110,11 +103,10 @@ fn cube(h: f64, first_id: usize, boundary: Option<BoundaryType>) -> Region {
 fn tallies(cells: u32) -> Vec<Arc<Tally>> {
     (1..=cells)
         .map(|id| {
-            let mut tally = Tally::new();
-            tally.estimator = yamc_tallies::Estimator::TrackLength;
-            tally.filters = vec![Filter::Cell(CellFilter::from_id(id))];
-            tally.scores = vec![Score::Flux(FluxScore)];
-            Arc::new(tally)
+            Arc::new(tally_of(
+                "flux",
+                vec![Filter::Cell(CellFilter::from_id(id))],
+            ))
         })
         .collect()
 }
@@ -127,12 +119,7 @@ fn run(
     particles: usize,
     source: [f64; 3],
 ) -> (usize, Vec<(f64, f64)>) {
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new(source)),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = ParticleSource::Neutron(isotropic(source, line(14.1e6)));
     let cells = geometry.cells.len() as u32;
     let mut model = Model::new(geometry, vec![source], tallies(cells));
     model.verbose = Verbose::silent();
@@ -245,7 +232,7 @@ fn same_tallies(
 
 #[test]
 fn implicit_spheres_track_like_spheres() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -270,7 +257,7 @@ fn implicit_spheres_track_like_spheres() {
 
 #[test]
 fn implicit_tori_track_like_ztorus() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -396,7 +383,7 @@ const ALL_MODES: [TrackingMode; 3] = [
 
 #[test]
 fn a_gyroid_lattice_loses_no_particles_and_tracking_modes_agree() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -417,7 +404,7 @@ fn a_gyroid_lattice_loses_no_particles_and_tracking_modes_agree() {
 
 #[test]
 fn a_port_through_a_slab_loses_no_particles_and_tracking_modes_agree() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -602,7 +589,7 @@ fn cells_stop_implicit_searches_at_their_bounding_box() {
 #[test]
 #[ignore]
 fn implicit_surfaces_lose_no_particles_at_scale() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }

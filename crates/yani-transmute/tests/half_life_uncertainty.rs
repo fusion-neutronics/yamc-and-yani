@@ -20,14 +20,14 @@
 //! Self-skips when the Fe56 fixture is missing.
 
 use crate::common::{
-    branch, chain_without_uncertainties, cooling_step, irradiation_step, nuclide_material,
+    branch, cached_iron, chain_without_uncertainties, cooling_step, group_spectrum,
+    irradiation_step, replicas,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc_materials::Material;
-use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum};
+use yani_transmute::transmute_material;
+use yani_transmute::uncertainty::Source;
 
 const HOUR: f64 = 3600.0;
 const RELATIVE_SIGMA: f64 = 0.05;
@@ -39,38 +39,17 @@ fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
     Arc::new(chain)
 }
 
-fn iron() -> Option<Material> {
-    let path = yamc_test_cache::nuclide("Fe56")?;
-    let mut m = nuclide_material("Fe56");
-    m.nuclides.insert("Fe56".to_string(), 8.5e-2);
-    m.volume = Some(1.0);
-    m.set_temperature("294");
-    m.read_nuclear_data(&HashMap::from([("Fe56".to_string(), path)]), None)
-        .expect("read Fe56");
-    Some(m)
-}
-
 /// Two days of 14 MeV-ish flux, then five hours of cooling.
 fn run(sources: Vec<Source>) -> Option<(yani_transmute::TransmutationResults, f64)> {
-    let mut material = iron()?;
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.0e6, 2.0e7],
-        masses: vec![1.0],
-        flux_error: None,
-    };
+    let mut material = cached_iron()?;
+    let spectrum = group_spectrum(vec![1.0e6, 2.0e7], vec![1.0]);
     let steps = vec![
         irradiation_step(48.0 * HOUR, 1.0e14),
         cooling_step(5.0 * HOUR),
     ];
     let chain = chain();
     let lambda_t = std::f64::consts::LN_2 * 5.0 * HOUR / chain["Mn56"].half_life.unwrap();
-    let request = DataUncertainty {
-        seed: 11,
-        samples: Some(512),
-        sources,
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(512, 11, sources);
     let results = transmute_material(
         &mut material,
         &[spectrum],

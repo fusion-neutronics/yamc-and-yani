@@ -16,7 +16,7 @@
 
 mod common;
 
-use crate::common::nuclide_material;
+use crate::common::{group_spectrum, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -68,11 +68,7 @@ fn material(nuclide: &str, density: f64) -> Material {
 }
 
 fn spectrum() -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 1.0e6, 2.0e7],
-        masses: vec![0.5, 0.5],
-        flux_error: None,
-    }
+    group_spectrum(vec![1.0e-5, 1.0e6, 2.0e7], vec![0.5, 0.5])
 }
 
 fn run(mut m: Material, driver: &str, irradiation: Option<(usize, f64)>) -> Result<(), String> {

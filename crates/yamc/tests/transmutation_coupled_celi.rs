@@ -9,6 +9,7 @@
 //! first order. Self-skips when the W186 fixture is missing.
 
 use crate::common::setup::{point_neutrons, read_data, sphere_geometry};
+use crate::common::transmutation::chain_nuclide;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -26,24 +27,6 @@ const RUN_S: f64 = 1.0;
 const PARTICLES: usize = 16_000;
 const SEED: u64 = 17;
 
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        decay_energy: 0.0,
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-        half_life_uncertainty: None,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-    }
-}
-
 /// W186 `(n,2n)` to a stable W185, and nothing else.
 fn chain() -> Arc<HashMap<String, ChainNuclide>> {
     let n2n = ChainReaction {
@@ -56,8 +39,8 @@ fn chain() -> Arc<HashMap<String, ChainNuclide>> {
         multiplicity: None,
     };
     Arc::new(HashMap::from([
-        ("W186".to_string(), nuclide("W186", vec![n2n])),
-        ("W185".to_string(), nuclide("W185", vec![])),
+        ("W186".to_string(), chain_nuclide("W186", vec![n2n])),
+        ("W185".to_string(), chain_nuclide("W185", vec![])),
     ]))
 }
 

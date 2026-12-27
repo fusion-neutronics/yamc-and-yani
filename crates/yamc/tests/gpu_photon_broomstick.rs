@@ -19,7 +19,9 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{nuclide_material, point_photons, read_coupled_data};
+use crate::common::setup::{
+    nuclide_material, point_photons, read_coupled_data, run_settings, tally_of,
+};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface, SurfaceKind};
@@ -31,7 +33,6 @@ use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 const SOURCE_E: f64 = 1.0e6;
@@ -107,23 +108,20 @@ fn build() -> (Model, Arc<Tally>, TransportSettings) {
 
     let source = point_photons(SOURCE_E);
 
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        yamc_particle::particle::ParticleType::Photon,
-    )));
-    t.filters.push(Filter::Energy(EnergyFilter::new(bins())));
-    t.scores = vec![Score::Flux(FluxScore)];
-    t.reset_accumulation();
-    let t = Arc::new(t);
+    let t = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(
+                yamc_particle::particle::ParticleType::Photon,
+            )),
+            Filter::Energy(EnergyFilter::new(bins())),
+        ],
+    ));
 
     let mut model = Model::new(geometry, vec![source], vec![t.clone()]);
     model.gpu_max_steps_per_particle = 5_000;
-    let settings = TransportSettings {
-        total_particles: Some(125_000 * 8),
-        seed: 42,
-        ..Default::default()
-    };
+    let settings = run_settings(125_000 * 8, 42);
     (model, t, settings)
 }
 

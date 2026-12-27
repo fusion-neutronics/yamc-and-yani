@@ -31,19 +31,15 @@
 //! twin with the same z criterion.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{nuclide_material, read_data};
+use crate::common::setup::{isotropic, line, nuclide_material, read_data, run_settings};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
 use yamc_tallies::tally::{FluxScore, Score, Tally};
@@ -77,16 +73,7 @@ fn material(name: &str, id: u32, nuclide: &str, density: f64) -> Arc<Material> {
 }
 
 fn point_source(position: [f64; 3]) -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(yamc_source::distribution::spatial::Point::new(
-            position,
-        )),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    ParticleSource::Neutron(isotropic(position, line(14.06e6)))
 }
 
 fn flux_tally(name: &str, filter: Filter) -> Arc<Tally> {
@@ -121,13 +108,7 @@ fn structured_tally(name: &str, lower: [f64; 3], upper: [f64; 3], shape: [usize;
 
 fn run(mut model: Model, tallies: &[Arc<Tally>]) -> Vec<yamc_tallies::TallyResult> {
     model.verbose = Verbose::silent();
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(N),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(N, 42)).unwrap();
     assert!(
         model.lost_particles.is_empty(),
         "run lost particles: {:?}",

@@ -9,7 +9,7 @@
 //! The transport-level test guards analog-vs-survival agreement with
 //! every collision routed through the URR-adjusted reaction path.
 
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, run_settings, vacuum_sphere};
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
@@ -123,11 +123,7 @@ fn co58_sphere_model(survival: bool, particles: usize, seed: u64) -> (Model, Tra
             SurvivalBiasing::default(),
         )];
     }
-    let settings = TransportSettings {
-        total_particles: Some(particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(particles, seed);
     (model, settings)
 }
 

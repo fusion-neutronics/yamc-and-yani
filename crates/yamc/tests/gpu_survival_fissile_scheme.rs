@@ -22,75 +22,41 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    fissile_cases, loaded_material, point_neutrons, quiet_model, sphere_geometry, tally_of,
+    FissileCase,
+};
 use std::sync::Arc;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction};
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20260913;
 const SOURCE_E: f64 = 14.06e6;
 const N_HISTORIES: usize = 100_000;
 
-/// A fissile sphere case: nuclide, where its data is, density, and a radius
-/// of about three mean free paths at 14 MeV so a history collides several
-/// times and the discount / banking scheme matters. U235 is kept small enough
-/// to stay well subcritical.
-struct Case {
-    nuclide: &'static str,
-    data: String,
-    density: f64,
-    radius: f64,
-}
-
-fn cases() -> Vec<Case> {
-    let mut v = Vec::new();
-    if std::path::Path::new("tests/U240.arrow").exists() {
-        v.push(Case {
-            nuclide: "U240",
-            data: "tests/U240.arrow".to_string(),
-            density: 19.1,
-            radius: 12.0,
-        });
-    }
-    if let Some(path) = yamc_test_cache::nuclide("U235") {
-        v.push(Case {
-            nuclide: "U235",
-            data: path,
-            density: 18.7,
-            radius: 5.0,
-        });
-    }
-    v
-}
-
 fn tally(cell_id: u32, score: &str) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        ParticleType::Neutron,
-    )));
-    t.scores = vec![score.parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        score,
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Neutron)),
+        ],
+    ))
 }
 
-fn build_model(case: &Case, survival: bool) -> (Model, TransportSettings) {
+fn build_model(case: &FissileCase, survival: bool) -> (Model, TransportSettings) {
     let material = loaded_material(case.nuclide, case.density, &case.data);
     let cell_id = 1u32;
     let geometry = sphere_geometry(case.radius, material);
     let source = point_neutrons(SOURCE_E);
     let tallies = vec![tally(cell_id, "flux"), tally(cell_id, "fission")];
-    let mut model = Model::new(geometry, vec![source], tallies);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, vec![source], tallies);
     model.gpu_max_steps_per_particle = 10_000;
     if survival {
         model.variance_reduction = vec![VarianceReduction::SurvivalBiasing(
@@ -118,7 +84,7 @@ fn stats(model: &Model, index: usize) -> (f64, f64) {
     (mean[0], sd[0])
 }
 
-fn run_both(case: &Case, survival: bool) -> (Stats, Stats) {
+fn run_both(case: &FissileCase, survival: bool) -> (Stats, Stats) {
     let (mut cpu, cpu_settings) = build_model(case, survival);
     cpu.simulate_transport(&cpu_settings).expect("CPU run");
     let (mut gpu, gpu_settings) = build_model(case, survival);
@@ -164,7 +130,7 @@ fn check(label: &str, cpu: Stats, gpu: Stats) {
 /// per-history spread on flux and on the fission rate.
 #[test]
 fn survival_biased_fissile_run_matches_cpu_in_mean_and_variance() {
-    let cases = cases();
+    let cases = fissile_cases();
     if cases.is_empty() || yamc_gpu::GpuContext::new().is_err() {
         eprintln!("skipping: no fissile data or no f64 GPU");
         return;
@@ -179,7 +145,7 @@ fn survival_biased_fissile_run_matches_cpu_in_mean_and_variance() {
 /// backends already agreed. Pins that the agreement above is not tolerance.
 #[test]
 fn analog_fissile_run_still_matches_cpu() {
-    let cases = cases();
+    let cases = fissile_cases();
     if cases.is_empty() || yamc_gpu::GpuContext::new().is_err() {
         eprintln!("skipping: no fissile data or no f64 GPU");
         return;

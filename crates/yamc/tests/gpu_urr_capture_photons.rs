@@ -17,14 +17,13 @@
 //!       --test integration gpu_urr_capture_photons:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{point_neutrons, vacuum_sphere};
-use std::collections::HashMap;
+use crate::common::setup::{coupled_tungsten, point_neutrons, run_settings, vacuum_sphere};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{ElectronTreatment, Model, TransportSettings, Verbose};
+use yamc::model::{ElectronTreatment, Model, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::cell::CellFilter;
@@ -33,31 +32,6 @@ use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
-
-fn tungsten() -> Option<Material> {
-    let neutron = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/W186.arrow");
-    let photon = yamc_test_cache::element("W")?;
-    if !neutron.join("urr.arrow").is_file() {
-        return None;
-    }
-    let mut m = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .ok()?;
-    m.set_material_id(1);
-    m.set_temperature("294");
-    let photon_paths = HashMap::from([("W".to_string(), photon)]);
-    m.read_nuclear_data(
-        &HashMap::from([("W186".to_string(), neutron.to_string_lossy().into_owned())]),
-        Some(&photon_paths),
-    )
-    .ok()?;
-    m.init_photon_data(&photon_paths).ok()?;
-    Some(m)
-}
 
 /// Photon energy per capture, and its relative standard error, for neutrons
 /// born at `energy` at the centre of a tungsten sphere.
@@ -97,11 +71,7 @@ fn photon_energy_per_capture(
     model.verbose = Verbose::silent();
     model.transport_secondary_photons = true;
     model.electron_treatment = ElectronTreatment::Local;
-    let settings = TransportSettings {
-        total_particles: Some(particles),
-        seed: 5,
-        ..Default::default()
-    };
+    let settings = run_settings(particles, 5);
     if gpu {
         yamc::gpu::run_on_gpu(&mut model, &settings).expect("GPU transport");
     } else {
@@ -123,7 +93,7 @@ fn photon_energy_per_capture(
 /// CPU inside the band.
 #[test]
 fn gpu_photon_energy_per_capture_does_not_depend_on_the_band() {
-    let Some(m) = tungsten() else {
+    let Some(m) = coupled_tungsten() else {
         eprintln!("skipping: W186 or W photon fixtures missing");
         return;
     };

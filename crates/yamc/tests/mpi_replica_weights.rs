@@ -15,7 +15,11 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::mpi::{read_bits, under_mpi_launcher, write_bits};
+use crate::common::setup::{
+    nuclide_material, point_neutrons, read_data, run_settings, sphere_geometry,
+};
+use crate::common::transmutation::{branch, chain, w186};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,50 +40,6 @@ const RANKS: usize = 2;
 const REPLICAS: usize = 4;
 const SEED: u64 = 11;
 const RADIUS: f64 = 5.0;
-const W186_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-074_W_186_mf2_mf32.endf.xz");
-
-/// A copy of the cached W186 directory with the converter's covariance and
-/// resonance parameters, under `tmp`.
-fn w186(tmp: &Path) -> Option<PathBuf> {
-    let cached = PathBuf::from(yamc_test_cache::nuclide("W186")?);
-    let dir = tmp.join("W186.arrow");
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    for entry in std::fs::read_dir(&cached).expect("read cached W186") {
-        let entry = entry.expect("dir entry");
-        if entry.path().is_file() {
-            std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy section");
-        }
-    }
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &W186_ENDF[..], &mut raw).expect("fixture decompresses");
-    let text = String::from_utf8(raw).expect("ENDF is text");
-    let evaluation = endf::Material::from_str(&text).expect("W186 parses");
-    assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("covariance"));
-    assert!(
-        yamc_convert::resonance_parameters::write_resonance_parameters(&evaluation, &dir)
-            .expect("resonance parameters")
-    );
-    Some(dir)
-}
-
-/// The chain fixture's branching table, which carries its (n,X) multiplicities.
-fn branch() -> Arc<yani::BranchTable> {
-    static BRANCH: std::sync::OnceLock<Arc<yani::BranchTable>> = std::sync::OnceLock::new();
-    Arc::clone(BRANCH.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        Arc::new(
-            yani::parse_chain_dir(&dir)
-                .expect("parse the chain fixture")
-                .1,
-        )
-    }))
-}
-
-fn chain() -> Option<Arc<HashMap<String, yani::ChainNuclide>>> {
-    let dir = yamc_test_cache::chain_dir()?;
-    Some(Arc::new(yani::parse_chain_dir(&dir).expect("chain").0))
-}
 
 /// A tungsten sphere around a 1 keV point source, transmutable, with
 /// `tallies`.
@@ -98,11 +58,7 @@ fn model(dir: &Path, tallies: Vec<Arc<Tally>>) -> Model {
 }
 
 fn settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(2000),
-        seed: 7,
-        ..Default::default()
-    }
+    run_settings(2000, 7)
 }
 
 /// The nominal means and replica sums of a flux and a capture tally, then
@@ -177,26 +133,6 @@ fn replica_results(dir: &Path, chain: &Arc<HashMap<String, yani::ChainNuclide>>)
     out
 }
 
-fn write(path: &Path, values: &[f64]) {
-    let text: Vec<String> = values
-        .iter()
-        .map(|b| format!("{:016x}", b.to_bits()))
-        .collect();
-    std::fs::write(path, text.join("\n")).expect("write rank values");
-}
-
-fn read(path: &Path) -> Vec<f64> {
-    std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
-        .lines()
-        .map(|l| f64::from_bits(u64::from_str_radix(l, 16).expect("hex f64 bits")))
-        .collect()
-}
-
-fn under_mpi_launcher() -> bool {
-    std::env::var("OMPI_COMM_WORLD_SIZE").is_ok() || std::env::var("PMI_SIZE").is_ok()
-}
-
 #[test]
 fn replica_sums_are_the_serial_ones_on_every_rank() {
     // A fixed directory per launch, so every rank reads the same copy.
@@ -219,7 +155,7 @@ fn replica_sums_are_the_serial_ones_on_every_rank() {
     if under_mpi_launcher() {
         let values = replica_results(&dir, &chain);
         let rank = yamc::mpi_context::mpi_rank();
-        write(&base.join(format!("rank{rank}.txt")), &values);
+        write_bits(&base.join(format!("rank{rank}.txt")), &values);
         yamc::mpi_context::mpi_finalize();
         return;
     }
@@ -234,7 +170,7 @@ fn replica_sums_are_the_serial_ones_on_every_rank() {
         .expect("run mpirun: the mpi feature needs an MPI launcher on PATH");
     assert!(status.success(), "mpirun -np {RANKS} failed: {status}");
     let per_rank: Vec<Vec<f64>> = (0..RANKS)
-        .map(|r| read(&out.join(format!("rank{r}.txt"))))
+        .map(|r| read_bits(&out.join(format!("rank{r}.txt"))))
         .collect();
     let serial = replica_results(&dir, &chain);
     std::fs::remove_dir_all(&out).ok();

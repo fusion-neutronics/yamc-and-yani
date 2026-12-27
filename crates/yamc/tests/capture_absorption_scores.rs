@@ -19,12 +19,13 @@
 //! The convention is `absorption = capture + fission`, so MT 27 includes
 //! fission and MT 102 is the library's own radiative-capture column.
 
-use crate::common::setup::{nuclide_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, point_neutrons, quiet_model, run_settings, sphere_geometry,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -71,19 +72,13 @@ fn run(nuclide: &str, density: f64, energy_ev: f64, tallies: Vec<Arc<Tally>>) ->
     }
     let geometry = sphere_geometry(5.0, m);
     let source = point_neutrons(energy_ev);
-    let mut model = Model::new(
+    let mut model = quiet_model(
         geometry,
         vec![source],
         tallies.iter().map(Arc::clone).collect(),
     );
-    model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = 20_000;
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(N),
-        seed: 4242,
-        ..Default::default()
-    };
+    let settings = run_settings(N, 4242);
     model.simulate_transport(&settings).expect("cpu run");
     Some(tallies.iter().map(|t| t.get_mean().iter().sum()).collect())
 }

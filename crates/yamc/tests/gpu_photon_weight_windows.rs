@@ -17,28 +17,22 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::coupled_iron;
+use crate::common::setup::{coupled_iron, isotropic, line, quiet_model, tally_of};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds, WindowChecks};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20261224;
 const RADII: [f64; 3] = [12.0, 16.0, 24.0];
@@ -129,32 +123,23 @@ fn windows(checks: WindowChecks, scale: f64) -> WeightWindowBounds {
 }
 
 fn shell_flux() -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(SHELL_ID)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        ParticleType::Photon,
-    )));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(SHELL_ID)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+        ],
+    ))
 }
 
 fn build(source: ParticleType, w: Option<WeightWindowBounds>) -> (Model, TransportSettings) {
-    let at = |energy: f64| Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    };
+    let at = |energy: f64| isotropic([0.0; 3], line(energy));
     let source = match source {
         ParticleType::Photon => ParticleSource::Photon(at(5.0e6)),
         _ => ParticleSource::Neutron(at(14.0e6)),
     };
-    let mut model = Model::new(geometry(), vec![source], vec![shell_flux()]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry(), vec![source], vec![shell_flux()]);
     model.gpu_max_steps_per_particle = 10_000;
-    model.tracking_mode = TrackingMode::Surface;
     model.transport_secondary_photons = true;
     let _ = model.ensure_photon_data_for_gpu();
     model.variance_reduction = w

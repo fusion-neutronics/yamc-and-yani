@@ -20,15 +20,16 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{nuclide_material, point_photons, read_coupled_data, vacuum_sphere};
+use crate::common::setup::{
+    nuclide_material, point_photons, quiet_model, read_coupled_data, run_settings, vacuum_sphere,
+};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_particle::particle::ParticleType;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -65,10 +66,6 @@ fn fe_sphere(cell_id: u32) -> (Geometry, u32) {
     (geometry, cell_id)
 }
 
-fn photon_source() -> ParticleSource {
-    point_photons(1.25e6)
-}
-
 /// One photon-heating tally on the cell with the given estimator.
 fn heating_tally_est(cell_id: u32, estimator: Estimator) -> Arc<Tally> {
     let mut t = Tally::new();
@@ -92,15 +89,9 @@ fn build_model(
     seed: u64,
     n_particles: usize,
 ) -> (Model, TransportSettings) {
-    let mut model = Model::new(geometry, vec![photon_source()], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![point_photons(1.25e6)], tallies);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, settings)
 }
 

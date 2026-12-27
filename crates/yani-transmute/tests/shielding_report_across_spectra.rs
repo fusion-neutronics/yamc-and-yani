@@ -11,7 +11,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{branch, chain, nuclide_material};
+use crate::common::{branch, chain, group_spectrum, nuclide_material};
 use std::collections::HashMap;
 
 use yamc_materials::Material;
@@ -40,11 +40,7 @@ fn iron() -> Option<Material> {
 }
 
 fn one_group(edges: [f64; 2]) -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries: edges.to_vec(),
-        masses: vec![1.0],
-        flux_error: None,
-    }
+    group_spectrum(edges.to_vec(), vec![1.0])
 }
 
 /// The dilute run's self-shielding indicator, per nuclide.

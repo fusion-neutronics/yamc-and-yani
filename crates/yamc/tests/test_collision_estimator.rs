@@ -7,7 +7,7 @@
 //! independent runs at the same seed must agree to within statistical noise.
 
 use crate::common::setup::{
-    coupled_iron, loaded_material, point_neutrons, point_photons, vacuum_sphere,
+    coupled_iron, loaded_material, point_neutrons, point_photons, run_settings, vacuum_sphere,
 };
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
@@ -61,11 +61,7 @@ fn build_sphere_model(estimator: Estimator) -> Model {
 /// Shared run settings for the neutron sphere: 5000 histories at a fixed seed
 /// so estimator-vs-estimator comparisons are deterministic.
 fn sphere_settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(5_000),
-        seed: 0xABCD,
-        ..Default::default()
-    }
+    run_settings(5_000, 0xABCD)
 }
 
 #[test]
@@ -398,11 +394,7 @@ fn build_photon_sphere_model_with_score(
 /// Shared run settings for the photon sphere: 200k histories at a fixed seed
 /// (noise floor ~3 %, see `build_photon_sphere_model_with_score`).
 fn photon_sphere_settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(200_000),
-        seed: 0xABCD,
-        ..Default::default()
-    }
+    run_settings(200_000, 0xABCD)
 }
 
 fn check_photon_score_parity(score: Score, source_energy_ev: f64, score_label: &str) {

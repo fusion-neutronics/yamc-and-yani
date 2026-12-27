@@ -18,7 +18,9 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{coupled_iron, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    coupled_iron, iron_data_present, point_neutrons, run_settings, sphere_geometry, tally_of,
+};
 use std::sync::Arc;
 
 use yamc::geometry::Geometry;
@@ -30,11 +32,6 @@ use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
-
-fn data_present() -> bool {
-    std::path::Path::new("tests/Fe56.arrow").exists()
-        && std::path::Path::new("tests/Fe.arrow").exists()
-}
 
 /// A neutron flux tally on `cell_id` (no particle filter -- analog neutron
 /// scoring) and, if `with_photon`, a photon flux tally (ParticleType(Photon)).
@@ -65,30 +62,24 @@ fn coupled_fe_sphere(
     // coupled transport loop) also scores the drained secondary photons' track
     // length onto this tally, while the GPU (two-pass) scores neutrons only --
     // an apples-to-oranges comparison. The filter makes both neutron-only.
-    let mut neutron_tally = Tally::new();
-    neutron_tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(cell_id)));
-    neutron_tally
-        .filters
-        .push(Filter::ParticleType(ParticleTypeFilter::new(
-            ParticleType::Neutron,
-        )));
-    neutron_tally.scores = vec![Score::Flux(FluxScore)];
-    neutron_tally.reset_accumulation();
-    let neutron_tally = Arc::new(neutron_tally);
+    let neutron_tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Neutron)),
+        ],
+    ));
 
     let mut tallies: Vec<Arc<Tally>> = vec![Arc::clone(&neutron_tally)];
 
     let photon_tally = if with_photon {
-        let mut t = Tally::new();
-        t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-        t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-            ParticleType::Photon,
-        )));
-        t.scores = vec![Score::Flux(FluxScore)];
-        t.reset_accumulation();
-        let t = Arc::new(t);
+        let t = Arc::new(tally_of(
+            "flux",
+            vec![
+                Filter::Cell(CellFilter::from_id(cell_id)),
+                Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+            ],
+        ));
         tallies.push(Arc::clone(&t));
         Some(t)
     } else {
@@ -99,17 +90,13 @@ fn coupled_fe_sphere(
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, neutron_tally, photon_tally, settings)
 }
 
 #[test]
 fn gpu_coupled_neutron_photon_matches_cpu() {
-    if !data_present() {
+    if !iron_data_present() {
         eprintln!("skipping gpu_coupled_neutron_photon_matches_cpu -- test data not found");
         return;
     }
@@ -262,11 +249,7 @@ fn three_tally_model(
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, unfiltered, neutron, photon, settings)
 }
 
@@ -278,7 +261,7 @@ fn three_tally_model(
 /// it agrees with the CPU's unfiltered all-particle flux.
 #[test]
 fn gpu_coupled_unfiltered_flux_sums_both_particles() {
-    if !data_present() {
+    if !iron_data_present() {
         eprintln!("skipping gpu_coupled_unfiltered_flux_sums_both_particles -- data not found");
         return;
     }

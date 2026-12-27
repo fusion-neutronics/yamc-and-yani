@@ -11,7 +11,7 @@
 //! converter from the committed MF=2 and MF=32 evaluation, which has no MF=33.
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{branch, chain, irradiation_step, nuclide_material};
+use crate::common::{branch, chain, group_spectrum, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,11 +94,7 @@ fn resolved_flux(grid: &[f64]) -> MultigroupSpectrum {
             dip * (b[1] / b[0]).ln()
         })
         .collect();
-    MultigroupSpectrum {
-        boundaries: grid.to_vec(),
-        masses,
-        flux_error: None,
-    }
+    group_spectrum(grid.to_vec(), masses)
 }
 
 fn request() -> DataUncertainty {

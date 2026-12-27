@@ -176,23 +176,23 @@ fn multi_cell_photon_transport_kernel(
     // may take, then for each thread its history (`u32::MAX` for none) and
     // whether that history is paused rather than new.
     launch_range: &[u32],
-    energies_in: &[f64],
+    energies: &[f64],
     // Per-particle initial statistical weight (one f64 per source
-    // particle, same indexing as `energies_in`). Banked coupled photons
+    // particle, same indexing as `energies`). Banked coupled photons
     // carry the emitting neutron's weight, which is NOT always 1.0 (the
     // neutron kernel scales weight by fixed MT 16/17 (n,2n)/(n,3n) yields
     // and by nu_bar for fission). The kernel multiplies this weight into
     // every tally score site. Fresh-source photons pass all-1.0 so the
     // factor is a no-op (byte-identical to the pre-weight kernel).
-    weights_in: &[f64],
+    weights: &[f64],
     // Per-particle N1S parent-nuclide id (one u32 per source particle, same
-    // indexing as `energies_in`). Read once into a per-thread register so every
+    // indexing as `energies`). Read once into a per-thread register so every
     // secondary (fluorescence / Auger TTB / annihilation / brem) the photon
     // spawns inherits it -- they all score into the same parent-nuclide bin.
     // `0` (no parent) for prompt / fresh-source photons.
     parent_in: &[u32],
-    positions_in: &[f64],
-    directions_in: &[f64],
+    positions: &[f64],
+    directions: &[f64],
     cell_aabbs: &[f64],
     cell_to_material: &[u32],
     bvh_aabbs: &[f64],
@@ -483,13 +483,13 @@ fn multi_cell_photon_transport_kernel(
     }
 
     let i3 = pos * 3;
-    let mut energy = energies_in[pos];
-    let mut px = positions_in[i3];
-    let mut py = positions_in[i3 + 1];
-    let mut pz = positions_in[i3 + 2];
-    let mut dx = directions_in[i3];
-    let mut dy = directions_in[i3 + 1];
-    let mut dz = directions_in[i3 + 2];
+    let mut energy = energies[pos];
+    let mut px = positions[i3];
+    let mut py = positions[i3 + 1];
+    let mut pz = positions[i3 + 2];
+    let mut dx = directions[i3];
+    let mut dy = directions[i3 + 1];
+    let mut dz = directions[i3 + 2];
     let mut state = crate::common::pcg32::expand_seed(seeds[pos]);
 
     // Per-particle statistical weight (mirrors the neutron kernel's
@@ -497,7 +497,7 @@ fn multi_cell_photon_transport_kernel(
     // change it during transport; each secondary of a cascade is queued with
     // the weight of the photon that made it. Fresh sources pass 1.0, making
     // the factor a no-op.
-    let mut weight = weights_in[pos];
+    let mut weight = weights[pos];
 
     // N1S parent-nuclide id for this primary, read once. `0` for prompt /
     // fresh-source photons -- the parent dimension collapses.
@@ -3395,19 +3395,19 @@ pub struct PhotonMultiCellResult {
 pub fn run_multi_cell_photon_transport(
     ctx: &GpuContext,
     seeds: &[u32],
-    energies_in: &[f64],
+    energies: &[f64],
     // Per-particle initial weight (length == `seeds.len()`). Fresh
     // sources pass all-1.0; banked coupled photons carry the emitting
     // neutron's weight. Applied at every tally score site.
-    weights_in: &[f64],
+    weights: &[f64],
     // Per-particle N1S parent-nuclide id (length == `seeds.len()`). `0` (no
     // parent) for prompt / fresh-source photons. Carried as a per-thread
     // register so every secondary the photon spawns inherits it; used by the
     // `parent_nuclides` tally binning. Fresh-source photons pass all-zero, so
     // the parent dimension collapses to bin 0 and scoring is byte-identical.
     parent_in: &[u32],
-    positions_in: &[f64],
-    directions_in: &[f64],
+    positions: &[f64],
+    directions: &[f64],
     cell_aabbs: &[f64],
     cell_to_material: &[u32],
     surface_types: &[u32],
@@ -3499,9 +3499,9 @@ pub fn run_multi_cell_photon_transport(
 
     let n = seeds.len();
     assert_eq!(
-        weights_in.len(),
+        weights.len(),
         n,
-        "weights_in must have one entry per source particle"
+        "weights must have one entry per source particle"
     );
     let n_cells = cell_aabbs.len() / 6;
     let n_grid = log_energy_grid.len();
@@ -3573,11 +3573,11 @@ pub fn run_multi_cell_photon_transport(
     let _ = pollster::block_on(client.sync());
     let _ = client.memory_cleanup();
     let seeds_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let energies_h = client.create_from_slice(bytemuck::cast_slice(energies_in));
-    let weights_h = client.create_from_slice(bytemuck::cast_slice(weights_in));
+    let energies_h = client.create_from_slice(bytemuck::cast_slice(energies));
+    let weights_h = client.create_from_slice(bytemuck::cast_slice(weights));
     let parent_h = client.create_from_slice(bytemuck::cast_slice(parent_in));
-    let positions_h = client.create_from_slice(bytemuck::cast_slice(positions_in));
-    let dirs_h = client.create_from_slice(bytemuck::cast_slice(directions_in));
+    let positions_h = client.create_from_slice(bytemuck::cast_slice(positions));
+    let dirs_h = client.create_from_slice(bytemuck::cast_slice(directions));
     let aabbs_h = client.create_from_slice(bytemuck::cast_slice(cell_aabbs));
     let cell_mat_h = client.create_from_slice(bytemuck::cast_slice(cell_to_material));
     let bvh_aabbs_data: &[f64] = if bvh_aabbs.is_empty() {
@@ -3755,7 +3755,7 @@ pub fn run_multi_cell_photon_transport(
 
     let out_alive_h = client.empty(std::mem::size_of_val(seeds));
     let out_steps_h = client.empty(std::mem::size_of_val(seeds));
-    let out_e_h = client.empty(std::mem::size_of_val(energies_in));
+    let out_e_h = client.empty(std::mem::size_of_val(energies));
     let total_out_len = tallies.total_out_len() as usize;
     // Batch-free variance buffers, mirroring the neutron
     // host. PerHistory doubles `tally_out` (2nd half = sum_sq); PerSource writes
@@ -3891,8 +3891,8 @@ pub fn run_multi_cell_photon_transport(
             BufferArg::from_raw_parts(energies_h.clone(), n),
             BufferArg::from_raw_parts(weights_h.clone(), n),
             BufferArg::from_raw_parts(parent_h.clone(), n),
-            BufferArg::from_raw_parts(positions_h.clone(), positions_in.len()),
-            BufferArg::from_raw_parts(dirs_h.clone(), directions_in.len()),
+            BufferArg::from_raw_parts(positions_h.clone(), positions.len()),
+            BufferArg::from_raw_parts(dirs_h.clone(), directions.len()),
             BufferArg::from_raw_parts(aabbs_h.clone(), cell_aabbs.len()),
             BufferArg::from_raw_parts(cell_mat_h.clone(), cell_to_material.len()),
             BufferArg::from_raw_parts(bvh_aabbs_h.clone(), bvh_aabbs_data.len()),

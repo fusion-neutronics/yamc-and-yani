@@ -15,7 +15,7 @@
 //! Self-skips when the nuclear-data fixtures are missing, the way every other
 //! test that needs them does.
 
-use crate::common::{branch, chain, irradiation_step, nuclide_material};
+use crate::common::{branch, chain, group_spectrum, irradiation_step, nuclide_material, skip};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -103,11 +103,7 @@ fn spectra() -> Vec<MultigroupSpectrum> {
         .map(|i| lo * (hi / lo).powf(i as f64 / n as f64))
         .collect();
     // Equal lethargy widths, so a 1/E flux puts the same mass in each.
-    vec![MultigroupSpectrum {
-        masses: vec![1.0 / n as f64; n],
-        boundaries,
-        flux_error: None,
-    }]
+    vec![group_spectrum(boundaries, vec![1.0 / n as f64; n])]
 }
 
 /// One second at 1e10 n/cm2/s: W187 is the capture rate times the fluence.
@@ -159,10 +155,6 @@ fn method(results: &yani_transmute::TransmutationResults) -> ResonanceMethod {
         .get("W186")
         .cloned()
         .expect("W186 has resonance parameters")
-}
-
-fn skip(what: &str) {
-    eprintln!("skipping: {what} (nuclear-data fixtures missing)");
 }
 
 /// How far the sampled sigma may sit from the first-order one beyond the

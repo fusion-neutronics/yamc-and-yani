@@ -16,7 +16,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{branch, chain, irradiation_step, nuclide_material};
+use crate::common::{branch, chain, group_spectrum, irradiation_step, nuclide_material, replicas};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -31,8 +31,8 @@ use yani_transmute::covariance_fold::{fold_rate_covariance, RateCovariance};
 use yani_transmute::multigroup::{
     compute_multigroup_reaction_rates_shielded, per_group_reaction_rates,
 };
-use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material_shielded, MultigroupSpectrum, Shielding};
+use yani_transmute::uncertainty::Source;
+use yani_transmute::{transmute_material_shielded, Shielding};
 
 /// Three groups: thermal, epithermal, fast.
 const GROUPS: [f64; 4] = [1.0e-5, 0.625, 1.0e5, 2.0e7];
@@ -316,22 +316,12 @@ fn the_covered_share_is_of_the_shielded_rate() {
     let total: f64 = FLUX.iter().sum();
     let results = transmute_material_shielded(
         &mut m,
-        &[MultigroupSpectrum {
-            boundaries: GROUPS.to_vec(),
-            masses: masses(),
-            flux_error: None,
-        }],
+        &[group_spectrum(GROUPS.to_vec(), masses())],
         &[irradiation_step(86400.0, total)],
         chain(),
         branch(),
         Default::default(),
-        Some(&DataUncertainty {
-            seed: 1,
-            samples: Some(2),
-            sources: vec![Source::CrossSections],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(2, 1, vec![Source::CrossSections])),
         Some(&shielding),
     )
     .expect("transmute");
@@ -487,22 +477,12 @@ fn a_zero_covariance_gives_zero_spread_under_shielding() {
     let total: f64 = FLUX.iter().sum();
     let results = transmute_material_shielded(
         &mut m,
-        &[MultigroupSpectrum {
-            boundaries: GROUPS.to_vec(),
-            masses: masses(),
-            flux_error: None,
-        }],
+        &[group_spectrum(GROUPS.to_vec(), masses())],
         &[irradiation_step(86400.0, total)],
         chain(),
         branch(),
         Default::default(),
-        Some(&DataUncertainty {
-            seed: 1,
-            samples: Some(4),
-            sources: vec![Source::CrossSections],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(4, 1, vec![Source::CrossSections])),
         Some(&shielding),
     )
     .expect("transmute");

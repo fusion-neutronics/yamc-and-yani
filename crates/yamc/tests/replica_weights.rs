@@ -7,7 +7,9 @@
 //! Fe56, whose covariance covers elastic, capture and the total inelastic.
 //! Self-skips where the fixture carries no covariance.
 
-use crate::common::setup::{loaded_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::setup::{
+    loaded_material, point_neutrons, quiet_model, read_data, sphere_geometry, tally_of,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,7 +21,6 @@ use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettin
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
 use yani_transmute::covariance_fold::transport_fields;
@@ -72,12 +73,10 @@ fn tally(score: &str) -> Arc<Tally> {
 }
 
 fn tally_in(cell: u32, score: &str) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(cell)));
-    t.scores = vec![score.parse::<Score>().expect("score")];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        score,
+        vec![Filter::Cell(CellFilter::from_id(cell))],
+    ))
 }
 
 /// One run of a sphere of `material`: flux and capture tallies, returned
@@ -496,16 +495,13 @@ fn modes_the_weights_do_not_carry_yet_are_refused() {
     let m = iron(&dir);
     let geometry = sphere_geometry(1.0, m);
     let source = point_neutrons(1.0e6);
-    let mut model = Model::new(geometry, vec![source], vec![tally("flux")]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
-    let mut mesh = Tally::new();
-    mesh.filters
-        .push(Filter::Mesh(yamc_tallies::filter::mesh::MeshFilter::new(
+    let mut model = quiet_model(geometry, vec![source], vec![tally("flux")]);
+    let mesh = tally_of(
+        "flux",
+        vec![Filter::Mesh(yamc_tallies::filter::mesh::MeshFilter::new(
             yamc_tallies::mesh::RegularRectangularMesh::new([-1.0; 3], [1.0; 3], [2, 2, 2]),
-        )));
-    mesh.scores = vec!["flux".parse::<Score>().unwrap()];
-    mesh.reset_accumulation();
+        ))],
+    );
     model.tallies = vec![Arc::new(mesh)];
     let err = model
         .simulate_transport(&TransportSettings {
@@ -793,9 +789,7 @@ fn transmitted_flux(
     let geometry = Geometry::new(vec![body, shell], vec![Arc::new(material)]).expect("geometry");
     let flux = tally_in(2, "flux");
     let source = point_neutrons(energy);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&flux)]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&flux)]);
     model
         .simulate_transport(&TransportSettings {
             total_particles: Some(particles),

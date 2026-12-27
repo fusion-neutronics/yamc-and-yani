@@ -17,20 +17,21 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{loaded_material, point_neutrons};
+use crate::common::setup::{
+    centred_sphere, loaded_material, point_neutrons, quiet_model, tally_of,
+};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds, WindowChecks};
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20261222;
 const INNER: f64 = 20.0;
@@ -44,21 +45,10 @@ const COLLISIONS_AND_ENTRIES: WindowChecks = WindowChecks {
     exit: false,
 };
 
-fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(
-        0.0,
-        0.0,
-        0.0,
-        radius,
-        Some(id),
-        Some(boundary),
-    ))
-}
-
 /// An iron core (r < 20 cm) inside an iron shell (20 < r < 30 cm).
 fn geometry() -> Geometry {
-    let s1 = sphere(1, INNER, BoundaryType::Transmission);
-    let s2 = sphere(2, OUTER, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, INNER, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, OUTER, BoundaryType::Vacuum);
     let core = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s1)));
     let shell = Region::new_from_halfspace(HalfspaceType::Above(Arc::clone(&s1)))
         .intersection(&Region::new_from_halfspace(HalfspaceType::Below(s2)));
@@ -110,20 +100,16 @@ fn windows(checks: WindowChecks) -> WeightWindowBounds {
 }
 
 fn shell_flux() -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(SHELL_ID)));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_id(SHELL_ID))],
+    ))
 }
 
 fn build(checks: Option<WindowChecks>) -> (Model, TransportSettings) {
     let source = point_neutrons(14.0e6);
-    let mut model = Model::new(geometry(), vec![source], vec![shell_flux()]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry(), vec![source], vec![shell_flux()]);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     if let Some(checks) = checks {
         model.variance_reduction = vec![VarianceReduction::WeightWindowBounds(Box::new(windows(
             checks,

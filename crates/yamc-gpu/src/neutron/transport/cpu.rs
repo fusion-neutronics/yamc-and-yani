@@ -98,11 +98,11 @@ impl Histories {
 #[allow(clippy::too_many_arguments)]
 pub fn run_multi_cell_transport_cpu(
     seeds: &[u32],
-    energies_in: &[f64],
-    positions_in: &[f64],
-    directions_in: &[f64],
+    energies: &[f64],
+    positions: &[f64],
+    directions: &[f64],
     // Per-particle starting weight (1.0 for a source neutron), one per seed.
-    weights_in: &[f64],
+    weights: &[f64],
     cell_aabbs: &[f64],
     cell_to_material: &[u32],
     surface_types: &[u32],
@@ -253,11 +253,7 @@ pub fn run_multi_cell_transport_cpu(
     pend_drain: PendDrain,
 ) -> (MultiCellResult, Vec<Vec<CollisionRecord>>) {
     let n = seeds.len();
-    assert_eq!(
-        weights_in.len(),
-        n,
-        "weights_in must have one entry per seed"
-    );
+    assert_eq!(weights.len(), n, "weights must have one entry per seed");
     let n_cells = cell_aabbs.len() / 6;
     let cell_surfaces = crate::common::geometry::cell_surfaces::cell_surface_lists(
         region_program,
@@ -367,10 +363,10 @@ pub fn run_multi_cell_transport_cpu(
     let inputs = TransportInputs {
         pend_drain,
         seeds,
-        energies_in,
-        positions_in,
-        directions_in,
-        weights_in,
+        energies,
+        positions,
+        directions,
+        weights,
         cell_aabbs,
         cell_to_material,
         surface_types,

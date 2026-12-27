@@ -1,11 +1,11 @@
 // Test flux tallying functionality
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, run_settings, vacuum_sphere};
 use std::str::FromStr;
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_tallies::tally::{FluxScore, Mt, ReactionRateScore, Score, Tally};
 
 #[test]
@@ -53,11 +53,7 @@ fn test_flux_tally_simulation() {
     // Create model and run
     let mut model = Model::new(geometry, vec![source], vec![Arc::new(flux_tally)]);
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(1000 * 10),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(1000 * 10, 42))
         .unwrap();
 
     // Check results
@@ -109,11 +105,7 @@ fn test_flux_and_reaction_mixed_tally() {
     // Create model and run
     let mut model = Model::new(geometry, vec![source], vec![Arc::new(tally)]);
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(1000 * 10),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(1000 * 10, 42))
         .unwrap();
 
     // Check results

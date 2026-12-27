@@ -8,13 +8,13 @@
 //! all three tracking modes; completion (no lost-particle abort) is the
 //! assertion. Weight-window isosurfaces depend on it.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, run_settings};
 use std::sync::Arc;
 use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings};
+use yamc::model::{Model, TrackingMode};
 use yamc_materials::Material;
 use yamc_source::source::ParticleSource;
 
@@ -90,11 +90,7 @@ fn make_source() -> ParticleSource {
 fn nested_material_shells_lose_no_particles_at_scale() {
     // 100k particles trips a ~0.1% loss rate several times over the default
     // max_lost_particles=10; simulate_transport returning Ok IS the assertion.
-    let settings = TransportSettings {
-        total_particles: Some(100_000),
-        seed: 42,
-        ..Default::default()
-    };
+    let settings = run_settings(100_000, 42);
     for n_shells in [3, 5] {
         for mode in [
             TrackingMode::Surface,

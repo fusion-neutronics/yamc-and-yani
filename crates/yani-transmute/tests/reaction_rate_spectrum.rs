@@ -10,7 +10,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{loaded, nuclide_material};
+use crate::common::{iron_from, owned_chain};
 use std::collections::HashMap;
 
 use yamc_materials::Material;
@@ -19,22 +19,6 @@ use yani_transmute::{reaction_rate_spectrum, Shielding};
 
 /// Total flux magnitude, so the rates are not all at unit flux.
 const SOURCE_RATE: f64 = 3.0e13;
-
-fn chain() -> HashMap<String, yani::ChainNuclide> {
-    (*loaded().0).clone()
-}
-
-fn iron(data: &str) -> Material {
-    let mut m = nuclide_material("Fe56");
-    m.density = Some(7.87);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), data.to_string())]),
-        None,
-    )
-    .expect("read Fe56");
-    m
-}
 
 fn ccfe_709() -> Vec<f64> {
     yamc_nuclide::group_structures::get_group_structure("CCFE-709")
@@ -110,7 +94,8 @@ fn the_terms_sum_to_the_dilute_rate() {
     };
     let boundaries = ccfe_709();
     let flux = broad_flux(&boundaries);
-    let checked = checked_against_collapse(&iron(&data), &chain(), &flux, &boundaries, None);
+    let checked =
+        checked_against_collapse(&iron_from(&data), &owned_chain(), &flux, &boundaries, None);
     assert!(
         checked > 3,
         "expected several reactions to check, got {checked}"
@@ -123,8 +108,8 @@ fn the_terms_sum_to_the_shielded_rate() {
         eprintln!("skipping: Fe56 fixture missing");
         return;
     };
-    let material = iron(&data);
-    let chain = chain();
+    let material = iron_from(&data);
+    let chain = owned_chain();
     let boundaries = ccfe_709();
     let flux = broad_flux(&boundaries);
     // Two centimetres of mean chord through solid iron, which is enough for its
@@ -189,7 +174,7 @@ fn a_group_with_no_flux_carries_no_rate() {
     flux[n - 2] = 1.0;
 
     let terms = reaction_rate_spectrum(
-        &iron(&data),
+        &iron_from(&data),
         &flux,
         &boundaries,
         SOURCE_RATE,
@@ -222,7 +207,7 @@ fn an_unknown_nuclide_or_channel_is_none() {
         eprintln!("skipping: Fe56 fixture missing");
         return;
     };
-    let material = iron(&data);
+    let material = iron_from(&data);
     let boundaries = ccfe_709();
     let flux = broad_flux(&boundaries);
     let ask = |nuclide: &str, kind: &str| {

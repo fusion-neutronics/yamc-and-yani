@@ -8,31 +8,18 @@
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
-use crate::common::{branch, chain, irradiation_step, nuclide_material};
-use std::collections::HashMap;
+use crate::common::{branch, cached_iron, chain, irradiation_step, replicas};
 
-use yamc_materials::Material;
 use yani_transmute::flux_uncertainty::{FluxError, RelativeFluxCovariance};
-use yani_transmute::uncertainty::{DataUncertainty, Source};
+use yani_transmute::uncertainty::Source;
 use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const RELATIVE: f64 = 0.10;
 const FLUX: [f64; 2] = [1.0, 1.0];
 
-fn iron() -> Option<Material> {
-    let path = yamc_test_cache::nuclide("Fe56")?;
-    let mut m = nuclide_material("Fe56");
-    m.nuclides.insert("Fe56".to_string(), 8.5e-2);
-    m.volume = Some(1.0);
-    m.set_temperature("294");
-    m.read_nuclear_data(&HashMap::from([("Fe56".to_string(), path)]), None)
-        .expect("read Fe56");
-    Some(m)
-}
-
 /// Mn56's relative sigma after a short irradiation, with a given flux error.
 fn mn56_relative_sigma(error: FluxError) -> Option<f64> {
-    let mut material = iron()?;
+    let mut material = cached_iron()?;
     let spectrum = MultigroupSpectrum {
         boundaries: vec![5.0e6, 1.0e7, 2.0e7],
         masses: vec![0.5, 0.5],
@@ -41,13 +28,7 @@ fn mn56_relative_sigma(error: FluxError) -> Option<f64> {
     // Short, so Mn56 is far from saturation and its density is proportional
     // to the rate.
     let steps = vec![irradiation_step(60.0, 1.0e14)];
-    let request = DataUncertainty {
-        seed: 2,
-        samples: Some(1024),
-        sources: vec![Source::FluxSpectrum],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(1024, 2, vec![Source::FluxSpectrum]);
     let results = transmute_material(
         &mut material,
         &[spectrum],

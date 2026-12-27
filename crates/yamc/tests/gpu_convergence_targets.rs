@@ -26,19 +26,17 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{coupled_iron, loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    coupled_iron, isotropic, line, loaded_material, point_neutrons, quiet_model, sphere_geometry,
+    tally_of,
+};
 use std::sync::Arc;
 
 use crate::common;
 use common::relaunch::in_child_with_env;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc::model::{Model, TransportSettings};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
@@ -106,9 +104,7 @@ fn build_model(
     let geometry = sphere_geometry(case.radius, material);
     let source = point_neutrons(SOURCE_E);
     let t = flux_tally(cell_id, energy_edges);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&t)]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&t)]);
     model.gpu_max_steps_per_particle = 10_000;
     model.convergence_targets = targets;
     (model, t)
@@ -400,28 +396,21 @@ fn build_photon_model(
     let material = coupled_iron();
     let cell_id = 1u32;
     let geometry = sphere_geometry(10.0, material);
-    let source_inner = Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![if coupled { SOURCE_E } else { 2.0e6 }], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    };
+    let source_inner = isotropic([0.0; 3], line(if coupled { SOURCE_E } else { 2.0e6 }));
     let source = if coupled {
         ParticleSource::Neutron(source_inner)
     } else {
         ParticleSource::Photon(source_inner)
     };
     let particle_tally = |name: &str, kind: yamc_particle::particle::ParticleType| {
-        let mut t = Tally::new();
+        let mut t = tally_of(
+            "flux",
+            vec![
+                Filter::Cell(CellFilter::from_id(cell_id)),
+                Filter::ParticleType(ParticleTypeFilter::new(kind)),
+            ],
+        );
         t.name = Some(name.to_string());
-        t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-        t.filters
-            .push(Filter::ParticleType(ParticleTypeFilter::new(kind)));
-        t.scores = vec!["flux".parse().unwrap()];
-        t.estimator = Estimator::TrackLength;
-        t.reset_accumulation();
         Arc::new(t)
     };
     let photon_t = particle_tally("p", yamc_particle::particle::ParticleType::Photon);
@@ -431,9 +420,7 @@ fn build_photon_model(
     } else {
         vec![Arc::clone(&photon_t)]
     };
-    let mut model = Model::new(geometry, vec![source], tallies);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, vec![source], tallies);
     model.gpu_max_steps_per_particle = 10_000;
     model.transport_secondary_photons = coupled;
     model.convergence_targets = targets;

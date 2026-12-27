@@ -13,14 +13,14 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{data_present, loaded_material};
+use crate::common::setup::{data_present, loaded_material, one_thread, quiet_model, tally_of};
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_particle::particle::ParticleType;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
@@ -32,7 +32,6 @@ use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 90210;
 const H: f64 = 10.0; // outer box half-width
@@ -112,32 +111,23 @@ fn neutron_source() -> ParticleSource {
 }
 
 fn ring_flux_tally() -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        ParticleType::Neutron,
-    )));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Neutron)),
+        ],
+    ))
 }
 
 fn build(total: usize) -> (Model, TransportSettings) {
-    let mut model = Model::new(
+    let mut model = quiet_model(
         ring_geometry(),
         vec![neutron_source()],
         vec![ring_flux_tally()],
     );
-    model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = 10_000;
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(total),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(total, SEED);
     (model, settings)
 }
 

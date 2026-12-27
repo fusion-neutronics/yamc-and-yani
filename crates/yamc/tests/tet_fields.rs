@@ -21,19 +21,14 @@
 //! density of a 1 cm cube.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{nuclide_material, read_data};
+use crate::common::setup::{isotropic, line, nuclide_material, read_data, run_settings};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geometry::mesh::MeshGeometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::{Estimator, MaterialFilter};
@@ -83,14 +78,7 @@ fn model_of(
     ]);
     let mesh = MeshGeometry::from_arrow(std::path::Path::new(MESH), &materials).unwrap();
     let handle = mesh.clone();
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.25, 0.5, 0.5])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    });
+    let source = ParticleSource::Neutron(isotropic([0.25, 0.5, 0.5], line(14.06e6)));
     let mut m = Model::new_with_mesh(
         mesh,
         vec![source],
@@ -133,13 +121,7 @@ fn assert_same(a: &[(f64, f64)], b: &[(f64, f64)]) {
 
 /// (mean, std) per bin of both tallies.
 fn run(model: &mut Model) -> Vec<(f64, f64)> {
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(N),
-            seed: 3,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(N, 3)).unwrap();
     model
         .tallies
         .iter()

@@ -8,12 +8,14 @@
 //!
 //! Self-skips when the Fe56 fixture is missing.
 
-use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
+use crate::common::{
+    branch, chain, cooling_step, group_spectrum, irradiation_step, nuclide_material, replicas,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::uncertainty::{DataUncertainty, Source};
+use yani_transmute::uncertainty::Source;
 use yani_transmute::{
     transmute_material, transmute_materials, CollapseReuse, MultigroupSpectrum,
     TransmutationResults, TransmuteCase, TransmuteStep,
@@ -35,11 +37,7 @@ fn iron(id: u32, density: f64) -> Option<Material> {
 }
 
 fn spectrum(masses: &[f64]) -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 1.0e2, 1.0e5, 1.0e6, 2.0e7],
-        masses: masses.to_vec(),
-        flux_error: None,
-    }
+    group_spectrum(vec![1.0e-5, 1.0e2, 1.0e5, 1.0e6, 2.0e7], masses.to_vec())
 }
 
 /// Irradiate for two days at `rate`, then cool for one.
@@ -247,13 +245,7 @@ fn uncertainty_matches_each_materials_own_solve() {
     };
     let fast = with_sigma(&[0.0, 0.1, 0.3, 0.6], 0.05);
     let soft = with_sigma(&[0.5, 0.3, 0.2, 0.0], 0.2);
-    let request = DataUncertainty {
-        seed: 7,
-        samples: Some(64),
-        sources: vec![Source::FluxSpectrum],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(64, 7, vec![Source::FluxSpectrum]);
     let solo = |mut m: Material, s: &MultigroupSpectrum| {
         transmute_material(
             &mut m,

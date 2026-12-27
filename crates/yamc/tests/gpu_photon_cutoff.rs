@@ -13,7 +13,9 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{nuclide_material, point_photons, vacuum_sphere};
+use crate::common::setup::{
+    nuclide_material, one_thread, point_photons, quiet_model, tally_of, vacuum_sphere,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
@@ -21,14 +23,12 @@ use yamc_test_cache::nuclide_path;
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_particle::particle::ParticleType;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 17;
 const SOURCE_E: f64 = 2.0e6;
@@ -57,38 +57,25 @@ fn iron_sphere() -> Geometry {
     Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
 }
 
-fn photon_source() -> ParticleSource {
-    point_photons(SOURCE_E)
-}
-
 fn photon_flux_tally() -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        ParticleType::Photon,
-    )));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+        ],
+    ))
 }
 
 fn build(cutoff: f64) -> (Model, Arc<Tally>, TransportSettings) {
     let tally = photon_flux_tally();
-    let mut model = Model::new(
+    let mut model = quiet_model(
         iron_sphere(),
-        vec![photon_source()],
+        vec![point_photons(SOURCE_E)],
         vec![Arc::clone(&tally)],
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     model.photon_cutoff_energy = cutoff;
-    let settings = TransportSettings {
-        total_particles: Some(TOTAL),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(TOTAL, SEED);
     (model, tally, settings)
 }
 

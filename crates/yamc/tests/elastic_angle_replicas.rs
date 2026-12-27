@@ -8,7 +8,7 @@
 //! nominal run's histories weighted by `p'(c) / p(c)` at every elastic
 //! collision.
 
-use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry, tally_of};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -20,9 +20,7 @@ use yamc_nuclide::reaction_product::ElasticAngleFlat;
 use yamc_nuclide::LoadScope;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 use yani_transmute::covariance_fold::angular_field;
 use yani_transmute::covariance_sample::Sampler;
 
@@ -90,12 +88,7 @@ fn iron(a1: f64, covariance: bool) -> Option<Material> {
 /// The flux in a 4 cm sphere of `material` about a 1 MeV point source.
 fn run(material: Material, particles: usize, seed: u64, replicas: bool) -> Arc<Tally> {
     let geometry = sphere_geometry(4.0, material);
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.scores = vec!["flux".parse::<Score>().expect("score")];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    let tally = Arc::new(t);
+    let tally = Arc::new(tally_of("flux", vec![Filter::Cell(CellFilter::from_id(1))]));
     let source = point_neutrons(1.0e6);
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.verbose = Verbose::silent();

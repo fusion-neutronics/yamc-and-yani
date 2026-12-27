@@ -30,11 +30,11 @@ use crate::common::tallies::TallyVarianceMode;
 pub fn run_multi_cell_transport(
     ctx: &GpuContext,
     seeds: &[u32],
-    energies_in: &[f64],
-    positions_in: &[f64],
-    directions_in: &[f64],
+    energies: &[f64],
+    positions: &[f64],
+    directions: &[f64],
     // Per-particle starting weight (1.0 for a source neutron), one per seed.
-    weights_in: &[f64],
+    weights: &[f64],
     cell_aabbs: &[f64],
     cell_to_material: &[u32],
     surface_types: &[u32],
@@ -236,11 +236,7 @@ pub fn run_multi_cell_transport(
     };
 
     let n = seeds.len();
-    assert_eq!(
-        weights_in.len(),
-        n,
-        "weights_in must have one entry per seed"
-    );
+    assert_eq!(weights.len(), n, "weights must have one entry per seed");
     let n_cells = cell_aabbs.len() / 6;
     assert_eq!(
         cell_to_material.len(),
@@ -849,10 +845,10 @@ pub fn run_multi_cell_transport(
     let _ = pollster::block_on(client.sync());
     let _ = client.memory_cleanup();
     let seeds_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let energies_h = client.create_from_slice(bytemuck::cast_slice(energies_in));
-    let positions_h = client.create_from_slice(bytemuck::cast_slice(positions_in));
-    let dirs_h = client.create_from_slice(bytemuck::cast_slice(directions_in));
-    let weights_h = client.create_from_slice(bytemuck::cast_slice(weights_in));
+    let energies_h = client.create_from_slice(bytemuck::cast_slice(energies));
+    let positions_h = client.create_from_slice(bytemuck::cast_slice(positions));
+    let dirs_h = client.create_from_slice(bytemuck::cast_slice(directions));
+    let weights_h = client.create_from_slice(bytemuck::cast_slice(weights));
     let aabbs_h = client.create_from_slice(bytemuck::cast_slice(cell_aabbs));
     let cell_mat_h = client.create_from_slice(bytemuck::cast_slice(cell_to_material));
     // cubecl rejects zero-sized buffers; fall back to single-slot
@@ -1377,7 +1373,7 @@ pub fn run_multi_cell_transport(
 
     let out_alive_h = client.empty(std::mem::size_of_val(seeds));
     let out_steps_h = client.empty(std::mem::size_of_val(seeds));
-    let out_e_h = client.empty(std::mem::size_of_val(energies_in));
+    let out_e_h = client.empty(std::mem::size_of_val(energies));
     let total_out_len = tallies.total_out_len() as usize;
     // Tally-variance buffers. `PerHistory` doubles `tally_out` (2nd half =
     // sum_sq); `PerSource` writes the per-source `src_acc` instead, so
@@ -1521,8 +1517,8 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(seeds_h.clone(), n),
             BufferArg::from_raw_parts(range_h, range.len()),
             BufferArg::from_raw_parts(energies_h.clone(), n),
-            BufferArg::from_raw_parts(positions_h.clone(), positions_in.len()),
-            BufferArg::from_raw_parts(dirs_h.clone(), directions_in.len()),
+            BufferArg::from_raw_parts(positions_h.clone(), positions.len()),
+            BufferArg::from_raw_parts(dirs_h.clone(), directions.len()),
             BufferArg::from_raw_parts(weights_h.clone(), n),
             BufferArg::from_raw_parts(aabbs_h.clone(), cell_aabbs.len()),
             BufferArg::from_raw_parts(cell_mat_h.clone(), cell_to_material.len()),

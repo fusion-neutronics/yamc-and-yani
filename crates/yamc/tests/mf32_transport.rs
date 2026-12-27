@@ -6,20 +6,18 @@
 //! puts its resolved-range uncertainty below 1.5 MeV in MF=32. Ignored unless
 //! `ENDF_TAPES` points at the libraries.
 
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, quiet_model, tally_of, vacuum_sphere};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
+use yamc::model::{TransportDataUncertainty, TransportSettings};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 use yani_transmute::covariance_fold::transport_fields;
 use yani_transmute::covariance_sample::Sampler;
 use yani_transmute::xs_perturbation::perturbed_material;
@@ -65,12 +63,7 @@ fn resolved_cells(m: &Material, reaction: i32) -> usize {
 }
 
 fn tally(score: &str) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.scores = vec![score.parse::<Score>().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(score, vec![Filter::Cell(CellFilter::from_id(1))]))
 }
 
 fn run(m: Material, seed: u64, data: Option<TransportDataUncertainty>) -> Vec<Arc<Tally>> {
@@ -87,13 +80,11 @@ fn run(m: Material, seed: u64, data: Option<TransportDataUncertainty>) -> Vec<Ar
         .map(|s| tally(s))
         .collect();
     let source = point_neutrons(5.0e5);
-    let mut model = Model::new(
+    let mut model = quiet_model(
         geometry,
         vec![source],
         tallies.iter().map(Arc::clone).collect(),
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     model
         .simulate_transport(&TransportSettings {
             total_particles: Some(20_000),

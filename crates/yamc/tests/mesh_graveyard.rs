@@ -12,7 +12,9 @@
 //! transport tests self-skip if the Fe56 fixture is absent.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{nuclide_material, read_data};
+use crate::common::setup::{
+    data_present, isotropic, line, nuclide_material, one_thread, read_data, tally_of,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -21,14 +23,9 @@ use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::mesh::{MeshGeometry, DEFAULT_GRAVEYARD_OFFSET};
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::{CylindricalMesh, RegularRectangularMesh};
@@ -37,10 +34,6 @@ use yamc_tallies::MaterialFilter;
 
 const TWO_REGION: &str = "../yamt/tests/data/two_region.arrow";
 const NUCLIDE: &str = "Fe56";
-
-fn data_present() -> bool {
-    std::path::Path::new(&yamc_test_cache::nuclide_path(NUCLIDE)).is_dir()
-}
 
 /// Iron with nuclear data, or without it for tests that never transport.
 fn iron(id: u32, with_data: bool) -> Arc<Material> {
@@ -81,14 +74,7 @@ fn mesh(
 }
 
 fn source(position: [f64; 3]) -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new(position)),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    ParticleSource::Neutron(isotropic(position, line(14.06e6)))
 }
 
 fn rect_mesh_tally(lower: f64, upper: f64, shape: usize) -> Arc<Tally> {
@@ -102,23 +88,16 @@ fn rect_mesh_tally(lower: f64, upper: f64, shape: usize) -> Arc<Tally> {
 }
 
 fn iron_tally(material: &Arc<Material>) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters
-        .push(Filter::Material(MaterialFilter::new(material).unwrap()));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![Filter::Material(MaterialFilter::new(material).unwrap())],
+    ))
 }
 
 fn run(model: &mut Model, mode: TrackingMode) -> Result<(), String> {
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;
-    model.simulate_transport(&TransportSettings {
-        total_particles: Some(2_000),
-        seed: 11,
-        threads: Some(1),
-        ..Default::default()
-    })
+    model.simulate_transport(&one_thread(2_000, 11))
 }
 
 /// A void complement gets the box, nothing is lost, and every tally (a
@@ -126,7 +105,7 @@ fn run(model: &mut Model, mode: TrackingMode) -> Result<(), String> {
 /// with a `graveyard_offset` box of the same offset, in every tracking mode.
 #[test]
 fn automatic_graveyard_matches_an_explicit_one() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -184,7 +163,7 @@ fn automatic_graveyard_holds_the_source() {
         "{extent:?}"
     );
     assert_eq!(&extent[1..], &cube[1..]);
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping transport: {NUCLIDE} fixture absent");
         return;
     }
@@ -208,7 +187,7 @@ fn automatic_graveyard_holds_the_source() {
 /// run is refused before transport, and an explicit box makes it run.
 #[test]
 fn material_complement_needs_an_explicit_graveyard() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -230,7 +209,7 @@ fn material_complement_needs_an_explicit_graveyard() {
 /// automatic box would have stopped them.
 #[test]
 fn mesh_fill_gets_no_graveyard() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }

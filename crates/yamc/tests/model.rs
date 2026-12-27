@@ -1,5 +1,5 @@
 mod tests {
-    use crate::common::setup::{read_data, sphere_geometry, vacuum_sphere};
+    use crate::common::setup::{read_data, run_settings, sphere_geometry, vacuum_sphere};
     use std::collections::HashMap;
     use std::sync::Arc;
     use yamc::geometry::cell::Cell;
@@ -160,11 +160,7 @@ mod tests {
 
         // Same seed + particle count for all three runs; only the thread
         // count varies. Per-history RNG streams make the tally invariant.
-        let base_settings = TransportSettings {
-            total_particles: Some(particles * batches),
-            seed: 42,
-            ..Default::default()
-        };
+        let base_settings = run_settings(particles * batches, 42);
 
         // Test with 1 thread
         let tally_1 = make_tally();

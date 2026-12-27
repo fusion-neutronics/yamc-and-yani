@@ -10,7 +10,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{branch, chain, irradiation_step};
+use crate::common::{branch, chain, irradiation_step, replicas};
 use std::collections::HashMap;
 
 use yamc_materials::Material;
@@ -223,13 +223,7 @@ fn unperturbed_replicas_follow_every_steps_collapse() {
     };
     let shielding = Shielding::new(CHORD_CM).expect("a positive chord");
     let id = tungsten(&data).get_material_id().unwrap_or(0);
-    let request = DataUncertainty {
-        seed: 1,
-        samples: Some(2),
-        sources: vec![Source::FluxSpectrum],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(2, 1, vec![Source::FluxSpectrum]);
     let n = 4;
     let results = run(&data, n, Some(&shielding), Some(&request), Some(0.0));
     let ensemble = results.uncertainty.get(&id).expect("an ensemble");
@@ -255,13 +249,7 @@ fn a_perturbed_ensemble_spreads_around_the_recollapsed_answer() {
     let shielding = Shielding::new(CHORD_CM).expect("a positive chord");
     let id = tungsten(&data).get_material_id().unwrap_or(0);
     let n = 8;
-    let request = DataUncertainty {
-        seed: 3,
-        samples: Some(64),
-        sources: vec![Source::FluxSpectrum],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(64, 3, vec![Source::FluxSpectrum]);
     // Small enough that the ensemble's sampling offset, one correlated draw
     // per replica over every step, sits far inside the frozen answer's gap.
     let results = run(&data, n, Some(&shielding), Some(&request), Some(1.0e-4));
@@ -330,13 +318,7 @@ fn shielded_damage_follows_each_steps_collapse() {
         chain(),
         branch(),
         Default::default(),
-        Some(&DataUncertainty {
-            seed: 1,
-            samples: Some(2),
-            sources: vec![Source::FluxSpectrum],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(2, 1, vec![Source::FluxSpectrum])),
         Some(&yani_transmute::DamageRequest::default()),
         None,
     );

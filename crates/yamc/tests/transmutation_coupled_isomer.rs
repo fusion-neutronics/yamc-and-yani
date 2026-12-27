@@ -6,12 +6,15 @@
 //! `(n,n')` to In115_m1 have MF=40 covariance. Self-skips when the
 //! nuclear-data fixtures are missing.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, one_thread, point_neutrons, read_data, sphere_geometry,
+};
+use crate::common::transmutation::{inventories, replica};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yani_transmute::coupled_uncertainty::CoupledReplicas;
 use yani_transmute::uncertainty::{DataUncertainty, FluxResponseReport, Source as UqSource};
 use yani_transmute::{Schedule, ScheduleStep, TransmutationResults};
@@ -106,29 +109,12 @@ fn transmute(
             Arc::clone(&loaded.chain),
             Arc::clone(branch),
             loaded.parts,
-            &TransportSettings {
-                total_particles: Some(PARTICLES),
-                seed,
-                threads: Some(1),
-                ..Default::default()
-            },
+            &one_thread(PARTICLES, seed),
             request,
             yani_transmute::DEFAULT_PRODUCT_THRESHOLD,
             None,
         )
         .expect("transmute")
-}
-
-fn inventories(results: &TransmutationResults, steps: usize) -> Vec<HashMap<String, f64>> {
-    (1..=steps)
-        .map(|i| results.get_material(1, i).expect("step").nuclides.clone())
-        .collect()
-}
-
-fn replica(results: &TransmutationResults, k: usize, steps: usize) -> Vec<HashMap<String, f64>> {
-    (1..=steps)
-        .map(|i| results.uncertainty_inventories(1, i).expect("replicas")[k].clone())
-        .collect()
 }
 
 /// The nominal results are a plain coupled run's, bit for bit, and replica

@@ -15,7 +15,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{point_photons, vacuum_sphere};
+use crate::common::setup::{point_photons, run_settings, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -93,11 +93,7 @@ fn build() -> Option<(Model, Arc<Tally>, TransportSettings)> {
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
-    let settings = TransportSettings {
-        total_particles: Some(HISTORIES),
-        seed: 95,
-        ..Default::default()
-    };
+    let settings = run_settings(HISTORIES, 95);
     Some((model, t, settings))
 }
 

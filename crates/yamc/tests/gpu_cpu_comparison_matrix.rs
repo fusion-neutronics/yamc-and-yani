@@ -39,16 +39,21 @@
 mod common;
 
 use crate::common::gpu::gpu_available;
+use crate::common::setup::{
+    coupled_iron, iron_data_present, one_thread, point_neutrons, point_photons, quiet_model,
+    read_data, sfr_chain_path, tally_of, vacuum_sphere,
+};
 #[cfg(feature = "mesh")]
-use crate::common::setup::loaded_material;
-use crate::common::setup::{coupled_iron, point_neutrons, point_photons, read_data, vacuum_sphere};
+use crate::common::setup::{loaded_material, run_settings};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+#[cfg(feature = "mesh")]
+use yamc::model::Verbose;
+use yamc::model::{Model, TrackingMode, TransportSettings};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
@@ -78,11 +83,6 @@ fn local_u235_neutron() -> String {
     )
 }
 
-fn data_present() -> bool {
-    std::path::Path::new("tests/Fe56.arrow").exists()
-        && std::path::Path::new("tests/Fe.arrow").exists()
-}
-
 /// Fe56 sphere (r=RADIUS, `Below` -> GPU-boundable) with neutron + photon data.
 /// Returns `(geometry, cell_id)`.
 fn fe_sphere(cell_id: u32) -> (Geometry, u32) {
@@ -94,14 +94,6 @@ fn fe_sphere(cell_id: u32) -> (Geometry, u32) {
     let cell = Cell::new(Some(cell_id), region, Some("fe".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
     (geometry, cell_id)
-}
-
-fn neutron_source() -> ParticleSource {
-    point_neutrons(14_000_000.0)
-}
-
-fn photon_source() -> ParticleSource {
-    point_photons(1.25e6)
 }
 
 /// One tally: a CellFilter, an optional ParticleType filter, one score, one
@@ -135,10 +127,8 @@ fn build_model(
     survival: bool,
     secondary: bool,
 ) -> (Model, TransportSettings) {
-    let mut model = Model::new(geometry, vec![source], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], tallies);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     if survival {
         model.variance_reduction = vec![VarianceReduction::SurvivalBiasing(
             SurvivalBiasing::default(),
@@ -148,12 +138,7 @@ fn build_model(
         model.transport_secondary_photons = true;
         model.photon_cutoff_energy = 1000.0;
     }
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PER_BATCH * N_BATCHES, SEED);
     (model, settings)
 }
 
@@ -400,7 +385,7 @@ fn fissile_table() {
             .collect();
         let (mut cpu_model, settings) = build_model(
             geometry,
-            neutron_source(),
+            point_neutrons(14_000_000.0),
             cpu_tallies.clone(),
             survival,
             false,
@@ -416,8 +401,13 @@ fn fissile_table() {
             .map(|(_, score)| {
                 let (g, c2) = u235_sphere(1).expect("U235 data was present above");
                 let t = make_tally(c2, Some(ParticleType::Neutron), score.clone(), estimator);
-                let (mut m, settings) =
-                    build_model(g, neutron_source(), vec![Arc::clone(&t)], survival, false);
+                let (mut m, settings) = build_model(
+                    g,
+                    point_neutrons(14_000_000.0),
+                    vec![Arc::clone(&t)],
+                    survival,
+                    false,
+                );
                 match run_on_gpu_retry(&mut m, &settings) {
                     Ok(()) => Gpu::Value(tally_sum(&t)),
                     Err(e) => Gpu::Rejected(e),
@@ -482,7 +472,7 @@ fn gpu_cpu_comparison_matrix() {
         return;
     }
 
-    if !data_present() {
+    if !iron_data_present() {
         eprintln!(
             "skipping gpu_cpu_comparison_matrix -- tests/Fe56.arrow or tests/Fe.arrow not found"
         );
@@ -513,7 +503,7 @@ fn gpu_cpu_comparison_matrix() {
     ];
     single_particle_table(
         "1. Neutron mode (14 MeV source)",
-        neutron_source,
+        || point_neutrons(14_000_000.0),
         Some(ParticleType::Neutron),
         &neutron_scores,
         false,
@@ -531,7 +521,7 @@ fn gpu_cpu_comparison_matrix() {
     ];
     single_particle_table(
         "2. Primary photon mode (1.25 MeV source)",
-        photon_source,
+        || point_photons(1.25e6),
         Some(ParticleType::Photon),
         &photon_scores,
         false,
@@ -611,7 +601,7 @@ fn multinuclide_table() {
             .collect();
         let (mut cpu_model, settings) = build_model(
             geometry,
-            neutron_source(),
+            point_neutrons(14_000_000.0),
             cpu_tallies.clone(),
             false,
             false,
@@ -624,8 +614,13 @@ fn multinuclide_table() {
         for (i, (name, score)) in scores.iter().enumerate() {
             let (g, c2) = build(1);
             let t = make_tally(c2, Some(ParticleType::Neutron), score.clone(), estimator);
-            let (mut m, settings) =
-                build_model(g, neutron_source(), vec![Arc::clone(&t)], false, false);
+            let (mut m, settings) = build_model(
+                g,
+                point_neutrons(14_000_000.0),
+                vec![Arc::clone(&t)],
+                false,
+                false,
+            );
             let gpu = match run_on_gpu_retry(&mut m, &settings) {
                 Ok(()) => Gpu::Value(tally_sum(&t)),
                 Err(e) => Gpu::Rejected(e),
@@ -706,8 +701,13 @@ fn coupled_table() {
             .iter()
             .map(|sp| make_tally(cell_id, sp.particle, sp.score.clone(), estimator))
             .collect();
-        let (mut cpu_model, settings) =
-            build_model(geometry, neutron_source(), cpu_tallies.clone(), false, true);
+        let (mut cpu_model, settings) = build_model(
+            geometry,
+            point_neutrons(14_000_000.0),
+            cpu_tallies.clone(),
+            false,
+            true,
+        );
         cpu_model
             .simulate_transport(&settings)
             .expect("CPU coupled run");
@@ -719,8 +719,13 @@ fn coupled_table() {
         for (i, sp) in s.iter().enumerate() {
             let (g, c2) = fe_sphere(1);
             let t = make_tally(c2, sp.particle, sp.score.clone(), estimator);
-            let (mut m, settings) =
-                build_model(g, neutron_source(), vec![Arc::clone(&t)], false, true);
+            let (mut m, settings) = build_model(
+                g,
+                point_neutrons(14_000_000.0),
+                vec![Arc::clone(&t)],
+                false,
+                true,
+            );
             let gpu = match run_on_gpu_retry(&mut m, &settings) {
                 Ok(()) => Gpu::Value(tally_sum(&t)),
                 Err(e) => Gpu::Rejected(e),
@@ -752,17 +757,14 @@ fn coupled_table() {
 /// per source particle. Mirrors the validated `gpu_mixed_source.rs` setup.
 fn build_mixed_model(tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
     let (geometry, _) = fe_sphere(1);
-    let mut model = Model::new(geometry, vec![neutron_source(), photon_source()], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(
+        geometry,
+        vec![point_neutrons(14_000_000.0), point_photons(1.25e6)],
+        tallies,
+    );
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PER_BATCH * N_BATCHES, SEED);
     (model, settings)
 }
 
@@ -892,14 +894,24 @@ fn cpu_only_table() {
     // CPU survival within MC error; report the ratio rather than a rejection.
     {
         let (g, t) = neutron_flux();
-        let (mut cpu, settings) =
-            build_model(g, neutron_source(), vec![Arc::clone(&t)], true, false);
+        let (mut cpu, settings) = build_model(
+            g,
+            point_neutrons(14_000_000.0),
+            vec![Arc::clone(&t)],
+            true,
+            false,
+        );
         cpu.simulate_transport(&settings).expect("CPU survival run");
         let cpu_flux = tally_sum(&t);
 
         let (g2, t2) = neutron_flux();
-        let (mut gpu, settings) =
-            build_model(g2, neutron_source(), vec![Arc::clone(&t2)], true, false);
+        let (mut gpu, settings) = build_model(
+            g2,
+            point_neutrons(14_000_000.0),
+            vec![Arc::clone(&t2)],
+            true,
+            false,
+        );
         let msg = match run_on_gpu_retry(&mut gpu, &settings) {
             Ok(()) => {
                 let g = tally_sum(&t2);
@@ -936,29 +948,37 @@ fn cpu_only_table() {
 
         // `Tally` is not Clone, so build a fresh dose-weighted tally per run.
         let dose_tally = |cell_id: u32| -> Arc<Tally> {
-            let mut t = Tally::new();
-            t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-            t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-                ParticleType::Neutron,
-            )));
-            t.filters.push(dose_filter());
-            t.scores = vec!["flux".parse().unwrap()];
-            t.estimator = Estimator::TrackLength;
-            t.reset_accumulation();
-            Arc::new(t)
+            Arc::new(tally_of(
+                "flux",
+                vec![
+                    Filter::Cell(CellFilter::from_id(cell_id)),
+                    Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Neutron)),
+                    dose_filter(),
+                ],
+            ))
         };
 
         let (g, cid) = fe_sphere(1);
         let t_cpu = dose_tally(cid);
-        let (mut cpu, settings) =
-            build_model(g, neutron_source(), vec![Arc::clone(&t_cpu)], false, false);
+        let (mut cpu, settings) = build_model(
+            g,
+            point_neutrons(14_000_000.0),
+            vec![Arc::clone(&t_cpu)],
+            false,
+            false,
+        );
         cpu.simulate_transport(&settings).expect("CPU dose run");
         let cpu_dose = tally_sum(&t_cpu);
 
         let (g2, cid2) = fe_sphere(1);
         let t_gpu = dose_tally(cid2);
-        let (mut gpu, settings) =
-            build_model(g2, neutron_source(), vec![Arc::clone(&t_gpu)], false, false);
+        let (mut gpu, settings) = build_model(
+            g2,
+            point_neutrons(14_000_000.0),
+            vec![Arc::clone(&t_gpu)],
+            false,
+            false,
+        );
         let msg = match run_on_gpu_retry(&mut gpu, &settings) {
             Ok(()) => {
                 let g = tally_sum(&t_gpu);
@@ -998,14 +1018,6 @@ fn cpu_only_table() {
     );
 }
 
-/// Path to the shipped transmutation chain used for the N1S decay-photon row.
-fn chain_path() -> String {
-    format!(
-        "{}/tests/transmutation-endf-b8.1-sfr.arrow",
-        env!("CARGO_MANIFEST_DIR")
-    )
-}
-
 /// N1S decay-photon row: a 14 MeV neutron source with `use_decay_photons` on a
 /// Fe56 sphere, photon flux binned by `parent_nuclides=["Mn56"]`. Both backends
 /// run the coupled decay-photon path (GPU: the neutron kernel banks decay
@@ -1014,7 +1026,7 @@ fn chain_path() -> String {
 fn n1s_row() {
     use yamc_tallies::filter::parent_nuclide::ParentNuclideFilter;
 
-    if !std::path::Path::new(&chain_path()).exists() {
+    if !std::path::Path::new(&sfr_chain_path()).exists() {
         println!(
             "| N1S decay photons (use_decay_photons) | (transmutation chain absent -- skipped) | n/a |"
         );
@@ -1027,32 +1039,33 @@ fn n1s_row() {
         // fixture directory, which resolve_subsection splits into
         // decay/reactions/fission_yields subdirs.
         let mut cfg = yamc_nuclide::config::Config::global();
-        cfg.transmutation_decay_data = Some(chain_path());
-        cfg.transmutation_reactions = yamc_nuclide::config::SubsectionSource::Set(chain_path());
+        cfg.transmutation_decay_data = Some(sfr_chain_path());
+        cfg.transmutation_reactions = yamc_nuclide::config::SubsectionSource::Set(sfr_chain_path());
         cfg.transmutation_fission_yields =
-            yamc_nuclide::config::SubsectionSource::Set(chain_path());
+            yamc_nuclide::config::SubsectionSource::Set(sfr_chain_path());
     }
 
     // A photon flux tally binned by the Mn56 parent (the Fe56(n,p) product).
     let n1s_photon_tally = |cell_id: u32| -> Arc<Tally> {
-        let mut t = Tally::new();
-        t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-        t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-            ParticleType::Photon,
-        )));
-        t.filters
-            .push(Filter::ParentNuclide(ParentNuclideFilter::new(vec![
-                "Mn56".to_string(),
-            ])));
-        t.scores = vec!["flux".parse().unwrap()];
-        t.estimator = Estimator::TrackLength;
-        t.reset_accumulation();
-        Arc::new(t)
+        Arc::new(tally_of(
+            "flux",
+            vec![
+                Filter::Cell(CellFilter::from_id(cell_id)),
+                Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+                Filter::ParentNuclide(ParentNuclideFilter::new(vec!["Mn56".to_string()])),
+            ],
+        ))
     };
 
     let (g, cid) = fe_sphere(1);
     let t = n1s_photon_tally(cid);
-    let (mut cpu, settings) = build_model(g, neutron_source(), vec![Arc::clone(&t)], false, true);
+    let (mut cpu, settings) = build_model(
+        g,
+        point_neutrons(14_000_000.0),
+        vec![Arc::clone(&t)],
+        false,
+        true,
+    );
     cpu.use_decay_photons = true;
     let cpu_flux = match cpu.simulate_transport(&settings) {
         Ok(_) => format!("{:.4e}", tally_sum(&t)),
@@ -1061,7 +1074,13 @@ fn n1s_row() {
 
     let (g2, cid2) = fe_sphere(1);
     let t2 = n1s_photon_tally(cid2);
-    let (mut gpu, settings) = build_model(g2, neutron_source(), vec![Arc::clone(&t2)], false, true);
+    let (mut gpu, settings) = build_model(
+        g2,
+        point_neutrons(14_000_000.0),
+        vec![Arc::clone(&t2)],
+        false,
+        true,
+    );
     gpu.use_decay_photons = true;
     let msg = match run_on_gpu_retry(&mut gpu, &settings) {
         Ok(()) => format!("{:.4e} (Mn56 decay-photon flux)", tally_sum(&t2)),
@@ -1080,7 +1099,13 @@ fn tracking_row(label: &str, mode: TrackingMode) {
         "flux".parse().unwrap(),
         Estimator::TrackLength,
     );
-    let (mut cpu, settings) = build_model(g, neutron_source(), vec![Arc::clone(&t)], false, false);
+    let (mut cpu, settings) = build_model(
+        g,
+        point_neutrons(14_000_000.0),
+        vec![Arc::clone(&t)],
+        false,
+        false,
+    );
     cpu.tracking_mode = mode;
     let cpu_flux = match cpu.simulate_transport(&settings) {
         Ok(_) => format!("{:.4e}", tally_sum(&t)),
@@ -1094,8 +1119,13 @@ fn tracking_row(label: &str, mode: TrackingMode) {
         "flux".parse().unwrap(),
         Estimator::TrackLength,
     );
-    let (mut gpu, settings) =
-        build_model(g2, neutron_source(), vec![Arc::clone(&t2)], false, false);
+    let (mut gpu, settings) = build_model(
+        g2,
+        point_neutrons(14_000_000.0),
+        vec![Arc::clone(&t2)],
+        false,
+        false,
+    );
     gpu.tracking_mode = mode;
     let msg = match run_on_gpu_retry(&mut gpu, &settings) {
         Ok(()) => format!(
@@ -1125,19 +1155,15 @@ fn mesh_row() {
 
     let cpu_flux = {
         let mesh = MeshGeometry::from_arrow(path, &materials).expect("load two_region.arrow");
-        let mut t = Tally::new();
-        t.scores = vec!["flux".parse::<Score>().unwrap()];
-        t.reset_accumulation();
-        let t = Arc::new(t);
-        let mut m = Model::new_with_mesh(mesh, vec![neutron_source()], vec![Arc::clone(&t)]);
+        let t = Arc::new(tally_of("flux", vec![]));
+        let mut m = Model::new_with_mesh(
+            mesh,
+            vec![point_neutrons(14_000_000.0)],
+            vec![Arc::clone(&t)],
+        );
         m.verbose = Verbose::silent();
         m.gpu_max_steps_per_particle = MAX_STEPS;
-        let settings = TransportSettings {
-            total_particles: Some(N_PER_BATCH * N_BATCHES),
-            seed: SEED,
-            threads: Some(1),
-            ..Default::default()
-        };
+        let settings = one_thread(N_PER_BATCH * N_BATCHES, SEED);
         match m.simulate_transport(&settings) {
             Ok(_) => format!("{:.4e}", tally_sum(&t)),
             Err(e) => format!("CPU error: {e}"),
@@ -1146,17 +1172,12 @@ fn mesh_row() {
 
     let gpu_msg = {
         let mesh = MeshGeometry::from_arrow(path, &materials).expect("load two_region.arrow");
-        let mut t = Tally::new();
-        t.scores = vec!["flux".parse::<Score>().unwrap()];
-        t.reset_accumulation();
-        let mut m = Model::new_with_mesh(mesh, vec![neutron_source()], vec![Arc::new(t)]);
+        let t = tally_of("flux", vec![]);
+        let mut m =
+            Model::new_with_mesh(mesh, vec![point_neutrons(14_000_000.0)], vec![Arc::new(t)]);
         m.verbose = Verbose::silent();
         m.gpu_max_steps_per_particle = MAX_STEPS;
-        let settings = TransportSettings {
-            total_particles: Some(N_PER_BATCH * N_BATCHES),
-            seed: SEED,
-            ..Default::default()
-        };
+        let settings = run_settings(N_PER_BATCH * N_BATCHES, SEED);
         match yamc::gpu::run_on_gpu(&mut m, &settings) {
             Ok(_) => "UNEXPECTED: GPU ran".to_string(),
             Err(e) => format!("rejected: {e}"),

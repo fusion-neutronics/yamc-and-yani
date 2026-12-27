@@ -16,19 +16,17 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{nuclide_material, one_thread, point_neutrons, tally_of, vacuum_sphere};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
-use yamc_tallies::tally::Tally;
 
 /// Point the global configuration at the fixture for `nuclide`, or `None` to skip.
 fn configure(nuclide: &str) -> Option<()> {
@@ -56,20 +54,13 @@ fn run(material: Material) -> (Vec<f64>, Arc<Material>) {
     let cell_id = cell.cell_id.unwrap();
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
     let source = point_neutrons(14.06e6);
-    let mut tally = Tally::new();
-    tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(cell_id)));
-    tally.scores = vec!["flux".parse::<Score>().unwrap()];
-    let tally = Arc::new(tally);
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_id(cell_id))],
+    ));
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.verbose = Verbose::silent();
-    let settings = TransportSettings {
-        total_particles: Some(2_000),
-        seed: 7,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(2_000, 7);
     model.simulate_transport(&settings).expect("transport run");
     let material = Arc::clone(&model.geometry.materials()[0]);
     (tally.get_mean(), material)

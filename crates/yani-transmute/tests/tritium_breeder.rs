@@ -24,7 +24,7 @@
 //! That is not a defect of the benchmark: it is the coverage gap the report
 //! exists to make visible, and it is what the next source will close.
 
-use crate::common::{branch, chain, cooling_step, irradiation_step};
+use crate::common::{branch, chain, cooling_step, group_spectrum, irradiation_step, replicas};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -122,11 +122,10 @@ fn blanket(paths: &HashMap<String, String>) -> Material {
 
 fn spectra() -> Vec<MultigroupSpectrum> {
     let total: f64 = FLUX.iter().sum();
-    vec![MultigroupSpectrum {
-        boundaries: GROUPS.to_vec(),
-        masses: FLUX.iter().map(|f| f / total).collect(),
-        flux_error: None,
-    }]
+    vec![group_spectrum(
+        GROUPS.to_vec(),
+        FLUX.iter().map(|f| f / total).collect(),
+    )]
 }
 
 /// One year of irradiation, then a day of cooling.
@@ -169,13 +168,7 @@ fn tritium_production_carries_a_nuclear_data_uncertainty() {
 
     let results = run(
         &mut material,
-        Some(&DataUncertainty {
-            seed: 20260825,
-            samples: Some(256),
-            sources: vec![Source::CrossSections],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(256, 20260825, vec![Source::CrossSections])),
     );
 
     let mean = results
@@ -235,13 +228,7 @@ fn the_uncovered_blanket_nuclides_are_named() {
 
     let results = run(
         &mut material,
-        Some(&DataUncertainty {
-            seed: 1,
-            samples: Some(32),
-            sources: vec![Source::CrossSections],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(32, 1, vec![Source::CrossSections])),
     );
     let info = results.uncertainty_info.get(&0).cloned().expect("info");
 
@@ -284,13 +271,7 @@ fn the_baseline_row_has_no_uncertainty_and_says_why() {
     // And the means must not move when uncertainty is switched on.
     let with = run(
         &mut material,
-        Some(&DataUncertainty {
-            seed: 2,
-            samples: Some(32),
-            sources: vec![Source::CrossSections],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(32, 2, vec![Source::CrossSections])),
     );
     assert_eq!(
         plain.get_nuclide_density(id, "H3", 1),
@@ -335,13 +316,7 @@ fn flux_and_cross_sections_combine() {
             chain(),
             branch(),
             Default::default(),
-            Some(&DataUncertainty {
-                seed: 20260826,
-                samples: Some(256),
-                sources,
-                attribution: false,
-                ..Default::default()
-            }),
+            Some(&replicas(256, 20260826, sources)),
         )
         .expect("transmute");
         let mean = r.get_nuclide_density(id, "H3", 1).expect("H3");

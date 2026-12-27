@@ -13,10 +13,8 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{branch, chain, irradiation_step, nuclide_material};
-use std::collections::HashMap;
+use crate::common::{branch, chain, iron_from, irradiation_step, replicas};
 
-use yamc_materials::Material;
 use yani_transmute::multigroup::{
     compute_multigroup_reaction_rates_shielded, per_group_reaction_rates,
 };
@@ -37,18 +35,6 @@ const RELATIVE_SIGMA: f64 = 0.01;
 const REPLICAS: usize = 64;
 /// The product of Fe56 capture, so the nuclide the shielding moves.
 const PRODUCT: &str = "Fe57";
-
-fn iron(data: &str) -> Material {
-    let mut m = nuclide_material("Fe56");
-    m.density = Some(7.87);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), data.to_string())]),
-        None,
-    )
-    .expect("read Fe56");
-    m
-}
 
 fn run(data: &str, shielding: Option<&Shielding>, with_sigma: bool) -> TransmutationResults {
     let total: f64 = FLUX.iter().sum();
@@ -73,7 +59,7 @@ fn run(data: &str, shielding: Option<&Shielding>, with_sigma: bool) -> Transmuta
         ..Default::default()
     };
     transmute_material_shielded(
-        &mut iron(data),
+        &mut iron_from(data),
         &spectra,
         &steps,
         chain(),
@@ -113,7 +99,7 @@ fn the_per_group_terms_carry_the_weighting_the_run_asked_for() {
         eprintln!("skipping: Fe56 fixture missing");
         return;
     };
-    let material = iron(&data);
+    let material = iron_from(&data);
     let chain = chain();
     let shielding = Shielding::new(CHORD_CM).expect("a positive chord");
     let total: f64 = FLUX.iter().sum();
@@ -164,7 +150,7 @@ fn a_shielded_run_perturbs_its_shielded_rates() {
         return;
     };
     let shielding = Shielding::new(CHORD_CM).expect("a positive chord");
-    let id = iron(&data).get_material_id().unwrap_or(0);
+    let id = iron_from(&data).get_material_id().unwrap_or(0);
 
     let dilute = density(&run(&data, None, false), id);
     let shielded = density(&run(&data, Some(&shielding), false), id);
@@ -204,7 +190,7 @@ fn an_unperturbed_shielded_replica_is_the_nominal_run() {
         return;
     };
     let shielding = Shielding::new(CHORD_CM).expect("a positive chord");
-    let id = iron(&data).get_material_id().unwrap_or(0);
+    let id = iron_from(&data).get_material_id().unwrap_or(0);
 
     let total: f64 = FLUX.iter().sum();
     let spectra = vec![MultigroupSpectrum {
@@ -220,15 +206,9 @@ fn an_unperturbed_shielded_replica_is_the_nominal_run() {
         ),
     }];
     let steps = vec![irradiation_step(86400.0, total)];
-    let request = DataUncertainty {
-        seed: 1,
-        samples: Some(2),
-        sources: vec![Source::FluxSpectrum],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(2, 1, vec![Source::FluxSpectrum]);
     let results = transmute_material_shielded(
-        &mut iron(&data),
+        &mut iron_from(&data),
         &spectra,
         &steps,
         chain(),
@@ -265,7 +245,7 @@ fn a_flux_only_shielded_run_resolves_no_shape() {
         return;
     };
     let shielding = Shielding::new(CHORD_CM).expect("a positive chord");
-    let id = iron(&data).get_material_id().unwrap_or(0);
+    let id = iron_from(&data).get_material_id().unwrap_or(0);
     for shielded in [Some(&shielding), None] {
         let results = run(&data, shielded, true);
         let info = results.uncertainty_info.get(&id).expect("info is reported");

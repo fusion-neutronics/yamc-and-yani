@@ -18,7 +18,9 @@
 //! Needs the ENDF/B-VIII.1 In115, H1 and O16 fixtures at full scope, and skips
 //! without them.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, vacuum_sphere};
+use crate::common::setup::{
+    nuclide_material, point_neutrons, read_data, run_settings, tally_of, vacuum_sphere,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -30,9 +32,7 @@ use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 use yani::{BranchCurve, BranchQuantity, BranchState, BranchTable, ChainNuclide, ChainReaction};
 use yani_transmute::{
     transmute_material_shielded, MultigroupSpectrum, Schedule, ScheduleStep, Shielding,
@@ -105,11 +105,7 @@ fn model(paths: &HashMap<&str, String>, tallies: Vec<Arc<Tally>>) -> Model {
 }
 
 fn settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(PARTICLES),
-        seed: SEED,
-        ..Default::default()
-    }
+    run_settings(PARTICLES, SEED)
 }
 
 fn stable(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
@@ -215,14 +211,13 @@ fn isomer_share(results: &yani_transmute::TransmutationResults, id: u32) -> f64 
 
 /// The foil's flux, tallied on `bins`, as a multigroup spectrum.
 fn tallied_spectrum(paths: &HashMap<&str, String>, bins: &[f64]) -> MultigroupSpectrum {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters
-        .push(Filter::Energy(EnergyFilter::new(bins.to_vec())));
-    t.scores = vec!["flux".parse::<Score>().expect("flux")];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    let t = Arc::new(t);
+    let t = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::Energy(EnergyFilter::new(bins.to_vec())),
+        ],
+    ));
     let mut m = model(paths, vec![Arc::clone(&t)]);
     m.simulate_transport(&settings()).expect("transport");
     let flux = t.get_mean();

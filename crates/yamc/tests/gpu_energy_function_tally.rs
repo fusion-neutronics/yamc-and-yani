@@ -27,21 +27,21 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{data_present, loaded_material, point_neutrons};
+use crate::common::setup::{
+    assert_close, data_present, loaded_material, one_thread, point_neutrons, quiet_model, tally_of,
+};
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_source::source::ParticleSource;
+use yamc::model::{Model, TransportSettings};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::{EnergyFunctionFilter, Estimator};
+use yamc_tallies::EnergyFunctionFilter;
 
 const N_PARTICLES: usize = 40_000;
 const SEED: u64 = 20260802;
@@ -72,17 +72,9 @@ fn sphere_geometry(nuclide: &str, density: f64) -> Geometry {
     Geometry::new(vec![cell], vec![Arc::new(m)]).unwrap()
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(SOURCE_E)
-}
-
 fn flux_tally(name: &str, filters: Vec<Filter>) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters = filters;
-    t.scores = vec!["flux".parse::<Score>().unwrap()];
-    t.estimator = Estimator::TrackLength;
+    let mut t = tally_of("flux", filters);
     t.name = Some(name.to_string());
-    t.reset_accumulation();
     Arc::new(t)
 }
 
@@ -101,34 +93,18 @@ fn constant_curve() -> Filter {
 }
 
 fn model(tallies: Vec<Arc<Tally>>, nuclide: &str, density: f64) -> (Model, TransportSettings) {
-    let mut m = Model::new(
+    let mut m = quiet_model(
         sphere_geometry(nuclide, density),
-        vec![neutron_source()],
+        vec![point_neutrons(SOURCE_E)],
         tallies,
     );
-    m.verbose = Verbose::silent();
-    m.tracking_mode = TrackingMode::Surface;
     m.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(N_PARTICLES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PARTICLES, SEED);
     (m, settings)
 }
 
 fn sum_mean(t: &Arc<Tally>) -> f64 {
     t.get_mean().iter().sum()
-}
-
-fn assert_close(label: &str, got: f64, want: f64, rtol: f64) {
-    let denom = want.abs().max(f64::MIN_POSITIVE);
-    let rel = (got - want).abs() / denom;
-    assert!(
-        rel <= rtol,
-        "{label}: got {got:.12e}, want {want:.12e} (relative {rel:.3e} > {rtol:.1e})"
-    );
 }
 
 /// A constant energy function scales the tally by exactly that constant.

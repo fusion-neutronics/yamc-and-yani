@@ -16,7 +16,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{loaded_material, one_thread, point_neutrons, sphere_geometry};
 use std::sync::Arc;
 
 use yamc::model::{Model, TransportSettings};
@@ -49,12 +49,7 @@ fn pb208_sphere_model(seed: u64) -> (Model, Vec<Arc<Tally>>, TransportSettings) 
     ];
     let mut model = Model::new(geometry, vec![source], tallies.clone());
     model.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(n_particles, seed);
     (model, tallies, settings)
 }
 

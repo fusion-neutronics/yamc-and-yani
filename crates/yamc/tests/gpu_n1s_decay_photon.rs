@@ -24,7 +24,10 @@
 
 mod common;
 
-use crate::common::setup::{coupled_iron, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    coupled_iron, decay_photon_data_present, point_neutrons, run_settings, sfr_chain_path,
+    sphere_geometry, tally_of,
+};
 use std::sync::Arc;
 
 use yamc::geometry::Geometry;
@@ -36,21 +39,7 @@ use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::parent_nuclide::ParentNuclideFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
-
-fn chain_path() -> String {
-    format!(
-        "{}/tests/transmutation-endf-b8.1-sfr.arrow",
-        env!("CARGO_MANIFEST_DIR")
-    )
-}
-
-fn data_present() -> bool {
-    std::path::Path::new("tests/Fe56.arrow").exists()
-        && std::path::Path::new("tests/Fe.arrow").exists()
-        && std::path::Path::new(&chain_path()).exists()
-}
 
 /// Fe56 sphere geometry + 14 MeV isotropic neutron point source. Returns
 /// `(geometry, source, cell_id)`.
@@ -74,44 +63,26 @@ fn n1s_fe_sphere(
 ) -> (Model, Arc<Tally>, Arc<Tally>, TransportSettings) {
     let (geometry, source, cell_id) = fe_sphere_geo_source(radius);
 
-    let mut neutron_tally = Tally::new();
-    neutron_tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(cell_id)));
-    neutron_tally
-        .filters
-        .push(Filter::ParticleType(ParticleTypeFilter::new(
-            ParticleType::Neutron,
-        )));
-    neutron_tally.scores = vec![Score::Flux(FluxScore)];
-    neutron_tally.reset_accumulation();
-    let neutron_tally = Arc::new(neutron_tally);
+    let neutron_tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Neutron)),
+        ],
+    ));
 
     // Photon flux tally with a parent_nuclides filter (Mn56, the Fe56(n,p)
     // activation product) and a coarse 3-bin energy filter to exercise
     // per-(parent, energy) binning.
-    let mut photon_tally = Tally::new();
-    photon_tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(cell_id)));
-    photon_tally
-        .filters
-        .push(Filter::ParticleType(ParticleTypeFilter::new(
-            ParticleType::Photon,
-        )));
-    photon_tally
-        .filters
-        .push(Filter::Energy(EnergyFilter::new(vec![
-            1.0e3, 1.0e6, 2.0e6, 1.0e7,
-        ])));
-    photon_tally
-        .filters
-        .push(Filter::ParentNuclide(ParentNuclideFilter::new(vec![
-            "Mn56".to_string(),
-        ])));
-    photon_tally.scores = vec![Score::Flux(FluxScore)];
-    photon_tally.reset_accumulation();
-    let photon_tally = Arc::new(photon_tally);
+    let photon_tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+            Filter::Energy(EnergyFilter::new(vec![1.0e3, 1.0e6, 2.0e6, 1.0e7])),
+            Filter::ParentNuclide(ParentNuclideFilter::new(vec!["Mn56".to_string()])),
+        ],
+    ));
 
     let tallies: Vec<Arc<Tally>> = vec![Arc::clone(&neutron_tally), Arc::clone(&photon_tally)];
 
@@ -120,11 +91,7 @@ fn n1s_fe_sphere(
     model.transport_secondary_photons = true;
     model.use_decay_photons = true;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, neutron_tally, photon_tally, settings)
 }
 
@@ -135,31 +102,22 @@ fn neutron_only_fe_sphere(
     n_particles: usize,
 ) -> (Model, Arc<Tally>, TransportSettings) {
     let (geometry, source, cell_id) = fe_sphere_geo_source(radius);
-    let mut neutron_tally = Tally::new();
-    neutron_tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(cell_id)));
-    neutron_tally
-        .filters
-        .push(Filter::ParticleType(ParticleTypeFilter::new(
-            ParticleType::Neutron,
-        )));
-    neutron_tally.scores = vec![Score::Flux(FluxScore)];
-    neutron_tally.reset_accumulation();
-    let neutron_tally = Arc::new(neutron_tally);
+    let neutron_tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Neutron)),
+        ],
+    ));
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&neutron_tally)]);
     model.gpu_max_steps_per_particle = 5_000;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, neutron_tally, settings)
 }
 
 #[test]
 fn gpu_n1s_decay_photon_matches_cpu() {
-    if !data_present() {
+    if !decay_photon_data_present() {
         eprintln!("skipping gpu_n1s_decay_photon_matches_cpu -- test data / chain not found");
         return;
     }
@@ -174,10 +132,10 @@ fn gpu_n1s_decay_photon_matches_cpu() {
         // fixture directory, which resolve_subsection splits into
         // decay/reactions/fission_yields subdirs.
         let mut cfg = yamc_nuclide::config::Config::global();
-        cfg.transmutation_decay_data = Some(chain_path());
-        cfg.transmutation_reactions = yamc_nuclide::config::SubsectionSource::Set(chain_path());
+        cfg.transmutation_decay_data = Some(sfr_chain_path());
+        cfg.transmutation_reactions = yamc_nuclide::config::SubsectionSource::Set(sfr_chain_path());
         cfg.transmutation_fission_yields =
-            yamc_nuclide::config::SubsectionSource::Set(chain_path());
+            yamc_nuclide::config::SubsectionSource::Set(sfr_chain_path());
     }
 
     let seed = 7;

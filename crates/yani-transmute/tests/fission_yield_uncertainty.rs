@@ -12,13 +12,16 @@
 //!
 //! Self-skips when the Th232 fixture is missing.
 
-use crate::common::{branch, chain_without_uncertainties, irradiation_step, nuclide_material};
+use crate::common::{
+    branch, chain_without_uncertainties, group_spectrum, irradiation_step, nuclide_material,
+    replicas,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum};
+use yani_transmute::transmute_material;
+use yani_transmute::uncertainty::Source;
 
 const DY: f64 = 0.05;
 
@@ -75,19 +78,9 @@ fn the_fission_product_total_moves_by_the_yields_in_quadrature() {
     };
     let chain = chain();
     // Above 14 MeV, where the yields are clamped to the last point.
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.4e7, 1.6e7],
-        masses: vec![1.0],
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(vec![1.4e7, 1.6e7], vec![1.0]);
     let steps = vec![irradiation_step(86400.0, 1.0e14)];
-    let request = DataUncertainty {
-        seed: 3,
-        samples: Some(2048),
-        sources: vec![Source::FissionYield],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(2048, 3, vec![Source::FissionYield]);
     let results = transmute_material(
         &mut material,
         &[spectrum],
@@ -160,20 +153,10 @@ fn only_parents_that_fission_are_drawn_or_counted() {
             > 1,
         "the test needs other reachable parents with yields"
     );
-    let request = DataUncertainty {
-        seed: 3,
-        samples: Some(4),
-        sources: vec![Source::FissionYield],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(4, 3, vec![Source::FissionYield]);
     let results = transmute_material(
         &mut material,
-        &[MultigroupSpectrum {
-            boundaries: vec![1.4e7, 1.6e7],
-            masses: vec![1.0],
-            flux_error: None,
-        }],
+        &[group_spectrum(vec![1.4e7, 1.6e7], vec![1.0])],
         &[irradiation_step(86400.0, 1.0e14)],
         Arc::clone(&chain),
         branch(),

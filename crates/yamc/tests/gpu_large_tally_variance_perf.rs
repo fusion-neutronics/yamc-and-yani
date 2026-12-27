@@ -32,20 +32,20 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{loaded_material, point_neutrons};
+use crate::common::setup::{
+    centred_sphere, loaded_material, one_thread, point_neutrons, quiet_model, tally_of,
+};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::TransportSettings;
 use yamc_materials::Material;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20237;
 const SOURCE_E: f64 = 14_000_000.0;
@@ -77,10 +77,6 @@ fn graphite() -> Arc<Material> {
     Arc::new(m)
 }
 
-fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(0.0, 0.0, 0.0, r, Some(id), Some(boundary)))
-}
-
 /// `n_cells` concentric graphite shells: a core plus `n_cells - 1` shells, all
 /// the same material, vacuum on the outside.
 fn concentric_shells(n_cells: usize) -> (Geometry, Vec<u32>) {
@@ -91,7 +87,7 @@ fn concentric_shells(n_cells: usize) -> (Geometry, Vec<u32>) {
             } else {
                 BoundaryType::Transmission
             };
-            sphere(i, i as f64 * OUTER_RADIUS / n_cells as f64, boundary)
+            centred_sphere(i, i as f64 * OUTER_RADIUS / n_cells as f64, boundary)
         })
         .collect();
 
@@ -115,10 +111,6 @@ fn concentric_shells(n_cells: usize) -> (Geometry, Vec<u32>) {
     (Geometry::new(cells, vec![graphite()]).unwrap(), ids)
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(SOURCE_E)
-}
-
 /// Log-spaced energy edges from 1e-5 eV to 20 MeV: the moderating spectrum
 /// walks down them one collision at a time.
 fn energy_bins(n: usize) -> Vec<f64> {
@@ -133,14 +125,13 @@ fn energy_bins(n: usize) -> Vec<f64> {
 /// tally keeps the per-history spill bound at `max_steps * n_tallies`, so the
 /// shape under test is the BIN count.
 fn tallies(cell_ids: &[u32], n_energy: usize) -> Vec<Arc<Tally>> {
-    let mut t = Tally::new();
-    t.filters
-        .push(Filter::Cell(CellFilter::from_ids(cell_ids.to_vec())));
-    t.filters
-        .push(Filter::Energy(EnergyFilter::new(energy_bins(n_energy))));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
+    let t = tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_ids(cell_ids.to_vec())),
+            Filter::Energy(EnergyFilter::new(energy_bins(n_energy))),
+        ],
+    );
     vec![Arc::new(t)]
 }
 
@@ -148,16 +139,9 @@ fn tallies(cell_ids: &[u32], n_energy: usize) -> Vec<Arc<Tally>> {
 fn run_case(n_cells: usize, n_energy: usize, n_particles: usize) -> f64 {
     let (geometry, cell_ids) = concentric_shells(n_cells);
     let tallies = tallies(&cell_ids, n_energy);
-    let mut model = Model::new(geometry, vec![neutron_source()], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![point_neutrons(SOURCE_E)], tallies);
     model.gpu_max_steps_per_particle = max_steps();
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(n_particles, SEED);
 
     // Warm up: the first launch pays kernel compilation and the geometry/XS
     // upload, which at these particle counts would swamp the transport.

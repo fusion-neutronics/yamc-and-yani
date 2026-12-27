@@ -70,12 +70,13 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{loaded_material, sphere_geometry};
+use crate::common::gpu_twin::class_of;
+use crate::common::setup::{loaded_material, quiet_model, run_settings, sphere_geometry};
 use std::collections::HashMap;
 
 use yamc::geometry::Geometry;
 use yamc::gpu::translate_for_gpu;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::Model;
 use yamc::track::{HistorySelection, TrackEventType};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::{
@@ -158,10 +159,8 @@ fn build_model(case: &SphereCase, energy_ev: f64) -> Model {
         ),
         strength: 1.0,
     });
-    let mut model = Model::new(sphere(case), vec![source], vec![]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(sphere(case), vec![source], vec![]);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     // Analog (no survival biasing), no secondary photons -- both default off.
     model
 }
@@ -178,18 +177,6 @@ struct Col {
     e_out: f64,
     class: u8,
     mt: i32,
-}
-
-/// Reaction class: 0 elastic, 1 inelastic/scatter-with-multiplicity, 2 fission,
-/// 3 absorption (capture / charged-particle).
-fn class_of(mt: i32) -> u8 {
-    match mt {
-        2 => 0,
-        18 => 2,
-        16 | 17 => 1, // (n,2n), (n,3n)
-        51..=93 => 1, // discrete + continuum inelastic; twin slots 41/42 -> 92/93
-        _ => 3,       // 102 capture, 103/104/107 charged-particle, ...
-    }
 }
 
 /// ENDF MT behind a twin `CollisionRecord::reaction`. The twin records the
@@ -508,11 +495,7 @@ fn run_twin(
 fn run_case(label: &str, case: &SphereCase, energy_ev: f64, n: usize) -> CaseReport {
     // --- Production CPU: per-history collision trace via track capture. ---
     let mut model = build_model(case, energy_ev);
-    let settings = TransportSettings {
-        total_particles: Some(n),
-        seed: SEED,
-        ..Default::default()
-    };
+    let settings = run_settings(n, SEED);
     let inputs = translate_for_gpu(&model, n, settings.seed)
         .expect("translate single-nuclide model for GPU twin");
 

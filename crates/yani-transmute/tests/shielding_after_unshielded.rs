@@ -9,14 +9,12 @@
 
 mod common;
 
-use crate::common::{irradiation_step, loaded};
+use crate::common::{group_spectrum, irradiation_step, loaded};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::{
-    transmute_material_shielded, MultigroupSpectrum, Shielding, TransmutationResults,
-};
+use yani_transmute::{transmute_material_shielded, Shielding, TransmutationResults};
 
 /// Thermal, a group holding the 18.8 eV resonance, the rest of the epithermal
 /// range, and fast.
@@ -44,11 +42,7 @@ fn tungsten(path: &str) -> Material {
 }
 
 fn run(material: &mut Material, shielding: Option<&Shielding>) -> TransmutationResults {
-    let spectrum = MultigroupSpectrum {
-        boundaries: GROUPS.to_vec(),
-        masses: MASSES.to_vec(),
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(GROUPS.to_vec(), MASSES.to_vec());
     let step = irradiation_step(86400.0, 1.0e14);
     let (chain, branch) = loaded();
     transmute_material_shielded(

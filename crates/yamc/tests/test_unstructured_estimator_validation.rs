@@ -9,13 +9,14 @@
 //! statistics.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{
+    loaded_material, one_thread, point_neutrons, run_settings, vacuum_sphere,
+};
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings};
-use yamc_source::source::ParticleSource;
+use yamc::model::{Model, TrackingMode};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Score, Tally};
 use yamc_tallies::UnstructuredMeshFilter;
@@ -30,10 +31,6 @@ fn build_li6_sphere() -> Geometry {
     let material = loaded_material("Li6", 0.534, "tests/Li6.arrow");
     let cell = Cell::new(Some(1), region, Some("sphere".to_string()), Some(0));
     Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap()
-}
-
-fn make_source() -> ParticleSource {
-    point_neutrons(1e6)
 }
 
 fn make_unstructured_tally(estimator: yamc_tallies::Estimator) -> Tally {
@@ -54,17 +51,12 @@ fn make_unstructured_tally(estimator: yamc_tallies::Estimator) -> Tally {
 fn run(estimator: yamc_tallies::Estimator, mode: TrackingMode) -> Result<(), String> {
     let mut model = Model::new(
         build_li6_sphere(),
-        vec![make_source()],
+        vec![point_neutrons(1e6)],
         vec![Arc::new(make_unstructured_tally(estimator))],
     );
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = mode;
-    model.simulate_transport(&TransportSettings {
-        total_particles: Some(100),
-        seed: 42,
-        threads: Some(1),
-        ..Default::default()
-    })
+    model.simulate_transport(&one_thread(100, 42))
 }
 
 #[test]
@@ -97,18 +89,13 @@ fn unstructured_ineligible_runs_via_collision_density() {
             .push(Filter::Cell(yamc_tallies::CellFilter::from_id(1)));
         let mut model = Model::new(
             build_li6_sphere(),
-            vec![make_source()],
+            vec![point_neutrons(1e6)],
             vec![Arc::new(tally)],
         );
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
         model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(100),
-                seed: 42,
-                threads: Some(1),
-                ..Default::default()
-            })
+            .simulate_transport(&one_thread(100, 42))
             .unwrap_or_else(|e| {
                 panic!("ineligible unstructured tally must run under {mode:?}: {e}")
             });
@@ -128,17 +115,13 @@ fn run_estimator_total(
 ) -> (f64, f64) {
     let mut model = Model::new(
         build_li6_sphere(),
-        vec![make_source()],
+        vec![point_neutrons(1e6)],
         vec![Arc::new(make_unstructured_tally(estimator))],
     );
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = mode;
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(ESTIMATOR_HISTORIES),
-            seed,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(ESTIMATOR_HISTORIES, seed))
         .unwrap();
     let t = &model.tallies[0];
     (t.total_mean(), t.total_std())
@@ -245,16 +228,12 @@ fn unstructured_total_matches_the_structured_mesh_over_the_same_volume() {
     fn total(tally: Tally) -> (f64, f64) {
         let mut model = Model::new(
             build_li6_sphere(),
-            vec![make_source()],
+            vec![point_neutrons(1e6)],
             vec![Arc::new(tally)],
         );
         model.verbose = yamc::model::Verbose::silent();
         model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(ESTIMATOR_HISTORIES),
-                seed: 42,
-                ..Default::default()
-            })
+            .simulate_transport(&run_settings(ESTIMATOR_HISTORIES, 42))
             .unwrap();
         (model.tallies[0].total_mean(), model.tallies[0].total_std())
     }
@@ -280,20 +259,14 @@ fn unstructured_total_matches_the_structured_mesh_over_the_same_volume() {
 fn run_flux_total(mode: TrackingMode) -> (f64, f64) {
     let mut model = Model::new(
         build_li6_sphere(),
-        vec![make_source()],
+        vec![point_neutrons(1e6)],
         vec![Arc::new(make_unstructured_tally(
             yamc_tallies::Estimator::TrackLength,
         ))],
     );
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = mode;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(20_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(20_000, 42)).unwrap();
     let t = &model.tallies[0];
     (t.total_mean(), t.total_std())
 }
@@ -325,7 +298,7 @@ fn unstructured_track_length_woodcock_matches_surface() {
 fn unstructured_tally_model_fingerprints() {
     let model = Model::new(
         build_li6_sphere(),
-        vec![make_source()],
+        vec![point_neutrons(1e6)],
         vec![Arc::new(make_unstructured_tally(
             yamc_tallies::Estimator::TrackLength,
         ))],
@@ -348,12 +321,12 @@ fn unstructured_tally_model_fingerprints() {
 fn unstructured_tally_does_not_change_model_identity() {
     let with_tally = Model::new(
         build_li6_sphere(),
-        vec![make_source()],
+        vec![point_neutrons(1e6)],
         vec![Arc::new(make_unstructured_tally(
             yamc_tallies::Estimator::TrackLength,
         ))],
     );
-    let without = Model::new(build_li6_sphere(), vec![make_source()], vec![]);
+    let without = Model::new(build_li6_sphere(), vec![point_neutrons(1e6)], vec![]);
     assert_eq!(
         with_tally.fingerprint().unwrap(),
         without.fingerprint().unwrap()

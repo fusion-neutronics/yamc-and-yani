@@ -18,24 +18,20 @@
 //!       --test integration gpu_vacuum_surface_outside_its_cell:: -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{above, below, nuclide_material, read_coupled_data};
+use crate::common::setup::{
+    above, below, centred_sphere, isotropic, line, one_thread, quiet_model, tally_of,
+    thin_beryllium,
+};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc::model::{Model, TransportSettings};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const TOTAL: usize = 20_000;
 const SEED: u64 = 7;
@@ -43,36 +39,11 @@ const R_INNER: f64 = 10.0;
 const R_OUTER: f64 = 20.0;
 const X_PLANE: f64 = 5.0;
 
-/// Be9 at 1e-6 g/cm3: close to a void, so the inner cell's flux is nearly
-/// the uncollided track length `R_INNER`.
-fn thin_beryllium(id: u32, nuclide_dir: &str, element_dir: &str) -> Material {
-    let mut material = nuclide_material("Be9", 1e-6);
-    material.set_material_id(id);
-    material.set_temperature("294");
-    read_coupled_data(
-        &mut material,
-        &[("Be9", nuclide_dir)],
-        &[("Be", element_dir)],
-    );
-    material
-}
-
-fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(
-        0.0,
-        0.0,
-        0.0,
-        radius,
-        Some(id),
-        Some(boundary),
-    ))
-}
-
 /// Inner sphere (cell 1), and the shell around it split by the vacuum plane
 /// into x < `X_PLANE` (cell 2) and x > `X_PLANE` (cell 3).
 fn geometry(nuclide_dir: &str, element_dir: &str) -> Geometry {
-    let inner = sphere(1, R_INNER, BoundaryType::Transmission);
-    let outer = sphere(2, R_OUTER, BoundaryType::Vacuum);
+    let inner = centred_sphere(1, R_INNER, BoundaryType::Transmission);
+    let outer = centred_sphere(2, R_OUTER, BoundaryType::Vacuum);
     let plane = Arc::new(Surface::new_plane(
         1.0,
         0.0,
@@ -103,12 +74,7 @@ fn geometry(nuclide_dir: &str, element_dir: &str) -> Geometry {
 
 fn point_source(photon: bool) -> ParticleSource {
     let energy = if photon { 1.0e6 } else { 14.06e6 };
-    let source = Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    };
+    let source = isotropic([0.0; 3], line(energy));
     if photon {
         ParticleSource::Photon(source)
     } else {
@@ -117,31 +83,20 @@ fn point_source(photon: bool) -> ParticleSource {
 }
 
 fn build(photon: bool, nuclide_dir: &str, element_dir: &str) -> (Model, Arc<Tally>) {
-    let mut tally = Tally::new();
-    tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_ids(vec![1, 2, 3])));
-    tally.scores = vec!["flux".parse().unwrap()];
-    tally.estimator = Estimator::TrackLength;
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
-    let mut model = Model::new(
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_ids(vec![1, 2, 3]))],
+    ));
+    let model = quiet_model(
         geometry(nuclide_dir, element_dir),
         vec![point_source(photon)],
         vec![tally.clone()],
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     (model, tally)
 }
 
 fn settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(TOTAL),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    }
+    one_thread(TOTAL, SEED)
 }
 
 fn check(photon: bool) {

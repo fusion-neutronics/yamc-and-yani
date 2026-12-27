@@ -28,14 +28,13 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{point_photons, sphere_geometry};
+use crate::common::setup::{point_photons, quiet_model, run_settings, sphere_geometry};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -85,10 +84,6 @@ fn sphere_model(
     (geometry, 1)
 }
 
-fn photon_source() -> ParticleSource {
-    point_photons(SOURCE_E)
-}
-
 /// A coarse-binned photon flux tally over [1 keV, 10 MeV], plus optional
 /// PhotonXS component tallies, all track-length.
 fn flux_tally(cell_id: u32) -> Arc<Tally> {
@@ -114,19 +109,13 @@ fn component_tally(cell_id: u32, component: PhotonComponent) -> Arc<Tally> {
 }
 
 fn build_model(geometry: Geometry, tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
-    let mut model = Model::new(geometry, vec![photon_source()], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![point_photons(SOURCE_E)], tallies);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     // TTB electron treatment -> the full relaxation / form-factor / pair
     // machinery (the per-element packs) is active.
     model.transport_secondary_photons = true;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: SEED,
-        ..Default::default()
-    };
+    let settings = run_settings(N_PER_BATCH * N_BATCHES, SEED);
     (model, settings)
 }
 

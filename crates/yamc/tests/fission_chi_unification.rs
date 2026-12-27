@@ -13,17 +13,16 @@
 // reads more clearly than zipped iterators here.
 #![allow(clippy::needless_range_loop)]
 
-use crate::common::setup::{point_neutrons, sphere_geometry};
+use crate::common::setup::{one_thread, point_neutrons, quiet_model, sphere_geometry, tally_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 fn build(nuclide: &str, density: f64) -> Option<(Model, Arc<Tally>, TransportSettings)> {
@@ -45,22 +44,16 @@ fn build(nuclide: &str, density: f64) -> Option<(Model, Arc<Tally>, TransportSet
         e *= 10f64.powf(0.5);
     }
     edges.push(2.0e7);
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally.filters.push(Filter::Energy(EnergyFilter::new(edges)));
-    tally.scores = vec![Score::Flux(FluxScore)];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::Energy(EnergyFilter::new(edges)),
+        ],
+    ));
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = 20_000;
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(200_000),
-        seed: 20_240_622,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(200_000, 20_240_622);
     Some((model, tally, settings))
 }
 

@@ -5,11 +5,10 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons};
-use yamc::model::{Model, TransportSettings};
+use crate::common::setup::{nuclide_material, point_neutrons, run_settings, tally_of};
+use yamc::model::Model;
 use yamc::*;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::tally::{FluxScore, Score, Tally};
 use yamc_tallies::EnergyFilter;
 
 #[test]
@@ -62,20 +61,13 @@ fn test_elastic_scatter_only_flux() {
     let energy_filter = EnergyFilter::new(energy_bins);
 
     // Flux tally with energy filter
-    let mut tally = Tally::new();
-    tally.filters = vec![Filter::Energy(energy_filter)];
-    tally.scores = vec![Score::Flux(FluxScore)];
+    let mut tally = tally_of("flux", vec![Filter::Energy(energy_filter)]);
     tally.name = Some("flux_energy_binned".to_string());
-    tally.reset_accumulation();
 
     let tallies = vec![Arc::new(tally)];
     let mut model = Model::new(geometry, vec![source], tallies);
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(particles * batches),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(particles * batches, 42))
         .unwrap();
 
     // Get the flux tally result

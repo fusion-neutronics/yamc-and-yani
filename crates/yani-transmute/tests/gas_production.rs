@@ -12,11 +12,11 @@
 
 mod common;
 
-use crate::common::{cooling_step, irradiation_step};
+use crate::common::{cooling_step, group_spectrum, irradiation_step};
 use std::collections::HashMap;
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material, MultigroupSpectrum, GAS_NUCLIDES};
+use yani_transmute::{transmute_material, GAS_NUCLIDES};
 
 const IRON: [&str; 4] = ["Fe54", "Fe56", "Fe57", "Fe58"];
 
@@ -73,11 +73,7 @@ fn iron_gas_matches_the_hand_calculation() {
         .set_cross_sections(library);
     let id = iron.get_material_id().unwrap_or(0);
 
-    let spectra = [MultigroupSpectrum {
-        boundaries: vec![13.0e6, 15.0e6],
-        masses: vec![1.0],
-        flux_error: None,
-    }];
+    let spectra = [group_spectrum(vec![13.0e6, 15.0e6], vec![1.0])];
     let steps = [
         irradiation_step(365.0 * 86400.0, 1.0e14),
         cooling_step(86400.0),

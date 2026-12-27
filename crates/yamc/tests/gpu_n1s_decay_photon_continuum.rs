@@ -13,7 +13,10 @@
 
 mod common;
 
-use crate::common::setup::{coupled_iron, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    coupled_iron, decay_photon_data_present, point_neutrons, run_settings, sfr_chain_path,
+    sphere_geometry, tally_of,
+};
 use std::sync::Arc;
 
 use yamc::model::{Model, TransportSettings};
@@ -23,30 +26,16 @@ use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::parent_nuclide::ParentNuclideFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 /// Photon energy bin edges [eV]. The histogram continuum sits in the lowest
 /// three bins, the linear-linear one spreads over all of them.
 const EDGES: [f64; 6] = [1.0e3, 3.0e5, 6.0e5, 1.0e6, 2.0e6, 1.0e7];
 
-fn chain_path() -> String {
-    format!(
-        "{}/tests/transmutation-endf-b8.1-sfr.arrow",
-        env!("CARGO_MANIFEST_DIR")
-    )
-}
-
-fn data_present() -> bool {
-    std::path::Path::new("tests/Fe56.arrow").exists()
-        && std::path::Path::new("tests/Fe.arrow").exists()
-        && std::path::Path::new(&chain_path()).exists()
-}
-
 /// The fixture chain with Mn56's photon lines replaced by two continua,
 /// written to a scratch directory whose path is returned.
 fn continuum_chain() -> std::path::PathBuf {
-    let src = std::path::PathBuf::from(chain_path());
+    let src = std::path::PathBuf::from(sfr_chain_path());
     let (mut chain, _) = yani::parse_chain_parts(
         &src.join("decay"),
         Some(&src.join("reactions")),
@@ -92,33 +81,28 @@ fn fe_sphere_model(seed: u64, n_particles: usize) -> (Model, Arc<Tally>, Transpo
 
     let source = point_neutrons(14_000_000.0);
 
-    let mut photon_tally = Tally::new();
-    photon_tally.filters = vec![
-        Filter::Cell(CellFilter::from_id(cell_id)),
-        Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
-        Filter::Energy(EnergyFilter::new(EDGES.to_vec())),
-        Filter::ParentNuclide(ParentNuclideFilter::new(vec!["Mn56".to_string()])),
-    ];
-    photon_tally.scores = vec![Score::Flux(FluxScore)];
-    photon_tally.reset_accumulation();
-    let photon_tally = Arc::new(photon_tally);
+    let photon_tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+            Filter::Energy(EnergyFilter::new(EDGES.to_vec())),
+            Filter::ParentNuclide(ParentNuclideFilter::new(vec!["Mn56".to_string()])),
+        ],
+    ));
 
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&photon_tally)]);
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
     model.use_decay_photons = true;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, photon_tally, settings)
 }
 
 #[test]
 fn gpu_n1s_draws_a_decay_photon_continuum_as_the_cpu_does() {
-    if !data_present() {
+    if !decay_photon_data_present() {
         eprintln!("skipping -- test data / chain not found");
         return;
     }

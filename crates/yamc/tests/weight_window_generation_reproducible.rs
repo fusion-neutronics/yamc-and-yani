@@ -8,26 +8,11 @@
 //! ways: a last bit then decided whether `weight <= lower` rouletted them,
 //! and the windows came out a few percent apart from run to run (and between
 //! an MPI and a serial run, which `mpi_weight_windows.rs` checks).
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
-use std::path::Path;
-use yamc::model::{Model, TransportSettings};
+use crate::common::setup::iron_sphere_model;
+use yamc::model::TransportSettings;
 use yamc::variance_reduction::WeightWindowGeneratorDeGVR;
 use yamc_particle::ParticleType;
 use yamc_tallies::RegularRectangularMesh;
-
-fn iron_sphere_model() -> Model {
-    let mut material = nuclide_material("Fe56", 7.87);
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/Fe56.arrow");
-    read_data(&mut material, &[("Fe56", &data.to_string_lossy())], &[]);
-
-    let geometry = sphere_geometry(30.0, material);
-
-    let source = point_neutrons(14.06e6);
-
-    Model::new(geometry, vec![source], Vec::new())
-}
 
 fn generator() -> WeightWindowGeneratorDeGVR {
     generator_with(false)
