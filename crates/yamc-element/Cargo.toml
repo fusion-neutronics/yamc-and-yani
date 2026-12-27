@@ -16,12 +16,10 @@ path = "src/lib.rs"
 once_cell = "1.21.3"
 rand = "0.10"
 smallvec = "1"
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false }
-arrow-array = { version = "60", optional = true }
+yamc-nuclide = { path = "../yamc-nuclide" }
+arrow-array = "60"
 
 [features]
-default = ["arrow"]
-arrow = ["dep:arrow-array", "yamc-nuclide/arrow"]
 # Pass-through to yamc-nuclide's `download` feature. `photon.rs`
 # gates path-vs-URL handling on it.
 download = ["yamc-nuclide/download"]
@@ -39,3 +37,8 @@ unsafe_code = "forbid"
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+
+# Reads grids the first element load in a process publishes.
+[[test]]
+name = "inspection_does_not_publish_grids"
+path = "tests/inspection_does_not_publish_grids.rs"

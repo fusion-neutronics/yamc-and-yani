@@ -29,15 +29,15 @@ yani-decay = { path = "../yani-decay" }
 yamc-rng = { path = "../yamc-rng" }
 # Unit strings: schedule durations share the tally and material parser.
 yamc-units = { path = "../yamc-units" }
-yamc-materials = { path = "../yamc-materials", default-features = false }
+yamc-materials = { path = "../yamc-materials" }
 # The regulatory clearance tables, for how long an inventory takes to clear.
 # Pure Rust, so the wasm build keeps it.
 radiological-material-clearance-finder = "0.2"
 # The displacement threshold energies and the NRT conversion, shared with the
 # transport side's damage-energy tally. Already reached through
 # `yamc-materials`, so the edge adds nothing to the build.
-yamc-element = { path = "../yamc-element", default-features = false }
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false }
+yamc-element = { path = "../yamc-element" }
+yamc-nuclide = { path = "../yamc-nuclide" }
 # `TransmutationResults::to_arrow` / `from_arrow`. Every one is already in
 # every build: Arrow through `yani`, serde and sha2 through `yamc-nuclide`, so
 # saving a result adds no crate to the tree, wasm included. `float_roundtrip`
@@ -69,8 +69,6 @@ faer = { version = "0.24", default-features = false, features = ["std", "rayon"]
 faer = { version = "0.24", default-features = false, features = ["std"] }
 
 [features]
-default = ["arrow"]
-arrow = ["yamc-nuclide/arrow", "yamc-materials/arrow"]
 download = ["yamc-nuclide/download", "yamc-materials/download"]
 download-tls = ["download", "yamc-nuclide/download-tls", "yamc-materials/download-tls"]
 # Debug tracing flag shared with the yamc crate, which forwards its own

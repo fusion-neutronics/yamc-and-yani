@@ -15,8 +15,6 @@
 mod compton_doppler_synthetic;
 #[path = "element.rs"]
 mod element;
-#[path = "inspection_does_not_publish_grids.rs"]
-mod inspection_does_not_publish_grids;
 
 /// `autotests = false`, so a file added to `tests/` builds only if it is
 /// declared above or named in a `[[test]]`. This makes forgetting both fail.

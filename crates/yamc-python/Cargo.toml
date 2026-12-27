@@ -51,15 +51,15 @@ bytemuck = "1"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
-yamc = { path = "../yamc", features = ["arrow", "download"] }
-yamc-nuclide = { path = "../yamc-nuclide", features = ["download", "arrow"] }
-yamc-materials = { path = "../yamc-materials", features = ["download", "arrow"] }
+yamc = { path = "../yamc", features = ["download"] }
+yamc-nuclide = { path = "../yamc-nuclide", features = ["download"] }
+yamc-materials = { path = "../yamc-materials", features = ["download"] }
 yamc-particle = { path = "../yamc-particle" }
-yamc-physics = { path = "../yamc-physics", features = ["arrow"] }
+yamc-physics = { path = "../yamc-physics" }
 yamc-source = { path = "../yamc-source" }
-yamc-tallies = { path = "../yamc-tallies", features = ["arrow", "mesh"] }
+yamc-tallies = { path = "../yamc-tallies", features = ["mesh"] }
 yamc-plot = { path = "../yamc-plot" }
-yamt = { path = "../yamt", features = ["arrow"] }
+yamt = { path = "../yamt" }
 # yamm meshing core (crates/yamm): the scene surface mesher + Rust tet mesher,
 # used from src/geometry/cad.rs and src/geometry/cad_scene.rs behind the `cad` feature. Shared
 # with cad-to-dagmc so the two use the same meshing algorithms.
@@ -69,7 +69,7 @@ yamm = { path = "../yamm", optional = true }
 # This commit of main has the imprint within a contact tolerance (springcraft-ai/springrep#1037):
 # back to crates.io once a release has it.
 springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "85490192529efa5f78f1225f2f22293d042d087b", optional = true }
-yani-transmute = { path = "../yani-transmute", features = ["arrow", "download"] }
+yani-transmute = { path = "../yani-transmute", features = ["download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
 # the `yani` wheel defines `PyInit__core`.
 yani-python = { path = "../yani-python", default-features = false, features = ["transport"] }

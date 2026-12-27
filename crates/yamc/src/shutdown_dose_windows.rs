@@ -195,11 +195,9 @@ impl DoseWindows {
 }
 
 /// The schema metadata key of saved shutdown dose windows.
-#[cfg(feature = "arrow")]
 const SAVED_DOSE_WINDOWS_KEY: &str = "yamc.decay_photon_weight_windows";
 
 /// Everything about saved shutdown dose windows but the windows.
-#[cfg(feature = "arrow")]
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedDoseWindows {
     step_weights: Vec<f64>,
@@ -208,7 +206,6 @@ struct SavedDoseWindows {
     report: Option<serde_json::Value>,
 }
 
-#[cfg(feature = "arrow")]
 impl DoseWindows {
     /// The windows as an Arrow IPC file: one row per field, its
     /// `configuration` and its `window` (the file
@@ -1134,7 +1131,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "arrow")]
     #[test]
     fn windows_survive_an_arrow_round_trip() {
         let w = windows();

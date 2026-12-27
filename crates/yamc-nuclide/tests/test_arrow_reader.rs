@@ -1,6 +1,5 @@
 //! Integration test for the Arrow IPC nuclide reader.
 
-#[cfg(feature = "arrow")]
 mod arrow_tests {
     use std::path::Path;
 

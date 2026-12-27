@@ -1,7 +1,6 @@
 //! Tallies: scores, spatial / energy / particle filters, estimators, and
 //! per-history variance accumulation.
 pub(crate) mod accumulator;
-#[cfg(feature = "arrow")]
 pub mod arrow_io;
 pub mod combine;
 pub mod convergence;

@@ -11,10 +11,7 @@ name = "yamc_particle"
 path = "src/lib.rs"
 
 [dependencies]
-# Default features include `arrow`, which yamc-nuclide's loader assumes
-# is on. yamc-particle only uses `NuclideId` and the re-exported
-# `ParticleType` enum from yamc-nuclide -- neither needs arrow itself --
-# but disabling it breaks the parent crate's lib build.
+# Only for `NuclideId` and the re-exported `ParticleType` enum.
 yamc-nuclide = { path = "../yamc-nuclide" }
 
 [features]

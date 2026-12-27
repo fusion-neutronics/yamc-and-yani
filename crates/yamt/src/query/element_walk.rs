@@ -388,7 +388,7 @@ pub fn segments(
 
 // ----------------------------- Tests -----------------------------
 
-#[cfg(all(test, feature = "arrow"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

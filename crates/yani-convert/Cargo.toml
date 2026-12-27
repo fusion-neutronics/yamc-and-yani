@@ -16,9 +16,9 @@ path = "src/lib.rs"
 # declares the columns. yamc-convert is here for one thing, the MF=33-format
 # block writer that `branching/branching_covariance.arrow` shares with the
 # neutron `covariance.arrow`: MF=40 writes its blocks in MF=33's format, and a
-# second copy of that layout could drift from the first. It brings yamc-nuclide
-# with default-features = false, the MT synthesis rules and no reader or
-# download (see yamc-convert/Cargo.toml), which is not the transport engine.
+# second copy of that layout could drift from the first. It brings yamc-nuclide,
+# the MT synthesis rules and the reader but no download, which is not the
+# transport engine.
 # yani-python already links both converters, so the standalone yani wheel gains
 # no new code from it and still does not link the transport engine.
 [dependencies]
@@ -48,7 +48,7 @@ lzma-rs = "0.3"
 serde_json = "1.0"
 # The reader of `branching_covariance.arrow`, which the covariance round trip
 # has to cross for the same reason the chain round trip crosses yani's.
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false, features = ["arrow"] }
+yamc-nuclide = { path = "../yamc-nuclide" }
 
 [lints.rust]
 # No `unsafe` in our own code: FFI and the like belong inside dependencies.

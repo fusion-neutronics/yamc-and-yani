@@ -314,7 +314,6 @@ struct OverlapBvh {
 
 impl MeshGeometry {
     /// Load from an Arrow IPC mesh file and build all acceleration structures.
-    #[cfg(feature = "arrow")]
     pub fn from_arrow(path: &std::path::Path) -> Result<Self, MeshError> {
         let data = crate::io::arrow::read_arrow_mesh(path)?;
         let topo = crate::io::arrow::build_topology(data)?;
@@ -1538,7 +1537,7 @@ fn build_element_bvhs(topo: &MeshTopology) -> Vec<(Bvh, Vec<TetrahedronId>)> {
 
 // ----------------------------- Tests -----------------------------
 
-#[cfg(all(test, feature = "arrow"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -22,8 +22,6 @@
 //! a value nothing accepts and demanding it refuse: without it, restoring a
 //! catch-all arm would leave the first test passing and the guard gone.
 
-#![cfg(feature = "arrow")]
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

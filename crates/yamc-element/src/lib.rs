@@ -30,7 +30,6 @@ pub mod displacement;
 pub mod element;
 pub mod fast_exp;
 pub mod photon;
-#[cfg(feature = "arrow")]
 pub mod photon_arrow;
 pub mod photon_log;
 

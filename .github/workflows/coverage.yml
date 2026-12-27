@@ -83,7 +83,7 @@ jobs:
           key: yamc-test-fixtures-endf-b8.1-${{ steps.fixtures-release.outputs.release }}-${{ hashFiles('scripts/fetch_test_fixtures.py') }}
       - name: Fetch nuclear-data test fixtures
         run: python3 scripts/fetch_test_fixtures.py
-      # Default features only (arrow). GPU device tests are adapter-gated and
+      # Default features only. GPU device tests are adapter-gated and
       # skip without a Vulkan adapter; MPI is a separate feature. The number is
       # therefore "workspace, default features" -- not "all features".
       # TODO: optionally add a second run with --features mpi for fuller coverage.

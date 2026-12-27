@@ -1765,20 +1765,7 @@ pub fn get_or_load_element(
 
     // Slow path: load from Arrow directory
     let p = std::path::Path::new(&resolved_path);
-    let mut interaction = {
-        #[cfg(feature = "arrow")]
-        {
-            crate::photon_arrow::read_photon_interaction_from_arrow(p)?
-        }
-        #[cfg(not(feature = "arrow"))]
-        {
-            return Err(format!(
-                "Arrow directory '{}' found but arrow feature not enabled",
-                resolved_path
-            )
-            .into());
-        }
-    };
+    let mut interaction = crate::photon_arrow::read_photon_interaction_from_arrow(p)?;
 
     if let Some(message) = relaxation_warning(
         name,

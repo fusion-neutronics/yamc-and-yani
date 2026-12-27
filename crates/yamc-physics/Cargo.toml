@@ -16,14 +16,12 @@ serde = { version = "1.0", features = ["derive"] }
 smallvec = "1"
 yani = { path = "../yani" }
 yani-decay = { path = "../yani-decay" }
-yamc-element = { path = "../yamc-element", default-features = false }
-yamc-nuclide = { path = "../yamc-nuclide", default-features = false }
+yamc-element = { path = "../yamc-element" }
+yamc-nuclide = { path = "../yamc-nuclide" }
 yamc-particle = { path = "../yamc-particle" }
 yamc-rng = { path = "../yamc-rng" }
 
 [features]
-default = ["arrow"]
-arrow = ["yamc-nuclide/arrow", "yamc-element/arrow"]
 debug_diagnostics = []
 debug_history = ["yamc-particle/debug_history"]
 
