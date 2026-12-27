@@ -80,7 +80,7 @@ spheres.
 - [Validation](validation.md): what is covered, how results are graded and what is not covered yet
 - [V&V site](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/):
   browse and plot the results of each release
-- [V&V repository](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation):
+- [V&V repository](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation):
   the benchmark models, reference results and grading
 
 ## Getting help

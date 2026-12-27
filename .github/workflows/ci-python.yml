@@ -1224,7 +1224,7 @@ jobs:
       - name: Check out the benchmarks at that tag
         uses: actions/checkout@v7
         with:
-          repository: fusion-energy/yamc-and-yani-verification-and-validation
+          repository: fusion-neutronics/yamc-and-yani-verification-and-validation
           ref: ${{ steps.benchmarks.outputs.tag }}
           path: vv/.benchmarks/${{ steps.benchmarks.outputs.tag }}
 
@@ -1268,7 +1268,7 @@ jobs:
       - name: Check out the benchmarks at that tag
         uses: actions/checkout@v7
         with:
-          repository: fusion-energy/yamc-and-yani-verification-and-validation
+          repository: fusion-neutronics/yamc-and-yani-verification-and-validation
           ref: ${{ steps.benchmarks.outputs.tag }}
           path: vv/.benchmarks/${{ steps.benchmarks.outputs.tag }}
 

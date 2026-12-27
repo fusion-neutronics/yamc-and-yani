@@ -6,7 +6,7 @@ published results for the same cases, and every case can be inspected, plotted
 against its references, on the verification and validation site:
 
 **[The verification and validation site](https://fusion-energy.github.io/yamc-and-yani-verification-and-validation/)**,
-built from [the benchmarks repository](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation)
+built from [the benchmarks repository](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
 and the records attached to each release.
 
 The benchmark data, the other codes' results and the grading live in that

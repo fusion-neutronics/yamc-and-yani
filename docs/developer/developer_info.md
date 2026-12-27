@@ -205,7 +205,7 @@ different estimators retain statistical tolerances.
 
 Validation against an independent transport code lives in `vv/` in this
 repository, which builds each benchmark model in yamc from a spec in
-[yamc-and-yani-verification-and-validation](https://github.com/fusion-energy/yamc-and-yani-verification-and-validation)
+[yamc-and-yani-verification-and-validation](https://github.com/fusion-neutronics/yamc-and-yani-verification-and-validation)
 and grades it against the OpenMC records stored beside the spec. Every
 pull request builds and runs each of those models with a handful of particles
 (`pytest vv/tests`), so an API change that breaks one fails there; see
