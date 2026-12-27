@@ -37,6 +37,9 @@ const STEP_STREAM: u32 = 0x57E9_5EED;
 /// every transport's.
 const ESTIMATE_STREAM: u32 = 0xE571_AA7E;
 
+mod stages;
+use stages::Plan;
+
 /// Which of a coupled irradiation step's two transports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
@@ -349,1104 +352,87 @@ impl Model {
         processing: Option<yani_transmute::ProcessingRun<'_>>,
         damage: Option<&yani_transmute::DamageRequest>,
     ) -> Result<(TransmutationResults, StepTallies), Box<dyn std::error::Error>> {
-        yani_transmute::screening::check_threshold(product_threshold)?;
-        if processing.is_some() && uncertainty.is_some() {
-            return Err("data_uncertainty is not yet supported together with processing".into());
-        }
-        // Validate method
-        let is_independent = match method {
-            "independent" => true,
-            "coupled" => false,
-            _ => {
-                return Err(format!(
-                    "method must be \"independent\" or \"coupled\", got \"{method}\""
-                )
-                .into());
-            }
+        let plan = Plan::new(
+            self,
+            method,
+            schedule,
+            &chain,
+            &branch,
+            parts,
+            settings,
+            uncertainty,
+            product_threshold,
+            processing.as_ref().map(|run| run.processing),
+            damage,
+        )?;
+        self.load_transmutable(&plan)?;
+        let linked = match &processing {
+            Some(run) => self.link_materials(&plan, run)?,
+            None => Default::default(),
         };
-        // Coupled mode re-runs transport every step, so its rates carry noise
-        // and data draws that feed forward through the compositions;
-        // resampling one step's rates would not describe that. Each replica is
-        // the whole coupled run again instead, and what a replica cannot carry
-        // yet is refused here, before anything runs.
-        let coupled_replicas = match uncertainty {
-            Some(request) if !is_independent => {
-                Some(yani_transmute::coupled_uncertainty::CoupledReplicas::new(
-                    request, &chain, &branch,
-                )?)
-            }
-            _ => None,
+        let products = match self.scout(&plan)? {
+            Some(scout) => self.load_products(&plan, &scout, &linked)?,
+            None => Default::default(),
         };
-        // The per-history covariance of one transport is what independent mode
-        // resamples; coupled replicas measure the noise by rerunning instead.
-        let want_statistics = is_independent
-            && uncertainty
-                .is_some_and(|u| u.wants(yani_transmute::uncertainty::Source::Statistical));
-        // The interval productions independent mode re-splits the tallied
-        // partials with. A coupled replica tallies its own partials on its own
-        // production curves instead.
-        let want_isomer = is_independent
-            && uncertainty
-                .is_some_and(|u| u.wants(yani_transmute::uncertainty::Source::IsomerBranching));
-        let want_cross_sections = uncertainty
-            .is_some_and(|u| u.wants(yani_transmute::uncertainty::Source::CrossSections));
-        // With the cross sections perturbed, independent mode's single
-        // transport carries one likelihood-ratio weight per replica and
-        // tallies every rate per replica under it, so each replica's rates
-        // answer its own data. A coupled replica transports on its own data
-        // instead, so its transports carry no weights.
-        let replica_weights = uncertainty
-            .filter(|_| want_cross_sections && is_independent)
-            .map(|u| crate::model::TransportDataUncertainty {
-                seed: u.seed,
-                replicas: yani_transmute::uncertainty::transport_replicas_for(u),
-            });
-        if let Some(data) = &replica_weights {
-            // Refused before anything runs rather than after the scouting
-            // transport.
-            self.validate_data_uncertainty(data, true, false)?;
-        }
-
-        // Expand the schedule into per-step timesteps / source rates. The
-        // schedule guarantees at least one step, and equal lengths by
-        // construction (one rate and one duration per step).
-        let timesteps = schedule.timesteps();
-        let source_rates = schedule.source_rates();
-
-        // Validate inputs
-        for (i, &dt) in timesteps.iter().enumerate() {
-            if dt <= 0.0 {
-                return Err(format!("timestep[{i}] must be positive, got {dt}").into());
-            }
-        }
-        // Independent mode requires at least one non-zero source rate for the initial transport
-        if is_independent && !source_rates.iter().any(|&sr| sr > 0.0) {
-            return Err(
-                "independent mode requires at least one source_rate > 0 for initial transport"
-                    .into(),
-            );
-        }
-
-        // Find all transmutable materials and their cell indices
-        let transmutable_cells = self.find_transmutable_cells()?;
-        if transmutable_cells.is_empty() {
-            return Err(
-                "no material in the geometry is transmutable: pass transmutable=True to Material"
-                    .into(),
-            );
-        }
-
-        let has_nuclide_tallies = self.tallies.iter().any(|t| !t.nuclides.is_empty());
-
-        // Ensure nuclide data is loaded for all transmutable materials.
-        // This must happen before chain-walking and TransmutationTallies creation,
-        // both of which need nuclide_data to be populated.
-        for cell_indices in transmutable_cells.values() {
-            let cell_idx = cell_indices[0];
-            let first_mat_idx = self.geometry.cells()[cell_idx]
-                .material_idx
-                .expect("transmutable cell must have a material");
-            let material_arc = &self.geometry.materials()[first_mat_idx as usize];
-            if material_arc.nuclide_data.is_empty() {
-                let mut material = (**material_arc).clone();
-                material.ensure_nuclides_loaded()?;
-                self.store_transmutable(cell_indices, material);
-            }
-        }
-
-        // The materials only processing names, and per transmutable material
-        // the nuclides processing can bring in, whose cross sections its
-        // rates need although its composition does not hold them.
-        let mut receivers: Vec<Material> = Vec::new();
-        let mut brought: HashMap<u32, std::collections::BTreeSet<String>> = HashMap::new();
-        let processing_terms = processing.as_ref().map(|run| run.processing);
-        if let Some(run) = &processing {
-            let in_geometry: HashMap<u32, &Material> = self
-                .geometry
-                .materials()
-                .iter()
-                .filter_map(|m| m.get_material_id().map(|id| (id, m.as_ref())))
-                .collect();
-            for m in &run.receivers {
-                let Some(id) = m.get_material_id() else {
-                    continue;
-                };
-                if transmutable_cells.contains_key(&id) {
-                    continue;
-                }
-                if in_geometry.contains_key(&id) {
-                    return Err(format!(
-                        "processing names material {id}, which is in the geometry but not \
-                         transmutable; make it transmutable to process it"
-                    )
-                    .into());
-                }
-                receivers.push(match m.density_units {
-                    DensityUnits::Sum => m.clone(),
-                    _ => m.to_sum_mode()?,
-                });
-            }
-            let all: Vec<&Material> = transmutable_cells
-                .keys()
-                .filter_map(|id| in_geometry.get(id).copied())
-                .chain(&receivers)
-                .collect();
-            run.processing.check(&all, timesteps.len())?;
-            for &id in transmutable_cells.keys() {
-                brought.insert(id, run.processing.nuclides_into(id, &chain, &all));
-            }
-        }
-
-        let peak_source_rate = source_rates.iter().copied().fold(0.0, f64::max);
-
-        // Scouting transport: the flux spectrum the product screening solves
-        // against.
-        //
-        // A product's reaction rate comes from continuous-energy scoring during
-        // transport, but which products are worth scoring has to be known
-        // before the tallies are built. The flux moments this tally
-        // accumulates per union-grid bin (one binary search and two adds per
-        // track segment, whatever the nuclide count) give a fine-group
-        // spectrum, and a multigroup solve on it is all that deciding which
-        // products to carry needs.
-        //
-        // This runs before the products are loaded, so its tally carries only
-        // the material's own nuclides and costs a bare transport. In coupled
-        // mode the resulting product set is reused by every step, so the extra
-        // solve amortises; in independent mode it is the price of the single
-        // pruned solve that follows, which is cheaper than the unpruned one it
-        // replaces at any particle count worth running.
-        #[cfg(feature = "debug_timing")]
-        let scout_start = std::time::Instant::now();
-
-        let scout: Option<Arc<TransmutationTallies>> = if peak_source_rate > 0.0 {
-            // The transports below run with transmutation tallies, which keeps
-            // them quiet about the windows, so the warnings are said once here.
-            if crate::mpi_context::MpiContext::init().is_root() {
-                for f in self.check_weight_windows()? {
-                    if f.severity == crate::ww_diagnose::Severity::Warning {
-                        yamc_nuclide::output::warn(f.printed());
-                    }
-                }
-            }
-            if self.verbose.shows_progress() {
-                println!("Scouting transport for the flux spectrum the product screening needs...");
-            }
-            let scout = {
-                let seeded: HashMap<u32, &Material> = transmutable_cells
-                    .iter()
-                    .filter_map(|(&mat_id, indices)| {
-                        let idx = *indices.first()?;
-                        let slot = self.geometry.cells()[idx].material_idx?;
-                        let material = self.geometry.materials().get(slot as usize)?;
-                        Some((mat_id, material.as_ref()))
-                    })
-                    .collect();
-                Arc::new(TransmutationTallies::new(
-                    &transmutable_cells,
-                    &seeded,
-                    &chain,
-                    &branch,
-                    &HashMap::new(),
-                )?)
-            };
-            self.run_internal::<NoOpTracker>(settings, None, Some(Arc::clone(&scout)), false)?;
-            Some(scout)
-        } else {
-            // Nothing is irradiated, so no reaction can fire and no product
-            // needs a cross section: there is nothing to scout for.
-            None
-        };
-
-        #[cfg(feature = "debug_timing")]
-        eprintln!(
-            "[TIMING] Scouting transport for the product screening: {:.3}s",
-            scout_start.elapsed().as_secs_f64()
-        );
-
-        // Load cross sections for the products the irradiation populates, and
-        // nothing else.
-        //
-        // The chain's reachable closure is no guide: it saturates on one large
-        // strongly connected component, so Fe56, water and steel all reach the
-        // same few hundred reactive nuclides while a real solve of an iron
-        // sphere populates 49, and loading the closure is hundreds of MB. The
-        // screening solves the schedule on the scouting spectrum instead,
-        // loading a product once its atom fraction or its share of a decay
-        // quantity reaches `product_threshold` and solving again until nothing
-        // new crosses it (see
-        // `yani_transmute::screening`). A product left out still decays and is
-        // still produced; only its own reactions are dropped.
-        //
-        // These load at activation scope: the MTs the network names and no
-        // transport sections. A product enters the run at zero density and so
-        // cannot be collided on; if one later grows a density, the coupled
-        // loop's `ensure_nuclide_loaded` widens it to transport scope on
-        // demand.
-        #[cfg(feature = "debug_timing")]
-        let preload_start = std::time::Instant::now();
-
-        // Per material, the nuclides the tallies score: the composition and
-        // the screened products. A material missing from this map scores
-        // everything it has, which is what happens when nothing was
-        // irradiated.
-        let mut carried: HashMap<u32, std::collections::HashSet<String>> = HashMap::new();
-        let mut screenings: HashMap<u32, yani_transmute::ProductScreening> = HashMap::new();
-
-        if let Some(scout) = &scout {
-            for (&mat_id, cell_indices) in &transmutable_cells {
-                let cell_idx = cell_indices[0];
-                let first_mat_idx = self.geometry.cells()[cell_idx]
-                    .material_idx
-                    .expect("transmutable cell must have a material");
-                let material_arc = &self.geometry.materials()[first_mat_idx as usize];
-                let mut material = (**material_arc).clone();
-                let volume = self.transmutable_volume(cell_indices);
-
-                // The scouting flux on the tally's union grid, per unit source
-                // rate, as the shape the collapse takes and the magnitude each
-                // step scales it by. A material the scout never reached sees
-                // no flux and screens to its composition.
-                let Some(mut spectrum) = scout.flux_spectrum(mat_id, volume) else {
-                    continue;
-                };
-                let per_source: f64 = spectrum.masses.iter().sum();
-                if per_source.is_nan() || per_source <= 0.0 {
-                    continue;
-                }
-                for m in spectrum.masses.iter_mut() {
-                    *m /= per_source;
-                }
-                let steps: Vec<yani_transmute::TransmuteStep> = timesteps
-                    .iter()
-                    .zip(source_rates.iter())
-                    .map(|(&dt, &sr)| yani_transmute::TransmuteStep {
-                        dt,
-                        irradiation: (sr > 0.0).then_some((0, sr * per_source)),
-                    })
-                    .collect();
-                let before = material.nuclide_data.len();
-                let screening = yani_transmute::screen_activation_products(
-                    &mut material,
-                    &[spectrum],
-                    &steps,
-                    &chain,
-                    &branch,
-                    parts,
-                    None,
-                    None,
-                    product_threshold,
-                )
-                .map_err(|e| format!("material {mat_id}: {e}"))?;
-                if self.verbose.nuclear_data {
-                    println!(
-                        "Transmutation products for material {mat_id}: cross sections for {} of \
-                         the {} reactive nuclides the chain reaches, after {} screening \
-                         solve(s); {} populated below an atom fraction of {:e} react no further \
-                         (summed peak fraction {:.3e})",
-                        screening.loaded().len(),
-                        screening.closure,
-                        screening.rounds,
-                        screening.below_threshold.len(),
-                        screening.threshold,
-                        screening.dropped_fraction(),
-                    );
-                }
-                let mut keep: std::collections::HashSet<String> =
-                    screening.loaded().into_iter().collect();
-                if let Some(extra) = brought.get(&mat_id).filter(|b| !b.is_empty()) {
-                    yani_transmute::preload_activation_data(
-                        &mut material,
-                        &chain,
-                        &yani_transmute::activation_mts(&chain, &branch),
-                        None,
-                        None,
-                        extra,
-                    )
-                    .map_err(|e| format!("material {mat_id}: {e}"))?;
-                    keep.extend(extra.iter().cloned());
-                }
-                // The transport composition is not the screening's to rule
-                // on: those nuclides are collided on, not produced.
-                keep.extend(material.nuclides.keys().cloned());
-                carried.insert(mat_id, keep);
-                screenings.insert(mat_id, screening);
-
-                if material.nuclide_data.len() != before {
-                    // Validate temperature consistency after loading new nuclides
-                    if let Err(e) = material.validate_temperature_consistency() {
-                        yamc_nuclide::output::warn(format!(
-                            "Temperature inconsistency after loading transmutation products: {e}"
-                        ));
-                    }
-                    // Products are deliberately NOT seeded into `nuclides` at
-                    // zero density: that would put their energy grids into
-                    // every lookup, and activation-scope data has no transport
-                    // sections to offer transport anyway. Use full transport
-                    // MT filter so the microscopic XS cache is valid for
-                    // subsequent transport steps.
-                    let mt_filter = self.transport_mt_filter();
-                    material.invalidate_xs_cache();
-                    material.calculate_macroscopic_xs(&mt_filter, true);
-                    if has_nuclide_tallies {
-                        material.populate_per_nuclide_xs();
-                    }
-                    self.store_transmutable(cell_indices, material);
-                }
-            }
-        }
-
-        #[cfg(feature = "debug_timing")]
-        eprintln!(
-            "[TIMING] Pre-load daughter nuclides + initial XS: {:.3}s",
-            preload_start.elapsed().as_secs_f64()
-        );
-
-        // Build materials map for TransmutationTallies initialization
-        let materials_for_init: HashMap<u32, &Material> = transmutable_cells
-            .keys()
-            .filter_map(|&mat_id| {
-                transmutable_cells
-                    .get(&mat_id)
-                    .and_then(|indices| indices.first())
-                    .and_then(|&idx| {
-                        self.geometry.cells()[idx]
-                            .material_idx
-                            .and_then(|slot| self.geometry.materials().get(slot as usize))
-                    })
-                    .map(|m| (mat_id, m.as_ref()))
-            })
-            .collect();
-
-        // Create flux-weighted transmutation tallies. Normalization is by the
-        // true total source-particle count, accumulated chunk by chunk during
-        // transport, so no particle count is needed up front.
-        let dep_tallies = {
-            let tallies = TransmutationTallies::new(
-                &transmutable_cells,
-                &materials_for_init,
-                &chain,
-                &branch,
-                &carried,
-            )?;
-            // The per-history covariance the statistical source samples from.
-            // Off otherwise, so the default run allocates nothing for it.
-            let tallies = if want_statistics {
-                tallies.with_history_statistics()
-            } else {
-                tallies
-            };
-            // Each MF=40 state's production on its covariance intervals, which
-            // the isomer source re-splits the tallied partials with. Off
-            // without it. Before the replicas, which carry it per replica.
-            let tallies = if want_isomer {
-                tallies.with_isomer_intervals(&chain, &branch)?
-            } else {
-                tallies
-            };
-            // Every replica's tally under the transport's replica weights.
-            // Off without the cross-section source.
-            Arc::new(if let Some(data) = &replica_weights {
-                tallies.with_replicas(data.replicas, data.seed)
-            } else {
-                tallies
-            })
-        };
-
-        // Initialize results
-        let mut results = TransmutationResults::new(timesteps.to_vec());
-        if let Some(terms) = processing_terms {
-            results.processed = terms.material_ids();
-        }
-        // Before the first state, so each one is taken apart into the
-        // inventory and what the decay data has no record for.
-        // One lock for both: a guard held over a call's arguments would make a
-        // second Config::global() in them wait on itself.
-        let (decay_library, branching_sources) = {
-            let config = yamc_nuclide::config::Config::global();
-            (
-                config.transmutation_decay_data.clone(),
-                config.get_transmutation_branch_ratios(),
-            )
-        };
-        results.set_chain(Arc::clone(&chain), decay_library, branching_sources);
-        results.product_screening = screenings;
-        for receiver in &receivers {
-            let id = receiver.get_material_id().unwrap_or(0);
-            results.add_initial(id, receiver.clone(), vec![0.0; timesteps.len()]);
-            results.product_screening.insert(id, Default::default());
-        }
-        // The model's own tallies, finalized after each transport. A model
-        // without any finalizes nothing.
-        let mut step_tallies = StepTallies::default();
-        let snapshot_tallies = !self.tallies.is_empty();
-        let version = env!("CARGO_PKG_VERSION");
-
-        // Track full compositions (including all chain products) across steps.
-        // The cell material only has transport nuclides (with HDF5 data),
-        // but transmutation needs the full composition to carry forward products.
-        let mut full_compositions: HashMap<u32, Material> = HashMap::new();
-
-        // Store initial compositions (converted to atom densities [atoms/b-cm])
-        for (&mat_id, cell_indices) in &transmutable_cells {
-            let cell_idx = cell_indices[0]; // Use first cell as representative
-            let slot = self.geometry.cells()[cell_idx]
-                .material_idx
-                .expect("transmutable cell must have a material");
-            let material = self.geometry.materials()[slot as usize].as_ref();
-
-            // Convert initial material to "sum" mode (atom densities) for consistent results
-            let mut initial_material = material.clone();
-            let atoms_per_bcm = material.get_atoms_per_barn_cm()?;
-            initial_material.nuclides = atoms_per_bcm;
-            initial_material.density_units = DensityUnits::Sum;
-            initial_material.fraction_type = FractionType::Atom;
-            initial_material.density = None;
-            initial_material.volume = Some(self.transmutable_volume(cell_indices));
-
-            #[cfg(feature = "debug_transmutation")]
-            {
-                eprintln!(
-                    "[DEBUG transmutation] Initial composition for material {}:",
-                    mat_id
-                );
-                let mut nucs: Vec<_> = initial_material.nuclides.iter().collect();
-                nucs.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap());
-                for (name, density) in &nucs {
-                    eprintln!("  {:10} {:.6e} atoms/b-cm", name, density);
-                }
-            }
-
-            results.add_initial(mat_id, initial_material.clone(), source_rates.to_vec());
-            full_compositions.insert(mat_id, initial_material);
-        }
-
-        // Per-material spectrum weights folding each fissionable nuclide's
-        // tabulated fission yields against the flux it saw.
-        // Re-extracted per step in coupled mode, once up front in independent
-        // mode; empty for every material with nothing fissionable in it.
-        let mut fy_weights: HashMap<u32, FissionYieldWeights> = HashMap::new();
-
-        let mut tallied: HashMap<u32, yani_transmute::TransportTallied> = HashMap::new();
-        // Each material's flux from the one transport of independent mode,
-        // and per material the flux every schedule step was irradiated
-        // under, `None` for a cooling step: what the damage fold reads.
-        let mut independent_spectra: HashMap<u32, yani_transmute::MultigroupSpectrum> =
-            HashMap::new();
-        let mut step_spectra: StepSpectra = transmutable_cells
-            .keys()
-            .map(|&id| (id, Vec::new()))
-            .collect();
-        // The initial compositions the replicas start from, sum mode, with
-        // the nuclear data the fold reads.
-        let initial_for_replicas: HashMap<u32, Material> = if uncertainty.is_some() {
-            full_compositions.clone()
-        } else {
-            HashMap::new()
-        };
-
-        // Independent mode: run transport ONCE and extract micro rates (per-source-particle).
-        // These are scaled by each step's source_rate during transmutation.
-        let independent_micro_rates: Option<HashMap<u32, ReactionRates>> = if is_independent {
-            if self.verbose.shows_progress() {
-                println!("Independent mode: running single transport for micro reaction rates...");
-            }
-
-            dep_tallies.reset();
-
-            // With replica weights the one transport carries them; the
-            // nominal tallies it scores are those of a run without, bit for
-            // bit.
-            let transport_settings = crate::model::TransportSettings {
-                data_uncertainty: replica_weights,
-                ..settings.clone()
-            };
-            let timer = crate::util::timer::Timer::start();
-            self.run_internal::<NoOpTracker>(
-                &transport_settings,
-                None,
-                Some(Arc::clone(&dep_tallies)),
-                false,
-            )?;
-            if snapshot_tallies {
-                step_tallies.runs.push(self.tally_results(
-                    settings.seed,
-                    "cpu",
-                    timer.elapsed_secs(),
-                    version.to_string(),
-                )?);
-            }
-
-            // Extract rates with source_rate=1.0 to get per-source-particle micro rates
-            let mut micro_rates: HashMap<u32, ReactionRates> = HashMap::new();
-            // With uncertainty asked for, everything the replicas resample,
-            // at the same unit source rate.
-            if let Some(request) = uncertainty {
-                for (&mat_id, cell_indices) in &transmutable_cells {
-                    let slot = self.geometry.cells()[cell_indices[0]]
-                        .material_idx
-                        .expect("transmutable cell must have a material");
-                    let material = self.geometry.materials()[slot as usize].as_ref();
-                    let volume = self.transmutable_volume(cell_indices);
-                    let Some(spectrum) = dep_tallies.flux_spectrum(mat_id, volume) else {
-                        continue;
-                    };
-                    let statistics =
-                        if request.wants(yani_transmute::uncertainty::Source::Statistical) {
-                            dep_tallies.get_reaction_rate_covariance(mat_id, volume, 1.0)
-                        } else {
-                            None
-                        };
-                    tallied.insert(
-                        mat_id,
-                        yani_transmute::TransportTallied {
-                            rates: dep_tallies.get_reaction_rates(mat_id, volume, 1.0),
-                            partials: if branch.curves().is_empty() {
-                                HashMap::new()
-                            } else {
-                                dep_tallies.get_partial_rates(mat_id, volume, 1.0)
-                            },
-                            fy_weights: dep_tallies.get_fission_yield_weights(mat_id),
-                            spectrum,
-                            statistics,
-                            branch: Arc::clone(&branch),
-                            diagnostics: dep_tallies
-                                .get_branching_diagnostics(mat_id, volume, 1.0)
-                                .with_material(material),
-                            isomer: dep_tallies.get_isomer_productions(mat_id, volume, 1.0),
-                            replicas: dep_tallies.replica_tallied(mat_id, volume).map(|mut t| {
-                                t.resonance_parameters = resonance_methods(material);
-                                t
-                            }),
-                            draw_key: slot,
-                        },
-                    );
-                }
-            }
-            for (&mat_id, cell_indices) in &transmutable_cells {
-                let volume = self.transmutable_volume(cell_indices);
-                let mat_rates = dep_tallies.get_reaction_rates(mat_id, volume, 1.0);
-
-                // The fission-yield fold is a normalized shape, so the single
-                // transport of independent mode fixes it for every step just as
-                // it fixes the micro rates.
-                let mat_weights = dep_tallies.get_fission_yield_weights(mat_id);
-                if !mat_weights.is_empty() {
-                    fy_weights.insert(mat_id, mat_weights);
-                }
-
-                if !mat_rates.is_empty() {
-                    micro_rates.insert(mat_id, mat_rates);
-                }
-            }
-
-            if self.verbose.shows_progress() {
-                println!(
-                    "Independent mode: extracted micro rates for {} materials",
-                    micro_rates.len()
-                );
-            }
-            for (&mat_id, cell_indices) in &transmutable_cells {
-                let volume = self.transmutable_volume(cell_indices);
-                if let Some(s) = dep_tallies.flux_spectrum(mat_id, volume) {
-                    independent_spectra.insert(mat_id, s);
-                }
-            }
-            Some(micro_rates)
+        let tallies = self.rate_tallies(&plan, &products.carried)?;
+        let initial = self.initial_compositions(&plan)?;
+        let mut results = plan.results(products.screenings, &linked.receivers, &initial);
+        let mut single = if plan.independent {
+            Some(self.single_transport(&plan, &tallies)?)
         } else {
             None
         };
-
-        #[cfg(feature = "debug_timing")]
-        let transmutation_loop_start = std::time::Instant::now();
-
         // The geometry every coupled replica starts from: the one the nominal
-        // loop below starts from.
-        let replica_start = coupled_replicas
+        // loop starts from.
+        let start = plan
+            .coupled_replicas
             .as_ref()
             .map(|_| self.geometry.materials().to_vec());
-
-        // What every coupled step shares.
-        let solve = CoupledSolve {
-            cells: &transmutable_cells,
-            tallies: &dep_tallies,
-            chain: &chain,
-            branch: &branch,
-            parts,
-            has_nuclide_tallies,
-            processing: processing_terms,
+        let nominal = self.nominal_steps(
+            &plan,
+            &tallies,
+            single.as_mut(),
+            &initial,
+            linked.receivers,
+            &mut results,
+        )?;
+        let damage_data = match damage {
+            Some(_) => self.damage_data(&plan, &results)?,
+            None => HashMap::new(),
         };
-
-        // Transmutation loop
-        let mut t0 = 0.0;
-        for (step, (&dt, &source_rate)) in timesteps.iter().zip(source_rates.iter()).enumerate() {
-            if self.verbose.shows_progress() {
-                println!(
-                    "Transmutation step {}/{}: dt={:.2e} s, source_rate={:.2e} n/s",
-                    step + 1,
-                    timesteps.len(),
-                    dt,
-                    source_rate
-                );
-            }
-
-            #[cfg(feature = "debug_timing")]
-            let transmute_solve_start = std::time::Instant::now();
-
-            // Each material's end-of-step composition, the receivers' under
-            // processing, the edge rates each was solved with, the branching
-            // reports and, in coupled mode, the step's error estimates.
-            let (transmuted_materials, tanks, mut edges, mut step_reports, estimates, spectra) =
-                if source_rate > 0.0 && !is_independent {
-                    // Coupled mode: a predictor-corrector pair of transports.
-                    let outcome = self.coupled_irradiation_step(
-                        &solve,
-                        settings,
-                        (step, t0, dt, source_rate),
-                        &full_compositions,
-                        &receivers,
-                        (snapshot_tallies, true),
-                        &mut |_| Ok(false),
-                    )?;
-                    if let Some(run) = outcome.predictor_tallies {
-                        step_tallies.runs.push(run);
-                    }
-                    (
-                        outcome.solved,
-                        outcome.tanks,
-                        outcome.edges,
-                        outcome.reports,
-                        outcome.estimates,
-                        outcome.spectra,
-                    )
-                } else {
-                    // Independent mode scales the pre-computed micro rates by
-                    // this step's source rate; a cooldown has no reactions.
-                    let mut rates: HashMap<u32, ReactionRates> = HashMap::new();
-                    if source_rate > 0.0 {
-                        let micro = independent_micro_rates.as_ref().unwrap();
-                        for (&mat_id, micro_mat_rates) in micro {
-                            let mut scaled: ReactionRates = HashMap::new();
-                            for (nuclide, reactions) in micro_mat_rates {
-                                let mut scaled_rxns: HashMap<String, f64> = HashMap::new();
-                                for (rxn, &micro_rate) in reactions {
-                                    scaled_rxns.insert(rxn.clone(), micro_rate * source_rate);
-                                }
-                                scaled.insert(nuclide.clone(), scaled_rxns);
-                            }
-                            rates.insert(mat_id, scaled);
-                        }
-                    }
-                    // Isomeric-branching overlay (see `fold_step_branching`).
-                    let (folded_chains, step_reports) = if source_rate > 0.0 {
-                        self.fold_step_branching(
-                            &dep_tallies,
-                            &transmutable_cells,
-                            &chain,
-                            &branch,
-                            source_rate,
-                            step,
-                            &mut rates,
-                        )?
-                    } else {
-                        Default::default()
-                    };
-                    let (cells, tanks) = match processing_terms {
-                        None => (
-                            solve_step(
-                                &transmutable_cells,
-                                &full_compositions,
-                                &rates,
-                                &fy_weights,
-                                &folded_chains,
-                                &chain,
-                                parts,
-                                dt,
-                            ),
-                            Vec::new(),
-                        ),
-                        Some(terms) => solve_processed_step(
-                            terms,
-                            &full_compositions,
-                            &receivers,
-                            &rates,
-                            &fy_weights,
-                            &folded_chains,
-                            None,
-                            &chain,
-                            parts,
-                            (step, t0, dt),
-                        )?,
-                    };
-                    let cells = solved(cells)?;
-                    // The rates this step was actually solved with, split
-                    // over the edges they drove, on whichever chain each
-                    // material was folded onto. A cooldown passes no rates.
-                    let edges = cells
-                        .keys()
-                        .map(|&mat_id| {
-                            let edge_chain = folded_chains.get(&mat_id).unwrap_or(&chain);
-                            let edges = rates
-                                .get(&mat_id)
-                                .map(|mat_rates| {
-                                    (
-                                        yani::per_edge_rates(edge_chain, mat_rates),
-                                        yani::reaction_loss_rates(edge_chain, mat_rates),
-                                    )
-                                })
-                                .unwrap_or_default();
-                            (mat_id, edges)
-                        })
-                        .collect::<HashMap<_, _>>();
-                    // The one transport's flux drives every irradiated step.
-                    let spectra = if source_rate > 0.0 {
-                        independent_spectra.clone()
-                    } else {
-                        HashMap::new()
-                    };
-                    (cells, tanks, edges, step_reports, HashMap::new(), spectra)
-                };
-            t0 += dt;
-            for (&id, series) in step_spectra.iter_mut() {
-                series.push(spectra.get(&id).cloned());
-            }
-
-            // In independent mode every irradiation step shares the one run.
-            step_tallies
-                .steps
-                .push((source_rate > 0.0 && snapshot_tallies).then(|| step_tallies.runs.len() - 1));
-            step_tallies.rates.push(source_rate);
-
-            if !tanks.is_empty() {
-                for tank in &tanks {
-                    let id = tank.get_material_id().unwrap_or(0);
-                    results.add_step(id, tank.clone());
-                    results.add_step_rates(id, Default::default(), Default::default());
-                    results
-                        .branching_report
-                        .entry(id)
-                        .or_default()
-                        .push(Default::default());
-                }
-                receivers = tanks;
-            }
-
-            #[cfg(feature = "debug_timing")]
-            eprintln!(
-                "[TIMING] Step {} transport and transmutation solve: {:.3}s",
-                step + 1,
-                transmute_solve_start.elapsed().as_secs_f64()
-            );
-
-            // Apply results sequentially (updates shared state)
-            #[cfg(feature = "debug_timing")]
-            let material_update_start = std::time::Instant::now();
-
-            let mut ids: Vec<u32> = transmuted_materials.keys().copied().collect();
-            ids.sort_unstable();
-            for mat_id in ids {
-                let transmuted_material = transmuted_materials[&mat_id].clone();
-                let cell_indices = transmutable_cells.get(&mat_id).unwrap();
-
-                #[cfg(feature = "debug_transmutation")]
-                {
-                    eprintln!(
-                        "[DEBUG transmutation] Material {} step {} transmuted compositions:",
-                        mat_id, step
-                    );
-                    let mut nucs: Vec<_> = transmuted_material.nuclides.iter().collect();
-                    nucs.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap());
-                    for (name, density) in &nucs {
-                        if **density > 0.0 {
-                            eprintln!("  {:10} {:.6e} atoms/b-cm", name, density);
-                        }
-                    }
-                }
-
-                // Store full composition in results and for next step
-                results.add_step(mat_id, transmuted_material.clone());
-                full_compositions.insert(mat_id, transmuted_material.clone());
-
-                // The rates the step was solved with, split over the edges
-                // they drove: the burnup matrix's own numbers, so both
-                // methods report the same thing. A coupled step's are the
-                // mean over the step of its rates, which run linearly from
-                // the predictor's to the corrector's.
-                let (edges, losses) = edges.remove(&mat_id).unwrap_or_default();
-                results.add_step_rates(mat_id, edges, losses);
-                results
-                    .branching_report
-                    .entry(mat_id)
-                    .or_default()
-                    .push(step_reports.remove(&mat_id).unwrap_or_default());
-                if !is_independent {
-                    results
-                        .step_estimates
-                        .entry(mat_id)
-                        .or_default()
-                        .push(estimates.get(&mat_id).cloned());
-                }
-
-                // In independent mode, skip transport material updates (geometry is frozen)
-                if !is_independent {
-                    self.update_transport_material(
-                        step,
-                        mat_id,
-                        cell_indices,
-                        transmuted_material,
-                        has_nuclide_tallies,
-                        &mut |_| Ok(false),
-                    )?;
-                }
-            }
-
-            #[cfg(feature = "debug_timing")]
-            eprintln!(
-                "[TIMING] Step {} material update total: {:.3}s",
-                step + 1,
-                material_update_start.elapsed().as_secs_f64()
-            );
-        }
-
-        #[cfg(feature = "debug_timing")]
-        eprintln!(
-            "[TIMING] Total transmutation loop: {:.3}s",
-            transmutation_loop_start.elapsed().as_secs_f64()
-        );
-
-        // The data the damage fold reads, per material: its starting
-        // composition with the nuclear data the transport ended the run
-        // holding, so a product the coupled transport loaded is folded too,
-        // and MT=444 loaded into it. Before the replicas, which leave the
-        // geometry where they ended.
-        let mut damage_data: HashMap<u32, Material> = HashMap::new();
-        if damage.is_some() {
-            let mut ids: Vec<u32> = transmutable_cells.keys().copied().collect();
-            ids.sort_unstable();
-            for id in ids {
-                let states: Vec<Material> = (0..=timesteps.len())
-                    .filter_map(|i| results.get_material(id, i).cloned())
-                    .collect();
-                let mut data = states[0].clone();
-                for slot in self.transmutable_slots(&transmutable_cells[&id]) {
-                    let held = self.geometry.materials()[slot as usize].as_ref();
-                    for (name, nd) in &held.nuclide_data {
-                        data.nuclide_data
-                            .entry(name.clone())
-                            .or_insert_with(|| Arc::clone(nd));
-                    }
-                }
-                yani_transmute::load_damage_data(&mut data, &states)
-                    .map_err(|e| format!("material {id}: {e}"))?;
-                damage_data.insert(id, data);
-            }
-        }
-        // Per coupled replica, each material's damage-energy rates under its
-        // own flux and data, folded as the replica finishes.
-        let mut replica_damage: HashMap<u64, HashMap<u32, yani_transmute::TalliedReplica>> =
-            HashMap::new();
-
-        // Coupled uncertainty: the whole coupled run again per replica, from
-        // the geometry the nominal loop started from, after which the model
-        // is put back as the nominal loop left it, so the nominal results and
-        // the model are what a run without uncertainty gives.
-        if let (Some(replicas), Some(start)) = (&coupled_replicas, replica_start) {
-            let end = self.geometry.materials().to_vec();
-            let nominal: HashMap<u32, yani_transmute::coupled_uncertainty::Inventories> =
-                transmutable_cells
-                    .keys()
-                    .map(|&id| {
-                        let per_step = (1..=timesteps.len())
-                            .map(|i| {
-                                results
-                                    .get_material(id, i)
-                                    .map(|m| m.nuclides.clone())
-                                    .unwrap_or_default()
-                            })
-                            .collect();
-                        (id, per_step)
-                    })
-                    .collect();
-            let run = CoupledRun {
-                start: &start,
-                initial: &initial_for_replicas,
-                cells: &transmutable_cells,
-                tallies: &dep_tallies,
-                timesteps: &timesteps,
-                source_rates: &source_rates,
-                branch: &branch,
-                carried: &carried,
-                parts,
-                has_nuclide_tallies,
-            };
-            // Every nuclide of every material read in full with its
-            // covariance, and fielded, once for all the replicas.
-            let mut library = match uncertainty.filter(|_| replicas.cross_sections()) {
-                Some(request) => Some(crate::coupled_xs::CoupledCrossSections::new(
-                    &start,
-                    request.seed,
-                )?),
-                None => None,
-            };
-            let ensembles = replicas.run(
-                &chain,
-                &initial_for_replicas,
+        let replica_damage = match (&plan.coupled_replicas, start) {
+            (Some(replicas), Some(start)) => self.coupled_ensembles(
+                &plan,
+                replicas,
+                &tallies,
+                &products.carried,
+                &start,
+                &initial,
                 &nominal,
-                |these, k, edited| {
-                    if self.verbose.shows_progress() {
-                        println!("Coupled uncertainty: replica {}...", k + 1);
-                    }
-                    let replica_settings = crate::model::TransportSettings {
-                        seed: these.transport_seed(settings.seed, k),
-                        ..settings.clone()
-                    };
-                    let mut data = library
-                        .as_mut()
-                        .filter(|_| these.cross_sections())
-                        .map(|l| l.replica(k));
-                    let branch = these.branch(&branch, k);
-                    let (inventories, spectra) = self.coupled_replica(
-                        &run,
-                        edited,
-                        &branch,
-                        &replica_settings,
-                        data.as_mut(),
-                    )?;
-                    // The whole ensemble runs first; an attribution rerun of
-                    // the same index draws one source alone and is not it.
-                    if damage.is_some() && !replica_damage.contains_key(&k) {
-                        let mut folded = HashMap::new();
-                        for (&id, nominal) in &damage_data {
-                            let mut fold = nominal.clone();
-                            if let Some(d) = data.as_mut() {
-                                d.apply(&mut fold)?;
-                            }
-                            folded.insert(
-                                id,
-                                yani_transmute::tallied_replica(
-                                    &fold,
-                                    &nominal.nuclides,
-                                    inventories.get(&id).map_or(&[][..], Vec::as_slice),
-                                    &step_spectra[&id],
-                                    &spectra[&id],
-                                    &source_rates,
-                                ),
-                            );
-                        }
-                        replica_damage.insert(k, folded);
-                    }
-                    Ok::<_, Box<dyn std::error::Error>>(inventories)
-                },
-            );
-            self.geometry.materials_mut().clone_from_slice(&end);
-            for (id, (ensemble, mut info)) in ensembles? {
-                if let Some(l) = &library {
-                    l.report(id, &mut info);
-                }
-                results.uncertainty.insert(id, ensemble);
-                results.uncertainty_info.insert(id, info);
-            }
+                &damage_data,
+                &mut results,
+            )?,
+            _ => Default::default(),
+        };
+        if let (Some(request), Some(single)) = (uncertainty, &single) {
+            plan.resampled_ensembles(request, single, &initial, &mut results)?;
         }
-
-        // Uncertainty: resample what the single transport produced and re-solve
-        // the same schedule, per material, independently of the nominal loop
-        // above, which is untouched and so bit-identical either way.
-        if let Some(request) = uncertainty.filter(|_| is_independent) {
-            // The cross-material covariance links nuclides across the
-            // materials, so it is read from all of them at once, in slot
-            // order (each one's draw key): ids would make the order depend on
-            // what else the process built.
-            let mut resampled: Vec<(u32, &Material)> = initial_for_replicas
-                .iter()
-                .filter_map(|(id, m)| tallied.get(id).map(|t| (t.draw_key, m)))
-                .collect();
-            resampled.sort_by_key(|(key, _)| *key);
-            let materials: Vec<&Material> = resampled.iter().map(|(_, m)| *m).collect();
-            let cross = yani_transmute::transport_cross_material(&materials, &chain, request)?;
-            for (mat_id, material) in &initial_for_replicas {
-                let Some(transport) = tallied.get(mat_id) else {
-                    continue;
-                };
-                let (ensemble, info) = yani_transmute::transport_replicas(
-                    material,
-                    transport,
-                    &timesteps,
-                    &source_rates,
-                    &chain,
-                    parts,
-                    request,
-                    &cross,
-                )?;
-                results.uncertainty.insert(*mat_id, ensemble);
-                results.uncertainty_info.insert(*mat_id, info);
-                if let Some(c) = transport.statistics.clone() {
-                    results.rate_covariance.insert(*mat_id, c);
-                }
-            }
-        }
-
         if let Some(request) = damage {
-            let mut ids: Vec<u32> = damage_data.keys().copied().collect();
-            ids.sort_unstable();
-            for id in ids {
-                let states: Vec<Material> = (0..=timesteps.len())
-                    .filter_map(|i| results.get_material(id, i).cloned())
-                    .collect();
-                // Coupled: what each replica folded. Independent: each
-                // replica's own tallied flux on every irradiated step, read
-                // with the nominal data.
-                let replicas: Vec<yani_transmute::TalliedReplica> = if is_independent {
-                    tallied
-                        .get(&id)
-                        .and_then(|t| t.replicas.as_ref())
-                        .map(|t| {
-                            t.spectra
-                                .iter()
-                                .map(|own| {
-                                    yani_transmute::TalliedReplica::flux(
-                                        step_spectra[&id]
-                                            .iter()
-                                            .map(|s| s.as_ref().map(|_| own.clone()))
-                                            .collect(),
-                                    )
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                } else {
-                    (0..replica_damage.len() as u64)
-                        .map(|k| {
-                            replica_damage
-                                .get_mut(&k)
-                                .and_then(|r| r.remove(&id))
-                                .unwrap_or_default()
-                        })
-                        .collect()
-                };
-                let mut data = damage_data.remove(&id).expect("listed");
-                let out = yani_transmute::tallied_displacement_damage(
-                    &mut data,
-                    &states,
-                    &step_spectra[&id],
-                    &timesteps,
-                    &source_rates,
-                    request,
-                    results
-                        .uncertainty
-                        .get(&id)
-                        .map(|e| (e, replicas.as_slice())),
-                )
-                .map_err(|e| format!("material {id}: {e}"))?;
-                results.displacement_damage.insert(id, out);
-            }
+            plan.add_damage(
+                request,
+                damage_data,
+                &nominal,
+                single.as_ref(),
+                replica_damage,
+                &mut results,
+            )?;
         }
-
         // What the transports read, and what the chain was built from.
         results.data_releases = self.data_releases();
         results
             .data_releases
             .extend(yani_transmute::data_releases_read(parts, &branch, &[]));
-        Ok((results, step_tallies))
+        Ok((results, nominal.tallies))
     }
 }
 
@@ -1869,10 +855,7 @@ impl Model {
         let mut folded_chains: HashMap<u32, Arc<HashMap<String, ChainNuclide>>> = HashMap::new();
         let mut step_reports: HashMap<u32, Arc<yani_transmute::BranchingReport>> = HashMap::new();
         for (&mat_id, cell_indices) in cells {
-            let slot = self.geometry.cells()[cell_indices[0]]
-                .material_idx
-                .expect("transmutable cell must have a material");
-            let cell_material = self.geometry.materials()[slot as usize].as_ref();
+            let cell_material = self.transmutable_material(cell_indices);
             let volume = self.transmutable_volume(cell_indices);
             let diagnostics = dep_tallies
                 .get_branching_diagnostics(mat_id, volume, source_rate)
@@ -2187,17 +1170,9 @@ impl Model {
         let tallies = if Arc::ptr_eq(branch, run.branch) {
             Arc::clone(run.tallies)
         } else {
-            let materials: HashMap<u32, &Material> = run
-                .cells
-                .iter()
-                .filter_map(|(&id, cells)| {
-                    let slot = self.geometry.cells()[*cells.first()?].material_idx?;
-                    Some((id, self.geometry.materials().get(slot as usize)?.as_ref()))
-                })
-                .collect();
             Arc::new(TransmutationTallies::new(
                 run.cells,
-                &materials,
+                &self.transmutable_materials(run.cells),
                 chain,
                 branch,
                 run.carried,
@@ -2288,11 +1263,7 @@ impl Model {
         has_nuclide_tallies: bool,
         adjust: &mut dyn FnMut(&mut Material) -> Result<bool, String>,
     ) -> Result<(), String> {
-        let cell_idx = cell_indices[0];
-        let slot = self.geometry.cells()[cell_idx]
-            .material_idx
-            .expect("transmutable cell must have a material");
-        let cell_material = self.geometry.materials()[slot as usize].as_ref();
+        let cell_material = self.transmutable_material(cell_indices);
 
         // Build transport material: start from transmuted composition
         let mut transport_material = transmuted_material;
