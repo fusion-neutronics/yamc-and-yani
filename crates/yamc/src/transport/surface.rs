@@ -323,16 +323,15 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
         self.parted = w.bank.ww_splits();
         // A photon an aimed scatter sent streaming has arrived.
         w.particle.streaming = false;
-        w.score_collision(here, material, urr, photon_macro_xs.as_ref(), 1.0);
         #[cfg(feature = "debug_diagnostics")]
         crate::transport::debug::BATCH_COLLISIONS
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if w.is_photon() {
-            if let Some(macro_xs) = &photon_macro_xs {
-                self.photon_collision(here, material, macro_xs);
-            }
+            let xs = photon_macro_xs.expect("photon collision distance implies photon XS");
+            w.photon_collision(here, material, &xs, 1.0);
             return;
         }
+        w.score_collision(here, material, urr, None, 1.0);
         // On the smooth PCG path the flight (`xi1`) was drawn earlier but the
         // struck nuclide was deferred to here -- a real collision -- so `xi_n`
         // is consumed in the same per-step position as the GPU (nuclide-select
@@ -351,52 +350,6 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
             None => collision_data,
         };
         w.neutron_collision(here.cell, material, collision_data);
-    }
-
-    /// A photon's collision, its scatter aimed where the run aims them.
-    fn photon_collision(&mut self, here: &Place, material: &Material, macro_xs: &MacroPhotonXS) {
-        let w = &mut self.walk;
-        let ctx = w.ctx;
-        let incoming_energy = w.particle.energy;
-        let incoming_weight = w.particle.weight;
-        let banked = w.bank.len();
-        let entry = w.particle.importance_entry;
-        let aim = ctx.photon_aim.and_then(|a| {
-            a.for_collision(
-                ctx.weight_windows,
-                ctx.geometry,
-                w.particle,
-                ctx.photon_sight_from_neighbours,
-            )
-        });
-        let outcome = handle_photon_collision(
-            w.particle,
-            material,
-            macro_xs,
-            w.photon_xs,
-            w.bank,
-            ctx.photon_cutoff_energy,
-            aim.as_ref(),
-            w.rng,
-        );
-        // Set after the collision's secondaries are banked, so they do not
-        // inherit it.
-        w.particle.streaming = outcome.streams;
-        if outcome.mt == photon::PAIR_PRODUCTION_MT {
-            aim_annihilation(ctx, w.bank, banked, w.rng);
-        }
-        replica::inherit_replicas(w.particle, w.bank, banked);
-        w.inherit_importance(entry, banked);
-        // The outcome's scores take an aimed scatter's factor.
-        let weight = incoming_weight * outcome.weight_factor;
-        w.score_photon_heat(here, material, incoming_energy, weight, &outcome);
-        w.record_collision(
-            here.cell,
-            incoming_energy,
-            outcome.mt,
-            element_name(outcome.atomic_number),
-        );
-        w.check_window(here.cell);
     }
 }
 
