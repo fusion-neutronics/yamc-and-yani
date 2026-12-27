@@ -646,6 +646,7 @@ impl<'w, T: Tracker> Walk<'w, T> {
         let incoming_energy = self.particle.energy;
         let incoming_weight = self.particle.weight;
         let banked = self.bank.len();
+        let entry = self.particle.importance_entry;
         let outcome = handle_photon_collision(
             self.particle,
             material,
@@ -665,7 +666,7 @@ impl<'w, T: Tracker> Walk<'w, T> {
             element_name(outcome.atomic_number),
         );
         self.check_window(here.cell);
-        self.inherit_importance(banked);
+        self.inherit_importance(entry, banked);
     }
 }
 

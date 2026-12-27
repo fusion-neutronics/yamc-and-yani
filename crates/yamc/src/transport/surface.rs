@@ -360,6 +360,7 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
         let incoming_energy = w.particle.energy;
         let incoming_weight = w.particle.weight;
         let banked = w.bank.len();
+        let entry = w.particle.importance_entry;
         let aim = ctx.photon_aim.and_then(|a| {
             a.for_collision(
                 ctx.weight_windows,
@@ -385,7 +386,7 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
             aim_annihilation(ctx, w.bank, banked, w.rng);
         }
         replica::inherit_replicas(w.particle, w.bank, banked);
-        w.inherit_importance(banked);
+        w.inherit_importance(entry, banked);
         // The outcome's scores take an aimed scatter's factor.
         let weight = incoming_weight * outcome.weight_factor;
         w.score_photon_heat(here, material, incoming_energy, weight, &outcome);
