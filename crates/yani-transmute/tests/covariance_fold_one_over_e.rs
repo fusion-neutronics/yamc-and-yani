@@ -10,7 +10,7 @@
 //! the case the weight affects. Self-skips when the nuclear-data fixtures are
 //! missing.
 
-use crate::common::{irradiation_step, nuclide_material};
+use crate::common::{group_spectrum, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -19,8 +19,8 @@ mod common;
 use common::fe56_with_covariance;
 
 use yani_transmute::multigroup::{set_within_group_weight, within_group_weight, Weighting};
+use yani_transmute::transmute_material;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const GROUPS: [f64; 4] = [1.0e-5, 0.625, 1.0e5, 2.0e7];
 const FLUX: [f64; 3] = [1.0e12, 5.0e12, 1.0e14];
@@ -61,11 +61,10 @@ fn fold_info(data: &Path) -> yani_transmute::uncertainty::Info {
     let total: f64 = FLUX.iter().sum();
     let results = transmute_material(
         &mut material,
-        &[MultigroupSpectrum {
-            boundaries: GROUPS.to_vec(),
-            masses: FLUX.iter().map(|f| f / total).collect(),
-            flux_error: None,
-        }],
+        &[group_spectrum(
+            GROUPS.to_vec(),
+            FLUX.iter().map(|f| f / total).collect(),
+        )],
         &[irradiation_step(3600.0, total)],
         Arc::new(chain),
         &branch,

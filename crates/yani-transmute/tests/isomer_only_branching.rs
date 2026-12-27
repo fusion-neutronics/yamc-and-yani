@@ -18,7 +18,7 @@
 //! facts saying each list gives its isomer alone: the published subsection
 //! predates those facts, and the rule refuses a list without them.
 
-use crate::common::{irradiation_step, isomer_only, stable_nuclide};
+use crate::common::{group_spectrum, irradiation_step, isomer_only, stable_nuclide};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -169,11 +169,10 @@ fn branch() -> BranchTable {
 
 /// Thermal and 14 MeV flux in one spectrum, so both reactions fire.
 fn spectrum() -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 0.1, 1.0, 1.0e6, 1.35e7, 1.45e7, 2.0e7],
-        masses: vec![0.3, 0.2, 0.1, 0.0, 0.4, 0.0],
-        flux_error: None,
-    }
+    group_spectrum(
+        vec![1.0e-5, 0.1, 1.0, 1.0e6, 1.35e7, 1.45e7, 2.0e7],
+        vec![0.3, 0.2, 0.1, 0.0, 0.4, 0.0],
+    )
 }
 
 fn split_of(split: &[(String, f64)], target: &str) -> f64 {
@@ -325,11 +324,7 @@ fn shares(
 }
 
 fn group(masses: [f64; 3]) -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 0.1, 1.35e7, 1.45e7],
-        masses: masses.to_vec(),
-        flux_error: None,
-    }
+    group_spectrum(vec![1.0e-5, 0.1, 1.35e7, 1.45e7], masses.to_vec())
 }
 
 /// ENDF/B-VIII.1 itself: In115 capture makes In116_m1 at the evaluation's flat

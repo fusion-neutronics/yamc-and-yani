@@ -18,13 +18,15 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{data_present, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    data_present, point_neutrons, quiet_model, run_settings, sphere_geometry, tally_of,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
 
 use yamc::gpu::translate_for_gpu;
-use yamc::model::{Model, TrackingMode, Verbose};
+use yamc::model::Model;
 use yamc_gpu::common::tallies::{TalliesPack, TallyVarianceMode};
 use yamc_gpu::neutron::transport::{
     run_multi_cell_transport, run_multi_cell_transport_cpu, CoupledPhotonInputs, DecayPhotonInputs,
@@ -61,10 +63,8 @@ fn sphere_model(composition: &[(&str, f64)], density: f64, radius: f64, energy_e
         .unwrap();
     let geometry = sphere_geometry(radius, material);
     let source = point_neutrons(energy_ev);
-    let mut model = Model::new(geometry, vec![source], vec![]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], vec![]);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     model
 }
 
@@ -841,20 +841,14 @@ fn compare_bank_on(nuclide: &str, density: f64, radius: f64, energy_ev: f64, n: 
 
         // Dispatch: the same model with an equivalent single-bin flux tally.
         let mut disp_model = sphere_model(&[(nuclide, 1.0)], density, radius, energy_ev);
-        let mut tally = yamc_tallies::tally::Tally::new();
-        tally.filters.push(yamc_tallies::filter::Filter::Cell(
-            yamc_tallies::filter::cell::CellFilter::from_id(1),
+        let tally = Arc::new(tally_of(
+            "flux",
+            vec![yamc_tallies::filter::Filter::Cell(
+                yamc_tallies::filter::cell::CellFilter::from_id(1),
+            )],
         ));
-        tally.scores = vec!["flux".parse::<yamc_tallies::score::Score>().unwrap()];
-        tally.estimator = yamc_tallies::Estimator::TrackLength;
-        tally.reset_accumulation();
-        let tally = Arc::new(tally);
         disp_model.tallies = vec![Arc::clone(&tally)];
-        let settings = yamc::model::TransportSettings {
-            total_particles: Some(n),
-            seed,
-            ..Default::default()
-        };
+        let settings = run_settings(n, seed);
         yamc::gpu::run_on_gpu(&mut disp_model, &settings).expect("dispatch");
         let disp_flux: f64 = tally.get_mean().iter().sum();
 
@@ -1064,23 +1058,17 @@ fn compare_cpu_vs_twin(nuclide: &str, density: f64, radius: f64, energy_ev: f64,
 
         let mut cpu_model = sphere_model(&[(nuclide, 1.0)], density, radius, energy_ev);
         let mk = |score: &str| {
-            let mut t = yamc_tallies::tally::Tally::new();
-            t.filters.push(yamc_tallies::filter::Filter::Cell(
-                yamc_tallies::filter::cell::CellFilter::from_id(1),
-            ));
-            t.scores = vec![score.parse::<yamc_tallies::score::Score>().unwrap()];
-            t.estimator = yamc_tallies::Estimator::TrackLength;
-            t.reset_accumulation();
-            Arc::new(t)
+            Arc::new(tally_of(
+                score,
+                vec![yamc_tallies::filter::Filter::Cell(
+                    yamc_tallies::filter::cell::CellFilter::from_id(1),
+                )],
+            ))
         };
         let flux = mk("flux");
         let absorption = mk("absorption");
         cpu_model.tallies = vec![Arc::clone(&flux), Arc::clone(&absorption)];
-        let settings = yamc::model::TransportSettings {
-            total_particles: Some(n),
-            seed,
-            ..Default::default()
-        };
+        let settings = run_settings(n, seed);
         cpu_model.simulate_transport(&settings).expect("cpu run");
         let cpu_flux: f64 = flux.get_mean().iter().sum();
         let cpu_abs: f64 = absorption.get_mean().iter().sum();

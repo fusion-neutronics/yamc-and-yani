@@ -20,7 +20,7 @@
 //! fixture and, for the solve, the In115 cross sections, which
 //! `scripts/fetch_test_fixtures.py` fetches, and self-skip without them.
 
-use crate::common::irradiation_step;
+use crate::common::{group_spectrum, irradiation_step, replicas};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,7 +29,7 @@ use endf::radionuclide_production::LevelRoute;
 use yamc_materials::Material;
 use yani::{ChainNuclide, ChainReaction};
 use yani_convert::branching::{write_branching, BranchingRow, StateFacts};
-use yani_transmute::uncertainty::{DataUncertainty, Source};
+use yani_transmute::uncertainty::Source;
 use yani_transmute::{transmute_material, BranchingReport, MultigroupSpectrum, TransmuteStep};
 
 const IRDFF: &str = "irdff-ii";
@@ -452,13 +452,7 @@ fn solve(
     isomers: &[(&str, &str)],
 ) -> Outcome {
     let parent = material.nuclide_data.keys().next().expect("one").clone();
-    let request = DataUncertainty {
-        seed: 11,
-        samples: Some(16),
-        sources: vec![Source::IsomerBranching],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(16, 11, vec![Source::IsomerBranching]);
     let results = transmute_material(
         &mut material,
         &[spectrum],
@@ -571,11 +565,7 @@ fn niobium() -> Material {
 
 /// Two groups, 1-2 MeV and 13.5-14.5 MeV, each half the flux.
 fn two_groups() -> (MultigroupSpectrum, [(f64, f64, f64); 2]) {
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.0e6, 2.0e6, 1.35e7, 1.45e7],
-        masses: vec![0.5, 0.0, 0.5],
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(vec![1.0e6, 2.0e6, 1.35e7, 1.45e7], vec![0.5, 0.0, 0.5]);
     (spectrum, [(1.0e6, 2.0e6, 0.5), (1.35e7, 1.45e7, 0.5)])
 }
 
@@ -767,11 +757,7 @@ fn in115_names_irdff_ii_where_it_supplies_the_split_whatever_the_numbers() {
         )
         .expect("load");
         material.nuclide_data.insert("In115".to_string(), data);
-        let spectrum = MultigroupSpectrum {
-            boundaries: vec![1.35e7, 1.45e7],
-            masses: vec![1.0],
-            flux_error: None,
-        };
+        let spectrum = group_spectrum(vec![1.35e7, 1.45e7], vec![1.0]);
         solve(&loaded, material, spectrum, &isomers)
     };
     let irdff_first = run(&[IRDFF, ENDF]);
@@ -831,11 +817,7 @@ fn no_source_and_one_source_give_what_they_gave_before_to_the_bit() {
     let irdff = fixture(IRDFF).to_string_lossy().into_owned();
     let spectra = [
         two_groups().0,
-        MultigroupSpectrum {
-            boundaries: vec![1.35e7, 1.45e7],
-            masses: vec![1.0],
-            flux_error: None,
-        },
+        group_spectrum(vec![1.35e7, 1.45e7], vec![1.0]),
     ];
     let steps: Vec<TransmuteStep> = (0..2)
         .map(|i| TransmuteStep {
@@ -843,13 +825,7 @@ fn no_source_and_one_source_give_what_they_gave_before_to_the_bit() {
             irradiation: Some((i, FLUX)),
         })
         .collect();
-    let request = DataUncertainty {
-        seed: 11,
-        samples: Some(16),
-        sources: vec![Source::IsomerBranching],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(16, 11, vec![Source::IsomerBranching]);
     let run = |sources: &[(&str, &str)]| {
         let loaded = yani::load_chain_parts(&dir("decay"), Some(&dir("reactions")), None, sources)
             .expect("chain");

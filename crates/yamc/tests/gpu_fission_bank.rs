@@ -32,14 +32,15 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{
+    loaded_material, one_thread, point_neutrons, quiet_model, vacuum_sphere,
+};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_source::source::ParticleSource;
+use yamc::model::{Model, TransportSettings};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -85,10 +86,6 @@ fn fissile_sphere(nuclide: &str, r: f64, cell_id: u32) -> (Geometry, u32) {
     (geometry, cell_id)
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(14_000_000.0)
-}
-
 fn make_tally(cell_id: u32, score: Score, energy_bins: Option<Vec<f64>>) -> Arc<Tally> {
     let mut t = Tally::new();
     t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
@@ -119,17 +116,10 @@ fn build_model(
     tallies: Vec<Arc<Tally>>,
     fission_bank: bool,
 ) -> (Model, TransportSettings) {
-    let mut model = Model::new(geometry, vec![neutron_source()], tallies);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![point_neutrons(14_000_000.0)], tallies);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     model.gpu_fission_bank = fission_bank;
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PER_BATCH * N_BATCHES, SEED);
     (model, settings)
 }
 

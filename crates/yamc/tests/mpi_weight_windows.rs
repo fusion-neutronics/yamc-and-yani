@@ -9,11 +9,11 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::mpi::{rank_file, under_mpi_launcher};
+use crate::common::setup::{iron_sphere_model, run_settings};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use yamc::model::{Model, TransportSettings};
 use yamc::variance_reduction::WeightWindowGeneratorDeGVR;
 use yamc_particle::ParticleType;
 use yamc_tallies::RegularRectangularMesh;
@@ -21,22 +21,6 @@ use yamc_tallies::RegularRectangularMesh;
 const TEST_NAME: &str = "weight_windows_are_identical_on_every_rank";
 const OUT_DIR_ENV: &str = "YAMC_MPI_WW_OUT_DIR";
 const RANKS: usize = 2;
-
-/// A 14 MeV point source at the centre of a 30 cm iron sphere, with the
-/// window mesh inside the sphere.
-fn iron_sphere_model() -> Model {
-    let mut material = nuclide_material("Fe56", 7.87);
-    material.set_material_id(1);
-    material.set_temperature("294");
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/Fe56.arrow");
-    read_data(&mut material, &[("Fe56", &data.to_string_lossy())], &[]);
-
-    let geometry = sphere_geometry(30.0, material);
-
-    let source = point_neutrons(14.06e6);
-
-    Model::new(geometry, vec![source], Vec::new())
-}
 
 fn generator() -> WeightWindowGeneratorDeGVR {
     WeightWindowGeneratorDeGVR {
@@ -57,11 +41,7 @@ fn generator() -> WeightWindowGeneratorDeGVR {
 
 /// Lower bounds of the generated neutron window, at a fixed total budget.
 fn lower_bounds() -> Vec<f64> {
-    let settings = TransportSettings {
-        total_particles: Some(4000),
-        seed: 7,
-        ..Default::default()
-    };
+    let settings = run_settings(4000, 7);
     let (windows, _) = iron_sphere_model()
         .generate_weight_windows(&generator(), &settings, None)
         .expect("generate weight windows");
@@ -82,14 +62,6 @@ fn read_bounds(path: &Path) -> Vec<f64> {
         .lines()
         .map(|l| f64::from_bits(u64::from_str_radix(l, 16).expect("hex f64 bits")))
         .collect()
-}
-
-fn under_mpi_launcher() -> bool {
-    std::env::var("OMPI_COMM_WORLD_SIZE").is_ok() || std::env::var("PMI_SIZE").is_ok()
-}
-
-fn rank_file(dir: &Path, rank: i32) -> PathBuf {
-    dir.join(format!("rank{rank}.txt"))
 }
 
 #[test]

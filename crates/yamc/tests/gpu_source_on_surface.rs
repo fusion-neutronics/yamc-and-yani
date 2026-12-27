@@ -18,41 +18,22 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{above, below, nuclide_material, read_coupled_data};
+use crate::common::setup::{
+    above, below, isotropic, line, one_thread, quiet_model, tally_of, thin_beryllium,
+};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
-use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc::model::{Model, TransportSettings};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const TOTAL: usize = 20_000;
 const SEED: u64 = 1;
-
-/// Be9 at 1e-6 g/cm3: close to a void, so each cell's flux is mostly the
-/// uncollided track length of the half of the source heading into it.
-fn thin_beryllium(id: u32, nuclide_dir: &str, element_dir: &str) -> Material {
-    let mut material = nuclide_material("Be9", 1e-6);
-    material.set_material_id(id);
-    material.set_temperature("294");
-    read_coupled_data(
-        &mut material,
-        &[("Be9", nuclide_dir)],
-        &[("Be", element_dir)],
-    );
-    material
-}
 
 fn plane(id: usize, normal: [f64; 3], d: f64, boundary: BoundaryType) -> Arc<Surface> {
     Arc::new(Surface::new_plane(
@@ -97,12 +78,7 @@ fn split_box(zf: f64, nuclide_dir: &str, element_dir: &str) -> Geometry {
 
 fn point_source(zf: f64, photon: bool) -> ParticleSource {
     let energy = if photon { 1.0e6 } else { 14.06e6 };
-    let source = Source {
-        space: SourceSpatialDistribution::Point(Point::new([500.0, 500.0, zf])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![energy], vec![1.0]).unwrap()),
-        strength: 1.0,
-    };
+    let source = isotropic([500.0, 500.0, zf], line(energy));
     if photon {
         ParticleSource::Photon(source)
     } else {
@@ -111,36 +87,26 @@ fn point_source(zf: f64, photon: bool) -> ParticleSource {
 }
 
 fn cell_flux_tally() -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters
-        .push(Filter::Cell(CellFilter::from_ids(vec![1, 2])));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_ids(vec![1, 2]))],
+    ))
 }
 
 fn build(zf: f64, photon: bool, nuclide_dir: &str, element_dir: &str) -> (Model, Arc<Tally>) {
     let tally = cell_flux_tally();
-    let mut model = Model::new(
+    let mut model = quiet_model(
         split_box(zf, nuclide_dir, element_dir),
         vec![point_source(zf, photon)],
         vec![tally.clone()],
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     // A loss must show up in the assertions below, not abort the run.
     model.max_lost_particles = usize::MAX;
     (model, tally)
 }
 
 fn settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(TOTAL),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    }
+    one_thread(TOTAL, SEED)
 }
 
 /// Runs the model with the source on the plane on both backends and checks

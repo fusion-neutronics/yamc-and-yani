@@ -31,7 +31,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, one_thread, point_neutrons, tally_of, vacuum_sphere};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
@@ -42,7 +42,6 @@ use yamc_materials::Material;
 use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 fn data_present() -> bool {
@@ -83,22 +82,14 @@ fn model_with_flux_tally(
 ) -> (Model, Arc<Tally>, TransportSettings) {
     let (geometry, source, mat_cell_id) = fe_sphere_with_implicit_complement(radius);
 
-    let mut tally = Tally::new();
-    tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(mat_cell_id)));
-    tally.scores = vec![Score::Flux(FluxScore)];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_id(mat_cell_id))],
+    ));
 
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = 5_000;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(n_particles, seed);
     (model, tally, settings)
 }
 

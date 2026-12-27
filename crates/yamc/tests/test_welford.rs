@@ -9,12 +9,12 @@
 //!    tolerance band based on the per-batch std-error-of-std-error.
 //! 3. `get_n_realizations()` returns the count of source histories
 //!    processed (`particles × batches`), not the batch count.
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, run_settings, vacuum_sphere};
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{Mt, ReactionRateScore, Score, Tally};
 use yamc_tallies::CellFilter;
@@ -44,11 +44,7 @@ fn run_li6_sim(seed: u64, particles: usize, batches: usize) -> Arc<Tally> {
 
     let mut model = Model::new(geometry, vec![source], vec![Arc::new(tally)]);
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(particles * batches),
-            seed,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(particles * batches, seed))
         .unwrap();
     Arc::clone(&model.tallies[0])
 }

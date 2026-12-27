@@ -18,7 +18,7 @@
 //! Self-skips when the nuclear-data fixtures are missing, the way every other
 //! test that needs them does.
 
-use crate::common::{loaded, nuclide_material};
+use crate::common::{nuclide_material, owned_chain};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -32,10 +32,6 @@ const CR52_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-024_Cr_052_trimme
 /// every Cr52 (n,p) block.
 const GROUPS: [f64; 2] = [14.0e6, 14.2e6];
 const FLUX: [f64; 1] = [1.0];
-
-fn chain() -> HashMap<String, yani::ChainNuclide> {
-    (*loaded().0).clone()
-}
 
 /// A copy of the cached Cr52 directory with `covariance.arrow` written into it.
 fn cr52_with_covariance(tmp: &Path) -> Option<PathBuf> {
@@ -86,7 +82,7 @@ fn cr52_np_folds_to_the_tapes_sigma_at_14_mev() {
         return;
     };
     let material = chromium(&dir);
-    let chain = chain();
+    let chain = owned_chain();
 
     let (rates, _) = compute_multigroup_reaction_rates(&material, &chain, &FLUX, &GROUPS, 1.0);
     let (folded, coverage) = fold_rate_covariance(

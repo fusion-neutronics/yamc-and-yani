@@ -14,11 +14,10 @@
 //! whether the neutrons are born inside the band. Needs the W186 neutron and
 //! W photon fixtures, and skips without them.
 
-use crate::common::setup::{point_neutrons, sphere_geometry};
-use std::collections::HashMap;
+use crate::common::setup::{coupled_tungsten, point_neutrons, run_settings, sphere_geometry};
 use std::sync::Arc;
 
-use yamc::model::{ElectronTreatment, Model, TransportSettings, Verbose};
+use yamc::model::{ElectronTreatment, Model, Verbose};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
@@ -26,31 +25,6 @@ use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
-
-fn tungsten() -> Option<Material> {
-    let neutron = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/W186.arrow");
-    let photon = yamc_test_cache::element("W")?;
-    if !neutron.join("urr.arrow").is_file() {
-        return None;
-    }
-    let mut m = Material::new(
-        HashMap::from([("W186".to_string(), 1.0)]),
-        "atom",
-        "g/cm3",
-        Some(19.3),
-    )
-    .ok()?;
-    m.set_material_id(1);
-    m.set_temperature("294");
-    let photon_paths = HashMap::from([("W".to_string(), photon)]);
-    m.read_nuclear_data(
-        &HashMap::from([("W186".to_string(), neutron.to_string_lossy().into_owned())]),
-        Some(&photon_paths),
-    )
-    .ok()?;
-    m.init_photon_data(&photon_paths).ok()?;
-    Some(m)
-}
 
 /// Photon energy per capture, and its relative standard error, for neutrons
 /// born at `energy` at the centre of a tungsten sphere.
@@ -80,11 +54,7 @@ fn photon_energy_per_capture(material: Material, energy: f64, particles: usize) 
     model.transport_secondary_photons = true;
     model.electron_treatment = ElectronTreatment::Local;
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(particles),
-            seed: 5,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(particles, 5))
         .expect("transport");
     let (c, sc) = (
         tallies[0].total_mean(),
@@ -100,7 +70,7 @@ fn photon_energy_per_capture(material: Material, energy: f64, particles: usize) 
 
 #[test]
 fn photon_energy_per_capture_does_not_depend_on_the_band() {
-    let Some(m) = tungsten() else {
+    let Some(m) = coupled_tungsten() else {
         eprintln!("skipping: W186 or W photon fixtures missing");
         return;
     };

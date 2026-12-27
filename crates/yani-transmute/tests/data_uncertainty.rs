@@ -13,9 +13,11 @@
 //! Self-skips when the nuclear-data fixtures are missing, the way every other
 //! test that needs them does.
 
-use crate::common::{clear_stated_uncertainties, cooling_step, irradiation_step, nuclide_material};
+use crate::common::{
+    clear_stated_uncertainties, cooling_step, group_spectrum, interrupted, iron_from,
+    irradiation_step, replicas, skip,
+};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 
 mod common;
@@ -54,18 +56,6 @@ fn branch() -> &'static yani::BranchTable {
     &loaded().1
 }
 
-fn iron(data: &Path) -> Material {
-    let mut m = nuclide_material("Fe56");
-    m.density = Some(7.87);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), data.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read Fe56");
-    m
-}
-
 /// One hour of irradiation, then one hour of cooling.
 fn schedule() -> Vec<TransmuteStep> {
     vec![
@@ -76,11 +66,10 @@ fn schedule() -> Vec<TransmuteStep> {
 
 fn spectra() -> Vec<MultigroupSpectrum> {
     let total: f64 = FLUX.iter().sum();
-    vec![MultigroupSpectrum {
-        boundaries: GROUPS.to_vec(),
-        masses: FLUX.iter().map(|f| f / total).collect(),
-        flux_error: None,
-    }]
+    vec![group_spectrum(
+        GROUPS.to_vec(),
+        FLUX.iter().map(|f| f / total).collect(),
+    )]
 }
 
 fn run(
@@ -99,10 +88,6 @@ fn run(
     .expect("transmute")
 }
 
-fn skip(what: &str) {
-    eprintln!("skipping: {what} (nuclear-data fixtures missing)");
-}
-
 /// The headline: an irradiated iron foil's Mn56 comes back with a sigma on it.
 #[test]
 fn mn56_gets_a_nuclear_data_uncertainty() {
@@ -110,7 +95,7 @@ fn mn56_gets_a_nuclear_data_uncertainty() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("mn56_gets_a_nuclear_data_uncertainty");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
 
     let results = run(
@@ -174,7 +159,7 @@ fn the_means_are_bit_identical_with_and_without_uncertainty() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("the_means_are_bit_identical_with_and_without_uncertainty");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
 
     let plain = run(&mut material, None);
@@ -210,7 +195,7 @@ fn nothing_is_allocated_when_uncertainty_is_not_requested() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("nothing_is_allocated_when_uncertainty_is_not_requested");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
 
     let results = run(&mut material, None);
@@ -226,7 +211,7 @@ fn the_same_seed_reproduces_the_same_uncertainty() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("the_same_seed_reproduces_the_same_uncertainty");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
     let mut at = |seed| {
         run(
@@ -252,7 +237,7 @@ fn the_starting_inventory_has_no_uncertainty() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("the_starting_inventory_has_no_uncertainty");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
     let results = run(
         &mut material,
@@ -276,7 +261,7 @@ fn nuclides_without_covariance_are_named_in_the_report() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("nuclides_without_covariance_are_named_in_the_report");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
 
     let results = run(
         &mut material,
@@ -319,7 +304,7 @@ fn the_per_replica_inventories_are_available() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("the_per_replica_inventories_are_available");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
     let results = run(
         &mut material,
@@ -364,7 +349,7 @@ fn the_adaptive_driver_converges_and_says_so() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("the_adaptive_driver_converges_and_says_so");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let results = run(
         &mut material,
         Some(&DataUncertainty {
@@ -400,7 +385,7 @@ fn an_interrupt_keeps_the_replicas_done() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("an_interrupt_keeps_the_replicas_done");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let request = DataUncertainty {
         seed: 11,
         samples: None,
@@ -418,20 +403,6 @@ fn an_interrupt_keeps_the_replicas_done() {
     assert!(results.get_nuclide_uncertainty(id, "Mn56", 1).unwrap() > 0.0);
 }
 
-thread_local! {
-    /// Set by a test on its own thread, so the interrupt reaches only its run.
-    static INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Run `f` with Ctrl-C pressed during its first block.
-fn interrupted<T>(f: impl FnOnce() -> T) -> T {
-    yani_transmute::uncertainty::set_interrupt_check(|| INTERRUPTED.with(|c| c.get()));
-    INTERRUPTED.with(|c| c.set(true));
-    let out = f();
-    INTERRUPTED.with(|c| c.set(false));
-    out
-}
-
 /// Switching the only source off leaves nothing to sample, and says so.
 ///
 /// The baseline for "add a source, watch sigma grow": with every source off the
@@ -445,29 +416,14 @@ fn a_source_switched_off_contributes_nothing() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("a_source_switched_off_contributes_nothing");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
 
     let with = run(
         &mut material,
-        Some(&DataUncertainty {
-            seed: 4,
-            samples: Some(64),
-            sources: vec![Source::CrossSections],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(64, 4, vec![Source::CrossSections])),
     );
-    let without = run(
-        &mut material,
-        Some(&DataUncertainty {
-            seed: 4,
-            samples: Some(64),
-            sources: Default::default(),
-            attribution: false,
-            ..Default::default()
-        }),
-    );
+    let without = run(&mut material, Some(&replicas(64, 4, Default::default())));
 
     let on = with
         .get_nuclide_uncertainty(id, "Mn56", 1)
@@ -501,22 +457,13 @@ fn adding_a_source_never_decreases_the_uncertainty() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("adding_a_source_never_decreases_the_uncertainty");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
 
     let mut sigma = |sources: Vec<Source>| {
-        run(
-            &mut material,
-            Some(&DataUncertainty {
-                seed: 8,
-                samples: Some(96),
-                sources,
-                attribution: false,
-                ..Default::default()
-            }),
-        )
-        .get_nuclide_uncertainty(id, "Mn56", 1)
-        .expect("requested")
+        run(&mut material, Some(&replicas(96, 8, sources)))
+            .get_nuclide_uncertainty(id, "Mn56", 1)
+            .expect("requested")
     };
 
     let one = sigma(vec![Source::CrossSections]);
@@ -540,7 +487,7 @@ fn a_flux_error_moves_the_inventory_on_its_own() {
     let Some(dir) = yamc_test_cache::nuclide("Fe56") else {
         return skip("a_flux_error_moves_the_inventory_on_its_own");
     };
-    let mut material = iron(std::path::Path::new(&dir));
+    let mut material = iron_from(std::path::Path::new(&dir));
     let id = material.get_material_id().unwrap_or(0);
 
     // 10% on every bin.
@@ -563,13 +510,7 @@ fn a_flux_error_moves_the_inventory_on_its_own() {
         chain(),
         branch(),
         Default::default(),
-        Some(&DataUncertainty {
-            seed: 77,
-            samples: Some(256),
-            sources: vec![Source::FluxSpectrum],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(256, 77, vec![Source::FluxSpectrum])),
     )
     .expect("transmute");
 
@@ -607,7 +548,7 @@ fn a_spectrum_without_an_error_is_reported_not_assumed_exact() {
     let Some(dir) = yamc_test_cache::nuclide("Fe56") else {
         return skip("a_spectrum_without_an_error_is_reported_not_assumed_exact");
     };
-    let mut material = iron(std::path::Path::new(&dir));
+    let mut material = iron_from(std::path::Path::new(&dir));
     let id = material.get_material_id().unwrap_or(0);
 
     let results = transmute_material(
@@ -617,13 +558,7 @@ fn a_spectrum_without_an_error_is_reported_not_assumed_exact() {
         chain(),
         branch(),
         Default::default(),
-        Some(&DataUncertainty {
-            seed: 5,
-            samples: Some(32),
-            sources: vec![Source::FluxSpectrum],
-            attribution: false,
-            ..Default::default()
-        }),
+        Some(&replicas(32, 5, vec![Source::FluxSpectrum])),
     )
     .expect("transmute");
 
@@ -663,7 +598,7 @@ fn a_source_switched_off_is_named_as_held() {
         ),
     }];
     let held = |spectra: &[MultigroupSpectrum], sources: Vec<Source>| {
-        let mut material = iron(std::path::Path::new(&dir));
+        let mut material = iron_from(std::path::Path::new(&dir));
         transmute_material(
             &mut material,
             spectra,
@@ -671,13 +606,7 @@ fn a_source_switched_off_is_named_as_held() {
             chain(),
             branch(),
             Default::default(),
-            Some(&DataUncertainty {
-                seed: 7,
-                samples: Some(8),
-                sources,
-                attribution: false,
-                ..Default::default()
-            }),
+            Some(&replicas(8, 7, sources)),
         )
         .expect("transmute")
         .uncertainty_info
@@ -738,7 +667,7 @@ fn the_inventory_spread_scales_with_the_flux_error() {
     let Some(dir) = yamc_test_cache::nuclide("Fe56") else {
         return skip("the_inventory_spread_scales_with_the_flux_error");
     };
-    let mut material = iron(std::path::Path::new(&dir));
+    let mut material = iron_from(std::path::Path::new(&dir));
     let id = material.get_material_id().unwrap_or(0);
     let total: f64 = FLUX.iter().sum();
 
@@ -759,13 +688,7 @@ fn the_inventory_spread_scales_with_the_flux_error() {
             chain(),
             branch(),
             Default::default(),
-            Some(&DataUncertainty {
-                seed: 31,
-                samples: Some(256),
-                sources: vec![Source::FluxSpectrum],
-                attribution: false,
-                ..Default::default()
-            }),
+            Some(&replicas(256, 31, vec![Source::FluxSpectrum])),
         )
         .expect("transmute")
         .get_nuclide_uncertainty(id, "Mn56", 1)
@@ -791,7 +714,7 @@ fn the_cross_section_attribution_names_the_evaluation() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("the_cross_section_attribution_names_the_evaluation");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let id = material.get_material_id().unwrap_or(0);
     let results = run(
         &mut material,
@@ -842,7 +765,7 @@ fn fe56_np_is_not_covered_where_its_variance_is_zero() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("fe56_np_is_not_covered_where_its_variance_is_zero");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let results = run(
         &mut material,
         Some(&DataUncertainty {
@@ -874,7 +797,7 @@ fn a_dilute_fold_reports_no_partials_off_the_rate() {
     let Some(dir) = fe56_with_covariance(tmp.path()) else {
         return skip("a_dilute_fold_reports_no_partials_off_the_rate");
     };
-    let mut material = iron(&dir);
+    let mut material = iron_from(&dir);
     let results = run(
         &mut material,
         Some(&DataUncertainty {

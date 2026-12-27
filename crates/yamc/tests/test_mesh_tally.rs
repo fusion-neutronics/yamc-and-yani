@@ -1,5 +1,5 @@
 // Test mesh tally functionality
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, run_settings, vacuum_sphere};
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
@@ -14,11 +14,7 @@ use yamc_tallies::tally::{FluxScore, HeatingScore, Score, Tally};
 /// Shared transport settings for the mesh-tally simulations: 100 histories at
 /// a fixed seed.
 fn mesh_settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(100),
-        seed: 42,
-        ..Default::default()
-    }
+    run_settings(100, 42)
 }
 
 #[test]

@@ -7,59 +7,26 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, vacuum_sphere};
-use std::collections::HashMap;
+use crate::common::setup::{
+    nuclide_material, point_neutrons, read_data, run_settings, vacuum_sphere,
+};
+use crate::common::transmutation::tungsten_capture_chain;
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings, Verbose};
+use yamc::model::{Model, Verbose};
 use yamc_tallies::score::{DamageEnergyScore, Score};
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
-use yani::{BranchTable, ChainNuclide, ChainReaction};
+use yani::BranchTable;
 use yani_transmute::uncertainty::{DataUncertainty, Source as UncertaintySource};
 use yani_transmute::{DamageRequest, Schedule, ScheduleStep, TransmutationResults};
 
 const RADIUS: f64 = 10.0;
 const RATE: f64 = 1.0e17;
 const DAY: f64 = 86400.0;
-
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        decay_energy: 0.0,
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-        half_life_uncertainty: None,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-    }
-}
-
-/// W186 captures to a stable W187, and nothing else happens.
-fn chain() -> Arc<HashMap<String, ChainNuclide>> {
-    let capture = ChainReaction {
-        kind: "(n,gamma)".to_string(),
-        target: Some("W187".to_string()),
-        branching: 1.0,
-        q_value: None,
-        branching_uncertainty: None,
-        evaluated_branching: None,
-        multiplicity: None,
-    };
-    Arc::new(HashMap::from([
-        ("W186".to_string(), nuclide("W186", vec![capture])),
-        ("W187".to_string(), nuclide("W187", vec![])),
-    ]))
-}
 
 /// A W186 sphere around a 14.1 MeV point source, irradiated for a day and
 /// cooled for a day, with a track-length damage-energy tally over it.
@@ -93,16 +60,12 @@ fn run(
         is_pulse: rate > 0.0,
     };
     let schedule = Schedule::new(vec![step(RATE), step(0.0)]).unwrap();
-    let settings = TransportSettings {
-        total_particles: Some(4_000),
-        seed: 7,
-        ..Default::default()
-    };
+    let settings = run_settings(4_000, 7);
     let (results, tallies) = model
         .transmute_with_tallies(
             method,
             &schedule,
-            chain(),
+            tungsten_capture_chain(),
             Arc::new(BranchTable::new()),
             Default::default(),
             &settings,

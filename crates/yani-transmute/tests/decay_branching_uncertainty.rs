@@ -15,7 +15,7 @@
 //!
 //! Needs no nuclear data: nothing is irradiated.
 
-use crate::common::{cooling_step, nuclide_material};
+use crate::common::{cooling_step, group_spectrum, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -23,8 +23,8 @@ use yamc_materials::Material;
 use yani_transmute::n1s_uncertainty::{
     time_correction_factor_ensemble, N1S_LINES_NOT_PERTURBED, N1S_PHOTONS_NOT_PERTURBED,
 };
+use yani_transmute::transmute_material;
 use yani_transmute::uncertainty::{DataUncertainty, Info, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum};
 
 const N0: f64 = 1.0e-3;
 const HALF_LIFE: f64 = 3600.0;
@@ -169,11 +169,7 @@ fn cool(
     }
     material.set_temperature("294");
     // Never folded: a decay-only schedule reads no cross section.
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 2.0e7],
-        masses: vec![1.0],
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(vec![1.0e-5, 2.0e7], vec![1.0]);
     let steps = [cooling_step(HALF_LIFE)];
     transmute_material(
         &mut material,
@@ -566,11 +562,7 @@ fn endf_b8_1_pa230_spreads_its_daughters_by_their_ratios() {
     material.nuclides.insert("Pa230".to_string(), N0);
     material.set_temperature("294");
     material.volume = Some(1.0);
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 2.0e7],
-        masses: vec![1.0],
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(vec![1.0e-5, 2.0e7], vec![1.0]);
     let steps = [cooling_step(30.0 * 86400.0)];
     let results = transmute_material(
         &mut material,
@@ -635,11 +627,7 @@ fn decay_real(
     material.nuclides.insert(parent.to_string(), N0);
     material.set_temperature("294");
     material.volume = Some(1.0);
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 2.0e7],
-        masses: vec![1.0],
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(vec![1.0e-5, 2.0e7], vec![1.0]);
     let steps = [cooling_step(dt)];
     transmute_material(
         &mut material,

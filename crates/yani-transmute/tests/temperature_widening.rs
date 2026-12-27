@@ -13,12 +13,12 @@
 //! Needs a multi-temperature nuclide, and no such fixture is committed, so this
 //! self-skips.
 
-use crate::common::{branch, chain, irradiation_step, nuclide_material};
+use crate::common::{branch, chain, group_spectrum, irradiation_step, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material, MultigroupSpectrum};
+use yani_transmute::transmute_material;
 
 fn fe56_cache() -> Option<String> {
     yamc_test_cache::nuclide("Fe56")
@@ -46,11 +46,7 @@ fn fe56(cache: &str, relabel: Option<&str>) -> Material {
 /// with every rate zero the composition cannot move at all, because Fe56 is
 /// stable and the decay half of the step has nothing to act on.
 fn fraction_remaining(m: &Material, chain: Arc<HashMap<String, yani::ChainNuclide>>) -> f64 {
-    let spectra = [MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 2.0e7],
-        masses: vec![1.0],
-        flux_error: None,
-    }];
+    let spectra = [group_spectrum(vec![1.0e-5, 2.0e7], vec![1.0])];
     let steps = [irradiation_step(365.0 * 24.0 * 3600.0, 1.0e15)];
     let branch = branch().clone();
     let out = transmute_material(

@@ -8,7 +8,7 @@
 //! exact pure-CSG twin of the same model.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{nuclide_material, read_data};
+use crate::common::setup::{isotropic, line, nuclide_material, one_thread, read_data};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,14 +17,9 @@ use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::mesh::MeshGeometry;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -585,14 +580,7 @@ fn data_material(name: &str, id: u32, nuclide: &str, density: f64) -> Arc<Materi
 }
 
 fn neutron_source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.5, 0.5, 2.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    ParticleSource::Neutron(isotropic([0.5, 0.5, 2.0], line(14.06e6)))
 }
 
 fn flux_tally(name: &str, cell_id: Option<u32>) -> Arc<Tally> {
@@ -609,12 +597,7 @@ fn flux_tally(name: &str, cell_id: Option<u32>) -> Arc<Tally> {
 fn run(model: &mut Model, n: usize) {
     model.verbose = Verbose::silent();
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(n),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        })
+        .simulate_transport(&one_thread(n, 42))
         .expect("transport run");
 }
 
@@ -856,14 +839,10 @@ fn clipped_protrusion_loses_no_particles() {
     let t = flux_tally("flux", None);
     let mut model = Model::new(g, vec![neutron_source()], vec![t.clone()]);
     // Source sits outside the sphere region entirely; use one inside.
-    model.sources = vec![ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.5, 0.5, 0.5])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })];
+    model.sources = vec![ParticleSource::Neutron(isotropic(
+        [0.5, 0.5, 0.5],
+        line(14.06e6),
+    ))];
     run(&mut model, 10_000);
     assert!(
         model.lost_particles.is_empty(),
@@ -882,14 +861,7 @@ fn woodcock_tracking_rejects_mesh_fills() {
         let mut model = Model::new(g, vec![neutron_source()], vec![flux_tally("flux", None)]);
         model.verbose = Verbose::silent();
         model.tracking_mode = mode;
-        let err = model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(100),
-                seed: 1,
-                threads: Some(1),
-                ..Default::default()
-            })
-            .unwrap_err();
+        let err = model.simulate_transport(&one_thread(100, 1)).unwrap_err();
         assert!(
             err.contains("does not support bodies") && err.contains("surface"),
             "{mode:?}: got {err}"

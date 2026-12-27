@@ -16,7 +16,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::vacuum_sphere;
+use crate::common::setup::{isotropic, run_settings, tally_of, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -25,17 +25,12 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::{ParticleSource, SourceEnergyDistribution};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 /// Locally-cached fendl-3.2d Pb Arrow directories under `$HOME`, if present.
@@ -107,31 +102,26 @@ fn build(lines: &[(f64, f64)]) -> Option<(Model, Arc<Tally>, TransportSettings)>
 
     let es: Vec<f64> = lines.iter().map(|l| l.0).collect();
     let ws: Vec<f64> = lines.iter().map(|l| l.1).collect();
-    let source = ParticleSource::Photon(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(es, ws).ok()?),
-        strength: 1.0,
-    });
+    let source = ParticleSource::Photon(isotropic(
+        [0.0; 3],
+        SourceEnergyDistribution::Discrete(Discrete::new(es, ws).ok()?),
+    ));
 
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        yamc_particle::particle::ParticleType::Photon,
-    )));
-    t.filters.push(Filter::Energy(EnergyFilter::new(bins())));
-    t.scores = vec![Score::Flux(FluxScore)];
-    t.reset_accumulation();
-    let t = Arc::new(t);
+    let t = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(
+                yamc_particle::particle::ParticleType::Photon,
+            )),
+            Filter::Energy(EnergyFilter::new(bins())),
+        ],
+    ));
 
     let mut model = Model::new(geometry, vec![source], vec![t.clone()]);
     model.gpu_max_steps_per_particle = 10_000;
     model.transport_secondary_photons = true;
-    let settings = TransportSettings {
-        total_particles: Some(20_000 * 8),
-        seed: 42,
-        ..Default::default()
-    };
+    let settings = run_settings(20_000 * 8, 42);
     Some((model, t, settings))
 }
 

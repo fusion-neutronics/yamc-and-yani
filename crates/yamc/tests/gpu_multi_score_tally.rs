@@ -29,13 +29,16 @@
 
 #![cfg(feature = "gpu")]
 
-use crate::common::setup::{coupled_iron, nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{
+    assert_close, centred_sphere, coupled_iron, nuclide_material, one_thread, point_neutrons,
+    quiet_model, read_data,
+};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_source::source::ParticleSource;
@@ -61,17 +64,6 @@ const E_EDGES: [f64; 4] = [1e-3, 1e5, 1e6, 2e7];
 /// Cells the tallies bin over.
 const CELL_IDS: [u32; 3] = [1, 2, 3];
 
-fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::new_sphere(
-        0.0,
-        0.0,
-        0.0,
-        r,
-        Some(id),
-        Some(boundary),
-    ))
-}
-
 fn iron(density_g_cm3: f64) -> Arc<Material> {
     let mut m = nuclide_material("Fe56", density_g_cm3);
     m.set_temperature("294");
@@ -82,9 +74,9 @@ fn iron(density_g_cm3: f64) -> Arc<Material> {
 /// Three nested iron shells of differing density, so the three cell bins carry
 /// genuinely different magnitudes and a collapsed spatial dimension would show.
 fn build_geometry() -> Geometry {
-    let s1 = sphere(1, 3.0, BoundaryType::Transmission);
-    let s2 = sphere(2, 7.0, BoundaryType::Transmission);
-    let s3 = sphere(3, 12.0, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, 3.0, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, 7.0, BoundaryType::Transmission);
+    let s3 = centred_sphere(3, 12.0, BoundaryType::Vacuum);
 
     let core = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s1)));
     let shell = |inner: &Arc<Surface>, outer: &Arc<Surface>| {
@@ -99,10 +91,6 @@ fn build_geometry() -> Geometry {
         Cell::new(Some(3), shell(&s2, &s3), Some("outer".into()), Some(2)),
     ];
     Geometry::new(cells, vec![iron(2.0), iron(5.0), iron(7.87)]).unwrap()
-}
-
-fn neutron_source() -> ParticleSource {
-    point_neutrons(14.06e6)
 }
 
 fn tally(name: &str, scores: &[&str], filters: Vec<Filter>) -> Arc<Tally> {
@@ -145,30 +133,14 @@ fn build_tallies() -> Vec<Arc<Tally>> {
 }
 
 fn model(tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
-    let mut m = Model::new(build_geometry(), vec![neutron_source()], tallies);
-    m.verbose = Verbose::silent();
-    m.tracking_mode = TrackingMode::Surface;
+    let mut m = quiet_model(build_geometry(), vec![point_neutrons(14.06e6)], tallies);
     m.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(N_PARTICLES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PARTICLES, SEED);
     (m, settings)
 }
 
 fn means(tallies: &[Arc<Tally>]) -> Vec<Vec<f64>> {
     tallies.iter().map(|t| t.get_mean().to_vec()).collect()
-}
-
-fn assert_close(label: &str, got: f64, want: f64, rtol: f64) {
-    let denom = want.abs().max(f64::MIN_POSITIVE);
-    let rel = (got - want).abs() / denom;
-    assert!(
-        rel <= rtol,
-        "{label}: got {got:.12e}, want {want:.12e} (relative {rel:.3e} > {rtol:.1e})"
-    );
 }
 
 /// A multi-score tally's score-k block must equal the same score run as its own
@@ -361,14 +333,14 @@ fn gpu_multi_score_matches_cpu() {
 
 /// A coupled Fe sphere with photon transport on, plus a 14 MeV neutron source.
 fn coupled_geometry_and_source() -> (Geometry, ParticleSource) {
-    let s = sphere(1, 10.0, BoundaryType::Vacuum);
+    let s = centred_sphere(1, 10.0, BoundaryType::Vacuum);
     let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s)));
 
     let material = coupled_iron();
 
     let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
-    (geometry, neutron_source())
+    (geometry, point_neutrons(14.06e6))
 }
 
 /// Both of these scores want the photon pass on an unfiltered tally, so an
@@ -377,18 +349,11 @@ const COUPLED_SCORES: [&str; 2] = ["flux", "heating"];
 
 fn coupled_model(tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
     let (geometry, source) = coupled_geometry_and_source();
-    let mut m = Model::new(geometry, vec![source], tallies);
-    m.verbose = Verbose::silent();
-    m.tracking_mode = TrackingMode::Surface;
+    let mut m = quiet_model(geometry, vec![source], tallies);
     m.gpu_max_steps_per_particle = 5_000;
     m.transport_secondary_photons = true;
     m.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(N_PARTICLES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PARTICLES, SEED);
     (m, settings)
 }
 

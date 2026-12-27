@@ -6,7 +6,9 @@
 
 mod common;
 
-use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
+use crate::common::{
+    branch, chain, cooling_step, group_average, irradiation_step, nuclide_material,
+};
 use std::collections::HashMap;
 
 use yamc_materials::Material;
@@ -58,23 +60,6 @@ fn run(sources: Vec<Source>, flux_error: Option<Vec<f64>>) -> TransmutationResul
         None,
     )
     .expect("transmute")
-}
-
-/// The group average of a lin-lin tabulation: the trapezoid over the group's
-/// end points and every tabulated point between.
-fn group_average(reaction: &yamc_nuclide::reaction::Reaction, lo: f64, hi: f64) -> f64 {
-    let mut points = vec![(lo, reaction.cross_section_at(lo).unwrap())];
-    for (&e, &xs) in reaction.energy.iter().zip(reaction.cross_section.iter()) {
-        if e > lo && e < hi {
-            points.push((e, xs));
-        }
-    }
-    points.push((hi, reaction.cross_section_at(hi).unwrap()));
-    let integral: f64 = points
-        .windows(2)
-        .map(|w| 0.5 * (w[0].1 + w[1].1) * (w[1].0 - w[0].0))
-        .sum();
-    integral / (hi - lo)
 }
 
 #[test]

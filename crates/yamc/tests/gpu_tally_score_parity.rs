@@ -17,7 +17,7 @@
 //! Self-skips without an f64 GPU adapter or the cached data.
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{point_neutrons, vacuum_sphere};
+use crate::common::setup::{point_neutrons, quiet_model, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
@@ -25,7 +25,7 @@ use yamc_test_cache::nuclide_path;
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
@@ -78,10 +78,8 @@ fn build(
             Arc::new(t)
         })
         .collect();
-    let mut model = Model::new(geometry, vec![source], tallies.clone());
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], tallies.clone());
     model.gpu_max_steps_per_particle = 20_000;
-    model.tracking_mode = TrackingMode::Surface;
     let settings = TransportSettings {
         total_particles: Some(HISTORIES),
         seed: 4242,

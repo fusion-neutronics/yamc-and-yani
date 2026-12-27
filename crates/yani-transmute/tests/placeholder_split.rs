@@ -10,7 +10,7 @@
 //! chain gives the Ta182 isomers their excitation energies, which a run places
 //! the capture level by.
 
-use crate::common::{irradiation_step, stable_nuclide};
+use crate::common::{group_spectrum, irradiation_step, stable_nuclide};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ use endf::radionuclide_production::ISOMER_ENERGY_TOLERANCE;
 use yamc_materials::Material;
 use yani::{ChainNuclide, ChainReaction};
 use yani_convert::branching::{extract_branching, write_branching, DEFAULT_LINEARIZE_TOL};
-use yani_transmute::{transmute_material, MultigroupSpectrum};
+use yani_transmute::transmute_material;
 
 const TA181: &[u8] = include_bytes!("../../endf/fixtures/n-073_Ta_181_jeff-4.0_trimmed.endf.xz");
 const TA182M1: &[u8] = include_bytes!("../../endf/fixtures/dec-073_Ta_182m1.jeff40.endf.xz");
@@ -163,11 +163,7 @@ fn jeff40_ta181_capture_is_read_as_published_and_solved_on_its_1_kev_split() {
 
     // Every group below 1 keV, where the 1 keV split is held flat, so the
     // isomer's share is that split's whatever the spectrum's shape.
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 0.1, 1.0, 100.0],
-        masses: vec![0.5, 0.3, 0.2],
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(vec![1.0e-5, 0.1, 1.0, 100.0], vec![0.5, 0.3, 0.2]);
     let steps = [irradiation_step(3600.0, 1.0e12)];
     let results = transmute_material(
         &mut tantalum(),

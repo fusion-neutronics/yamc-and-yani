@@ -1,11 +1,11 @@
 // Integration test for reproducibility - verifies that simulations with the same seed produce identical results
 
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, run_settings, vacuum_sphere};
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_tallies::tally::{Mt, ReactionRateScore, Score, Tally};
 
 #[test]
@@ -26,11 +26,7 @@ fn test_separate_vs_multi_score_tallies_equivalence() {
     let source = point_neutrons(1e6);
     let particles = 100;
     let batches = 10;
-    let settings = TransportSettings {
-        total_particles: Some(particles * batches),
-        seed: 12345,
-        ..Default::default()
-    };
+    let settings = run_settings(particles * batches, 12345);
 
     // --- Two tallies, one score each ---
     let mut tally_a = Tally::new();
@@ -172,11 +168,7 @@ fn test_reproducibility_with_same_seed() {
 
     let particles = 100;
     let batches = 10;
-    let settings = TransportSettings {
-        total_particles: Some(particles * batches),
-        seed: 42,
-        ..Default::default()
-    };
+    let settings = run_settings(particles * batches, 42);
 
     // Create tallies
     let mut tally1 = Tally::new();
@@ -324,11 +316,7 @@ fn test_different_seeds_produce_different_results() {
         vec![Arc::new(tally1)],
     );
     model1
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(particles * batches),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(particles * batches, 42))
         .unwrap();
 
     // Run simulation with seed 123
@@ -338,11 +326,7 @@ fn test_different_seeds_produce_different_results() {
         vec![Arc::new(tally2)],
     );
     model2
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(particles * batches),
-            seed: 123,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(particles * batches, 123))
         .unwrap();
 
     // Verify different seeds produce different results (with high probability)

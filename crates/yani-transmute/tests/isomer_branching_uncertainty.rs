@@ -15,7 +15,7 @@
 //! ENDF/B-VIII.1's `branching_covariance.arrow`, committed beside the
 //! branching rows in `tests/fixtures/endf-b8.1-branching-In115-Mo92`.
 
-use crate::common::{irradiation_step, reaction, stable_nuclide};
+use crate::common::{group_spectrum, indium_chain, irradiation_step, reaction, replicas};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ use yamc_materials::Material;
 use yamc_nuclide::covariance::{CovarianceBlock, CovarianceData};
 use yamc_nuclide::nuclide::Nuclide;
 use yamc_nuclide::reaction::Reaction;
-use yani::{BranchCurve, BranchQuantity, BranchState, BranchTable, ChainNuclide, ChainReaction};
+use yani::{BranchCurve, BranchQuantity, BranchState, BranchTable};
 use yani_convert::branching::{write_branching_covariance, BranchingCovarianceRow};
 use yani_transmute::uncertainty::{DataUncertainty, Info, Source};
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
@@ -113,36 +113,6 @@ fn indium(mf33: Option<f64>) -> Material {
         .insert("In115".to_string(), Arc::new(nuclide));
     m.volume = Some(1.0);
     m
-}
-
-/// In115's `(n,2n)` to the ground at 1.0 with the isomer grafted at 0.0, and
-/// its `(n,n')` grafted to its isomer.
-fn chain() -> Arc<HashMap<String, ChainNuclide>> {
-    let edge = |kind: &str, target: &str, branching: f64| ChainReaction {
-        kind: kind.to_string(),
-        target: Some(target.to_string()),
-        branching,
-        branching_uncertainty: None,
-        evaluated_branching: None,
-        multiplicity: None,
-        q_value: Some(0.0),
-    };
-    let mut map = HashMap::new();
-    map.insert(
-        "In115".to_string(),
-        stable_nuclide(
-            "In115",
-            vec![
-                edge("(n,n')", "In115_m1", 0.0),
-                edge("(n,2n)", "In114", 1.0),
-                edge("(n,2n)", "In114_m1", 0.0),
-            ],
-        ),
-    );
-    for name in ["In115_m1", "In114", "In114_m1"] {
-        map.insert(name.to_string(), stable_nuclide(name, vec![]));
-    }
-    Arc::new(map)
 }
 
 fn facts(mt: i32, lfs: i32, complete: bool) -> Arc<[BranchState]> {
@@ -249,11 +219,7 @@ fn branch(complete: bool, rows: &[BranchingCovarianceRow]) -> BranchTable {
 }
 
 fn spectrum() -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries: vec![LOW, HIGH],
-        masses: vec![1.0],
-        flux_error: None,
-    }
+    group_spectrum(vec![LOW, HIGH], vec![1.0])
 }
 
 fn steps() -> [TransmuteStep; 1] {
@@ -261,13 +227,7 @@ fn steps() -> [TransmuteStep; 1] {
 }
 
 fn request(sources: Vec<Source>, samples: usize) -> DataUncertainty {
-    DataUncertainty {
-        seed: 11,
-        samples: Some(samples),
-        sources,
-        attribution: false,
-        ..Default::default()
-    }
+    replicas(samples, 11, sources)
 }
 
 const PRODUCTS: [&str; 3] = ["In114", "In114_m1", "In115_m1"];
@@ -285,7 +245,7 @@ fn run(material: &mut Material, branch: &BranchTable, request: Option<&DataUncer
         material,
         &[spectrum()],
         &steps(),
-        chain(),
+        indium_chain(),
         branch,
         Default::default(),
         request,
@@ -625,11 +585,7 @@ fn endf_b8_1_in115_isomers_move_by_their_mf40() {
     .expect("load");
     material.nuclide_data.insert("In115".to_string(), data);
 
-    let dt = MultigroupSpectrum {
-        boundaries: vec![1.35e7, 1.45e7],
-        masses: vec![1.0],
-        flux_error: None,
-    };
+    let dt = group_spectrum(vec![1.35e7, 1.45e7], vec![1.0]);
     let results = transmute_material(
         &mut material,
         &[dt],

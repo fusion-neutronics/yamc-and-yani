@@ -11,7 +11,9 @@
 //! self-skips if the Fe56 fixture is absent.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{nuclide_material, read_data};
+use crate::common::setup::{
+    data_present, isotropic, line, nuclide_material, one_thread, read_data, tally_of,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -20,14 +22,9 @@ use yamc::geometry::body::{BodyGeometry, BodySpec};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::mesh::MeshGeometry;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
@@ -37,10 +34,6 @@ use yamc_tallies::MaterialFilter;
 
 const TWO_REGION: &str = "../yamt/tests/data/two_region.arrow";
 const NUCLIDE: &str = "Fe56";
-
-fn data_present() -> bool {
-    std::path::Path::new(&yamc_test_cache::nuclide_path(NUCLIDE)).is_dir()
-}
 
 /// Iron with nuclear data, or without it for tests that never transport.
 fn iron(id: u32, with_data: bool) -> Material {
@@ -82,22 +75,12 @@ fn separate_mesh(material: Material) -> MeshGeometry {
 
 /// A 14.06 MeV point source in the middle of the fuel half.
 fn source() -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.25, 0.5, 0.5])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    ParticleSource::Neutron(isotropic([0.25, 0.5, 0.5], line(14.06e6)))
 }
 
 fn flux_tally(name: &str, filter: Filter) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(filter);
-    t.scores = vec!["flux".parse().unwrap()];
+    let mut t = tally_of("flux", vec![filter]);
     t.name = Some(name.to_string());
-    t.reset_accumulation();
     Arc::new(t)
 }
 
@@ -124,12 +107,7 @@ fn run(model: &mut Model, mode: TrackingMode) {
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(3_000),
-            seed: 17,
-            threads: Some(1),
-            ..Default::default()
-        })
+        .simulate_transport(&one_thread(3_000, 17))
         .expect("transport run");
 }
 
@@ -138,7 +116,7 @@ fn run(model: &mut Model, mode: TrackingMode) {
 /// something transport or a tally can see.
 #[test]
 fn sharing_a_slot_does_not_change_transport() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }

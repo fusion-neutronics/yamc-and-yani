@@ -10,12 +10,12 @@
 //! the vacuum boundary, shows up as a flux in the wrong place.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, run_settings, tally_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geometry::mesh::MeshGeometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
@@ -24,7 +24,7 @@ use yamc_source::source::{
     ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
 };
 use yamc_tallies::filter::Filter;
-use yamc_tallies::tally::{FluxScore, Score, Tally};
+use yamc_tallies::tally::Tally;
 use yamc_tallies::MaterialFilter;
 
 const HISTORIES: usize = 40_000;
@@ -56,11 +56,10 @@ fn fluxes(
     let tallies: Vec<Arc<Tally>> = [fuel, moderator]
         .into_iter()
         .map(|m| {
-            let mut t = Tally::new();
-            t.filters = vec![Filter::Material(MaterialFilter::new(m).unwrap())];
-            t.scores = vec![Score::Flux(FluxScore)];
-            t.reset_accumulation();
-            Arc::new(t)
+            Arc::new(tally_of(
+                "flux",
+                vec![Filter::Material(MaterialFilter::new(m).unwrap())],
+            ))
         })
         .collect();
     let source = point_neutrons(14.06e6);
@@ -68,11 +67,7 @@ fn fluxes(
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(HISTORIES),
-            seed,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(HISTORIES, seed))
         .unwrap_or_else(|e| panic!("{mode:?} run failed: {e}"));
     [0, 1].map(|i| {
         (
@@ -117,11 +112,10 @@ fn delta_tracking_reaches_a_mesh_from_a_source_outside_it() {
             &materials,
         )
         .expect("load box.arrow");
-        let mut t = Tally::new();
-        t.filters = vec![Filter::Material(MaterialFilter::new(&iron).unwrap())];
-        t.scores = vec![Score::Flux(FluxScore)];
-        t.reset_accumulation();
-        let tally = Arc::new(t);
+        let tally = Arc::new(tally_of(
+            "flux",
+            vec![Filter::Material(MaterialFilter::new(&iron).unwrap())],
+        ));
         let source = ParticleSource::Neutron(Source {
             space: SourceSpatialDistribution::Point(Point::new([-3.0, 0.0, 0.0])),
             angle: AngularDistribution::new_monodirectional(1.0, 0.0, 0.0).unwrap(),
@@ -134,11 +128,7 @@ fn delta_tracking_reaches_a_mesh_from_a_source_outside_it() {
         model.verbose = Verbose::silent();
         model.tracking_mode = mode;
         model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(HISTORIES),
-                seed,
-                ..Default::default()
-            })
+            .simulate_transport(&run_settings(HISTORIES, seed))
             .unwrap_or_else(|e| panic!("{mode:?} run failed: {e}"));
         (tally.get_mean()[0], tally.get_standard_deviation()[0])
     };

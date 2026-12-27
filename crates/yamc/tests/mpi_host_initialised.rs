@@ -6,16 +6,15 @@
 //! test relaunches itself under `mpirun -np 2`, where each rank plays the host.
 #![cfg(feature = "mpi")]
 
+mod common;
+
+use crate::common::mpi::under_mpi_launcher;
 use mpi::traits::*;
 use std::process::Command;
 use yamc::mpi_context::{mpi_finalize, MpiContext};
 
 const TEST_NAME: &str = "host_initialised_mpi_is_joined_and_not_finalized";
 const RANKS: i32 = 2;
-
-fn under_mpi_launcher() -> bool {
-    std::env::var("OMPI_COMM_WORLD_SIZE").is_ok() || std::env::var("PMI_SIZE").is_ok()
-}
 
 #[test]
 fn host_initialised_mpi_is_joined_and_not_finalized() {

@@ -9,13 +9,12 @@
 //! Self-skips when the Fe56 fixture (used only to load the material's data
 //! path) is missing.
 
-use crate::common::{branch, chain_without_uncertainties, cooling_step, nuclide_material};
+use crate::common::{branch, chain_without_uncertainties, cobalt, cooling_step, replicas};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc_materials::Material;
 use yani_transmute::transmute_material;
-use yani_transmute::uncertainty::{DataUncertainty, Source};
+use yani_transmute::uncertainty::Source;
 
 const BETA: (f64, f64) = (0.096e6, 0.096e6 * 0.10);
 const GAMMA: (f64, f64) = (2.503e6, 2.503e6 * 0.05);
@@ -41,25 +40,12 @@ fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
     Arc::new(chain)
 }
 
-fn cobalt() -> Material {
-    let mut m = nuclide_material("Co60");
-    m.nuclides.insert("Co60".to_string(), 1.0e-6);
-    m.volume = Some(1.0);
-    m
-}
-
 #[test]
 fn decay_energy_moves_the_heat_and_nothing_else() {
     let chain = chain();
     let mut material = cobalt();
     let steps = vec![cooling_step(86400.0)];
-    let request = DataUncertainty {
-        seed: 6,
-        samples: Some(4096),
-        sources: vec![Source::DecayEnergy],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(4096, 6, vec![Source::DecayEnergy]);
     let results = transmute_material(
         &mut material,
         &[],
@@ -113,13 +99,7 @@ fn a_sigma_no_draw_can_carry_is_reported_as_a_gap() {
     let chain = Arc::new(chain);
     let mut material = cobalt();
     let steps = vec![cooling_step(86400.0)];
-    let request = DataUncertainty {
-        seed: 6,
-        samples: Some(8),
-        sources: vec![Source::HalfLife, Source::DecayEnergy],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(8, 6, vec![Source::HalfLife, Source::DecayEnergy]);
     let results = transmute_material(
         &mut material,
         &[],

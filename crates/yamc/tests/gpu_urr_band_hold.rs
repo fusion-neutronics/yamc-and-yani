@@ -16,7 +16,7 @@
 //! Self-skips without an f64 GPU adapter or the cached ENDF/B-VIII.1 W184 data.
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::point_neutrons;
+use crate::common::setup::{point_neutrons, quiet_model, tally_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_test_cache::nuclide_path;
@@ -24,11 +24,10 @@ use yamc_test_cache::nuclide_path;
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 /// W184 carries URR over 1e4 .. 1e5 eV; the source sits inside that band so
@@ -92,18 +91,13 @@ fn build(n_mats: usize) -> Option<(Model, Arc<Tally>, TransportSettings)> {
 
     let source = point_neutrons(SOURCE_ENERGY);
 
-    let mut tally = Tally::new();
-    tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(n_mats as u32)));
-    tally.scores = vec![Score::Flux(FluxScore)];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_id(n_mats as u32))],
+    ));
 
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = 20_000;
-    model.tracking_mode = TrackingMode::Surface;
     let settings = TransportSettings {
         total_particles: Some(HISTORIES),
         seed: 4242,

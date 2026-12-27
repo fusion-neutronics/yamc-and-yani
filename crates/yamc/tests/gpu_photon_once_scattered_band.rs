@@ -15,7 +15,7 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::run_gpu_retry;
-use crate::common::setup::{coupled_iron, point_photons, vacuum_sphere};
+use crate::common::setup::{coupled_iron, point_photons, tally_of, vacuum_sphere};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
@@ -27,7 +27,6 @@ use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20260913;
 const SOURCE_E: f64 = 2.0e6;
@@ -46,17 +45,16 @@ fn build_model() -> (Model, Arc<Tally>, TransportSettings) {
     let cell = Cell::new(Some(1), region, Some("fe".into()), Some(0));
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
     let source = point_photons(SOURCE_E);
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        yamc_particle::particle::ParticleType::Photon,
-    )));
-    t.filters
-        .push(Filter::Energy(EnergyFilter::new(band_edges())));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    let t = Arc::new(t);
+    let t = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(
+                yamc_particle::particle::ParticleType::Photon,
+            )),
+            Filter::Energy(EnergyFilter::new(band_edges())),
+        ],
+    ));
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&t)]);
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = 5_000;

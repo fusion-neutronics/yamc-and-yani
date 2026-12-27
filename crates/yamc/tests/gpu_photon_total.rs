@@ -23,7 +23,8 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::setup::{
-    coupled_iron, loaded_material, point_neutrons, point_photons, sphere_geometry, vacuum_sphere,
+    coupled_iron, loaded_material, one_thread, point_neutrons, point_photons, run_settings,
+    sphere_geometry, vacuum_sphere,
 };
 use std::sync::Arc;
 
@@ -32,7 +33,6 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -53,10 +53,6 @@ fn fe_sphere() -> (Geometry, u32) {
     (geometry, cell_id)
 }
 
-fn photon_source() -> ParticleSource {
-    point_photons(1.25e6)
-}
-
 /// One photon `ReactionRate(MT=TOTAL)` tally on the given estimator,
 /// cell- and particle-filtered to the photon path.
 fn photon_total_tally(cell_id: u32, estimator: Estimator) -> Arc<Tally> {
@@ -74,14 +70,10 @@ fn photon_total_tally(cell_id: u32, estimator: Estimator) -> Arc<Tally> {
 fn build_photon_total_model(estimator: Estimator) -> (Model, Arc<Tally>, TransportSettings) {
     let (geometry, cell_id) = fe_sphere();
     let tally = photon_total_tally(cell_id, estimator);
-    let mut model = Model::new(geometry, vec![photon_source()], vec![tally.clone()]);
+    let mut model = Model::new(geometry, vec![point_photons(1.25e6)], vec![tally.clone()]);
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
-    let settings = TransportSettings {
-        total_particles: Some(20_000 * 4),
-        seed: 42,
-        ..Default::default()
-    };
+    let settings = run_settings(20_000 * 4, 42);
     (model, tally, settings)
 }
 
@@ -148,14 +140,10 @@ fn specific_neutron_mt_on_photon_rejected_gpu_zero_cpu() {
         )))];
         t.reset_accumulation();
         let tally = Arc::new(t);
-        let mut model = Model::new(geometry, vec![photon_source()], vec![tally.clone()]);
+        let mut model = Model::new(geometry, vec![point_photons(1.25e6)], vec![tally.clone()]);
         model.gpu_max_steps_per_particle = 5_000;
         model.transport_secondary_photons = true;
-        let settings = TransportSettings {
-            total_particles: Some(20_000 * 4),
-            seed: 42,
-            ..Default::default()
-        };
+        let settings = run_settings(20_000 * 4, 42);
         (model, tally, settings)
     };
 
@@ -215,12 +203,7 @@ fn neutron_total_reaction_rate_unchanged() {
     let mut model = Model::new(geometry, vec![source], vec![tl.clone(), col.clone()]);
     model.gpu_max_steps_per_particle = 10_000;
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(10_000 * 4),
-            seed: 7,
-            threads: Some(1),
-            ..Default::default()
-        })
+        .simulate_transport(&one_thread(10_000 * 4, 7))
         .unwrap();
 
     let tl_total: f64 = tl.get_mean().iter().sum();

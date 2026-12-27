@@ -22,7 +22,7 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::{gpu_available, run_gpu_retry};
-use crate::common::setup::{coupled_iron, sphere_geometry};
+use crate::common::setup::{coupled_iron, iron_data_present, one_thread, sphere_geometry};
 use std::sync::Arc;
 
 use crate::common;
@@ -44,11 +44,6 @@ use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
-
-fn data_present() -> bool {
-    std::path::Path::new("tests/Fe56.arrow").exists()
-        && std::path::Path::new("tests/Fe.arrow").exists()
-}
 
 fn fe_sphere_geo() -> (Geometry, u32) {
     let material = coupled_iron();
@@ -94,12 +89,7 @@ fn energy_bins(n: usize) -> Vec<f64> {
 }
 
 fn settings(total: usize) -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(total),
-        seed: 7654321,
-        threads: Some(1),
-        ..Default::default()
-    }
+    one_thread(total, 7654321)
 }
 
 fn build_coupled(
@@ -153,7 +143,7 @@ fn build_mixed(
 
 #[test]
 fn coupled_total_particles_invariance() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping coupled invariance: data/GPU absent");
         return;
     }
@@ -197,7 +187,7 @@ fn coupled_total_particles_invariance() {
 
 #[test]
 fn coupled_gpu_cpu_standard_deviation_parity() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping coupled standard_deviation parity: data/GPU absent");
         return;
     }
@@ -267,7 +257,7 @@ fn assert_prefix_bit_identical(r1: &GpuRunResult, r2: &GpuRunResult, n: usize, l
 
 #[test]
 fn photon_source_total_particles_invariance() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping photon-source invariance: data/GPU absent");
         return;
     }
@@ -291,7 +281,7 @@ fn photon_source_total_particles_invariance() {
 /// the seeding is total-independent ACROSS chunk boundaries.
 #[test]
 fn photon_source_multi_chunk_invariance() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping photon-source multi-chunk invariance: data/GPU absent");
         return;
     }
@@ -319,7 +309,7 @@ fn photon_source_multi_chunk_invariance() {
 
 #[test]
 fn photon_source_gpu_cpu_standard_deviation_parity() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping photon-source standard_deviation parity: data/GPU absent");
         return;
     }
@@ -348,7 +338,7 @@ fn photon_source_gpu_cpu_standard_deviation_parity() {
 /// the 2N run identical to it, so `final_energies[..N]` must match bit-for-bit.
 #[test]
 fn mixed_source_total_particles_invariance() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping mixed-source invariance: data/GPU absent");
         return;
     }
@@ -386,7 +376,7 @@ fn mixed_source_total_particles_invariance() {
 
 #[test]
 fn mixed_source_gpu_cpu_standard_deviation_parity() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping mixed-source standard_deviation parity: data/GPU absent");
         return;
     }
@@ -430,7 +420,7 @@ fn mixed_source_gpu_cpu_standard_deviation_parity() {
 /// seeding is total-independent across chunk boundaries.
 #[test]
 fn coupled_total_particles_invariance_multi_chunk() {
-    if !data_present() || !gpu_available() {
+    if !iron_data_present() || !gpu_available() {
         eprintln!("skipping coupled multi-chunk invariance: data/GPU absent");
         return;
     }

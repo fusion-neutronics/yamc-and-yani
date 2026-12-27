@@ -8,18 +8,15 @@
 //! carries no covariance.
 
 use crate::common::setup::{
-    loaded_material, nuclide_material, point_neutrons, read_data, sphere_geometry,
+    loaded_material, nuclide_material, point_neutrons, quiet_model, read_data, run_settings,
+    sphere_geometry, tally_of,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
-use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 use yani_transmute::covariance_fold::{transport_fields, Read, TransportField};
 use yani_transmute::covariance_sample::Sampler;
 use yani_transmute::xs_perturbation::{perturbed_material, perturbed_nuclide};
@@ -168,22 +165,14 @@ fn raising_capture_moves_capture_and_its_sums_by_exactly_that() {
 /// A capture rate scored on a small iron sphere, nominal and with a material.
 fn capture_rate(material: Material) -> f64 {
     let geometry = sphere_geometry(0.2, material);
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally.scores = vec!["(n,gamma)".parse::<Score>().expect("score")];
-    tally.estimator = Estimator::TrackLength;
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
+    let tally = Arc::new(tally_of(
+        "(n,gamma)",
+        vec![Filter::Cell(CellFilter::from_id(1))],
+    ));
     let source = point_neutrons(0.0253);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&tally)]);
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(20_000),
-            seed: 7,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(20_000, 7))
         .expect("transport");
     tally.get_mean().iter().sum()
 }

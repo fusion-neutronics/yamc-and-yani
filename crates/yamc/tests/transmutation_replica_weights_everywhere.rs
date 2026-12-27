@@ -9,9 +9,11 @@
 //! resonance parameters, in a pure W186 sphere around a 1 keV source.
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use crate::common::setup::{
+    nuclide_material, one_thread, point_neutrons, read_data, sphere_geometry, tally_of,
+};
+use crate::common::transmutation::{branch, chain, short_pulse, w186};
+use std::path::Path;
 use std::sync::Arc;
 
 use yamc::model::{Model, TrackingMode, TransportDataUncertainty, TransportSettings, Verbose};
@@ -20,61 +22,13 @@ use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 use yani_transmute::uncertainty::{DataUncertainty, Source as UqSource};
-use yani_transmute::{Schedule, ScheduleStep};
 
-const W186_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-074_W_186_mf2_mf32.endf.xz");
 const SEED: u64 = 31;
 const REPLICAS: usize = 8;
 const PARTICLES: usize = 3000;
 const RADIUS: f64 = 5.0;
-
-/// A copy of the cached W186 directory with the converter's covariance and
-/// resonance parameters, or `None` when the fixtures are missing.
-fn w186(tmp: &Path) -> Option<PathBuf> {
-    let cached = PathBuf::from(yamc_test_cache::nuclide("W186")?);
-    let dir = tmp.join("W186.arrow");
-    std::fs::create_dir_all(&dir).expect("mkdir");
-    for entry in std::fs::read_dir(&cached).expect("read cached W186") {
-        let entry = entry.expect("dir entry");
-        if entry.path().is_file() {
-            std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy section");
-        }
-    }
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &W186_ENDF[..], &mut raw).expect("fixture decompresses");
-    let text = String::from_utf8(raw).expect("ENDF is text");
-    let evaluation = endf::Material::from_str(&text).expect("W186 parses");
-    assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("covariance"));
-    assert!(
-        yamc_convert::resonance_parameters::write_resonance_parameters(&evaluation, &dir)
-            .expect("resonance parameters")
-    );
-    Some(dir)
-}
-
-/// The chain fixture's branching table, which carries its (n,X) multiplicities.
-fn branch() -> Arc<yani::BranchTable> {
-    static BRANCH: std::sync::OnceLock<Arc<yani::BranchTable>> = std::sync::OnceLock::new();
-    Arc::clone(BRANCH.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        Arc::new(
-            yani::parse_chain_dir(&dir)
-                .expect("parse the chain fixture")
-                .1,
-        )
-    }))
-}
-
-/// The chain the transmutation reads, or `None` when it is not fetched.
-fn chain() -> Option<Arc<HashMap<String, yani::ChainNuclide>>> {
-    let dir = yamc_test_cache::chain_dir()?;
-    Some(Arc::new(yani::parse_chain_dir(&dir).expect("chain").0))
-}
 
 #[derive(Clone, Copy, Debug)]
 enum Mode {
@@ -152,21 +106,7 @@ fn model(dir: &Path, mode: Mode, tallies: Vec<Arc<Tally>>) -> Model {
 }
 
 fn settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(PARTICLES),
-        seed: 5,
-        threads: Some(1),
-        ..Default::default()
-    }
-}
-
-fn schedule() -> Schedule {
-    Schedule::new(vec![ScheduleStep {
-        rate: 1.0e10,
-        dt: 1.0,
-        is_pulse: true,
-    }])
-    .expect("schedule")
+    one_thread(PARTICLES, 5)
 }
 
 /// Under each transport game, the transmutation's replica `k` is the
@@ -194,7 +134,7 @@ fn each_replica_is_the_transports_replica_in_every_game() {
         let results = model(&dir, mode, vec![])
             .transmute(
                 "independent",
-                &schedule(),
+                &short_pulse(),
                 Arc::clone(&chain),
                 branch(),
                 Default::default(),
@@ -212,12 +152,10 @@ fn each_replica_is_the_transports_replica_in_every_game() {
             .map(|i| i.get("W187").copied().unwrap_or(0.0) / nominal - 1.0)
             .collect();
 
-        let mut capture = Tally::new();
-        capture.filters.push(Filter::Cell(CellFilter::from_id(1)));
-        capture.scores = vec!["(n,gamma)".parse::<Score>().expect("score")];
-        capture.estimator = Estimator::TrackLength;
-        capture.reset_accumulation();
-        let capture = Arc::new(capture);
+        let capture = Arc::new(tally_of(
+            "(n,gamma)",
+            vec![Filter::Cell(CellFilter::from_id(1))],
+        ));
         model(&dir, mode, vec![Arc::clone(&capture)])
             .simulate_transport(&TransportSettings {
                 data_uncertainty: Some(TransportDataUncertainty {

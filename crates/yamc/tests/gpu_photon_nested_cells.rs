@@ -21,13 +21,16 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{nuclide_material, point_photons, read_coupled_data};
+use crate::common::setup::{
+    centred_sphere, nuclide_material, one_thread, point_photons, quiet_model, read_coupled_data,
+    tally_of,
+};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
 use yamc_source::source::ParticleSource;
@@ -54,10 +57,6 @@ fn material(nuclide: &str, elem: &str, density: f64, id: u32) -> Arc<Material> {
     Arc::new(m)
 }
 
-fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(0.0, 0.0, 0.0, r, Some(id), Some(boundary)))
-}
-
 /// Concentric geometry: steel core (r<15), void gap, Be detector shell
 /// (r=95..98) far from the source, vacuum boundary at r=105. The nested cell
 /// AABBs are what an AABB-only photon cell-find gets wrong.
@@ -65,10 +64,10 @@ fn nested_geometry() -> (Geometry, u32) {
     let steel = material("Fe56", "Fe", 7.874, 1);
     let be = material("Be9", "Be", 1.85, 2);
 
-    let s_core = sphere(1, 15.0, BoundaryType::Transmission);
-    let s_gap = sphere(2, 95.0, BoundaryType::Transmission);
-    let s_det = sphere(3, 98.0, BoundaryType::Transmission);
-    let s_bnd = sphere(4, 105.0, BoundaryType::Vacuum);
+    let s_core = centred_sphere(1, 15.0, BoundaryType::Transmission);
+    let s_gap = centred_sphere(2, 95.0, BoundaryType::Transmission);
+    let s_det = centred_sphere(3, 98.0, BoundaryType::Transmission);
+    let s_bnd = centred_sphere(4, 105.0, BoundaryType::Vacuum);
 
     // material_idx indexes the materials vec: 0 = steel, 1 = Be; None = void.
     let core = Cell::new(
@@ -112,25 +111,17 @@ fn photon_source() -> ParticleSource {
 
 fn build(det_id: u32) -> (Model, Arc<Tally>, TransportSettings) {
     let (geo, _) = nested_geometry();
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(det_id)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        ParticleType::Photon,
-    )));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.reset_accumulation();
-    let tally = Arc::new(t);
-    let mut model = Model::new(geo, vec![photon_source()], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(det_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+        ],
+    ));
+    let mut model = quiet_model(geo, vec![photon_source()], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = 5_000;
-    model.tracking_mode = TrackingMode::Surface;
     model.transport_secondary_photons = true;
-    let settings = TransportSettings {
-        total_particles: Some(200_000),
-        seed: 24680,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(200_000, 24680);
     (model, tally, settings)
 }
 

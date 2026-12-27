@@ -19,7 +19,7 @@
 //!       -- --nocapture --test-threads=1
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::vacuum_sphere;
+use crate::common::setup::{isotropic, line, quiet_model, run_settings, tally_of, vacuum_sphere};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -27,16 +27,11 @@ use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::Model;
 use yamc::variance_reduction::{VarianceReduction, WeightWindowBounds, WindowChecks};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
@@ -91,30 +86,20 @@ fn geometry(photon: bool) -> Option<Geometry> {
 /// (1.25 MeV), and an energy-binned flux tally.
 fn model(photon: bool) -> Option<(Model, Arc<Tally>)> {
     let geometry = geometry(photon)?;
-    let source = Source {
-        space: SourceSpatialDistribution::Point(Point::new([0.0, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![if photon { 1.25e6 } else { 14.06e6 }], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    };
+    let source = isotropic([0.0; 3], line(if photon { 1.25e6 } else { 14.06e6 }));
     let source = if photon {
         ParticleSource::Photon(source)
     } else {
         ParticleSource::Neutron(source)
     };
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally.filters.push(Filter::Energy(EnergyFilter::new(vec![
-        1e-5, 1e3, 1e5, 1e6, 2e7,
-    ])));
-    tally.scores = vec!["flux".parse().unwrap()];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::Energy(EnergyFilter::new(vec![1e-5, 1e3, 1e5, 1e6, 2e7])),
+        ],
+    ));
+    let model = quiet_model(geometry, vec![source], vec![Arc::clone(&tally)]);
     Some((model, tally))
 }
 
@@ -170,11 +155,7 @@ fn digest(photon: bool, windowed: bool, coupled: bool) -> Option<u64> {
             photon,
         )))];
     }
-    let settings = TransportSettings {
-        total_particles: Some(HISTORIES),
-        seed: 21,
-        ..Default::default()
-    };
+    let settings = run_settings(HISTORIES, 21);
     let run = yamc::gpu::run_on_gpu(&mut model, &settings).expect("GPU transport");
     let mut h = DefaultHasher::new();
     for v in tally

@@ -26,7 +26,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::point_photons;
+use crate::common::setup::{point_photons, run_settings, tally_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -40,7 +40,6 @@ use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 /// 90 keV: above the W K-edge (69.5 keV) so K-shell photoionisation -- and
@@ -120,25 +119,21 @@ fn build() -> Option<(Model, Arc<Tally>, Vec<f64>, TransportSettings)> {
     let source = point_photons(SOURCE_E);
 
     let edges = bins();
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        yamc_particle::particle::ParticleType::Photon,
-    )));
-    t.filters
-        .push(Filter::Energy(EnergyFilter::new(edges.clone())));
-    t.scores = vec![Score::Flux(FluxScore)];
-    t.reset_accumulation();
-    let t = Arc::new(t);
+    let t = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(
+                yamc_particle::particle::ParticleType::Photon,
+            )),
+            Filter::Energy(EnergyFilter::new(edges.clone())),
+        ],
+    ));
 
     let mut model = Model::new(geometry, vec![source], vec![t.clone()]);
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
-    let settings = TransportSettings {
-        total_particles: Some(40_000 * 8),
-        seed: 7,
-        ..Default::default()
-    };
+    let settings = run_settings(40_000 * 8, 7);
     Some((model, t, edges, settings))
 }
 

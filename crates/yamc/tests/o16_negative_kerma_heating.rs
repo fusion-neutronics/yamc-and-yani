@@ -21,7 +21,7 @@
 //! (heating-local) stays positive, so its result is unchanged by the
 //! fix and acts as a control here.
 
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, one_thread, point_neutrons, vacuum_sphere};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -86,12 +86,7 @@ fn o16_sphere_model(seed: u64) -> (Model, Vec<Arc<Tally>>, TransportSettings) {
     ];
     let mut model = Model::new(geometry, vec![source], tallies.clone());
     model.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(n_particles, seed);
     (model, tallies, settings)
 }
 

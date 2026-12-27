@@ -5,13 +5,15 @@
 //!
 //! Data: endf-b8.1 Fe56 in the fixture cache. Self-skips when absent.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{
+    centred_sphere, nuclide_material, point_neutrons, read_data, run_settings,
+};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
@@ -24,22 +26,11 @@ fn fe56(path: &str, temperature: &str, density: f64) -> Material {
     m
 }
 
-fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(
-        0.0,
-        0.0,
-        0.0,
-        radius,
-        Some(id),
-        Some(boundary),
-    ))
-}
-
 /// Two concentric iron shells (inner r < 5, outer 5 < r < 10, each its own
 /// material) around a 14.06 MeV point source, with a flux tally per cell.
 fn shells(inner: Material, outer: Material) -> Model {
-    let s1 = sphere(1, 5.0, BoundaryType::Transmission);
-    let s2 = sphere(2, 10.0, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, 5.0, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, 10.0, BoundaryType::Vacuum);
     let inner_region = Region::new_from_halfspace(HalfspaceType::Below(s1.clone()));
     let outer_region = Region::new_from_halfspace(HalfspaceType::Above(s1))
         .intersection(&Region::new_from_halfspace(HalfspaceType::Below(s2)));
@@ -57,11 +48,7 @@ fn shells(inner: Material, outer: Material) -> Model {
 }
 
 fn run(model: &mut Model) -> Vec<f64> {
-    let settings = TransportSettings {
-        total_particles: Some(2000),
-        seed: 7,
-        ..Default::default()
-    };
+    let settings = run_settings(2000, 7);
     model.simulate_transport(&settings).unwrap();
     model.tallies[0].get_mean()
 }

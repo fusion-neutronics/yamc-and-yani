@@ -21,7 +21,7 @@
 #![cfg(all(feature = "gpu", feature = "download", not(target_os = "macos")))]
 
 use crate::common;
-use crate::common::setup::{point_neutrons, vacuum_sphere};
+use crate::common::setup::{one_thread, point_neutrons, quiet_model, tally_of, vacuum_sphere};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,7 +30,7 @@ use common::gpu_twin::run_twin;
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::PendDrain;
 use yamc_materials::Material;
@@ -95,28 +95,20 @@ fn model(material: Material) -> (Model, Arc<Tally>) {
     );
     let geometry = Geometry::new(vec![cell], vec![Arc::new(material)]).unwrap();
     let source = point_neutrons(1.0);
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally
-        .filters
-        .push(Filter::Energy(EnergyFilter::new(BINS.to_vec())));
-    tally.scores = vec!["flux".parse().unwrap()];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
+    let tally = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::Energy(EnergyFilter::new(BINS.to_vec())),
+        ],
+    ));
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     (model, tally)
 }
 
 fn settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(HISTORIES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    }
+    one_thread(HISTORIES, SEED)
 }
 
 /// The four-bin flux spectrum per source neutron from the CPU, the GPU and

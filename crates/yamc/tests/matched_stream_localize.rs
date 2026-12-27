@@ -24,13 +24,14 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{loaded_material, sphere_geometry};
+use crate::common::gpu_twin::class_of;
+use crate::common::setup::{loaded_material, quiet_model, run_settings, sphere_geometry};
 use std::collections::HashMap;
 use yamc_test_cache::nuclide_path;
 
 use yamc::geometry::Geometry;
 use yamc::gpu::translate_for_gpu;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::Model;
 use yamc::track::{HistorySelection, TrackEventType};
 use yamc_gpu::common::tallies::TalliesPack;
 use yamc_gpu::neutron::transport::{
@@ -86,10 +87,8 @@ fn build_model_with(nuclide: &str, density: f64, energy_ev: f64, survival: bool)
         ),
         strength: 1.0,
     });
-    let mut model = Model::new(nuclide_sphere(nuclide, density), vec![source], vec![]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(nuclide_sphere(nuclide, density), vec![source], vec![]);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
     if survival {
         model.variance_reduction = vec![
             yamc::variance_reduction::VarianceReduction::SurvivalBiasing(
@@ -111,18 +110,6 @@ struct Col {
     class: u8,
     mt: i32,
     dist: String,
-}
-
-/// Reaction class: 0 elastic, 1 inelastic/scatter-with-multiplicity, 2 fission,
-/// 3 absorption (capture / charged-particle). Mirrors `matched_stream_diff`.
-fn class_of(mt: i32) -> u8 {
-    match mt {
-        2 => 0,
-        18 => 2,
-        16 | 17 => 1,
-        51..=93 => 1,
-        _ => 3,
-    }
 }
 
 /// Map a twin `CollisionRecord.reaction` code back to a real ENDF MT.
@@ -235,11 +222,7 @@ fn run_case_with(
 ) -> CaseReport {
     // --- Production CPU: per-history collision trace via track capture. ---
     let mut model = build_model_with(nuclide, density, energy_ev, survival);
-    let settings = TransportSettings {
-        total_particles: Some(n),
-        seed: SEED,
-        ..Default::default()
-    };
+    let settings = run_settings(n, SEED);
     let inputs = translate_for_gpu(&model, n, settings.seed)
         .expect("translate single-nuclide model for GPU twin");
     for (i, &seed) in inputs.seeds[..n].iter().enumerate() {

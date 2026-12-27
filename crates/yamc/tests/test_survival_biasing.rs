@@ -9,7 +9,7 @@
 //! deep tally at equal history count, and must stay bit-reproducible at
 //! a fixed seed.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{nuclide_material, point_neutrons, read_data, run_settings};
 use std::sync::Arc;
 use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
@@ -93,11 +93,7 @@ fn build_sphere_model(
     if survival_biasing {
         model.variance_reduction = survival_entry();
     }
-    let settings = TransportSettings {
-        total_particles: Some(particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(particles, seed);
     (model, settings)
 }
 
@@ -141,11 +137,7 @@ fn build_deep_model(
     if survival_biasing {
         model.variance_reduction = survival_entry();
     }
-    let settings = TransportSettings {
-        total_particles: Some(particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(particles, seed);
     (model, settings)
 }
 

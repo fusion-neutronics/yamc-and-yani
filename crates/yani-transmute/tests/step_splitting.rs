@@ -17,7 +17,7 @@
 //! stepper approximates, and the `method="coupled"` path is where the
 //! distinction actually bites.
 
-use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
+use crate::common::{branch, chain, cooling_step, iron_from, irradiation_step};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -27,18 +27,6 @@ use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
 const GROUPS: [f64; 4] = [1.0e-5, 0.625, 1.0e5, 2.0e7];
 const FLUX: [f64; 3] = [1.0e12, 5.0e12, 1.0e14];
 const YEAR: f64 = 365.0 * 24.0 * 3600.0;
-
-fn iron(data: &Path) -> Material {
-    let mut m = nuclide_material("Fe56");
-    m.density = Some(7.87);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), data.to_string_lossy().into_owned())]),
-        None,
-    )
-    .expect("read Fe56");
-    m
-}
 
 fn spectra() -> Vec<MultigroupSpectrum> {
     let total: f64 = FLUX.iter().sum();
@@ -87,7 +75,7 @@ fn splitting_a_step_does_not_change_the_answer() {
         eprintln!("skipping splitting_a_step_does_not_change_the_answer (fixtures missing)");
         return;
     };
-    let mut material = iron(Path::new(&dir));
+    let mut material = iron_from(Path::new(&dir));
 
     let one = final_inventory(&mut material, 1);
     let twelve = final_inventory(&mut material, 12);
@@ -136,7 +124,7 @@ fn splitting_a_cooling_step_does_not_change_the_answer() {
         );
         return;
     };
-    let mut material = iron(Path::new(&dir));
+    let mut material = iron_from(Path::new(&dir));
     let rate: f64 = FLUX.iter().sum();
 
     let mut run = |cooling_steps: usize| {

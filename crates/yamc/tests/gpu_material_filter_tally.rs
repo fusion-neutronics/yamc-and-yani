@@ -29,21 +29,22 @@
 
 #![cfg(feature = "gpu")]
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{
+    assert_close, centred_sphere, nuclide_material, one_thread, point_neutrons, quiet_model,
+    read_data, tally_of,
+};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::{Estimator, MaterialFilter};
+use yamc_tallies::MaterialFilter;
 
 const N_PARTICLES: usize = 40_000;
 const SEED: u64 = 8675309;
@@ -56,17 +57,6 @@ const MAT_B: u32 = 22;
 /// Energy bin edges for the material x energy tally: three bins spanning the
 /// 14 MeV source down to thermal.
 const E_EDGES: [f64; 4] = [1e-3, 1e5, 1e6, 2e7];
-
-fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::new_sphere(
-        0.0,
-        0.0,
-        0.0,
-        r,
-        Some(id),
-        Some(boundary),
-    ))
-}
 
 /// Fe56 at a given density. One nuclide across both materials keeps a single
 /// shared energy grid; the differing density gives each material a distinct
@@ -83,10 +73,10 @@ fn material(id: u32, density_g_cm3: f64) -> Arc<Material> {
 /// Four nested shells, materials alternating A, B, A, B so that neither
 /// material maps onto a contiguous run of cells.
 fn build_geometry() -> Geometry {
-    let s1 = sphere(1, 3.0, BoundaryType::Transmission);
-    let s2 = sphere(2, 6.0, BoundaryType::Transmission);
-    let s3 = sphere(3, 9.0, BoundaryType::Transmission);
-    let s4 = sphere(4, 12.0, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, 3.0, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, 6.0, BoundaryType::Transmission);
+    let s3 = centred_sphere(3, 9.0, BoundaryType::Transmission);
+    let s4 = centred_sphere(4, 12.0, BoundaryType::Vacuum);
 
     let core = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s1)));
     let shell = |inner: &Arc<Surface>, outer: &Arc<Surface>| {
@@ -105,17 +95,9 @@ fn build_geometry() -> Geometry {
     Geometry::new(cells, vec![material(MAT_A, 2.0), material(MAT_B, 7.0)]).unwrap()
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(14.06e6)
-}
-
 fn flux_tally(name: &str, filters: Vec<Filter>) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters = filters;
-    t.scores = vec!["flux".parse::<Score>().unwrap()];
-    t.estimator = Estimator::TrackLength;
+    let mut t = tally_of("flux", filters);
     t.name = Some(name.to_string());
-    t.reset_accumulation();
     Arc::new(t)
 }
 
@@ -154,30 +136,14 @@ fn build_tallies() -> Vec<Arc<Tally>> {
 }
 
 fn model(tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
-    let mut m = Model::new(build_geometry(), vec![neutron_source()], tallies);
-    m.verbose = Verbose::silent();
-    m.tracking_mode = TrackingMode::Surface;
+    let mut m = quiet_model(build_geometry(), vec![point_neutrons(14.06e6)], tallies);
     m.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(N_PARTICLES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PARTICLES, SEED);
     (m, settings)
 }
 
 fn means(tallies: &[Arc<Tally>]) -> Vec<Vec<f64>> {
     tallies.iter().map(|t| t.get_mean().to_vec()).collect()
-}
-
-fn assert_close(label: &str, got: f64, want: f64, rtol: f64) {
-    let denom = want.abs().max(f64::MIN_POSITIVE);
-    let rel = (got - want).abs() / denom;
-    assert!(
-        rel <= rtol,
-        "{label}: got {got:.12e}, want {want:.12e} (relative {rel:.3e} > {rtol:.1e})"
-    );
 }
 
 /// The GPU's material bins must partition the same flux its cell bins do,

@@ -9,11 +9,11 @@
 
 mod common;
 
-use crate::common::nuclide_material;
+use crate::common::{group_spectrum, nuclide_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, TransmuteStep};
 
 fn chain() -> Arc<HashMap<String, yani::ChainNuclide>> {
     let nuclide = |name: &str, reactions: Vec<yani::ChainReaction>| yani::ChainNuclide {
@@ -52,11 +52,7 @@ fn run(irradiation: Option<(usize, f64)>) -> Result<(), String> {
     m.set_temperature("294");
     transmute_material(
         &mut m,
-        &[MultigroupSpectrum {
-            boundaries: vec![1.0e-5, 1.0e6, 2.0e7],
-            masses: vec![0.5, 0.5],
-            flux_error: None,
-        }],
+        &[group_spectrum(vec![1.0e-5, 1.0e6, 2.0e7], vec![0.5, 0.5])],
         &[TransmuteStep {
             dt: 3600.0,
             irradiation,

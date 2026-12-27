@@ -11,10 +11,12 @@
 //! in beryllium, is the Doppler broadening the coefficient does not carry.
 //! Needs the Fe and Be fixtures, and skips without them.
 
-use crate::common::setup::{nuclide_material, point_photons, read_coupled_data, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, point_photons, read_coupled_data, run_settings, sphere_geometry,
+};
 use std::sync::Arc;
 
-use yamc::model::{ElectronTreatment, Model, TransportSettings, Verbose};
+use yamc::model::{ElectronTreatment, Model, Verbose};
 use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
@@ -62,11 +64,7 @@ fn ratio(
     model.verbose = Verbose::silent();
     model.electron_treatment = ElectronTreatment::Local;
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(particles),
-            seed: 9,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(particles, 9))
         .unwrap();
     let (t, st) = (
         tallies[0].total_mean(),

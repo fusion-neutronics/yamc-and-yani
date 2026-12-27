@@ -13,7 +13,7 @@
 //! too. The transport tests self-skip if the endf-b8.1 Fe56 fixture is absent.
 #![cfg(feature = "mesh")]
 
-use crate::common::setup::loaded_material;
+use crate::common::setup::{data_present, isotropic, line, loaded_material, one_thread, tally_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -23,16 +23,11 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::conversion::mesh_geometry_to_geo_mesh;
 use yamc::geometry::mesh::MeshGeometry;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TrackingMode, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::tally::{FluxScore, Score, Tally};
+use yamc_tallies::tally::Tally;
 use yamc_tallies::MaterialFilter;
 use yamt::mesh::topology::{build_tet_aabbs, build_triangle_aabbs};
 use yamt::{build_topology, ArrowMeshData};
@@ -40,10 +35,6 @@ use yamt::{build_topology, ArrowMeshData};
 type P = [f64; 3];
 const NUCLIDE: &str = "Fe56";
 const HISTORIES: usize = 2000;
-
-fn data_present() -> bool {
-    std::path::Path::new(&yamc_test_cache::nuclide_path(NUCLIDE)).is_dir()
-}
 
 fn iron() -> Arc<Material> {
     let m = loaded_material(NUCLIDE, 7.874, &yamc_test_cache::nuclide_path(NUCLIDE));
@@ -252,22 +243,14 @@ impl Lcg {
 }
 
 fn point_source(p: P) -> ParticleSource {
-    ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new(p)),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(
-            Discrete::new(vec![14.06e6], vec![1.0]).unwrap(),
-        ),
-        strength: 1.0,
-    })
+    ParticleSource::Neutron(isotropic(p, line(14.06e6)))
 }
 
 fn flux_tally(iron: &Arc<Material>) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters = vec![Filter::Material(MaterialFilter::new(iron).unwrap())];
-    t.scores = vec![Score::Flux(FluxScore)];
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![Filter::Material(MaterialFilter::new(iron).unwrap())],
+    ))
 }
 
 /// Lost histories and the flux in the iron. Every loss is counted rather
@@ -277,20 +260,13 @@ fn run(mut model: Model, tally: &Tally, mode: TrackingMode) -> (usize, f64) {
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;
     model.max_lost_particles = usize::MAX;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(HISTORIES),
-            seed: 1,
-            threads: Some(1),
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&one_thread(HISTORIES, 1)).unwrap();
     (model.lost_particles.len(), tally.get_mean()[0])
 }
 
 #[test]
 fn transport_through_internal_faces_loses_nothing_and_scores_as_without_them() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -372,7 +348,7 @@ fn transport_through_internal_faces_loses_nothing_and_scores_as_without_them() {
 
 #[test]
 fn a_mesh_with_internal_faces_fills_a_csg_cell_as_one_without_them() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }

@@ -33,19 +33,18 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::gpu_available;
-use crate::common::setup::{point_neutrons, vacuum_sphere};
+use crate::common::setup::{one_thread, point_neutrons, quiet_model, tally_of, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 const SEED: u64 = 20240618;
@@ -57,16 +56,15 @@ const RADIUS: f64 = 15.0;
 /// Energy-binned flux tally: bin 0 = thermal (< 0.5 eV), then a few decade bins
 /// up to 20 MeV. `get_mean()[0]` is the thermal-bin flux.
 fn energy_binned_tally(cell_id: u32) -> Arc<Tally> {
-    let mut tally = Tally::new();
-    tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(cell_id)));
-    tally.filters.push(Filter::Energy(EnergyFilter::new(vec![
-        1.0e-5, 0.5, 1.0e2, 1.0e4, 1.0e6, 2.0e7,
-    ])));
-    tally.scores = vec![Score::Flux(FluxScore)];
-    tally.reset_accumulation();
-    Arc::new(tally)
+    Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::Energy(EnergyFilter::new(vec![
+                1.0e-5, 0.5, 1.0e2, 1.0e4, 1.0e6, 2.0e7,
+            ])),
+        ],
+    ))
 }
 
 /// Build a single-cell sphere with the given material composition + data, a
@@ -116,16 +114,9 @@ fn finish_model(material: Material, region: Region) -> (Model, Arc<Tally>, Trans
     let source = point_neutrons(14.0e6);
 
     let tally = energy_binned_tally(1);
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = MAX_STEPS;
-    model.tracking_mode = TrackingMode::Surface;
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PER_BATCH * N_BATCHES, SEED);
     (model, tally, settings)
 }
 

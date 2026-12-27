@@ -11,7 +11,7 @@
 //! evaluation's MF=33. The cached libraries add `lb = 8`, absolute and
 //! cross-reaction blocks, and are skipped where absent.
 
-use crate::common::{branch, cooling_step, loaded, nuclide_material};
+use crate::common::{branch, cooling_step, group_spectrum, nuclide_material, owned_chain};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,11 +24,7 @@ use yani_transmute::compute_multigroup_reaction_rates;
 use yani_transmute::covariance_fold::{cell_fields, fold_rate_covariance, FoldSpectrum};
 use yani_transmute::covariance_sample::Sampler;
 use yani_transmute::uncertainty::{DataUncertainty, Source};
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
-
-fn chain() -> HashMap<String, yani::ChainNuclide> {
-    (*loaded().0).clone()
-}
+use yani_transmute::{transmute_material, TransmuteStep};
 
 fn material(nuclide: &str, data: &Path) -> Material {
     let mut m = nuclide_material(nuclide);
@@ -127,7 +123,7 @@ fn the_field_reproduces_the_fold_under_every_spectrum() {
         eprintln!("skipping: no evaluation with covariance available");
         return;
     }
-    let chain = chain();
+    let chain = owned_chain();
     let (fine, coarse) = (log_groups(175), vec![1.0e-5, 0.625, 1.0e5, 5.0e6, 2.0e7]);
     let spectra = [
         (fine.clone(), fusion(&fine)),
@@ -218,7 +214,7 @@ fn every_spectrum_reads_one_draw_of_the_cross_sections() {
         eprintln!("skipping: no evaluation with covariance available");
         return;
     }
-    let chain = chain();
+    let chain = owned_chain();
     let groups = log_groups(80);
     let (a, b) = (fusion(&groups), soft(&groups));
     let mean: Vec<f64> = a.iter().zip(&b).map(|(x, y)| 0.5 * (x + y)).collect();
@@ -300,16 +296,12 @@ fn fe56_contribution(data: &Path, n: usize, spectra: [usize; 2]) -> f64 {
     let mut m = material("Fe56", data);
     let id = m.get_material_id().unwrap_or(0);
     let groups = vec![1.0e-5, 0.625, 1.0e5, 2.0e7];
-    let spectrum = MultigroupSpectrum {
-        masses: fusion(&groups),
-        boundaries: groups,
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(groups.clone(), fusion(&groups));
     let results = transmute_material(
         &mut m,
         &vec![spectrum; n],
         &schedule_on(spectra, 1.0e14),
-        Arc::new(chain()),
+        Arc::new(owned_chain()),
         branch(),
         Default::default(),
         Some(&DataUncertainty {
@@ -368,7 +360,7 @@ fn w186_n3n_is_sampled_at_its_evaluated_sigma() {
         eprintln!("skipping: endf-b8.1 W186 is not cached");
         return;
     }
-    let chain = chain();
+    let chain = owned_chain();
     let groups = log_groups(175);
     let flux = fusion(&groups);
     let m = material("W186", &dir);

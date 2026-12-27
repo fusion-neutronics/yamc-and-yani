@@ -23,15 +23,8 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
+use crate::common::setup::load_nuclide;
 const SOURCE_E: f64 = 14.06e6;
-
-fn load(path: &str) -> yamc_nuclide::nuclide::Nuclide {
-    yamc_nuclide::nuclide_loader::load_nuclide(
-        std::path::PathBuf::from(path),
-        &yamc_nuclide::LoadScope::full(),
-    )
-    .expect("load")
-}
 
 fn cache_pair() -> Option<(String, String)> {
     match (
@@ -49,8 +42,8 @@ fn cache_pair() -> Option<(String, String)> {
 #[test]
 fn fixture_pair_per_nuclide_yield_matches_each_nuclides_own_fold() {
     let Some(paths) = cache_pair() else { return };
-    let th232 = load(&paths.0);
-    let u240 = load(&paths.1);
+    let th232 = load_nuclide(&paths.0);
+    let u240 = load_nuclide(&paths.1);
     let mix = [(&th232, 0.5), (&u240, 0.5)];
 
     let grid: Vec<f64> =

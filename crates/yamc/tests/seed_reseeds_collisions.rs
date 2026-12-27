@@ -21,13 +21,13 @@
 //! scores `energy_out == energy_in == source energy` whatever the stream, so
 //! two independent realisations can produce the same one-entry trace.
 
-use crate::common::setup::{loaded_material, vacuum_sphere};
+use crate::common::setup::{loaded_material, quiet_model, run_settings, vacuum_sphere};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc::track::{HistorySelection, TrackEventType};
 use yamc_source::distribution::angular::AngularDistribution;
 use yamc_source::distribution::energy::Discrete;
@@ -90,20 +90,13 @@ fn build_model() -> Model {
     )))];
     tally.name = Some("capture".to_string());
 
-    let mut model = Model::new(geometry, vec![source], vec![Arc::new(tally)]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
-    model
+    quiet_model(geometry, vec![source], vec![Arc::new(tally)])
 }
 
 /// Per-history collision trace of the source walk: the `(energy_in, energy_out)`
 /// bit patterns of every collision, in order.
 fn collision_trace(model: &mut Model, seed: u64) -> Vec<Vec<Col>> {
-    let settings = TransportSettings {
-        total_particles: Some(HISTORIES),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(HISTORIES, seed);
     let storage = model
         .run_with_tracking(&settings, HistorySelection::first(HISTORIES as u64))
         .expect("tracked run");

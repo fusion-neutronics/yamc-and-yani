@@ -11,13 +11,16 @@
 
 mod common;
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, one_thread, point_neutrons, quiet_model, read_data, sphere_geometry,
+};
+use crate::common::transmutation::{branch, chain, inventories, replica};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use yamc::coupled_xs::CoupledCrossSections;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_nuclide::LoadScope;
 use yani_transmute::coupled_uncertainty::CoupledReplicas;
@@ -66,25 +69,6 @@ fn w186(tmp: &Path) -> Option<PathBuf> {
     with_covariance(tmp, "W186", W186_ENDF)
 }
 
-/// The chain fixture's branching table, which carries its (n,X) multiplicities.
-fn branch() -> Arc<yani::BranchTable> {
-    static BRANCH: std::sync::OnceLock<Arc<yani::BranchTable>> = std::sync::OnceLock::new();
-    Arc::clone(BRANCH.get_or_init(|| {
-        let dir = yamc_test_cache::chain_dir()
-            .expect("the transmutation chain fixture: run scripts/fetch_test_fixtures.py");
-        Arc::new(
-            yani::parse_chain_dir(&dir)
-                .expect("parse the chain fixture")
-                .1,
-        )
-    }))
-}
-
-fn chain() -> Option<Chain> {
-    let dir = yamc_test_cache::chain_dir()?;
-    Some(Arc::new(yani::parse_chain_dir(&dir).expect("chain").0))
-}
-
 /// Pure W186 read from `dir`, transmutable, filling the sphere.
 fn tungsten(dir: &Path) -> Material {
     pure("W186", dir, 19.3)
@@ -111,19 +95,12 @@ fn model(material: Material) -> Model {
 fn model_at(material: Material, energy: f64) -> Model {
     let geometry = sphere_geometry(RADIUS, material);
     let source = point_neutrons(energy);
-    let mut model = Model::new(geometry, vec![source], vec![]);
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
-    model
+
+    quiet_model(geometry, vec![source], vec![])
 }
 
 fn settings(seed: u64, particles: usize) -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(particles),
-        seed,
-        threads: Some(1),
-        ..Default::default()
-    }
+    one_thread(particles, seed)
 }
 
 fn request(sources: Vec<UqSource>, samples: usize) -> DataUncertainty {
@@ -175,20 +152,6 @@ fn transmute(
             None,
         )
         .expect("transmute")
-}
-
-/// Every step's inventory of material 1.
-fn inventories(results: &TransmutationResults, steps: usize) -> Vec<HashMap<String, f64>> {
-    (1..=steps)
-        .map(|i| results.get_material(1, i).expect("step").nuclides.clone())
-        .collect()
-}
-
-/// Replica `k`'s every-step inventory, as the ensemble holds it.
-fn replica(results: &TransmutationResults, k: usize, steps: usize) -> Vec<HashMap<String, f64>> {
-    (1..=steps)
-        .map(|i| results.uncertainty_inventories(1, i).expect("replicas")[k].clone())
-        .collect()
 }
 
 /// W186 with replica `k`'s draw applied, built here from the public pieces

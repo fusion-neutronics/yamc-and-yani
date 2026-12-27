@@ -166,3 +166,15 @@ pub fn run_twin(
         pend_drain,
     )
 }
+
+/// Reaction class: 0 elastic, 1 inelastic/scatter-with-multiplicity, 2 fission,
+/// 3 absorption (capture / charged-particle).
+pub fn class_of(mt: i32) -> u8 {
+    match mt {
+        2 => 0,
+        18 => 2,
+        16 | 17 => 1, // (n,2n), (n,3n)
+        51..=93 => 1, // discrete + continuum inelastic; twin slots 41/42 -> 92/93
+        _ => 3,       // 102 capture, 103/104/107 charged-particle, ...
+    }
+}

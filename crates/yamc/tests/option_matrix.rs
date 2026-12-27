@@ -36,17 +36,16 @@
 
 #[cfg(feature = "mesh")]
 use crate::common::setup::nuclide_material;
-use crate::common::setup::{point_neutrons, read_data, vacuum_sphere};
+use crate::common::setup::{one_thread, point_neutrons, read_data, vacuum_sphere};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TrackingMode, Verbose};
 use yamc::variance_reduction::{SurvivalBiasing, VarianceReduction};
 use yamc_materials::Material;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::Score;
@@ -103,10 +102,6 @@ fn build_csg() -> Geometry {
     Geometry::new(vec![cell], vec![li6_fe56_material()]).unwrap()
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(14.06e6)
-}
-
 fn make_tally(score: &str, estimator: Estimator, cell_id: u32) -> Arc<Tally> {
     let mut t = Tally::new();
     t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
@@ -123,7 +118,7 @@ fn run_cpu_config(tracking: TrackingMode, estimator: Estimator, survival: bool) 
         .iter()
         .map(|s| make_tally(s, estimator, 1))
         .collect();
-    let mut model = Model::new(build_csg(), vec![neutron_source()], tallies.clone());
+    let mut model = Model::new(build_csg(), vec![point_neutrons(14.06e6)], tallies.clone());
     model.verbose = Verbose::silent();
     model.tracking_mode = tracking;
     model.gpu_max_steps_per_particle = 10_000;
@@ -133,12 +128,7 @@ fn run_cpu_config(tracking: TrackingMode, estimator: Estimator, survival: bool) 
         )];
     }
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(N_PER_BATCH * N_BATCHES),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        })
+        .simulate_transport(&one_thread(N_PER_BATCH * N_BATCHES, 42))
         .unwrap_or_else(|e| {
             panic!("CPU run failed for {tracking:?}/{estimator:?}/sb={survival}: {e}")
         });
@@ -265,17 +255,13 @@ fn cpu_neutron_mesh_geometry_runs_all_modes() {
             t.reset_accumulation();
             let t = Arc::new(t);
 
-            let mut model = Model::new_with_mesh(mesh, vec![neutron_source()], vec![t.clone()]);
+            let mut model =
+                Model::new_with_mesh(mesh, vec![point_neutrons(14.06e6)], vec![t.clone()]);
             model.verbose = Verbose::silent();
             model.tracking_mode = tracking;
             model.gpu_max_steps_per_particle = 10_000;
             model
-                .simulate_transport(&TransportSettings {
-                    total_particles: Some(N_PER_BATCH * N_BATCHES),
-                    seed: 42,
-                    threads: Some(1),
-                    ..Default::default()
-                })
+                .simulate_transport(&one_thread(N_PER_BATCH * N_BATCHES, 42))
                 .unwrap_or_else(|e| panic!("mesh CPU run failed {tracking:?}/{estimator:?}: {e}"));
             let flux: f64 = t.get_mean().iter().sum();
             assert!(
@@ -293,13 +279,14 @@ fn cpu_neutron_mesh_geometry_runs_all_modes() {
 #[cfg(feature = "gpu")]
 mod gpu_guards {
     use super::*;
+    use crate::common::setup::run_settings;
     use crate::common::setup::{coupled_iron, point_photons};
     #[cfg(feature = "mesh")]
     use yamc::geo::{BoundaryType, Surface};
 
     fn neutron_csg_model() -> Model {
         let t = make_tally("flux", Estimator::TrackLength, 1);
-        let mut m = Model::new(build_csg(), vec![neutron_source()], vec![t]);
+        let mut m = Model::new(build_csg(), vec![point_neutrons(14.06e6)], vec![t]);
         m.verbose = Verbose::silent();
         m
     }
@@ -320,11 +307,7 @@ mod gpu_guards {
     fn err_string(m: &mut Model) -> String {
         // Rejection guards short-circuit before dispatch, so the count/seed
         // here only have to be valid.
-        let settings = TransportSettings {
-            total_particles: Some(N_PER_BATCH),
-            seed: 42,
-            ..Default::default()
-        };
+        let settings = run_settings(N_PER_BATCH, 42);
         match yamc::gpu::run_on_gpu(m, &settings) {
             Ok(_) => panic!("expected GPU dispatch to be REJECTED, but it ran"),
             Err(e) => e.to_string(),
@@ -396,7 +379,7 @@ mod gpu_guards {
         )
         .unwrap();
         let t = make_tally("flux", Estimator::TrackLength, 1);
-        let mut m = Model::new_with_mesh(mesh, vec![neutron_source()], vec![t]);
+        let mut m = Model::new_with_mesh(mesh, vec![point_neutrons(14.06e6)], vec![t]);
         m.verbose = Verbose::silent();
         // A mesh-geometry model can NEVER run on the GPU kernel (CSG-only);
         // assert it is rejected (mesh guard, or an earlier one - either way ✗).
@@ -450,7 +433,7 @@ mod gpu_guards {
         )
         .unwrap();
         let t = make_tally("flux", Estimator::TrackLength, 1);
-        let mut m = Model::new(geometry, vec![neutron_source()], vec![t]);
+        let mut m = Model::new(geometry, vec![point_neutrons(14.06e6)], vec![t]);
         m.verbose = Verbose::silent();
         let s = err_string(&mut m);
         assert!(
@@ -580,14 +563,12 @@ mod gpu_guards {
             .iter()
             .map(|s| make_tally(s, Estimator::TrackLength, 1))
             .collect();
-        let settings = TransportSettings {
-            total_particles: Some(N_PER_BATCH * N_BATCHES),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        };
-        let mut cpu_model =
-            Model::new(build_csg_gpu(), vec![neutron_source()], cpu_tallies.clone());
+        let settings = one_thread(N_PER_BATCH * N_BATCHES, 42);
+        let mut cpu_model = Model::new(
+            build_csg_gpu(),
+            vec![point_neutrons(14.06e6)],
+            cpu_tallies.clone(),
+        );
         cpu_model.verbose = Verbose::silent();
         cpu_model.tracking_mode = TrackingMode::Surface;
         cpu_model.gpu_max_steps_per_particle = 10_000;
@@ -604,7 +585,11 @@ mod gpu_guards {
             .iter()
             .map(|s| make_tally(s, Estimator::TrackLength, 1))
             .collect();
-        let mut m = Model::new(build_csg_gpu(), vec![neutron_source()], gpu_tallies.clone());
+        let mut m = Model::new(
+            build_csg_gpu(),
+            vec![point_neutrons(14.06e6)],
+            gpu_tallies.clone(),
+        );
         m.verbose = Verbose::silent();
         m.gpu_max_steps_per_particle = 10_000;
         yamc::gpu::run_on_gpu(&mut m, &settings)
@@ -643,21 +628,18 @@ mod gpu_guards {
         }
 
         let flux = make_tally("flux", Estimator::TrackLength, 1);
-        let mut m = Model::new(build_csg_gpu(), vec![neutron_source()], vec![flux.clone()]);
+        let mut m = Model::new(
+            build_csg_gpu(),
+            vec![point_neutrons(14.06e6)],
+            vec![flux.clone()],
+        );
         m.verbose = Verbose::silent();
         m.gpu_max_steps_per_particle = 10_000;
         // The request the GPU cannot honor: must warn-and-proceed, not reject.
         m.tracking_mode = TrackingMode::Woodcock;
 
-        yamc::gpu::run_on_gpu(
-            &mut m,
-            &TransportSettings {
-                total_particles: Some(N_PER_BATCH * N_BATCHES),
-                seed: 42,
-                ..Default::default()
-            },
-        )
-        .expect("GPU dispatch with tracking_mode=Woodcock must succeed (warn-not-reject)");
+        yamc::gpu::run_on_gpu(&mut m, &run_settings(N_PER_BATCH * N_BATCHES, 42))
+            .expect("GPU dispatch with tracking_mode=Woodcock must succeed (warn-not-reject)");
         let total: f64 = flux.get_mean().iter().sum();
         assert!(
             total > 0.0,
@@ -738,12 +720,7 @@ mod gpu_guards {
             (model, tallies)
         };
 
-        let settings = TransportSettings {
-            total_particles: Some(N_PER_BATCH * N_BATCHES),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        };
+        let settings = one_thread(N_PER_BATCH * N_BATCHES, 42);
         let (mut cpu_model, cpu_t) = build();
         cpu_model
             .simulate_transport(&settings)
@@ -861,14 +838,12 @@ mod gpu_guards {
             .iter()
             .map(|s| make_tally(s, Estimator::Collision, 1))
             .collect();
-        let settings = TransportSettings {
-            total_particles: Some(N_PER_BATCH * N_BATCHES),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        };
-        let mut cpu_model =
-            Model::new(build_csg_gpu(), vec![neutron_source()], cpu_tallies.clone());
+        let settings = one_thread(N_PER_BATCH * N_BATCHES, 42);
+        let mut cpu_model = Model::new(
+            build_csg_gpu(),
+            vec![point_neutrons(14.06e6)],
+            cpu_tallies.clone(),
+        );
         cpu_model.verbose = Verbose::silent();
         cpu_model.tracking_mode = TrackingMode::Surface;
         cpu_model.gpu_max_steps_per_particle = 10_000;
@@ -885,7 +860,11 @@ mod gpu_guards {
             .iter()
             .map(|s| make_tally(s, Estimator::Collision, 1))
             .collect();
-        let mut m = Model::new(build_csg_gpu(), vec![neutron_source()], gpu_tallies.clone());
+        let mut m = Model::new(
+            build_csg_gpu(),
+            vec![point_neutrons(14.06e6)],
+            gpu_tallies.clone(),
+        );
         m.verbose = Verbose::silent();
         m.gpu_max_steps_per_particle = 10_000;
         yamc::gpu::run_on_gpu(&mut m, &settings)
@@ -967,12 +946,7 @@ mod gpu_guards {
             (model, tallies)
         };
 
-        let settings = TransportSettings {
-            total_particles: Some(N_PER_BATCH * N_BATCHES),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        };
+        let settings = one_thread(N_PER_BATCH * N_BATCHES, 42);
         let (mut cpu_model, cpu_t) = build();
         cpu_model
             .simulate_transport(&settings)

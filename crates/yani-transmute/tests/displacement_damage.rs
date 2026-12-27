@@ -11,7 +11,9 @@
 
 mod common;
 
-use crate::common::{branch, chain, cooling_step, irradiation_step, nuclide_material};
+use crate::common::{
+    branch, chain, cooling_step, group_average, group_spectrum, irradiation_step, nuclide_material,
+};
 
 use yamc_element::displacement::DisplacementEnergySource;
 use yamc_materials::Material;
@@ -44,11 +46,7 @@ fn iron() -> Option<Material> {
 }
 
 fn spectrum() -> MultigroupSpectrum {
-    MultigroupSpectrum {
-        boundaries: BOUNDARIES.to_vec(),
-        masses: MASSES.to_vec(),
-        flux_error: None,
-    }
+    group_spectrum(BOUNDARIES.to_vec(), MASSES.to_vec())
 }
 
 /// Five minutes of irradiation, then an hour of cooling.
@@ -73,23 +71,6 @@ fn run(material: &mut Material, damage: Option<&DamageRequest>) -> Transmutation
         None,
     )
     .expect("transmute")
-}
-
-/// The group average of a lin-lin tabulation, written out on its own: the
-/// trapezoid over the group's end points and every tabulated point between.
-fn group_average(reaction: &yamc_nuclide::reaction::Reaction, lo: f64, hi: f64) -> f64 {
-    let mut points = vec![(lo, reaction.cross_section_at(lo).unwrap())];
-    for (&e, &xs) in reaction.energy.iter().zip(reaction.cross_section.iter()) {
-        if e > lo && e < hi {
-            points.push((e, xs));
-        }
-    }
-    points.push((hi, reaction.cross_section_at(hi).unwrap()));
-    let integral: f64 = points
-        .windows(2)
-        .map(|w| 0.5 * (w[0].1 + w[1].1) * (w[1].0 - w[0].0))
-        .sum();
-    integral / (hi - lo)
 }
 
 /// One test rather than several, because the order matters: the process-wide

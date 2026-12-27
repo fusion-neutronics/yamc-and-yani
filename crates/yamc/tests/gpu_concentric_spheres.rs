@@ -20,36 +20,22 @@
 
 #![cfg(feature = "gpu")]
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{
+    centred_sphere, nuclide_material, one_thread, point_neutrons, quiet_model, read_data, tally_of,
+};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
+use yamc::geo::{BoundaryType, HalfspaceType, Region};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::Score;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const N_PER_BATCH: usize = 4_000;
 const N_BATCHES: usize = 8;
-
-/// A sphere of radius `r` at the origin. Outermost (id 4) is the vacuum
-/// boundary; the inner shells are transmission surfaces.
-fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::new_sphere(
-        0.0,
-        0.0,
-        0.0,
-        r,
-        Some(id),
-        Some(boundary),
-    ))
-}
 
 /// Fe56 at a given density. Using one nuclide across all shells keeps a
 /// single shared energy grid (the GPU translate collapses materials onto the
@@ -71,10 +57,10 @@ fn material(id: u32, density_g_cm3: f64) -> Arc<Material> {
 /// region-fix effect unambiguous: only the region test puts a core point in
 /// the core cell.
 fn build_geometry() -> (Geometry, [u32; 4]) {
-    let s1 = sphere(1, 1.0, BoundaryType::Transmission);
-    let s2 = sphere(2, 2.0, BoundaryType::Transmission);
-    let s3 = sphere(3, 3.0, BoundaryType::Transmission);
-    let s4 = sphere(4, 4.0, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, 1.0, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, 2.0, BoundaryType::Transmission);
+    let s3 = centred_sphere(3, 3.0, BoundaryType::Transmission);
+    let s4 = centred_sphere(4, 4.0, BoundaryType::Vacuum);
 
     let core = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s1)));
     let shell1 = Region::new_from_halfspace(HalfspaceType::Above(Arc::clone(&s1))).intersection(
@@ -109,33 +95,16 @@ fn build_geometry() -> (Geometry, [u32; 4]) {
     (geometry, [1u32, 2u32, 3u32, 4u32])
 }
 
-/// Isotropic 14 MeV point source at the centre so histories cross every
-/// shell, exercising the per-step cell finding in all four cells.
-fn neutron_source() -> ParticleSource {
-    point_neutrons(14.06e6)
-}
-
 fn make_flux_tally(cell_id: u32) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-    t.scores = vec!["flux".parse::<Score>().unwrap()];
-    t.estimator = Estimator::TrackLength;
+    let mut t = tally_of("flux", vec![Filter::Cell(CellFilter::from_id(cell_id))]);
     t.name = Some(format!("flux_cell_{cell_id}"));
-    t.reset_accumulation();
     Arc::new(t)
 }
 
 fn model(geometry: Geometry, tallies: Vec<Arc<Tally>>) -> (Model, TransportSettings) {
-    let mut m = Model::new(geometry, vec![neutron_source()], tallies);
-    m.verbose = Verbose::silent();
-    m.tracking_mode = TrackingMode::Surface;
+    let mut m = quiet_model(geometry, vec![point_neutrons(14.06e6)], tallies);
     m.gpu_max_steps_per_particle = 10_000;
-    let settings = TransportSettings {
-        total_particles: Some(N_PER_BATCH * N_BATCHES),
-        seed: 42,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PER_BATCH * N_BATCHES, 42);
     (m, settings)
 }
 

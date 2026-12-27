@@ -11,14 +11,14 @@
 //! that moves the isomer's production more than the total has to move the
 //! share.
 
-use crate::common::{irradiation_step, isomer_only, reaction, stable_nuclide};
+use crate::common::{indium_chain, irradiation_step, isomer_only, reaction, replicas};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
 use yamc_nuclide::nuclide::Nuclide;
 use yamc_nuclide::reaction::Reaction;
-use yani::{BranchCurve, BranchQuantity, BranchTable, ChainNuclide, ChainReaction};
+use yani::{BranchCurve, BranchQuantity, BranchTable};
 use yani_transmute::flux_uncertainty::{FluxError, RelativeFluxCovariance};
 use yani_transmute::uncertainty::{DataUncertainty, Source};
 use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
@@ -86,37 +86,6 @@ fn indium() -> Material {
     m
 }
 
-/// In115's (n,n') grafted to its isomer and its (n,2n) to the ground state at
-/// 1.0 with the isomer grafted at 0.0. Every product is stable, so over a
-/// short step each density is its production rate times the step.
-fn chain() -> Arc<HashMap<String, ChainNuclide>> {
-    let edge = |kind: &str, target: &str, branching: f64| ChainReaction {
-        kind: kind.to_string(),
-        target: Some(target.to_string()),
-        branching,
-        branching_uncertainty: None,
-        evaluated_branching: None,
-        multiplicity: None,
-        q_value: Some(0.0),
-    };
-    let mut map = HashMap::new();
-    map.insert(
-        "In115".to_string(),
-        stable_nuclide(
-            "In115",
-            vec![
-                edge("(n,n')", "In115_m1", 0.0),
-                edge("(n,2n)", "In114", 1.0),
-                edge("(n,2n)", "In114_m1", 0.0),
-            ],
-        ),
-    );
-    for name in ["In115_m1", "In114", "In114_m1"] {
-        map.insert(name.to_string(), stable_nuclide(name, vec![]));
-    }
-    Arc::new(map)
-}
-
 /// The MF=10 partials: (n,n') to In115_m1 across both groups, and (n,2n) to
 /// In114_m1 only in the upper group, rising from zero at its lower edge.
 fn branch() -> BranchTable {
@@ -163,13 +132,7 @@ fn steps() -> [TransmuteStep; 1] {
 }
 
 fn flux_only(samples: usize) -> DataUncertainty {
-    DataUncertainty {
-        seed: 3,
-        samples: Some(samples),
-        sources: vec![Source::FluxSpectrum],
-        attribution: false,
-        ..Default::default()
-    }
+    replicas(samples, 3, vec![Source::FluxSpectrum])
 }
 
 /// Each product's relative sigma, and the run's report, under `flux_error`.
@@ -181,7 +144,7 @@ fn relative_sigmas(
         &mut material,
         &[spectrum(Some(flux_error))],
         &steps(),
-        chain(),
+        indium_chain(),
         &branch(),
         Default::default(),
         Some(&flux_only(400)),
@@ -257,7 +220,7 @@ fn the_nominal_and_an_unperturbed_replica_are_unchanged() {
             &mut material,
             &[spectrum(flux_error)],
             &steps(),
-            chain(),
+            indium_chain(),
             &branch(),
             Default::default(),
             request,

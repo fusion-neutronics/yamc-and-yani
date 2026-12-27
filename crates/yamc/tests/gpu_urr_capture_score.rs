@@ -22,7 +22,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{point_neutrons, sphere_geometry};
+use crate::common::setup::{point_neutrons, sphere_geometry, tally_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -31,7 +31,6 @@ use yamc_materials::Material;
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 /// Inside Fe58's band [350 keV, 3 MeV], and high enough in it that Be9's
 /// `(n,alpha)` has risen to 45 mb against Fe58's 2.1 mb of capture.
@@ -69,14 +68,10 @@ fn build(
     let cell_id = 1u32;
     let geometry = sphere_geometry(2.0, material);
     let source = point_neutrons(source_energy);
-    let mut tally = Tally::new();
-    tally
-        .filters
-        .push(Filter::Cell(CellFilter::from_id(cell_id)));
-    tally.scores = vec!["102".parse().unwrap()];
-    tally.estimator = Estimator::TrackLength;
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
+    let tally = Arc::new(tally_of(
+        "102",
+        vec![Filter::Cell(CellFilter::from_id(cell_id))],
+    ));
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.verbose = Verbose::silent();
     model.gpu_max_steps_per_particle = 10_000;

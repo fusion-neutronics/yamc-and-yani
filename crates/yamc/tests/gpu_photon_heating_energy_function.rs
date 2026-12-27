@@ -25,7 +25,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{coupled_iron, point_photons, sphere_geometry};
+use crate::common::setup::{coupled_iron, point_photons, run_settings, sphere_geometry};
 use std::sync::Arc;
 
 use yamc::model::{Model, TransportSettings};
@@ -72,11 +72,7 @@ fn fe_sphere(energy_function: Option<&[f64]>) -> (Model, Arc<Tally>, TransportSe
 
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = 5_000;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed: 42,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, 42);
     (model, tally, settings)
 }
 

@@ -22,8 +22,8 @@
 //! model.
 
 use crate::common::setup::{
-    coupled_iron, loaded_material, nuclide_material, point_neutrons, point_photons, read_data,
-    vacuum_sphere,
+    coupled_iron, loaded_material, nuclide_material, point_neutrons, point_photons, quiet_model,
+    read_data, run_settings, vacuum_sphere,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -55,10 +55,6 @@ fn build_li6_geometry() -> (Geometry, Arc<Cell>) {
     (geometry, cell_arc)
 }
 
-fn make_source() -> ParticleSource {
-    point_neutrons(1e6)
-}
-
 fn make_collision_rxrate_tally(cell_id: u32) -> Tally {
     let mut tally = Tally::new();
     tally.estimator = yamc_tallies::Estimator::Collision;
@@ -86,7 +82,7 @@ fn default_tracking_mode_is_surface() {
     // Belt-and-braces: the default Model has TrackingMode::Surface. Woodcock is
     // an explicit opt-in.
     let (geometry, _cell) = build_li6_geometry();
-    let model = Model::new(geometry, vec![make_source()], vec![]);
+    let model = Model::new(geometry, vec![point_neutrons(1e6)], vec![]);
     assert_eq!(model.tracking_mode, TrackingMode::Surface);
 }
 
@@ -98,16 +94,10 @@ fn woodcock_collision_rxrate_runs_and_is_nonzero() {
     // the rejection/scoring path is broken.
     let (geometry, cell) = build_li6_geometry();
     let tally = make_collision_rxrate_tally(cell.cell_id.unwrap());
-    let mut model = Model::new(geometry, vec![make_source()], vec![Arc::new(tally)]);
+    let mut model = Model::new(geometry, vec![point_neutrons(1e6)], vec![Arc::new(tally)]);
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = TrackingMode::Woodcock;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(2000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(2000, 42)).unwrap();
 
     let t = &model.tallies[0];
     let mean = t.total_mean();
@@ -215,16 +205,10 @@ fn woodcock_track_length_matches_surface_within_statistics() {
     let run = |mode: TrackingMode| -> (f64, f64) {
         let (geometry, cell) = build_li6_geometry();
         let tally = make_track_length_rxrate_tally(cell.cell_id.unwrap());
-        let mut model = Model::new(geometry, vec![make_source()], vec![Arc::new(tally)]);
+        let mut model = Model::new(geometry, vec![point_neutrons(1e6)], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(5000),
-                seed: 42,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(5000, 42)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -256,16 +240,10 @@ fn woodcock_matches_surface_within_statistics() {
     let run = |mode: TrackingMode| -> (f64, f64) {
         let (geometry, cell) = build_li6_geometry();
         let tally = make_collision_rxrate_tally(cell.cell_id.unwrap());
-        let mut model = Model::new(geometry, vec![make_source()], vec![Arc::new(tally)]);
+        let mut model = Model::new(geometry, vec![point_neutrons(1e6)], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(5000),
-                seed: 42,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(5000, 42)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -298,17 +276,11 @@ fn woodcock_collision_matches_surface_two_material() {
     let run = |mode: TrackingMode| -> (f64, f64) {
         let (geometry, inner_cell) = build_li6_be9_two_material_geometry();
         let tally = make_collision_rxrate_tally(inner_cell.cell_id.unwrap());
-        let mut model = Model::new(geometry, vec![make_source()], vec![Arc::new(tally)]);
+        let mut model = Model::new(geometry, vec![point_neutrons(1e6)], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
         model.max_lost_particles = usize::MAX;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(10_000),
-                seed: 42,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(10_000, 42)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -342,17 +314,11 @@ fn woodcock_track_length_matches_surface_two_material() {
     let run = |mode: TrackingMode| -> (f64, f64) {
         let (geometry, inner_cell) = build_li6_be9_two_material_geometry();
         let tally = make_track_length_rxrate_tally(inner_cell.cell_id.unwrap());
-        let mut model = Model::new(geometry, vec![make_source()], vec![Arc::new(tally)]);
+        let mut model = Model::new(geometry, vec![point_neutrons(1e6)], vec![Arc::new(tally)]);
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
         model.max_lost_particles = usize::MAX;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 42,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 42)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -437,7 +403,7 @@ fn woodcock_with_urr_material_runs() {
         return; // U235 fixture not available; skip silently
     };
     let tally = make_collision_rxrate_tally(cell.cell_id.unwrap());
-    let mut model = Model::new(geometry, vec![make_source()], vec![Arc::new(tally)]);
+    let mut model = Model::new(geometry, vec![point_neutrons(1e6)], vec![Arc::new(tally)]);
     model.tracking_mode = TrackingMode::Woodcock;
     model.verbose = yamc::model::Verbose::silent();
     // Thick U235 at 1 MeV bounces a lot; numerical edges are common.
@@ -527,13 +493,7 @@ fn woodcock_urr_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
         model.max_lost_particles = usize::MAX;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(40_000),
-                seed: 5,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(40_000, 5)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -618,13 +578,7 @@ fn woodcock_concentric_shells_no_lost_particles() {
     model.tracking_mode = TrackingMode::Woodcock;
     // Set high enough that the panic doesn't fire before we can inspect.
     model.max_lost_particles = usize::MAX;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(10_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(10_000, 42)).unwrap();
     assert_eq!(
         model.lost_particles.len(),
         0,
@@ -690,17 +644,9 @@ fn surface_concentric_shells_no_lost_particles() {
 
     let source = point_neutrons(14.06e6);
 
-    let mut model = Model::new(geometry, vec![source], vec![]);
-    model.verbose = yamc::model::Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
+    let mut model = quiet_model(geometry, vec![source], vec![]);
     model.max_lost_particles = usize::MAX;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(10_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(10_000, 42)).unwrap();
     assert_eq!(
         model.lost_particles.len(),
         0,
@@ -817,13 +763,7 @@ fn woodcock_photon_source_runs_and_is_nonzero() {
     model.verbose = yamc::model::Verbose::silent();
     model.transport_secondary_photons = true;
     model.tracking_mode = TrackingMode::Woodcock;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(5000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(5000, 42)).unwrap();
     let mean = model.tallies[0].total_mean();
     assert!(
         mean > 0.0,
@@ -850,13 +790,7 @@ fn woodcock_photon_source_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.transport_secondary_photons = true;
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 7,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 7)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -901,11 +835,7 @@ fn woodcock_coupled_neutron_photon_produces_photons() {
         model.transport_secondary_photons = true;
         model.tracking_mode = mode;
         model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 123,
-                ..Default::default()
-            })
+            .simulate_transport(&run_settings(20_000, 123))
             .unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
@@ -954,13 +884,7 @@ fn woodcock_photon_track_length_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.transport_secondary_photons = true;
         model.tracking_mode = mode;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 7,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 7)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -1084,13 +1008,7 @@ fn hybrid_void_flux_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
         model.max_lost_particles = usize::MAX;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 99,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 99)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -1164,13 +1082,7 @@ fn woodcock_pure_void_flux_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
         model.max_lost_particles = usize::MAX;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 99,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 99)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -1258,13 +1170,7 @@ fn hybrid_low_density_material_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
         model.max_lost_particles = usize::MAX;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 7,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 7)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -1357,13 +1263,7 @@ fn hybrid_photon_low_density_matches_surface() {
         model.transport_secondary_photons = true;
         model.tracking_mode = mode;
         model.max_lost_particles = usize::MAX;
-        model
-            .simulate_transport(&TransportSettings {
-                total_particles: Some(20_000),
-                seed: 11,
-                ..Default::default()
-            })
-            .unwrap();
+        model.simulate_transport(&run_settings(20_000, 11)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };

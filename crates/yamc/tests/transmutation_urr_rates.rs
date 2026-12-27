@@ -12,53 +12,17 @@
 //! made per source neutron must equal the tally to well within its noise.
 //! Needs the W186 fixture with its probability tables, and skips without it.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
-use std::collections::HashMap;
+use crate::common::setup::{
+    nuclide_material, point_neutrons, read_data, run_settings, sphere_geometry, tally_of,
+};
+use crate::common::transmutation::tungsten_capture_chain;
 use std::sync::Arc;
 
-use yamc::model::{Model, TransportSettings, Verbose};
-use yamc_tallies::score::Score;
-use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
-use yani::{BranchTable, ChainNuclide, ChainReaction};
+use yamc::model::{Model, Verbose};
+use yani::BranchTable;
 use yani_transmute::{Schedule, ScheduleStep};
 
 const RADIUS: f64 = 10.0;
-
-fn nuclide(name: &str, reactions: Vec<ChainReaction>) -> ChainNuclide {
-    ChainNuclide {
-        name: name.to_string(),
-        half_life: None,
-        decay_energy: 0.0,
-        reactions: reactions.into(),
-        decays: vec![],
-        fission_yields: None,
-        sources: Default::default(),
-        half_life_uncertainty: None,
-        decay_energy_uncertainty: None,
-        decay_evaluated: true,
-        excitation_energy: None,
-        level_index: None,
-        decay_energy_components: Default::default(),
-    }
-}
-
-/// W186 captures to a stable W187, and nothing else happens.
-fn chain() -> Arc<HashMap<String, ChainNuclide>> {
-    let capture = ChainReaction {
-        kind: "(n,gamma)".to_string(),
-        target: Some("W187".to_string()),
-        branching: 1.0,
-        q_value: None,
-        branching_uncertainty: None,
-        evaluated_branching: None,
-        multiplicity: None,
-    };
-    Arc::new(HashMap::from([
-        ("W186".to_string(), nuclide("W186", vec![capture])),
-        ("W187".to_string(), nuclide("W187", vec![])),
-    ]))
-}
 
 #[test]
 fn capture_rate_inside_the_band_matches_the_capture_tally() {
@@ -78,10 +42,7 @@ fn capture_rate_inside_the_band_matches_the_capture_tally() {
 
     let geometry = sphere_geometry(RADIUS, material);
     let source = point_neutrons(3.0e4);
-    let mut capture = Tally::new();
-    capture.scores = vec!["(n,gamma)".parse::<Score>().unwrap()];
-    capture.estimator = Estimator::TrackLength;
-    let capture = Arc::new(capture);
+    let capture = Arc::new(tally_of("(n,gamma)", vec![]));
     let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&capture)]);
     model.verbose = Verbose::silent();
 
@@ -98,14 +59,10 @@ fn capture_rate_inside_the_band_matches_the_capture_tally() {
         .transmute_with_tallies(
             "independent",
             &schedule,
-            chain(),
+            tungsten_capture_chain(),
             Arc::new(BranchTable::new()),
             Default::default(),
-            &TransportSettings {
-                total_particles: Some(20_000),
-                seed: 3,
-                ..Default::default()
-            },
+            &run_settings(20_000, 3),
             None,
             0.0,
             None,

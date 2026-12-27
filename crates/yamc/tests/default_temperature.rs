@@ -7,7 +7,9 @@
 //!
 //! Data: endf-b8.1 Fe56 in the fixture cache. Self-skips when absent.
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data, sphere_geometry};
+use crate::common::setup::{
+    nuclide_material, point_neutrons, read_data, run_settings, sphere_geometry,
+};
 use std::sync::Arc;
 
 use yamc::model::{Model, TransportSettings};
@@ -40,11 +42,7 @@ fn sphere_model(material: Material) -> Model {
 }
 
 fn settings() -> TransportSettings {
-    TransportSettings {
-        total_particles: Some(500),
-        seed: 1,
-        ..Default::default()
-    }
+    run_settings(500, 1)
 }
 
 #[test]

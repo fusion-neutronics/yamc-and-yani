@@ -17,14 +17,13 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    loaded_material, point_neutrons, quiet_model, run_settings, sphere_geometry, tally_of,
+};
 use std::sync::Arc;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
-use yamc_tallies::tally::Tally;
 
 #[test]
 fn gpu_h2_two_million_histories_does_not_lose_device() {
@@ -45,24 +44,14 @@ fn gpu_h2_two_million_histories_does_not_lose_device() {
 
     let geometry = sphere_geometry(15.0, material);
     let source = point_neutrons(14.0e6);
-    let mut tally = Tally::new();
-    tally.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    tally.scores = vec![Score::Flux(FluxScore)];
-    tally.reset_accumulation();
-    let tally = Arc::new(tally);
+    let tally = Arc::new(tally_of("flux", vec![Filter::Cell(CellFilter::from_id(1))]));
 
     // 2M histories: 20 launches at the 100k/launch cap. A tenth of the total
     // per launch would be 200k, which loses the device.
-    let mut model = Model::new(geometry, vec![source], vec![Arc::clone(&tally)]);
-    model.verbose = Verbose::silent();
+    let mut model = quiet_model(geometry, vec![source], vec![Arc::clone(&tally)]);
     model.gpu_max_steps_per_particle = 20_000;
-    model.tracking_mode = TrackingMode::Surface;
 
-    let settings = TransportSettings {
-        total_particles: Some(2_000_000),
-        seed: 20240618,
-        ..Default::default()
-    };
+    let settings = run_settings(2_000_000, 20240618);
     yamc::gpu::run_on_gpu(&mut model, &settings).expect("2M-history H2 GPU run should complete");
 
     let flux: f64 = tally.get_mean().iter().sum();

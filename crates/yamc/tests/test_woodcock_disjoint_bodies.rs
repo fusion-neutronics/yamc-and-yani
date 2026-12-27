@@ -19,13 +19,13 @@
 //! - Leak events: leaking woodcock flights die AT body A's boundary
 //!   (x <= 3), not in the gap or at body B, with the live weight.
 
-use crate::common::setup::{nuclide_material, read_data};
+use crate::common::setup::{nuclide_material, one_thread, read_data, run_settings};
 use std::sync::Arc;
 use yamc::geo::{BoundaryType, Surface, SurfaceKind};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings};
+use yamc::model::{Model, TrackingMode};
 use yamc::track::{HistorySelection, TrackEventType};
 use yamc_materials::Material;
 use yamc_source::distribution::angular::AngularDistribution;
@@ -108,13 +108,7 @@ fn run_beam(mode: TrackingMode, estimator: yamc_tallies::Estimator) -> (Vec<f64>
     );
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = mode;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(20_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(20_000, 42)).unwrap();
     let t = &model.tallies[0];
     (t.get_mean(), t.get_standard_deviation())
 }
@@ -292,13 +286,7 @@ fn run_boxes(mode: TrackingMode) -> (f64, f64) {
     let mut model = Model::new(geometry, vec![source], vec![Arc::new(tally)]);
     model.verbose = yamc::model::Verbose::silent();
     model.tracking_mode = mode;
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(20_000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(20_000, 42)).unwrap();
     let t = &model.tallies[0];
     (t.total_mean(), t.total_std())
 }
@@ -336,12 +324,7 @@ fn leaks_die_at_the_body_boundary() {
         );
         model.verbose = yamc::model::Verbose::silent();
         model.tracking_mode = mode;
-        let settings = TransportSettings {
-            total_particles: Some(2_000),
-            seed: 42,
-            threads: Some(1),
-            ..Default::default()
-        };
+        let settings = one_thread(2_000, 42);
         let tracks = model
             .run_with_tracking(&settings, HistorySelection::All)
             .unwrap();

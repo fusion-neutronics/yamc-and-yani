@@ -19,49 +19,23 @@
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
 use crate::common::gpu::run_gpu_retry;
-use crate::common::setup::{loaded_material, point_neutrons, sphere_geometry};
+use crate::common::setup::{
+    fissile_cases, loaded_material, point_neutrons, quiet_model, sphere_geometry, tally_of,
+    FissileCase,
+};
 use std::sync::Arc;
 
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::mesh::RegularRectangularMesh;
 use yamc_tallies::tally::Tally;
-use yamc_tallies::Estimator;
 
 const SEED: u64 = 20260913;
 const SOURCE_E: f64 = 14.06e6;
 const N_HISTORIES: usize = 200_000;
 const SHAPE: usize = 4;
-
-struct Case {
-    nuclide: &'static str,
-    data: String,
-    density: f64,
-    radius: f64,
-}
-
-fn cases() -> Vec<Case> {
-    let mut v = Vec::new();
-    if std::path::Path::new("tests/U240.arrow").exists() {
-        v.push(Case {
-            nuclide: "U240",
-            data: "tests/U240.arrow".to_string(),
-            density: 19.1,
-            radius: 12.0,
-        });
-    }
-    if let Some(path) = yamc_test_cache::nuclide("U235") {
-        v.push(Case {
-            nuclide: "U235",
-            data: path,
-            density: 18.7,
-            radius: 5.0,
-        });
-    }
-    v
-}
 
 /// `SHAPE^3` voxels over the sphere's bounding box, row-major.
 fn mesh_flux_tally(radius: f64) -> Arc<Tally> {
@@ -70,39 +44,30 @@ fn mesh_flux_tally(radius: f64) -> Arc<Tally> {
         [radius, radius, radius],
         [SHAPE, SHAPE, SHAPE],
     );
-    let mut t = Tally::new();
-    t.filters.push(Filter::Mesh(MeshFilter::new(mesh)));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of("flux", vec![Filter::Mesh(MeshFilter::new(mesh))]))
 }
 
 /// A cell flux tally beside the mesh, so the run also checks that the cell
 /// path is untouched by the mesh switch.
 fn cell_flux_tally(cell_id: u32) -> Arc<Tally> {
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(cell_id)));
-    t.scores = vec!["flux".parse().unwrap()];
-    t.estimator = Estimator::TrackLength;
-    t.reset_accumulation();
-    Arc::new(t)
+    Arc::new(tally_of(
+        "flux",
+        vec![Filter::Cell(CellFilter::from_id(cell_id))],
+    ))
 }
 
-fn build_model(case: &Case) -> (Model, Arc<Tally>, Arc<Tally>, TransportSettings) {
+fn build_model(case: &FissileCase) -> (Model, Arc<Tally>, Arc<Tally>, TransportSettings) {
     let material = loaded_material(case.nuclide, case.density, &case.data);
     let cell_id = 1u32;
     let geometry = sphere_geometry(case.radius, material);
     let source = point_neutrons(SOURCE_E);
     let mesh_t = mesh_flux_tally(case.radius);
     let cell_t = cell_flux_tally(cell_id);
-    let mut model = Model::new(
+    let mut model = quiet_model(
         geometry,
         vec![source],
         vec![Arc::clone(&mesh_t), Arc::clone(&cell_t)],
     );
-    model.verbose = Verbose::silent();
-    model.tracking_mode = TrackingMode::Surface;
     model.gpu_max_steps_per_particle = 10_000;
     assert!(model.gpu_fission_bank, "the bank is on by default");
     let settings = TransportSettings {
@@ -173,7 +138,7 @@ fn compare(label: &str, cpu: &Tally, gpu: &Tally, well_populated: f64) {
 
 #[test]
 fn fissile_mesh_tally_with_the_fission_bank_matches_cpu_mean_and_variance() {
-    let cases = cases();
+    let cases = fissile_cases();
     if cases.is_empty() || yamc_gpu::GpuContext::new().is_err() {
         eprintln!("skipping: no fissile data or no f64 GPU");
         return;

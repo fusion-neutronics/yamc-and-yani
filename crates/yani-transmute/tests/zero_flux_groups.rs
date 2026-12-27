@@ -14,27 +14,9 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{loaded, nuclide_material};
-use std::collections::HashMap;
+use crate::common::{iron_from, owned_chain};
 
-use yamc_materials::Material;
 use yani_transmute::compute_multigroup_reaction_rates;
-
-fn chain() -> HashMap<String, yani::ChainNuclide> {
-    (*loaded().0).clone()
-}
-
-fn iron(data: &str) -> Material {
-    let mut m = nuclide_material("Fe56");
-    m.density = Some(7.87);
-    m.set_temperature("294");
-    m.read_nuclear_data(
-        &HashMap::from([("Fe56".to_string(), data.to_string())]),
-        None,
-    )
-    .expect("read Fe56");
-    m
-}
 
 fn bits(rates: &yani::ReactionRates) -> Vec<(String, String, u64)> {
     let mut out: Vec<(String, String, u64)> = rates
@@ -55,8 +37,8 @@ fn padding_a_spectrum_with_empty_groups_changes_no_bits() {
         eprintln!("skipping: Fe56 fixture missing");
         return;
     };
-    let material = iron(&data);
-    let chain = chain();
+    let material = iron_from(&data);
+    let chain = owned_chain();
 
     // CCFE-709, with flux in three groups spread across the structure and
     // nothing anywhere else -- the shape a monoenergetic or few-line source has.

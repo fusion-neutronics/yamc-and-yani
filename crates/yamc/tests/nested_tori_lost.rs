@@ -16,7 +16,7 @@
 //! f64 GPU is present. Self-skips if the endf-b8.1 Fe56 fixture is
 //! absent.
 
-use crate::common::setup::loaded_material;
+use crate::common::setup::{data_present, isotropic, line, loaded_material};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface, SurfaceKind};
@@ -24,20 +24,11 @@ use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
-use yamc_source::distribution::angular::AngularDistribution;
-use yamc_source::distribution::energy::Discrete;
-use yamc_source::distribution::spatial::Point;
-use yamc_source::source::{
-    ParticleSource, Source, SourceEnergyDistribution, SourceSpatialDistribution,
-};
+use yamc_source::source::ParticleSource;
 
 const NUCLIDE: &str = "Fe56";
 const MAJOR_RADIUS: f64 = 907.2;
 const PARTICLES: usize = 4000;
-
-fn data_present() -> bool {
-    std::path::Path::new(&yamc_test_cache::nuclide_path(NUCLIDE)).is_dir()
-}
 
 fn iron() -> Material {
     loaded_material(NUCLIDE, 7.8, &yamc_test_cache::nuclide_path(NUCLIDE))
@@ -93,12 +84,7 @@ fn geometry(axial: f64) -> Geometry {
 fn model(axial: f64, mode: TrackingMode) -> Model {
     // A point on the source ring: by the tori's symmetry its histories
     // are those of the whole ring.
-    let source = ParticleSource::Neutron(Source {
-        space: SourceSpatialDistribution::Point(Point::new([MAJOR_RADIUS, 0.0, 0.0])),
-        angle: AngularDistribution::Isotropic,
-        energy: SourceEnergyDistribution::Discrete(Discrete::new(vec![14.1e6], vec![1.0]).unwrap()),
-        strength: 1.0,
-    });
+    let source = ParticleSource::Neutron(isotropic([MAJOR_RADIUS, 0.0, 0.0], line(14.1e6)));
     let mut model = Model::new(geometry(axial), vec![source], vec![]);
     model.verbose = Verbose::silent();
     model.tracking_mode = mode;
@@ -123,7 +109,7 @@ fn lost(axial: f64, mode: TrackingMode) -> usize {
 
 #[test]
 fn nested_tori_lose_no_particles() {
-    if !data_present() {
+    if !data_present(NUCLIDE) {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
@@ -145,7 +131,7 @@ fn nested_tori_lose_no_particles() {
 #[cfg(all(feature = "gpu", not(target_os = "macos")))]
 #[test]
 fn nested_tori_lose_no_particles_on_gpu() {
-    if !data_present() || yamc_gpu::GpuContext::new().is_err() {
+    if !data_present(NUCLIDE) || yamc_gpu::GpuContext::new().is_err() {
         eprintln!("skipping: {NUCLIDE} fixture or f64 GPU absent");
         return;
     }

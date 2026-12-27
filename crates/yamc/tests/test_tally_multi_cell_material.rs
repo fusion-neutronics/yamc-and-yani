@@ -4,30 +4,21 @@
 //! produces the same per-bin means as two independent single-cell tallies (same RNG,
 //! same geometry, deterministic scoring path).
 
-use crate::common::setup::{nuclide_material, point_neutrons, read_data};
+use crate::common::setup::{
+    centred_sphere, nuclide_material, point_neutrons, read_data, run_settings,
+};
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, Surface};
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_materials::Material;
 use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{FluxScore, Score, Tally};
 use yamc_tallies::{CellFilter, MaterialFilter};
-
-fn sphere(id: usize, radius: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::sphere(
-        0.0,
-        0.0,
-        0.0,
-        radius,
-        Some(id),
-        Some(boundary),
-    ))
-}
 
 fn inside(surf: &Arc<Surface>) -> RegionExpr {
     RegionExpr::Complement(Box::new(RegionExpr::Halfspace(HalfspaceType::Above(
@@ -53,8 +44,8 @@ fn make_source() -> ParticleSource {
 
 /// Two nested spherical shells sharing one material. Returns (geometry, cell_id_1, cell_id_2).
 fn two_cell_geometry(material: Arc<Material>) -> (Geometry, u32, u32) {
-    let s1 = sphere(1, 1.0, BoundaryType::Transmission);
-    let s2 = sphere(2, 5.0, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, 1.0, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, 5.0, BoundaryType::Vacuum);
 
     let c1 = Cell::new(
         Some(1),
@@ -110,11 +101,7 @@ fn multi_cell_tally_matches_two_single_cell_tallies() {
         vec![Arc::new(multi), Arc::new(single_c1), Arc::new(single_c2)],
     );
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(2000 * 3),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(2000 * 3, 42))
         .unwrap();
 
     let multi_result = &model.tallies[0];
@@ -153,8 +140,8 @@ fn multi_material_tally_matches_two_single_material_tallies() {
     let m2 = make_material(2);
 
     // Two separate materials, one per shell.
-    let s1 = sphere(1, 1.0, BoundaryType::Transmission);
-    let s2 = sphere(2, 5.0, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, 1.0, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, 5.0, BoundaryType::Vacuum);
 
     let c1 = Cell::new(
         Some(1),
@@ -196,11 +183,7 @@ fn multi_material_tally_matches_two_single_material_tallies() {
         vec![Arc::new(multi), Arc::new(single_m1), Arc::new(single_m2)],
     );
     model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(2000 * 3),
-            seed: 42,
-            ..Default::default()
-        })
+        .simulate_transport(&run_settings(2000 * 3, 42))
         .unwrap();
 
     let multi_mean = model.tallies[0].get_mean();

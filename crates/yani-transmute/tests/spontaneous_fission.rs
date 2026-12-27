@@ -15,10 +15,10 @@
 //!
 //! Needs no nuclear data: nothing is irradiated.
 
-use crate::common::{branch, chain, cooling_step, nuclide_material};
+use crate::common::{branch, chain, cooling_step, group_spectrum, nuclide_material};
 use std::collections::HashMap;
 
-use yani_transmute::{transmute_material, MultigroupSpectrum, TransmuteStep};
+use yani_transmute::{transmute_material, TransmuteStep};
 
 const N0: f64 = 1.0e-3;
 
@@ -33,11 +33,7 @@ fn cool(parent: &str, durations: &[f64]) -> Vec<HashMap<String, f64>> {
     material.nuclides.insert(parent.to_string(), N0);
     material.set_temperature("294");
     // Never folded: a decay-only schedule reads no cross section.
-    let spectrum = MultigroupSpectrum {
-        boundaries: vec![1.0e-5, 2.0e7],
-        masses: vec![1.0],
-        flux_error: None,
-    };
+    let spectrum = group_spectrum(vec![1.0e-5, 2.0e7], vec![1.0]);
     let steps: Vec<TransmuteStep> = durations.iter().map(|&dt| cooling_step(dt)).collect();
     let results = transmute_material(
         &mut material,

@@ -1,12 +1,12 @@
 // End-to-end tests for cylindrical mesh tallies: build a tally with a
 // CylindricalMesh filter, run a small simulation, and verify the scoring path
 // produces a correctly sized, sane result with per-ring volume normalisation.
-use crate::common::setup::{loaded_material, point_neutrons, vacuum_sphere};
+use crate::common::setup::{loaded_material, point_neutrons, run_settings, vacuum_sphere};
 use std::sync::Arc;
 use yamc::geo::{HalfspaceType, Region, RegionExpr};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TransportSettings};
+use yamc::model::Model;
 use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::mesh::MeshFilter;
 use yamc_tallies::filter::Filter;
@@ -53,13 +53,7 @@ fn cylindrical_mesh_tally_bin_count_and_sanity() {
     assert_eq!(flux_tally.num_bins(), 100);
 
     let mut model = Model::new(geometry, vec![point_source()], vec![Arc::new(flux_tally)]);
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(2000),
-            seed: 42,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(2000, 42)).unwrap();
 
     let result = &model.tallies[0];
     let mean = result.get_mean();
@@ -100,13 +94,7 @@ fn cylindrical_per_ring_volume_normalisation_is_radially_flat() {
     flux_tally.set_scores_mixed(vec![Score::Flux(FluxScore)]);
 
     let mut model = Model::new(geometry, vec![point_source()], vec![Arc::new(flux_tally)]);
-    model
-        .simulate_transport(&TransportSettings {
-            total_particles: Some(20000),
-            seed: 7,
-            ..Default::default()
-        })
-        .unwrap();
+    model.simulate_transport(&run_settings(20000, 7)).unwrap();
 
     let result = &model.tallies[0];
     let raw = result.get_mean();

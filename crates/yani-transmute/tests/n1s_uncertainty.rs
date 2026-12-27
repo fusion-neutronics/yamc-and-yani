@@ -12,7 +12,7 @@
 
 mod common;
 
-use crate::common::chain_without_uncertainties;
+use crate::common::{chain_without_uncertainties, interrupted, replicas};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -42,13 +42,7 @@ fn the_time_correction_moves_with_the_half_life_it_reads() {
     let emitters = vec!["Mn56".to_string()];
     let timesteps = [48.0 * HOUR, 5.0 * HOUR];
     let rates = vec![vec![1.0e10, 0.0], vec![1.0e10, 0.0]];
-    let request = DataUncertainty {
-        seed: 3,
-        samples: Some(512),
-        sources: vec![Source::HalfLife],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(512, 3, vec![Source::HalfLife]);
     let ensemble =
         time_correction_factor_ensemble(&emitters, &timesteps, &rates, &chain, &request).unwrap();
     assert_eq!(ensemble.replicas.len(), 512);
@@ -82,13 +76,7 @@ fn the_time_correction_moves_with_the_half_life_it_reads() {
 
 #[test]
 fn without_the_half_life_source_nothing_is_drawn() {
-    let request = DataUncertainty {
-        seed: 3,
-        samples: Some(16),
-        sources: vec![Source::CrossSections],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(16, 3, vec![Source::CrossSections]);
     let ensemble = time_correction_factor_ensemble(
         &["Mn56".to_string()],
         &[HOUR],
@@ -109,13 +97,7 @@ fn a_half_life_sigma_no_draw_can_carry_is_reported() {
     chain.get_mut("Mn56").expect("Mn56").half_life_uncertainty = Some(f64::INFINITY);
     let chain = Arc::new(chain);
     let emitters = vec!["Mn56".to_string()];
-    let request = DataUncertainty {
-        seed: 3,
-        samples: Some(8),
-        sources: vec![Source::HalfLife],
-        attribution: false,
-        ..Default::default()
-    };
+    let request = replicas(8, 3, vec![Source::HalfLife]);
     let ensemble = time_correction_factor_ensemble(
         &emitters,
         &[48.0 * HOUR],
@@ -218,13 +200,7 @@ fn mn56_photons(gamma: Option<f64>, xray: Option<f64>) -> Arc<HashMap<String, ya
 }
 
 fn photon_request(samples: usize) -> DataUncertainty {
-    DataUncertainty {
-        seed: 3,
-        samples: Some(samples),
-        sources: vec![Source::DecayPhotonLines],
-        attribution: false,
-        ..Default::default()
-    }
+    replicas(samples, 3, vec![Source::DecayPhotonLines])
 }
 
 /// The normalisation scales an emitter's whole spectrum, so its tally: a
@@ -366,20 +342,6 @@ fn a_folded_spectrum_is_named_and_draws_nothing() {
         .not_perturbed
         .iter()
         .any(|s| s == N1S_LINES_NOT_PERTURBED));
-}
-
-thread_local! {
-    /// Set by a test on its own thread, so the interrupt reaches only its run.
-    static INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Run `f` with Ctrl-C pressed during its first block.
-fn interrupted<T>(f: impl FnOnce() -> T) -> T {
-    yani_transmute::uncertainty::set_interrupt_check(|| INTERRUPTED.with(|c| c.get()));
-    INTERRUPTED.with(|c| c.set(true));
-    let out = f();
-    INTERRUPTED.with(|c| c.set(false));
-    out
 }
 
 /// Ctrl-C ends the time-correction ensemble at its first block boundary,

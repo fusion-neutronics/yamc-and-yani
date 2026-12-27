@@ -23,7 +23,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{coupled_iron, point_photons, vacuum_sphere};
+use crate::common::setup::{coupled_iron, point_photons, run_settings, tally_of, vacuum_sphere};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
@@ -34,7 +34,6 @@ use yamc_tallies::filter::cell::CellFilter;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
 
 /// 1.25 MeV (a Co-60-like line): Compton dominates and primary photoelectric
@@ -59,25 +58,21 @@ fn build() -> (Model, Arc<Tally>, TransportSettings) {
 
     let source = point_photons(SOURCE_E);
 
-    let mut t = Tally::new();
-    t.filters.push(Filter::Cell(CellFilter::from_id(1)));
-    t.filters.push(Filter::ParticleType(ParticleTypeFilter::new(
-        yamc_particle::particle::ParticleType::Photon,
-    )));
-    t.filters
-        .push(Filter::Energy(EnergyFilter::new(EDGES.to_vec())));
-    t.scores = vec![Score::Flux(FluxScore)];
-    t.reset_accumulation();
-    let t = Arc::new(t);
+    let t = Arc::new(tally_of(
+        "flux",
+        vec![
+            Filter::Cell(CellFilter::from_id(1)),
+            Filter::ParticleType(ParticleTypeFilter::new(
+                yamc_particle::particle::ParticleType::Photon,
+            )),
+            Filter::Energy(EnergyFilter::new(EDGES.to_vec())),
+        ],
+    ));
 
     let mut model = Model::new(geometry, vec![source], vec![t.clone()]);
     model.gpu_max_steps_per_particle = 5_000;
     model.transport_secondary_photons = true;
-    let settings = TransportSettings {
-        total_particles: Some(50_000 * 8),
-        seed: 13,
-        ..Default::default()
-    };
+    let settings = run_settings(50_000 * 8, 13);
     (model, t, settings)
 }
 

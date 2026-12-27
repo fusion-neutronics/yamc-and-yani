@@ -13,12 +13,12 @@
 //! Data: endf-b8.1 Fe56 in the fixture cache, which carries 250, 294, 600,
 //! 900, 1200 and 2500 K. Self-skips when absent.
 
-use crate::common::{branch, chain, irradiation_step};
+use crate::common::{branch, chain, group_spectrum, irradiation_step};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc_materials::Material;
-use yani_transmute::{transmute_material, MultigroupSpectrum};
+use yani_transmute::transmute_material;
 
 /// Fe56 with its data read from `cache`, at `temperature` when given. With
 /// none the load keeps every temperature the file carries, as it does for an
@@ -57,11 +57,10 @@ fn irradiate(
         .collect();
     let masses: Vec<f64> = boundaries.windows(2).map(|w| (w[1] / w[0]).ln()).collect();
     let total: f64 = masses.iter().sum();
-    let spectra = [MultigroupSpectrum {
+    let spectra = [group_spectrum(
         boundaries,
-        masses: masses.iter().map(|m| m / total).collect(),
-        flux_error: None,
-    }];
+        masses.iter().map(|m| m / total).collect(),
+    )];
     let steps = [irradiation_step(86_400.0, 1.0e14)];
     transmute_material(
         m,

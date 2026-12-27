@@ -11,7 +11,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures or their covariance are missing.
 
-use crate::common::{branch, chain, nuclide_material};
+use crate::common::{branch, chain, group_spectrum, nuclide_material};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -592,11 +592,7 @@ fn a_transport_run_reads_the_reactions_a_channel_is_derived_from() {
         rates,
         partials: HashMap::new(),
         fy_weights: HashMap::new(),
-        spectrum: yani_transmute::MultigroupSpectrum {
-            boundaries: bounds.to_vec(),
-            masses: vec![0.0, 1.0, 0.0],
-            flux_error: None,
-        },
+        spectrum: group_spectrum(bounds.to_vec(), vec![0.0, 1.0, 0.0]),
         statistics: None,
         branch: std::sync::Arc::new(branch().clone()),
         diagnostics: yani_transmute::CoupledDiagnostics::default(),

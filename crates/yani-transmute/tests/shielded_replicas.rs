@@ -20,7 +20,7 @@
 //!
 //! Self-skips when the nuclear-data fixtures are missing.
 
-use crate::common::{irradiation_step, loaded, nuclide_material};
+use crate::common::{group_spectrum, irradiation_step, loaded, nuclide_material, skip};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -139,11 +139,7 @@ fn spectrum() -> MultigroupSpectrum {
     let boundaries: Vec<f64> = (0..=n)
         .map(|i| lo * (hi / lo).powf(i as f64 / n as f64))
         .collect();
-    MultigroupSpectrum {
-        masses: vec![1.0 / n as f64; n],
-        boundaries,
-        flux_error: None,
-    }
+    group_spectrum(boundaries, vec![1.0 / n as f64; n])
 }
 
 fn run(
@@ -205,10 +201,6 @@ fn held_shape_sigma(material: &Material, name: &str, shielding: Option<&Shieldin
 /// The standard error of a sigma from `n` normal draws, relative to it.
 fn sigma_error(n: usize) -> f64 {
     (1.0 / (2.0 * (n as f64 - 1.0))).sqrt()
-}
-
-fn skip(what: &str) {
-    eprintln!("skipping: {what} (nuclear-data fixtures missing)");
 }
 
 /// Cached Th232 with one MF=33 block as its whole covariance, set on the

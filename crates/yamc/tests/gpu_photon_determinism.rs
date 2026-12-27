@@ -19,7 +19,7 @@
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
-use crate::common::setup::{coupled_iron, point_photons, vacuum_sphere};
+use crate::common::setup::{coupled_iron, point_photons, run_settings, vacuum_sphere};
 use std::sync::Arc;
 
 use yamc::geo::{HalfspaceType, Region};
@@ -80,11 +80,7 @@ fn build_model(n: usize, seed: u64) -> (Model, Vec<Arc<Tally>>, TransportSetting
     model.transport_secondary_photons = true;
     model.electron_treatment = yamc::model::ElectronTreatment::Ttb;
     let _ = model.ensure_photon_data_for_gpu();
-    let settings = TransportSettings {
-        total_particles: Some(n),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n, seed);
     (model, tallies, settings)
 }
 

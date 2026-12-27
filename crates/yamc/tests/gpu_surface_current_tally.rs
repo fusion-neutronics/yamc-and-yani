@@ -19,17 +19,18 @@
 
 #![cfg(feature = "gpu")]
 
-use crate::common::setup::{nuclide_material, point_neutrons};
+use crate::common::setup::{
+    centred_sphere, nuclide_material, one_thread, point_neutrons, quiet_model,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use yamc::geo::{BoundaryType, HalfspaceType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
-use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
+use yamc::model::{Model, TransportSettings};
 use yamc_materials::Material;
 use yamc_particle::particle::ParticleType;
-use yamc_source::source::ParticleSource;
 use yamc_tallies::filter::energy::EnergyFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
@@ -60,17 +61,6 @@ fn ready(needs_photons: bool) -> bool {
     true
 }
 
-fn sphere(id: usize, r: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface::new_sphere(
-        0.0,
-        0.0,
-        0.0,
-        r,
-        Some(id),
-        Some(boundary),
-    ))
-}
-
 fn iron(density_g_cm3: f64, with_photons: bool) -> Arc<Material> {
     let mut m = nuclide_material("Fe56", density_g_cm3);
     m.set_temperature("294");
@@ -88,9 +78,9 @@ fn iron(density_g_cm3: f64, with_photons: bool) -> Arc<Material> {
 /// Three nested iron shells (radii 3, 7 and 12 cm), so particles cross the two
 /// inner surfaces both ways and leave through the outer, vacuum one.
 fn shells(with_photons: bool) -> Geometry {
-    let s1 = sphere(1, 3.0, BoundaryType::Transmission);
-    let s2 = sphere(2, 7.0, BoundaryType::Transmission);
-    let s3 = sphere(3, 12.0, BoundaryType::Vacuum);
+    let s1 = centred_sphere(1, 3.0, BoundaryType::Transmission);
+    let s2 = centred_sphere(2, 7.0, BoundaryType::Transmission);
+    let s3 = centred_sphere(3, 12.0, BoundaryType::Vacuum);
     let core = Region::new_from_halfspace(HalfspaceType::Below(Arc::clone(&s1)));
     let shell = |inner: &Arc<Surface>, outer: &Arc<Surface>| {
         Region::new_from_halfspace(HalfspaceType::Above(Arc::clone(inner))).intersection(
@@ -113,10 +103,6 @@ fn shells(with_photons: bool) -> Geometry {
     .unwrap()
 }
 
-fn neutron_source() -> ParticleSource {
-    point_neutrons(14.06e6)
-}
-
 fn current(score: &str, particle: Option<ParticleType>) -> Arc<Tally> {
     let mut t = Tally::new();
     t.filters = vec![
@@ -135,20 +121,13 @@ fn current(score: &str, particle: Option<ParticleType>) -> Arc<Tally> {
 }
 
 fn model(tallies: Vec<Arc<Tally>>, coupled: bool) -> (Model, TransportSettings) {
-    let mut m = Model::new(shells(coupled), vec![neutron_source()], tallies);
-    m.verbose = Verbose::silent();
-    m.tracking_mode = TrackingMode::Surface;
+    let mut m = quiet_model(shells(coupled), vec![point_neutrons(14.06e6)], tallies);
     m.gpu_max_steps_per_particle = 10_000;
     if coupled {
         m.transport_secondary_photons = true;
         m.photon_cutoff_energy = 1000.0;
     }
-    let settings = TransportSettings {
-        total_particles: Some(N_PARTICLES),
-        seed: SEED,
-        threads: Some(1),
-        ..Default::default()
-    };
+    let settings = one_thread(N_PARTICLES, SEED);
     (m, settings)
 }
 

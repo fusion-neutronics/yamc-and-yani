@@ -27,10 +27,12 @@
 
 mod common;
 
-use crate::common::setup::coupled_iron;
+use crate::common::setup::{
+    box_region, coupled_iron, decay_photon_data_present, plane, run_settings, sfr_chain_path,
+};
 use std::sync::Arc;
 
-use yamc::geo::{BoundaryType, HalfspaceType, Region, RegionExpr, Surface, SurfaceKind};
+use yamc::geo::{BoundaryType, Region, Surface};
 use yamc::geometry::cell::Cell;
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TransportSettings, Verbose};
@@ -49,45 +51,6 @@ use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, Score};
 use yamc_tallies::tally::Tally;
-
-fn chain_path() -> String {
-    format!(
-        "{}/tests/transmutation-endf-b8.1-sfr.arrow",
-        env!("CARGO_MANIFEST_DIR")
-    )
-}
-
-fn data_present() -> bool {
-    std::path::Path::new("tests/Fe56.arrow").exists()
-        && std::path::Path::new("tests/Fe.arrow").exists()
-        && std::path::Path::new(&chain_path()).exists()
-}
-
-fn plane(id: usize, a: f64, b: f64, c: f64, d: f64, boundary: BoundaryType) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: Some(id),
-        kind: SurfaceKind::Plane { a, b, c, d },
-        boundary,
-        name: None,
-    })
-}
-
-/// `AND` a list of (surface, above?) halfspaces into one intersection region.
-fn box_region(parts: &[(Arc<Surface>, bool)]) -> Region {
-    let mut iter = parts.iter().map(|(s, above)| {
-        let hs = if *above {
-            HalfspaceType::Above(Arc::clone(s))
-        } else {
-            HalfspaceType::Below(Arc::clone(s))
-        };
-        RegionExpr::Halfspace(hs)
-    });
-    let first = iter.next().expect("at least one halfspace");
-    let expr = iter.fold(first, |acc, e| {
-        RegionExpr::Intersection(Box::new(acc), Box::new(e))
-    });
-    Region { expr }
-}
 
 fn fe56_material() -> Arc<Material> {
     let m = coupled_iron();
@@ -188,11 +151,7 @@ fn n1s_void_model(seed: u64, n_particles: usize) -> (Model, Arc<Tally>, Transpor
     model.transport_secondary_photons = true;
     model.use_decay_photons = true;
     model.photon_cutoff_energy = 1000.0;
-    let settings = TransportSettings {
-        total_particles: Some(n_particles),
-        seed,
-        ..Default::default()
-    };
+    let settings = run_settings(n_particles, seed);
     (model, photon_tally, settings)
 }
 
@@ -201,7 +160,7 @@ fn n1s_void_model(seed: u64, n_particles: usize) -> (Model, Arc<Tally>, Transpor
 /// per-parent photon flux matches the CPU within the model-fidelity band.
 #[test]
 fn gpu_n1s_decay_photon_void_matches_cpu() {
-    if !data_present() {
+    if !decay_photon_data_present() {
         eprintln!("skipping gpu_n1s_decay_photon_void_matches_cpu -- test data / chain not found");
         return;
     }
@@ -216,10 +175,10 @@ fn gpu_n1s_decay_photon_void_matches_cpu() {
         // fixture directory, which resolve_subsection splits into
         // decay/reactions/fission_yields subdirs.
         let mut cfg = yamc_nuclide::config::Config::global();
-        cfg.transmutation_decay_data = Some(chain_path());
-        cfg.transmutation_reactions = yamc_nuclide::config::SubsectionSource::Set(chain_path());
+        cfg.transmutation_decay_data = Some(sfr_chain_path());
+        cfg.transmutation_reactions = yamc_nuclide::config::SubsectionSource::Set(sfr_chain_path());
         cfg.transmutation_fission_yields =
-            yamc_nuclide::config::SubsectionSource::Set(chain_path());
+            yamc_nuclide::config::SubsectionSource::Set(sfr_chain_path());
     }
 
     let seed = 7;
