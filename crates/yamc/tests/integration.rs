@@ -278,6 +278,8 @@ mod replica_weights_everywhere;
 mod reproducibility;
 #[path = "resonance_parameter_replicas.rs"]
 mod resonance_parameter_replicas;
+#[path = "score_origins.rs"]
+mod score_origins;
 #[path = "secondary_uncorrelated.rs"]
 mod secondary_uncorrelated;
 #[path = "seed_reseeds_collisions.rs"]

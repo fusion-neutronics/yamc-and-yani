@@ -81,8 +81,9 @@ impl<T: Tracker> Walk<'_, T> {
             id,
         };
         let banked = self.bank.len();
+        let entry = self.particle.importance_entry;
         self.collide_with(&struck);
-        self.inherit_importance(banked);
+        self.inherit_importance(entry, banked);
     }
 
     fn collide_with(&mut self, struck: &Struck) {

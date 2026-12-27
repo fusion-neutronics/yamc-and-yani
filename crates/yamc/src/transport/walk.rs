@@ -303,10 +303,11 @@ impl<'w, T: Tracker> Walk<'w, T> {
         }
     }
 
-    /// Give what was banked from `banked` on its parent's importance entry.
+    /// Give what was banked from `banked` on the importance entry `parent` its
+    /// parent collided with, which a window played at the collision may move.
     #[inline]
-    pub(super) fn inherit_importance(&mut self, banked: usize) {
-        importance_inherit(self.ctx, self.particle.importance_entry, self.bank, banked);
+    pub(super) fn inherit_importance(&mut self, parent: u32, banked: usize) {
+        importance_inherit(self.ctx, parent, self.bank, banked);
     }
 }
 
