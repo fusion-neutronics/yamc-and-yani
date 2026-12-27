@@ -46,6 +46,66 @@ fn test_sample_absorption_constituent_li6() {
     // Print for debug
     println!("Sampled absorption constituent MT: {}", reaction.mt_number);
 }
+
+/// Fe56 gives (n,p) and (n,a) as totals and as levels. Each channel is drawn
+/// at its own share, a total standing for its levels, and two loads of the
+/// file draw the same channels.
+#[test]
+fn absorption_channels_are_drawn_once_each_and_in_mt_order() {
+    use rand::rngs::StdRng;
+    use rand::SeedableRng;
+    use std::collections::BTreeMap;
+    const DRAWS: usize = 20_000;
+    let energy = 14.06e6;
+    let load = || {
+        crate::nuclide_loader::load_nuclide(td("Fe56.arrow"), &crate::LoadScope::full())
+            .expect("Failed to load Fe56.arrow")
+    };
+    let draw = |nuclide: &super::Nuclide| -> Vec<i32> {
+        let mut rng = StdRng::seed_from_u64(1);
+        (0..DRAWS)
+            .map(|_| {
+                nuclide
+                    .sample_absorption_constituent(
+                        energy,
+                        &nuclide.loaded_temperatures[0],
+                        &mut rng,
+                    )
+                    .mt_number
+            })
+            .collect()
+    };
+    let (nuclide, again) = (load(), load());
+    let drawn = draw(&nuclide);
+    assert_eq!(drawn, draw(&again));
+
+    let reactions = &nuclide.reactions[0];
+    for (total, levels) in [(103, 600..650), (107, 800..850)] {
+        assert!(reactions.contains_key(&total), "MT {total} missing");
+        assert!(levels.into_iter().any(|mt| reactions.contains_key(&mt)));
+    }
+    let xs: BTreeMap<i32, f64> = reactions
+        .iter()
+        .filter(|&(&mt, _)| super::is_absorption_mt(mt) && mt < 600)
+        .filter_map(|(&mt, r)| Some((mt, r.cross_section_at(energy)?)))
+        .collect();
+    let sum: f64 = xs.values().sum();
+    let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
+    for mt in drawn {
+        *counts.entry(mt).or_default() += 1;
+    }
+    assert!(counts.keys().all(|mt| xs.contains_key(mt)), "{counts:?}");
+    for (mt, xs) in xs {
+        let p = xs / sum;
+        let expected = p * DRAWS as f64;
+        let got = counts.get(&mt).copied().unwrap_or(0) as f64;
+        assert!(
+            (got - expected).abs() <= 5.0 * (expected * (1.0 - p)).sqrt().max(1.0),
+            "MT {mt}: drawn {got} times, expected {expected:.1}"
+        );
+    }
+}
+
 #[test]
 fn test_get_or_load_nuclide_uses_cache() {
     use std::collections::HashMap;

@@ -913,6 +913,7 @@ impl Nuclide {
     }
 
     /// Sample a specific absorption constituent reaction (MTs that make up MT 101) at a given energy and temperature.
+    /// A total such as (n,p) stands for its levels where the evaluation gives both.
     /// Panics if no constituent reactions are available or total cross section is zero.
     #[inline]
     pub fn sample_absorption_constituent<R: rand::Rng + ?Sized>(
@@ -930,34 +931,31 @@ impl Nuclide {
             .get(temp_idx)
             .expect("[sample_absorption_constituent] No reaction data for temperature");
 
-        // Two-pass approach WITHOUT allocation:
-        // Pass 1: Compute total absorption cross section
-        let mut total_xs = 0.0;
-        for (&mt, reaction) in temp_reactions.iter() {
-            if is_absorption_mt(mt)
-                && let Some(xs) = reaction.cross_section_at(energy)
-                && xs > 0.0
-            {
-                total_xs += xs;
-            }
-        }
+        // In MT order: the map's own order differs from process to process.
+        let mut channels: Vec<(i32, &Reaction, f64)> = temp_reactions
+            .iter()
+            .filter(|&(&mt, _)| {
+                is_absorption_mt(mt)
+                    && !level_total(mt).is_some_and(|total| temp_reactions.contains_key(&total))
+            })
+            .filter_map(|(&mt, reaction)| {
+                let xs = reaction.cross_section_at(energy)?;
+                (xs > 0.0).then_some((mt, reaction.as_ref(), xs))
+            })
+            .collect();
+        channels.sort_unstable_by_key(|&(mt, _, _)| mt);
 
+        let total_xs: f64 = channels.iter().map(|&(_, _, xs)| xs).sum();
         if total_xs <= 0.0 {
             panic!("sample_absorption_constituent: No absorption reactions at energy {energy} eV");
         }
 
-        // Pass 2: Sample reaction
         let xi = rng.random_range(0.0..total_xs);
         let mut accum = 0.0;
-        for (&mt, reaction) in temp_reactions.iter() {
-            if is_absorption_mt(mt)
-                && let Some(xs) = reaction.cross_section_at(energy)
-                && xs > 0.0
-            {
-                accum += xs;
-                if xi < accum {
-                    return reaction;
-                }
+        for (_, reaction, xs) in channels {
+            accum += xs;
+            if xi < accum {
+                return reaction;
             }
         }
 

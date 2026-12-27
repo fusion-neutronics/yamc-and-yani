@@ -51,17 +51,9 @@ fn data_present() -> bool {
 }
 
 /// One collision as the per-history signature compares them: the incoming and
-/// outgoing energies as raw bit patterns, so the comparison is exact.
-///
-/// The sampled reaction MT is deliberately NOT part of the signature. The
-/// terminal absorption's constituent MT is drawn by walking a
-/// `HashMap<i32, Reaction>` (`Nuclide::sample_absorption_constituent`), whose
-/// iteration order differs between two separately loaded copies of the same
-/// nuclide, so the LABEL of an absorption can differ between two model
-/// instances even though the draw, the energies and the transport are
-/// identical. That is a pre-existing labelling wobble unrelated to seeding;
-/// the energy sequence is the physics this test is about.
-type Col = (u64, u64);
+/// outgoing energies as raw bit patterns, so the comparison is exact, and the
+/// sampled reaction's MT.
+type Col = (u64, u64, Option<i32>);
 
 /// Single-nuclide Fe56 sphere with a deterministic monodirectional +z point
 /// source at the origin, plus an (n,gamma) reaction-rate tally.
@@ -93,8 +85,7 @@ fn build_model() -> Model {
     quiet_model(geometry, vec![source], vec![Arc::new(tally)])
 }
 
-/// Per-history collision trace of the source walk: the `(energy_in, energy_out)`
-/// bit patterns of every collision, in order.
+/// Per-history collision trace of the source walk: every collision, in order.
 fn collision_trace(model: &mut Model, seed: u64) -> Vec<Vec<Col>> {
     let settings = run_settings(HISTORIES, seed);
     let storage = model
@@ -107,7 +98,11 @@ fn collision_trace(model: &mut Model, seed: u64) -> Vec<Vec<Col>> {
     for track in &storage.tracks {
         for ev in &track.events {
             if ev.event_type == TrackEventType::Collision && ev.history < HISTORIES {
-                trace[ev.history].push((ev.energy_in.to_bits(), ev.energy_out.to_bits()));
+                trace[ev.history].push((
+                    ev.energy_in.to_bits(),
+                    ev.energy_out.to_bits(),
+                    ev.reaction_mt,
+                ));
             }
         }
     }
