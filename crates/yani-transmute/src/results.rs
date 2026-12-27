@@ -460,6 +460,28 @@ impl TransmutationResults {
         self.branching_sources = branching_sources;
     }
 
+    /// [`Self::set_chain`] with the decay data and branching sources the
+    /// settings in force name.
+    pub fn set_configured_chain(
+        &mut self,
+        chain: &std::sync::Arc<HashMap<String, yani::ChainNuclide>>,
+    ) {
+        // One lock for both: a guard held over a call's arguments would make a
+        // second Config::global() in them wait on itself.
+        let (decay_library, branching_sources) = {
+            let config = yamc_nuclide::config::Config::global();
+            (
+                config.transmutation_decay_data.clone(),
+                config.get_transmutation_branch_ratios(),
+            )
+        };
+        self.set_chain(
+            std::sync::Arc::clone(chain),
+            decay_library,
+            branching_sources,
+        );
+    }
+
     /// Take the products of unknown fate out of a state and record them, after
     /// a step of length `dt` (0.0 for the initial composition).
     fn record_gaps(&mut self, material_id: u32, material: Material, dt: f64) -> Material {
