@@ -1,14 +1,7 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use yamc::track::{ParticleTrack, ParticleType, TrackEvent, TrackEventType, TrackStorage};
+use yamc::track::{ParticleTrack, TrackEvent, TrackEventType, TrackStorage};
 use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
-
-fn particle_name(p: ParticleType) -> &'static str {
-    match p {
-        ParticleType::Neutron => "neutron",
-        ParticleType::Photon => "photon",
-    }
-}
 
 /// One event as a flat dict row (the `TrackEvent.to_dict()` layout).
 fn event_dict<'py>(py: Python<'py>, e: &TrackEvent) -> PyResult<Bound<'py, PyDict>> {
@@ -16,7 +9,7 @@ fn event_dict<'py>(py: Python<'py>, e: &TrackEvent) -> PyResult<Bound<'py, PyDic
     d.set_item("particle_id", e.particle_id)?;
     d.set_item("parent_id", e.parent_id)?;
     d.set_item("generation", e.generation)?;
-    d.set_item("particle_type", particle_name(e.particle_type))?;
+    d.set_item("particle_type", e.particle_type.as_str())?;
     d.set_item("batch", e.batch)?;
     d.set_item("history", e.history)?;
     d.set_item("event_type", e.event_type.to_string())?;
@@ -72,7 +65,7 @@ impl PyTrackEvent {
     /// Particle species, "neutron" or "photon".
     #[getter]
     fn particle_type(&self) -> &'static str {
-        particle_name(self.inner.particle_type)
+        self.inner.particle_type.as_str()
     }
 
     #[getter]
@@ -215,7 +208,7 @@ impl PyParticleTrack {
     /// Particle species, "neutron" or "photon".
     #[getter]
     fn particle_type(&self) -> &'static str {
-        particle_name(self.inner.particle_type)
+        self.inner.particle_type.as_str()
     }
 
     /// Global index of the source history this particle belongs to.
@@ -243,7 +236,7 @@ impl PyParticleTrack {
             "ParticleTrack(history={}, particle_id={}, particle_type={}, generation={}, events={})",
             self.inner.history,
             self.inner.particle_id,
-            particle_name(self.inner.particle_type),
+            self.inner.particle_type.as_str(),
             self.inner.generation,
             self.inner.events.len()
         )

@@ -5,6 +5,7 @@
 //! function is tabulated and interpolated by one of three rules, see
 //! [`Interpolation`].
 
+use yamc_nuclide::data::effective_dose::{dose_coefficients, DoseParticle};
 use yamc_particle::ParticleType;
 
 /// How an [`EnergyFunctionFilter`] interpolates between its tabulated points.
@@ -172,34 +173,41 @@ impl EnergyFunctionFilter {
     /// * `interpolation` - How to interpolate between the points
     ///
     /// # Panics
-    /// Panics if energy is not monotonically increasing, lengths don't match,
-    /// there are fewer points than the interpolation needs (4 for cubic, 2
-    /// otherwise), or a log-log grid has an energy that is not positive.
+    /// Panics where [`EnergyFunctionFilter::try_new`] refuses the curve.
     pub fn new(energy: Vec<f64>, y: Vec<f64>, interpolation: Interpolation) -> Self {
-        assert_eq!(
-            energy.len(),
-            y.len(),
-            "Energy and y arrays must have the same length"
-        );
-        let min = interpolation.min_points();
-        assert!(
-            energy.len() >= min,
-            "EnergyFunctionFilter requires at least {min} data points for {} interpolation",
-            interpolation.name()
-        );
+        Self::try_new(energy, y, interpolation).unwrap_or_else(|e| panic!("{e}"))
+    }
 
-        // Verify monotonically increasing
-        for i in 1..energy.len() {
-            assert!(
-                energy[i] > energy[i - 1],
-                "Energy grid must be monotonically increasing"
-            );
+    /// [`EnergyFunctionFilter::new`] for a curve a user gave.
+    ///
+    /// # Errors
+    /// If energy is not monotonically increasing, lengths don't match, a
+    /// number is not finite, there are fewer points than the interpolation
+    /// needs (4 for cubic, 2 otherwise), or a log-log grid has an energy that
+    /// is not positive.
+    pub fn try_new(
+        energy: Vec<f64>,
+        y: Vec<f64>,
+        interpolation: Interpolation,
+    ) -> Result<Self, String> {
+        if energy.len() != y.len() {
+            return Err("energy and y arrays must have the same length".into());
         }
-        if interpolation == Interpolation::LogLog {
-            assert!(
-                energy[0] > 0.0,
-                "log-log interpolation needs positive energies"
-            );
+        let min = interpolation.min_points();
+        if energy.len() < min {
+            return Err(format!(
+                "energy_function requires at least {min} data points for {} interpolation",
+                interpolation.name()
+            ));
+        }
+        if energy.iter().chain(&y).any(|v| !v.is_finite()) {
+            return Err("energy_function must hold finite numbers only".into());
+        }
+        if !energy.is_sorted_by(|a, b| a < b) {
+            return Err("energy grid must be monotonically increasing".into());
+        }
+        if interpolation == Interpolation::LogLog && energy[0] <= 0.0 {
+            return Err("log-log interpolation needs positive energies".into());
         }
 
         let interval_coeffs = match interpolation {
@@ -208,7 +216,7 @@ impl EnergyFunctionFilter {
             Interpolation::LogLog => log_log_coefficients(&energy, &y),
         };
 
-        Self {
+        Ok(Self {
             energy,
             y,
             interpolation,
@@ -216,7 +224,44 @@ impl EnergyFunctionFilter {
             units: None,
             particle: None,
             other: None,
-        }
+        })
+    }
+
+    /// The effective dose curve of each particle `particle` names
+    /// (`"neutron"`, `"photon"` or `"neutron_photon"`), read log-log as
+    /// contact dose reads the same tables.
+    ///
+    /// # Errors
+    /// If the particle, the irradiation geometry or the data source is not
+    /// one that is tabulated.
+    pub fn dose_curves(
+        particle: &str,
+        geometry: &str,
+        data_source: &str,
+    ) -> Result<Vec<(ParticleType, Self)>, String> {
+        const NEUTRON: (ParticleType, DoseParticle) =
+            (ParticleType::Neutron, DoseParticle::Neutron);
+        const PHOTON: (ParticleType, DoseParticle) = (ParticleType::Photon, DoseParticle::Photon);
+        let particles: &[_] = match particle {
+            "neutron" => &[NEUTRON],
+            "photon" => &[PHOTON],
+            "neutron_photon" => &[NEUTRON, PHOTON],
+            _ => {
+                return Err(format!(
+                    "Particle '{particle}' not supported for dose_coefficients. Must be \
+                     'neutron', 'photon' or 'neutron_photon'."
+                ));
+            }
+        };
+        let (geometry, data_source) = (geometry.parse()?, data_source.parse()?);
+        Ok(particles
+            .iter()
+            .map(|&(particle, kind)| {
+                let (energy, y) = dose_coefficients(kind, geometry, data_source);
+                let curve = Self::with_units(energy, y, Interpolation::LogLog, "pSv·cm²");
+                (particle, curve)
+            })
+            .collect())
     }
 
     /// One filter holding a separate curve for each particle, so a single

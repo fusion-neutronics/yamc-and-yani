@@ -285,15 +285,7 @@ impl PyWeightWindowBounds {
         interpolated: bool,
         scatter_aim: bool,
     ) -> PyResult<Self> {
-        let particle = match particle {
-            "neutron" => ParticleType::Neutron,
-            "photon" => ParticleType::Photon,
-            other => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "particle must be 'neutron' or 'photon' (got {other:?})"
-                )));
-            }
-        };
+        let particle = particle_type_from_str(particle)?;
         let upper_bounds = match upper_bounds {
             Some(u) => u,
             None => {
@@ -1187,12 +1179,7 @@ impl PyWeightWindowGeneratorDeGVR {
         if self.particle_auto {
             return Ok(py.None().into_bound(py));
         }
-        let names: Vec<String> = self
-            .inner
-            .particles
-            .iter()
-            .map(|p| particle_type_name(*p).to_string())
-            .collect();
+        let names: Vec<String> = self.inner.particles.iter().map(|p| p.to_string()).collect();
         if self.particle_is_list {
             Ok(names.into_pyobject(py)?.into_any())
         } else {
@@ -1210,12 +1197,7 @@ impl PyWeightWindowGeneratorDeGVR {
             Some(n) => n.to_string(),
             None => "auto".to_string(),
         };
-        let particles: Vec<&str> = self
-            .inner
-            .particles
-            .iter()
-            .map(|p| particle_type_name(*p))
-            .collect();
+        let particles: Vec<&str> = self.inner.particles.iter().map(|p| p.as_str()).collect();
         let pe = match self.inner.photon_energy {
             Some(e) => e.to_string(),
             None => "auto".to_string(),
@@ -1229,21 +1211,7 @@ impl PyWeightWindowGeneratorDeGVR {
 
 /// Map a particle-type name to the enum, rejecting anything else.
 pub(crate) fn particle_type_from_str(s: &str) -> PyResult<ParticleType> {
-    match s {
-        "neutron" => Ok(ParticleType::Neutron),
-        "photon" => Ok(ParticleType::Photon),
-        other => Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "particle must be 'neutron' or 'photon' (got {other:?})"
-        ))),
-    }
-}
-
-/// The canonical string name of a particle type.
-fn particle_type_name(p: ParticleType) -> &'static str {
-    match p {
-        ParticleType::Neutron => "neutron",
-        ParticleType::Photon => "photon",
-    }
+    s.parse().map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 /// `WeightWindowGeneratorDeGVR`'s `energy_bins`: group edges, or a word

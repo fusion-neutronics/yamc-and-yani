@@ -1,13 +1,13 @@
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use std::sync::Arc;
 use yamc_particle::particle::ParticleType;
 use yamc_tallies::filter::Filter;
-use yamc_tallies::tally::{Score, Tally};
-use yamc_tallies::{
-    CellFilter, EnergyFilter, EnergyFunctionFilter, MaterialFilter, MeshFilter,
-    ParentNuclideFilter, ParticleTypeFilter,
+use yamc_tallies::tally::{
+    DoseCoefficients, EnergyBins, EnergyFunction, Response, Score, Tally, TallyInputs,
 };
+use yamc_tallies::{CellFilter, MaterialFilter, MeshFilter};
 use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 use crate::geometry::PyCell;
@@ -46,12 +46,12 @@ pub fn cell_filter_ids(cells: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
         } else if let Ok(single) = cells.extract::<pyo3::PyRef<'_, PyCell>>() {
             vec![single]
         } else {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
+            return Err(PyTypeError::new_err(
                 "cells must be a Cell or a list of Cell instances",
             ));
         };
     if py_cells.is_empty() {
-        return Err(pyo3::exceptions::PyValueError::new_err(
+        return Err(PyValueError::new_err(
             "cells must contain at least one Cell",
         ));
     }
@@ -63,20 +63,12 @@ pub fn cell_filter_ids(cells: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
                     Some(name) => format!(" (name={name:?})"),
                     None => String::new(),
                 };
-                pyo3::exceptions::PyValueError::new_err(format!(
+                PyValueError::new_err(format!(
                     "cannot filter on a Cell with no id{label}: give it one with Cell(id=...)"
                 ))
             })
         })
         .collect()
-}
-
-/// The name a particle type goes by in the Python API.
-fn particle_name(particle: ParticleType) -> &'static str {
-    match particle {
-        ParticleType::Neutron => "neutron",
-        ParticleType::Photon => "photon",
-    }
 }
 
 /// Resolve a `Surface` or sequence of `Surface`s into the surface ids a
@@ -90,12 +82,12 @@ fn surface_filter_ids(surfaces: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
         } else if let Ok(single) = surfaces.extract::<pyo3::PyRef<'_, PySurface>>() {
             vec![single]
         } else {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
+            return Err(PyTypeError::new_err(
                 "surfaces must be a Surface or a list of Surface instances",
             ));
         };
     if py_surfaces.is_empty() {
-        return Err(pyo3::exceptions::PyValueError::new_err(
+        return Err(PyValueError::new_err(
             "surfaces must contain at least one Surface",
         ));
     }
@@ -103,7 +95,7 @@ fn surface_filter_ids(surfaces: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
         .iter()
         .map(|s| {
             s.inner.surface_id.ok_or_else(|| {
-                pyo3::exceptions::PyValueError::new_err(
+                PyValueError::new_err(
                     "cannot tally on a Surface with no id: give it one with surface_id=",
                 )
             })
@@ -121,13 +113,115 @@ fn material_filter(materials: &Bound<'_, PyAny>) -> PyResult<MaterialFilter> {
         } else if let Ok(single) = materials.extract::<pyo3::PyRef<'_, PyMaterial>>() {
             vec![single]
         } else {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
+            return Err(PyTypeError::new_err(
                 "materials must be a Material or a list of Material instances",
             ));
         };
     let mat_refs: Vec<&yamc_materials::material::Material> =
         py_mats.iter().map(|m| &m.internal).collect();
-    MaterialFilter::from_materials(&mat_refs).map_err(pyo3::exceptions::PyValueError::new_err)
+    MaterialFilter::from_materials(&mat_refs).map_err(PyValueError::new_err)
+}
+
+/// Read `response=`: nuclide names, or a material's atom densities.
+fn read_response(response: &Bound<'_, PyAny>) -> PyResult<Response> {
+    if let Ok(name) = response.extract::<String>() {
+        return Ok(Response::Nuclides(vec![name]));
+    }
+    if let Ok(names) = response.extract::<Vec<String>>() {
+        return Ok(Response::Nuclides(names));
+    }
+    let material = response
+        .extract::<PyRef<'_, PyMaterial>>()
+        .map_err(|_| PyTypeError::new_err("response must be a str, list[str], or Material"))?;
+    let densities = material
+        .internal
+        .get_atoms_per_barn_cm()
+        .map_err(PyValueError::new_err)?;
+    Ok(Response::Material(densities.into_iter().collect()))
+}
+
+fn read_energy_bins(bins: &Bound<'_, PyAny>) -> PyResult<EnergyBins> {
+    if let Ok(name) = bins.extract::<String>() {
+        return Ok(EnergyBins::Named(name));
+    }
+    bins.extract().map(EnergyBins::Edges).map_err(|_| {
+        PyTypeError::new_err(
+            "energy_bins must be a list of energy edges (eV, ascending) or the name \
+             of a built-in group structure (e.g. 'CCFE-709', 'VITAMIN-J-175')",
+        )
+    })
+}
+
+/// The items of a tuple argument, whose length must be one of `lengths`.
+fn tuple_items<'py>(
+    value: &Bound<'py, PyAny>,
+    lengths: std::ops::RangeInclusive<usize>,
+    expected: &str,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let items: Vec<_> = value
+        .extract()
+        .map_err(|_| PyTypeError::new_err(format!("{expected}, as a tuple")))?;
+    if lengths.contains(&items.len()) {
+        Ok(items)
+    } else {
+        Err(PyValueError::new_err(format!(
+            "{expected}, not {} items",
+            items.len()
+        )))
+    }
+}
+
+fn read_energy_function(function: &Bound<'_, PyAny>) -> PyResult<EnergyFunction> {
+    let items = tuple_items(
+        function,
+        2..=4,
+        "energy_function must be (energy, y[, units[, interpolation]])",
+    )?;
+    let name = |i: usize| {
+        items.get(i).map_or(Ok(None), |item| {
+            item.extract::<Option<String>>().map_err(|_| {
+                PyTypeError::new_err(
+                    "the units and interpolation of energy_function must be strings",
+                )
+            })
+        })
+    };
+    Ok(EnergyFunction {
+        energy: items[0].extract()?,
+        y: items[1].extract()?,
+        units: name(2)?,
+        interpolation: name(3)?,
+    })
+}
+
+fn read_dose_coefficients(dose: &Bound<'_, PyAny>) -> PyResult<DoseCoefficients> {
+    let items = tuple_items(
+        dose,
+        2..=3,
+        "dose_coefficients must be (particle, geometry[, data_source])",
+    )?;
+    Ok(DoseCoefficients {
+        particle: items[0].extract()?,
+        geometry: items[1].extract()?,
+        data_source: items.get(2).map(|item| item.extract()).transpose()?,
+    })
+}
+
+/// Read `mesh=`: a regular mesh bins on its grid, anything else is an
+/// unstructured mesh with a bin per cell.
+fn mesh_filter(mesh: &Bound<'_, PyAny>) -> PyResult<Filter> {
+    if let Ok(rect) = mesh.extract::<PyRegularRectangularMesh>() {
+        return Ok(Filter::Mesh(MeshFilter::new(rect.internal)));
+    }
+    if let Ok(cyl) = mesh.extract::<PyRegularCylindricalMesh>() {
+        return Ok(Filter::Mesh(MeshFilter::new_cylindrical(cyl.internal)));
+    }
+    #[cfg(feature = "mesh")]
+    return unstructured_mesh_filter(mesh).map(Filter::UnstructuredMesh);
+    #[cfg(not(feature = "mesh"))]
+    Err(PyValueError::new_err(
+        "an unstructured mesh needs the 'mesh' feature",
+    ))
 }
 
 #[gen_stub_pymethods]
@@ -305,508 +399,36 @@ impl PyTally {
         estimator: Option<String>,
         covariance: bool,
     ) -> PyResult<Self> {
-        if surfaces.is_some() && estimator.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "a surface tally scores at surface crossings; it takes no estimator",
-            ));
+        // Only reading the arguments happens here: what they may be, together
+        // and alone, is `TallyInputs::build`'s to say.
+        TallyInputs {
+            scores: scores.map(parse_scores_arg).transpose()?,
+            name,
+            id,
+            nuclides,
+            response: response.map(read_response).transpose()?,
+            cells: cells.map(cell_filter_ids).transpose()?,
+            materials: materials.map(material_filter).transpose()?,
+            surfaces: surfaces.map(surface_filter_ids).transpose()?,
+            cosine_bins,
+            mesh: mesh.map(mesh_filter).transpose()?,
+            energy_bins: energy_bins.map(read_energy_bins).transpose()?,
+            energy_function: energy_function.map(read_energy_function).transpose()?,
+            interpolation,
+            dose_coefficients: dose_coefficients.map(read_dose_coefficients).transpose()?,
+            particle: particle
+                .map(|p| p.parse())
+                .transpose()
+                .map_err(PyValueError::new_err)?,
+            parent_nuclides,
+            estimator,
+            covariance,
         }
-        let estimator_value = match estimator.as_deref() {
-            None if surfaces.is_some() => yamc_tallies::Estimator::Surface,
-            None => yamc_tallies::Estimator::default(),
-            Some(s) => s
-                .parse::<yamc_tallies::Estimator>()
-                .map_err(pyo3::exceptions::PyValueError::new_err)?,
-        };
-        // `response` selects the virtual-overlay regime: the score
-        // is evaluated across the whole geometry (including void), decoupled from
-        // the cell material. Setting `multiply_density = false` only turns off the
-        // usual "multiply by the *cell's* atom density" step -- it does NOT mean
-        // the result is microscopic:
-        //   * str / list[str] -> microscopic XS (barns) at unit density.
-        //   * Material         -> a *macroscopic* response; the density weighting
-        //                         comes from the overlay material's own atom
-        //                         densities (see the Material branch below), not
-        //                         from the cell the particle is in.
-        // Mutually exclusive with the `nuclides` breakdown, which bins the real
-        // in-material macroscopic response and shares the same nuclide axis.
-        if response.is_some() && nuclides.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "response and nuclides are mutually exclusive",
-            ));
-        }
-        // `multiply_density` means "scale microscopic XS by the *cell's* atom
-        // density" (the normal macroscopic tally). A `response` clears it; for a
-        // Material response the macroscopic weighting is instead supplied by
-        // `overlay_material` below.
-        let mut multiply_density = true;
-        let mut overlay_material: Option<std::collections::BTreeMap<String, f64>> = None;
-        let mut overlay_nuclide_bins: Option<Vec<yamc_tallies::NuclideBin>> = None;
-        if let Some(resp) = response {
-            use yamc_tallies::NuclideBin;
-            multiply_density = false;
-            // Extraction order matters: try str, then list[str], then Material.
-            // `PyMaterial` is a pyclass and won't coerce to String/Vec<String>.
-            if let Ok(name) = resp.extract::<String>() {
-                overlay_nuclide_bins = Some(vec![NuclideBin::Specific(name)]);
-            } else if let Ok(names) = resp.extract::<Vec<String>>() {
-                if names.is_empty() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "response list must not be empty",
-                    ));
-                }
-                overlay_nuclide_bins = Some(names.into_iter().map(NuclideBin::Specific).collect());
-            } else if let Ok(mat) = resp.extract::<pyo3::PyRef<'_, PyMaterial>>() {
-                // Material response: weight each nuclide's microscopic XS by its
-                // real atom density (atoms/barn-cm) and collapse to one combined
-                // macroscopic bin (`nuclides = [Total]`, backed by `overlay_material`).
-                let densities = mat
-                    .internal
-                    .get_atoms_per_barn_cm()
-                    .map_err(pyo3::exceptions::PyValueError::new_err)?;
-                if densities.is_empty() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "response material has no nuclides",
-                    ));
-                }
-                overlay_material = Some(densities.into_iter().collect());
-                overlay_nuclide_bins = Some(vec![NuclideBin::Total]);
-            } else {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "response must be a str, list[str], or Material",
-                ));
-            }
-        }
-        // Validate mutual exclusivity
-        if cells.is_some() && materials.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "cells and materials are mutually exclusive",
-            ));
-        }
-        // One keyword for every mesh: a regular one bins on its grid, anything
-        // else is an unstructured mesh, a bin per cell.
-        let regular = |m: &Bound<'_, PyAny>| {
-            m.extract::<PyRegularRectangularMesh>().is_ok()
-                || m.extract::<PyRegularCylindricalMesh>().is_ok()
-        };
-        let (mesh, unstructured_mesh) = match mesh {
-            Some(m) if regular(m) => (Some(m), None),
-            Some(m) => (None, Some(m)),
-            None => (None, None),
-        };
-        if energy_function.is_some() && dose_coefficients.is_some() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "energy_function and dose_coefficients are mutually exclusive",
-            ));
-        }
-
-        // Build filters from keyword arguments
-        let mut filters = Vec::new();
-
-        if let Some(cs) = cells {
-            filters.push(Filter::Cell(CellFilter::from_ids(cell_filter_ids(cs)?)));
-        }
-
-        if let Some(ms) = materials {
-            filters.push(Filter::Material(material_filter(ms)?));
-        }
-
-        if let Some(ss) = surfaces {
-            filters.push(Filter::Surface(yamc_tallies::SurfaceFilter::from_ids(
-                surface_filter_ids(ss)?,
-            )));
-        }
-
-        if let Some(edges) = cosine_bins {
-            filters.push(Filter::Cosine(
-                yamc_tallies::CosineFilter::new(edges)
-                    .map_err(pyo3::exceptions::PyValueError::new_err)?,
-            ));
-        }
-
-        if let Some(m) = mesh {
-            if let Ok(rect) = m.extract::<PyRegularRectangularMesh>() {
-                filters.push(Filter::Mesh(MeshFilter::new(rect.internal.clone())));
-            } else if let Ok(cyl) = m.extract::<PyRegularCylindricalMesh>() {
-                filters.push(Filter::Mesh(MeshFilter::new_cylindrical(
-                    cyl.internal.clone(),
-                )));
-            } else {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "mesh must be a RegularRectangularMesh or RegularCylindricalMesh instance",
-                ));
-            }
-        }
-
-        if let Some(um) = unstructured_mesh {
-            #[cfg(feature = "mesh")]
-            if let Some(filter) = unstructured_mesh_filter(um)? {
-                filters.push(Filter::UnstructuredMesh(filter));
-            } else {
-                use crate::geometry::PyMeshGeometry;
-                let tuple: Vec<Bound<'_, PyAny>> = um.extract().map_err(|_| {
-                    pyo3::exceptions::PyTypeError::new_err(
-                        "mesh must be a RegularRectangularMesh, a RegularCylindricalMesh, \
-                         a MeshGeometry, an UnstructuredMesh, or (MeshGeometry or \
-                         UnstructuredMesh, region name)",
-                    )
-                })?;
-                if tuple.len() != 2 {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "mesh must be a 2-tuple (MeshGeometry, volume)",
-                    ));
-                }
-                let mesh_geom: pyo3::PyRef<'_, PyMeshGeometry> =
-                    tuple[0].extract().map_err(|_| {
-                        pyo3::exceptions::PyTypeError::new_err(
-                            "mesh[0] must be a MeshGeometry or an UnstructuredMesh",
-                        )
-                    })?;
-                let mesh_ref = &mesh_geom.inner.mesh;
-                let volume_id = if let Ok(id) = tuple[1].extract::<u32>() {
-                    id
-                } else if let Ok(name) = tuple[1].extract::<String>() {
-                    resolve_volume_name(mesh_ref, &name)?
-                } else {
-                    return Err(pyo3::exceptions::PyTypeError::new_err(
-                        "mesh[1] must be an int (volume ID) or str (volume name)",
-                    ));
-                };
-                if volume_id >= mesh_ref.topology.num_volumes {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "volume_id {} out of range (mesh has {} volumes)",
-                        volume_id, mesh_ref.topology.num_volumes
-                    )));
-                }
-                let mesh_arc = std::sync::Arc::clone(mesh_ref);
-                let filter = yamc_tallies::UnstructuredMeshFilter::new(mesh_arc, volume_id);
-                // A surface-only mesh has no tetrahedra, so the tally would have
-                // zero bins and silently score nothing. Refuse it at
-                // construction with the actual remedy.
-                if filter.num_bins() == 0 {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "mesh volume {volume_id} has no tetrahedra, so a \
-                         per-tet tally would have zero bins. Tet tallies need a \
-                         tet-meshed volume (e.g. `MeshGeometry.from_cadquery(..., tet_volumes=[...])` \
-                         or `geometry.add_tets([...])`); \
-                         a surface-only mesh can be tallied with cells= or mesh= instead"
-                    )));
-                }
-                filters.push(Filter::UnstructuredMesh(filter));
-            }
-            #[cfg(not(feature = "mesh"))]
-            {
-                let _ = um;
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "an unstructured mesh needs the 'mesh' feature",
-                ));
-            }
-        }
-
-        if let Some(bins) = energy_bins {
-            let bins: Vec<f64> = match bins.extract::<String>() {
-                Ok(name) => yamc_nuclide::group_structures::get_group_structure(&name)
-                    .map_err(pyo3::exceptions::PyValueError::new_err)?
-                    .to_vec(),
-                Err(_) => bins.extract().map_err(|_| {
-                    pyo3::exceptions::PyTypeError::new_err(
-                        "energy_bins must be a list of energy edges (eV, ascending) or the name \
-                         of a built-in group structure (e.g. 'CCFE-709', 'VITAMIN-J-175')",
-                    )
-                })?,
-            };
-            if bins.len() < 2 {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "energy_bins requires at least 2 boundaries",
-                ));
-            }
-            for i in 1..bins.len() {
-                if bins[i] <= bins[i - 1] {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "energy_bins must be in strictly ascending order",
-                    ));
-                }
-            }
-            filters.push(Filter::Energy(EnergyFilter::new(bins)));
-        }
-
-        if interpolation.is_some() && energy_function.is_none() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "interpolation applies to energy_function only; dose_coefficients are always log-log",
-            ));
-        }
-        if let Some(ef) = energy_function {
-            let items: Vec<Bound<'_, PyAny>> = ef.extract().map_err(|_| {
-                pyo3::exceptions::PyTypeError::new_err(
-                    "energy_function must be a tuple (energy, y[, units[, interpolation]])",
-                )
-            })?;
-            if items.len() < 2 || items.len() > 4 {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "energy_function must be a 2- to 4-tuple (energy, y[, units[, interpolation]])",
-                ));
-            }
-            let energy: Vec<f64> = items[0].extract()?;
-            let y: Vec<f64> = items[1].extract()?;
-            let units: Option<String> = if items.len() >= 3 {
-                items[2].extract().ok()
-            } else {
-                None
-            };
-            let tuple_interpolation: Option<String> = if items.len() == 4 {
-                Some(items[3].extract()?)
-            } else {
-                None
-            };
-            let name = match (tuple_interpolation, interpolation.clone()) {
-                (Some(a), Some(b)) if a != b => {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "energy_function names interpolation '{a}' but interpolation='{b}' was passed"
-                    )));
-                }
-                (Some(a), _) => a,
-                (None, Some(b)) => b,
-                (None, None) => "cubic".to_string(),
-            };
-            let interp = yamc_tallies::Interpolation::from_name(&name).ok_or_else(|| {
-                pyo3::exceptions::PyValueError::new_err(format!(
-                    "interpolation must be 'cubic', 'linear' or 'log-log', got '{name}'"
-                ))
-            })?;
-            if energy.len() != y.len() {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "energy and y arrays must have the same length",
-                ));
-            }
-            if energy.len() < interp.min_points() {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "energy_function requires at least {} data points for {} interpolation",
-                    interp.min_points(),
-                    interp.name()
-                )));
-            }
-            for i in 1..energy.len() {
-                if energy[i] <= energy[i - 1] {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "energy grid must be monotonically increasing",
-                    ));
-                }
-            }
-            if interp == yamc_tallies::Interpolation::LogLog && energy[0] <= 0.0 {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "log-log interpolation needs positive energies",
-                ));
-            }
-            let mut filter = EnergyFunctionFilter::new(energy, y, interp);
-            filter.units = units;
-            filters.push(Filter::EnergyFunction(filter));
-        }
-
-        // The particle a `dose_coefficients=` curve belongs to. The curve is
-        // only meaningful for that particle, so it also decides the particle
-        // filter below.
-        let mut dose_particle: Option<ParticleType> = None;
-
-        if let Some(dc) = dose_coefficients {
-            let items: Vec<Bound<'_, PyAny>> = dc.extract().map_err(|_| {
-                pyo3::exceptions::PyTypeError::new_err(
-                    "dose_coefficients must be a tuple (particle, geometry[, data_source])",
-                )
-            })?;
-            if items.len() < 2 || items.len() > 3 {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "dose_coefficients must be a 2- or 3-tuple (particle, geometry[, data_source])",
-                ));
-            }
-            let dc_particle: String = items[0].extract()?;
-            let dc_geometry: String = items[1].extract()?;
-            let dc_source: String = if items.len() == 3 {
-                items[2].extract()?
-            } else {
-                "icrp116".to_string()
-            };
-
-            // Call the Rust dose_coefficients function directly
-            use yamc_nuclide::data::effective_dose::{
-                dose_coefficients as rust_dose_coefficients, DoseDataSource, DoseGeometry,
-                DoseParticle,
-            };
-            // The particles scored, each against its own curve.
-            let dc_particles: &[DoseParticle] = match dc_particle.as_str() {
-                "neutron" => &[DoseParticle::Neutron],
-                "photon" => &[DoseParticle::Photon],
-                "neutron_photon" => &[DoseParticle::Neutron, DoseParticle::Photon],
-                _ => {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "Particle '{}' not supported for dose_coefficients. Must be 'neutron', 'photon' or 'neutron_photon'.",
-                        dc_particle
-                    )));
-                }
-            };
-            let geom = match dc_geometry.to_uppercase().as_str() {
-                "AP" => DoseGeometry::AP,
-                "PA" => DoseGeometry::PA,
-                "LLAT" => DoseGeometry::LLAT,
-                "RLAT" => DoseGeometry::RLAT,
-                "ROT" => DoseGeometry::ROT,
-                "ISO" => DoseGeometry::ISO,
-                _ => {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "Invalid geometry '{}'. Must be one of: AP, PA, LLAT, RLAT, ROT, ISO",
-                        dc_geometry
-                    )));
-                }
-            };
-            let source = match dc_source.to_lowercase().as_str() {
-                "icrp74" => DoseDataSource::ICRP74,
-                "icrp116" => DoseDataSource::ICRP116,
-                _ => {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "Invalid data_source '{}'. Must be 'icrp74' or 'icrp116'",
-                        dc_source
-                    )));
-                }
-            };
-            let mut curves: Vec<(ParticleType, EnergyFunctionFilter)> = dc_particles
-                .iter()
-                .map(|&kind| {
-                    let (energy, coeffs) = rust_dose_coefficients(kind, geom, source);
-                    let mut curve = EnergyFunctionFilter::new(
-                        energy,
-                        coeffs,
-                        yamc_tallies::Interpolation::LogLog,
-                    );
-                    curve.units = Some("pSv·cm²".to_string());
-                    let particle = match kind {
-                        DoseParticle::Neutron => ParticleType::Neutron,
-                        DoseParticle::Photon => ParticleType::Photon,
-                    };
-                    (particle, curve)
-                })
-                .collect();
-            if curves.len() == 1 {
-                // One particle: its curve, behind a particle filter.
-                let (particle_type, curve) = curves.remove(0);
-                filters.push(Filter::EnergyFunction(curve));
-                dose_particle = Some(particle_type);
-            } else {
-                // Several: one filter that picks the curve by particle, and no
-                // particle filter, so one bin collects them all and the
-                // standard deviation of the total is the right one.
-                if particle.is_some() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "dose_coefficients=('{dc_particle}', ...) scores each of its particles \
-                         against its own curve, so particle= cannot be given as well"
-                    )));
-                }
-                filters.push(Filter::EnergyFunction(EnergyFunctionFilter::for_particles(
-                    curves,
-                )));
-            }
-        }
-
-        let particle_filter = match particle.as_deref() {
-            Some("neutron") => Some(ParticleType::Neutron),
-            Some("photon") => Some(ParticleType::Photon),
-            Some(_) => {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "particle must be 'neutron' or 'photon'",
-                ));
-            }
-            None => None,
-        };
-        // A dose curve applied to the other particle is a wrong answer, not a
-        // dose. Without `particle=` the tally scores the curve's own particle;
-        // a `particle=` that names the other one is refused.
-        let particle_filter = match (particle_filter, dose_particle) {
-            (Some(requested), Some(dose)) if requested != dose => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "dose_coefficients are for {dose} but particle='{requested}': the {dose} \
-                     dose curve does not apply to a {requested}. Drop particle=, or pass \
-                     energy_function= to weight {requested} flux by an arbitrary curve",
-                    dose = particle_name(dose),
-                    requested = particle_name(requested),
-                )));
-            }
-            (Some(requested), _) => Some(requested),
-            (None, dose) => dose,
-        };
-        if let Some(pt_enum) = particle_filter {
-            filters.push(Filter::ParticleType(ParticleTypeFilter::new(pt_enum)));
-        }
-
-        if let Some(ref nucs) = parent_nuclides {
-            // An empty list is allowed and distinct from `None`: it is a
-            // decay-photon dose tally whose material has no gamma-emitting
-            // activation products (e.g. pure Li6/Li7), so it correctly scores
-            // zero. The parent dimension collapses to a single all-zero bin
-            // rather than an error. `None` still means "no parent filter" (tally all photons).
-            filters.push(Filter::ParentNuclide(ParentNuclideFilter::new(
-                nucs.clone(),
-            )));
-        }
-
-        let mut tally = Tally::new();
-        tally.name = name;
-        tally.tally_id = id;
-        tally.multiply_density = multiply_density;
-        tally.overlay_material = overlay_material;
-        tally.estimator = estimator_value;
-        tally.covariance = covariance;
-
-        if let Some(scores) = scores {
-            tally.set_scores_mixed(parse_scores_arg(scores)?);
-            if tally.scores.is_empty() {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "scores is empty, so the tally would score nothing",
-                ));
-            }
-            let mut seen = std::collections::HashSet::new();
-            if let Some(twice) = tally.scores.iter().find(|s| !seen.insert(s.name())) {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "score '{}' is given twice",
-                    twice.name()
-                )));
-            }
-        }
-        if let Some(bins) = overlay_nuclide_bins {
-            // Nuclide axis comes from `response` (virtual-overlay regime).
-            tally.nuclides = bins;
-        } else if let Some(nuclides) = nuclides {
-            use yamc_tallies::NuclideBin;
-            tally.nuclides = nuclides
-                .into_iter()
-                .map(|s| {
-                    if s.eq_ignore_ascii_case("total") {
-                        NuclideBin::Total
-                    } else {
-                        NuclideBin::Specific(s)
-                    }
-                })
-                .collect();
-        }
-
-        // A per-nuclide axis on a score with no cross section is a construction
-        // error, not a run-time one: the user can still fix the call
-        // here. Checked unconditionally, unlike the full `validate()` below,
-        // which only runs when the tally has filters.
-        tally
-            .validate_nuclide_axis()
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
-
-        let exit_scored = tally
-            .scores
-            .iter()
-            .any(|s| matches!(s, Score::Current(_) | Score::Leakage(_)));
-        if !filters.is_empty() || exit_scored {
-            tally.filters = filters;
-            tally
-                .validate()
-                .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        }
-
-        Ok(PyTally {
+        .build()
+        .map(|tally| PyTally {
             inner: Arc::new(tally),
         })
+        .map_err(PyValueError::new_err)
     }
 
     /// List of scores to tally.
@@ -1006,12 +628,16 @@ impl PyTally {
         if let Some(ef) = self.inner.get_energy_function_filter()
             && ef.is_particle_specific()
         {
-            let names: Vec<&str> = ef.particles().into_iter().map(particle_name).collect();
+            let names: Vec<&str> = ef
+                .particles()
+                .into_iter()
+                .map(ParticleType::as_str)
+                .collect();
             return Some(names.join("_"));
         }
         self.inner.filters.iter().find_map(|f| {
             if let Filter::ParticleType(pf) = f {
-                Some(particle_name(pf.particle_type).to_string())
+                Some(pf.particle_type.to_string())
             } else {
                 None
             }
@@ -1089,7 +715,8 @@ impl PyTally {
         self.inner.get_cosine_filter().map(|f| f.edges.clone())
     }
 
-    /// Set the cell filter. Accepts a single Cell or a list of Cells.
+    /// Set the cell filter. Accepts a single Cell or a list of Cells. A value
+    /// that is refused leaves the filter as it was.
     #[setter]
     pub fn set_cells(&mut self, cells: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let tally = Arc::get_mut(&mut self.inner).ok_or_else(|| {
@@ -1097,9 +724,9 @@ impl PyTally {
                 "Cannot modify tally: multiple references exist",
             )
         })?;
+        let cell_ids = cells.map(cell_filter_ids).transpose()?;
         tally.filters.retain(|f| !matches!(f, Filter::Cell(_)));
-        if let Some(cs) = cells {
-            let cell_ids = cell_filter_ids(cs)?;
+        if let Some(cell_ids) = cell_ids {
             tally
                 .filters
                 .push(Filter::Cell(CellFilter::from_ids(cell_ids)));
@@ -1417,23 +1044,16 @@ impl PyTally {
 
         // Validate basis
         if !["xy", "xz", "yz"].contains(&basis) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "basis must be 'xy', 'xz', or 'yz'",
-            ));
+            return Err(PyValueError::new_err("basis must be 'xy', 'xz', or 'yz'"));
         }
-        let length_scale = yamc_plot::axis_unit_scale(axis_units)
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let length_scale = yamc_plot::axis_unit_scale(axis_units).map_err(PyValueError::new_err)?;
 
         // Get mesh info
         let mesh_filter = self.inner.get_mesh_filter().ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(
-                "tally has no mesh (pass mesh= to the Tally constructor)",
-            )
+            PyValueError::new_err("tally has no mesh (pass mesh= to the Tally constructor)")
         })?;
         let mesh = mesh_filter.rectangular_mesh().ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(
-                "mesh slice plotting requires a rectangular mesh",
-            )
+            PyValueError::new_err("mesh slice plotting requires a rectangular mesh")
         })?;
         let ll = mesh.lower_left();
         let ur = mesh.upper_right();
@@ -1449,14 +1069,14 @@ impl PyTally {
                 if s_str == "all" {
                     (0..fixed_dim).collect()
                 } else {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
+                    return Err(PyValueError::new_err(
                         "slices must be None, 'all', or a list of ints",
                     ));
                 }
             } else if let Ok(s_list) = s.extract::<Vec<usize>>() {
                 s_list
             } else {
-                return Err(pyo3::exceptions::PyValueError::new_err(
+                return Err(PyValueError::new_err(
                     "slices must be None, 'all', or a list of ints",
                 ));
             }
@@ -1473,13 +1093,11 @@ impl PyTally {
                 vec![s]
             } else if let Ok(list) = val.extract::<Vec<String>>() {
                 if list.is_empty() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "value list must not be empty",
-                    ));
+                    return Err(PyValueError::new_err("value list must not be empty"));
                 }
                 list
             } else {
-                return Err(pyo3::exceptions::PyValueError::new_err(
+                return Err(PyValueError::new_err(
                     "value must be a string or list of strings ('mean', 'standard_deviation', 'relative_error')",
                 ));
             }
@@ -1582,7 +1200,7 @@ impl PyTally {
             let mesh_geom: Option<()> = None;
 
             if geometry.is_some() && csg_geom.is_none() && mesh_geom.is_none() {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
+                return Err(PyTypeError::new_err(
                     "geometry must be a Geometry or MeshGeometry instance",
                 ));
             }
@@ -1850,43 +1468,52 @@ pub fn register_tally_classes(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<
     Ok(())
 }
 
-/// Look up a volume ID by its material name (from a ``mat:<name>`` physical
-/// group), for the unstructured-mesh `mesh=(geometry, "mat:<name>")`
-/// selector handled in `PyTally::new`.
-#[cfg(feature = "mesh")]
-/// The filter of ``mesh=`` a MeshGeometry, an UnstructuredMesh or
-/// ``(UnstructuredMesh, region)``, or
-/// ``None`` for any other value.
+/// The filter an unstructured `mesh=` makes: an `UnstructuredMesh` or a
+/// `MeshGeometry`'s own tets, whole or one region of it.
 #[cfg(feature = "mesh")]
 fn unstructured_mesh_filter(
-    um: &Bound<'_, PyAny>,
-) -> PyResult<Option<yamc_tallies::UnstructuredMeshFilter>> {
+    mesh: &Bound<'_, PyAny>,
+) -> PyResult<yamc_tallies::UnstructuredMeshFilter> {
     use crate::geometry::{PyMeshGeometry, PyUnstructuredMesh};
-    // an UnstructuredMesh, or a MeshGeometry's own tets
-    let as_tet_mesh = |m: &Bound<'_, PyAny>| -> PyResult<Option<PyUnstructuredMesh>> {
-        if let Ok(t) = m.cast::<PyUnstructuredMesh>() {
-            return Ok(Some(t.get().clone()));
-        }
-        if let Ok(g) = m.cast::<PyMeshGeometry>() {
-            return g.borrow().tally_mesh().map(Some);
-        }
-        Ok(None)
+    use yamc_tallies::UnstructuredMeshFilter;
+
+    let whole = |m: PyUnstructuredMesh| {
+        UnstructuredMeshFilter::over_volumes(Arc::clone(&m.mesh), m.all_regions())
     };
-    let (mesh, region) = if let Some(t) = as_tet_mesh(um)? {
-        (t, None)
-    } else if let Ok((t, region)) = um.extract::<(Bound<'_, PyAny>, String)>()
-        && let Ok(t) = t.cast::<PyUnstructuredMesh>()
-    {
-        // (MeshGeometry, volume) keeps its own path below, with its checks
-        (t.get().clone(), Some(region))
+    if let Ok(m) = mesh.cast::<PyUnstructuredMesh>() {
+        return Ok(whole(m.get().clone()));
+    }
+    if let Ok(geometry) = mesh.cast::<PyMeshGeometry>() {
+        return geometry.borrow().tally_mesh().map(whole);
+    }
+    let (mesh, region) = mesh
+        .extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()
+        .map_err(|_| {
+            PyTypeError::new_err(
+                "mesh must be a RegularRectangularMesh, a RegularCylindricalMesh, \
+                 a MeshGeometry, an UnstructuredMesh, or (MeshGeometry or \
+                 UnstructuredMesh, region name)",
+            )
+        })?;
+    if let Ok(m) = mesh.cast::<PyUnstructuredMesh>() {
+        let m = m.get();
+        let region = m.region_id(&region.extract::<String>()?)?;
+        return Ok(UnstructuredMeshFilter::new(Arc::clone(&m.mesh), region));
+    }
+    let geometry = mesh.cast::<PyMeshGeometry>().map_err(|_| {
+        PyTypeError::new_err("mesh[0] must be a MeshGeometry or an UnstructuredMesh")
+    })?;
+    let mesh = Arc::clone(&geometry.borrow().inner.mesh);
+    let volume = if let Ok(id) = region.extract::<u32>() {
+        id
+    } else if let Ok(name) = region.extract::<String>() {
+        resolve_volume_name(&mesh, &name)?
     } else {
-        return Ok(None);
+        return Err(PyTypeError::new_err(
+            "mesh[1] must be an int (volume ID) or str (volume name)",
+        ));
     };
-    let arc = std::sync::Arc::clone(&mesh.mesh);
-    Ok(Some(match region {
-        Some(name) => yamc_tallies::UnstructuredMeshFilter::new(arc, mesh.region_id(&name)?),
-        None => yamc_tallies::UnstructuredMeshFilter::over_volumes(arc, mesh.all_regions()),
-    }))
+    UnstructuredMeshFilter::on_volume(mesh, volume).map_err(PyValueError::new_err)
 }
 
 #[cfg(feature = "mesh")]
@@ -1900,7 +1527,7 @@ fn resolve_volume_name(mesh: &yamt::MeshGeometry, name: &str) -> PyResult<u32> {
     let known: Vec<String> = (0..mesh.topology.num_volumes)
         .filter_map(|v| mesh.material_name(v).map(|n| format!("\"{n}\"")))
         .collect();
-    Err(pyo3::exceptions::PyValueError::new_err(format!(
+    Err(PyValueError::new_err(format!(
         "No volume with material name \"{name}\". Known names: [{}]",
         known.join(", ")
     )))
