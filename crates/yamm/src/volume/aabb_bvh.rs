@@ -1,6 +1,6 @@
 /// AABB BVH (Bounding Volume Hierarchy) for fast ray-triangle intersection.
 ///
-/// Used by `filter_tets_inside_boundary` and BCC point generation to
+/// Used by the volume mesher's inside test and BCC point generation to
 /// accelerate inside/outside testing from O(n) to O(log n) per query.
 use smallvec::SmallVec;
 
