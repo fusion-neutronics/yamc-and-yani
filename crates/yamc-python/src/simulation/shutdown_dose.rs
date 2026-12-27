@@ -89,7 +89,7 @@ use crate::variance_reduction::PyWeightWindowBounds;
 /// the neutron cross sections (transport and the reactions that make each
 /// emitter), and each replica's dose is time corrected with that replica's
 /// half-lives and decay photon normalisations. With R2S each region's
-/// inventory is solved per replica as ``Model.transmute`` solves it (cross
+/// inventory is solved per replica as ``Model.simulate_transmutation`` solves it (cross
 /// sections, flux spectrum, half-lives, branching, yields), and each decay
 /// photon carries its emission rate in every replica over the nominal one
 /// through the photon transport, a ``mesh``'s regions each from the replica

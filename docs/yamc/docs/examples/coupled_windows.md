@@ -98,43 +98,42 @@ run("default windows and survival", lambda: make_model().generate_weight_windows
 On four cores:
 
 ```text
-                          analog: generation   0.0 s,  1,600,910 histories
-                                 neutron dose 7.37e+08 uSv/h +/- 7.0%, figure of merit 1.72 /s
-                                  photon dose 7.83e+08 uSv/h +/- 1.0%, figure of merit 78 /s
-                 default windows: generation  36.1 s,  1,865,901 histories
-                                 neutron dose 7.22e+08 uSv/h +/- 1.4%, figure of merit 45.1 /s
-                                  photon dose 7.92e+08 uSv/h +/- 0.7%, figure of merit 170 /s
-       one group of flux windows: generation  42.6 s,     32,920 histories
-                                 neutron dose 7.34e+08 uSv/h +/- 2.5%, figure of merit 13.1 /s
-                                  photon dose 7.84e+08 uSv/h +/- 0.7%, figure of merit 162 /s
-    default windows and survival: generation  36.1 s,  2,446,607 histories
-                                 neutron dose 7.36e+08 uSv/h +/- 6.6%, figure of merit 1.9 /s
-                                  photon dose 7.89e+08 uSv/h +/- 1.2%, figure of merit 61.3 /s
+                          analog: generation   0.0 s,    669,475 histories
+                                 neutron dose 7.53e+08 uSv/h +/- 10.7%, figure of merit 0.732 /s
+                                  photon dose 7.91e+08 uSv/h +/- 1.6%, figure of merit 32.1 /s
+                 default windows: generation  52.9 s,    798,690 histories
+                                 neutron dose 7.47e+08 uSv/h +/- 4.8%, figure of merit 3.64 /s
+                                  photon dose 7.68e+08 uSv/h +/- 1.0%, figure of merit 79.3 /s
+       one group of flux windows: generation  48.8 s,     13,349 histories
+                                 neutron dose 7.04e+08 uSv/h +/- 4.6%, figure of merit 3.93 /s
+                                  photon dose 7.75e+08 uSv/h +/- 1.0%, figure of merit 91.9 /s
+    default windows and survival: generation  50.8 s,    643,130 histories
+                                 neutron dose 6.77e+08 uSv/h +/- 16.9%, figure of merit 0.293 /s
+                                  photon dose 7.69e+08 uSv/h +/- 1.9%, figure of merit 22.8 /s
 ```
 
-The four agree on both doses within their errors. The windowed runs also
-printed warnings, left out above: 40 s of generation on four cores left most
-window bins in material without a window (94% of the neutrons', 87% of the
-photons'), and 7 collisions in 10 found none and ran analog there.
+The windowed runs also printed warnings, left out above: 40 s of generation
+leaves many window bins in material without a window, and the default windows'
+neutrons and photons run analog there.
+
+Two minutes is short, so a figure of merit moves a lot from run to run. Over
+five seeds, windows made afresh each time, the gains over analog were:
+
+| windows | neutron dose | photon dose |
+|---|---|---|
+| default | 1.6 to 5.0, mean figure of merit 3.3 times analog's | 1.3 to 2.7, 2.2 times |
+| one group of flux windows | 5.4 to 7.7, 6.5 times | 1.4 to 2.9, 1.9 times |
 
 ## Conclusion
 
-- **The default windows win here.** In the same two minutes they cut the
-  neutron dose's error to 1.4% and the photon dose's to 0.7%: 26 times the
-  analog figure of merit for the neutrons, twice for the photons. Four more
-  generations, each on four cores, gave 6 to 46 times analog for the neutrons
-  and 1.8 to 2.7 times for the photons. The photon dose was already the easier
-  of the two for analog (1% error against 7%), so it has less to gain.
-- **One group of flux windows comes close on the photons** and reaches nearly
-  8 times analog for the neutrons, with almost sixty times fewer histories
-  than the default windows: each one is split through the shield and scores
-  many times.
-- **Survival biasing beside the windows costs here.** It ran more histories,
-  but the neutron figure of merit fell back to analog's and the photon one
-  below it (45 to 65 over four more generations, against 78).
-- **Energy groups hold up on a short generation.** A group's windows come from
-  its flux extrapolated to full density, and where few histories reach a group
-  that is noise raised to a high power, so there it takes the windows of one
-  group instead. Before it did, this run split nearly every history to the
-  split budget, and the photon figure of merit fell eighteenfold below
-  analog's.
+- **Windows pay for themselves even in two minutes.** Generation included,
+  both kinds beat analog on both doses with every seed. The photon dose was
+  already the easier of the two for analog (1.6% error against 11%), so it has
+  less to gain.
+- **One group of flux windows is the better choice for the neutrons here**, by
+  about two to one, and the two kinds are level on the photons. It runs some
+  sixty times fewer histories: each one is split through the shield and scores
+  many times. The default windows' energy groups have more to learn from the
+  same 40 s of generation.
+- **Survival biasing beside the windows costs here.** Both figures of merit
+  fell below analog's.

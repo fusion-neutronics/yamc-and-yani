@@ -102,9 +102,9 @@ for alloy in alloys:
 ```
 
 ```text
-316L(N)-IG: 21.1 W/kg after a day, remote recycling after 7.72e+03 years, hands-on after 1.36e+07 years, LLW after 5.19e+06 years
-Eurofer97: 11.9 W/kg after a day, remote recycling after 69.5 years, hands-on after 7.13e+05 years, LLW after 6.83e+06 years
-V-4Cr-4Ti: 13.4 W/kg after a day, remote recycling after 6.19 years, hands-on after 5.23e+05 years, LLW after 1.56e+04 years
+316L(N)-IG: 21.1 W/kg after a day, remote recycling after 4.95e+03 years, hands-on after 1.2e+07 years, LLW after 5.19e+06 years
+Eurofer97: 11.9 W/kg after a day, remote recycling after 68.3 years, hands-on after 5.39e+05 years, LLW after 6.83e+06 years
+V-4Cr-4Ti: 13.4 W/kg after a day, remote recycling after 6.1 years, hands-on after 3.75e+05 years, LLW after 1.56e+04 years
 ```
 
 ```python
@@ -129,17 +129,18 @@ fig.savefig("low_activation_materials.png", dpi=150)
 
 The decay heat a day after shutdown differs by less than a factor of two, but
 the dose a decade later differs by more than a million. For the first ten
-years each alloy's dose is Co60 and Mn54: the stainless steel reads 900 Sv/h
-from its 0.05% cobalt, Eurofer 22 Sv/h from its 0.01%, and the vanadium alloy, with almost no
-iron or cobalt, 0.6 mSv/h. So V-4Cr-4Ti can be recycled by remote handling
+years each alloy's dose is Co60 and Mn54: the stainless steel reads 800 Sv/h
+from its 0.05% cobalt, Eurofer 20 Sv/h from its 0.01%, and the vanadium alloy, with almost no
+iron or cobalt, 0.5 mSv/h. So V-4Cr-4Ti can be recycled by remote handling
 after six years, Eurofer after 70, once its Co60 has gone, and the stainless
-steel only after almost 8,000 years.
+steel only after almost 5,000 years.
 
 What is left after a century is set by impurities in every alloy: Nb94, from
 niobium and from molybdenum by Mo94(n,p), with Nb91 beside it. Its 20,000-year
-half-life holds the stainless steel at 15 mSv/h, just above the remote
-recycling limit, and Eurofer, with 0.005% niobium, at about 1 mSv/h. The vanadium alloy reaches
-0.05 mSv/h, Nb94 and Al26 from its aluminium. None of the three reaches hands-on
+half-life still holds the stainless steel at 13 mSv/h after a thousand years,
+just above the remote recycling limit, and Eurofer, with 0.005% niobium, at
+about 1 mSv/h. The vanadium alloy is at 0.04 mSv/h, Nb94 and Al26 from its
+aluminium. None of the three reaches hands-on
 recycling within 100,000 years at these specified maxima.
 [`largest_contributors`](../usage.md#results) gives the activity breakdown that
 decides the waste category, for one step:

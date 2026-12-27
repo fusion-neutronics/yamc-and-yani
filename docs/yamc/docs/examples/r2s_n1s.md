@@ -183,6 +183,11 @@ front: with D-D first / D-T alone = 1 hour 1.019, 1 day 1.030, 1 week 1.030, 1 m
  back: with D-D first / D-T alone = 1 hour 0.963, 1 day 0.936, 1 week 1.016, 1 month 1.039, 1 year 0.961
 ```
 
+The ratios scatter about one by the statistical errors of the two runs, so
+they show no effect of the D-D months. Run on its own, with the D-T year as
+cooling, the D-D pulse gives about 0.01% of the dose beside the front end from
+a day after shutdown on.
+
 ## How far can the nuclear data move the dose?
 
 The errors above are the transport's alone. The activation cross sections
@@ -247,11 +252,10 @@ or on a mesh.
 - **Mn56 then cobalt and manganese.** An hour after shutdown two thirds of
   the dose beside the front end is Mn56 (2.6 h), from Fe56(n,p); a month
   after, Co58 from Ni58(n,p) and Mn54 from Fe54(n,p) give nine tenths of it.
-- **Six months of D-D first adds 2 to 5% at the front.** Its fluence is a
-  two-hundredth of the D-T year's, and what it leaves a month later is mostly
-  the long-lived Co58 and Mn54, so its share grows with cooling time, to 5%
-  after a year. At the back the ratios sit within the statistical error of
-  one.
+- **Six months of D-D first makes no difference here.** Its fluence is a
+  two-hundredth of the D-T year's, its neutrons are below or near the
+  thresholds of the reactions that make Mn56, Mn54 and Co58, and what it makes
+  decays through the D-T year.
 
 ## Conclusion
 

@@ -19,7 +19,7 @@ model = yamc.Model(
 results = model.simulate_transport()
 ```
 
-The particle count and random seed are per-run arguments to ``simulate_transport`` (and ``simulate_transmutation``), not ``Model`` constructor kwargs, so one model can be re-run at different counts/seeds without rebuilding it. ``seed`` defaults to 1 and ``total_particles`` to ``None``, no cap, so a run needs it, ``max_runtime`` or convergence targets: one with no stop condition raises ``ValueError``.
+The particle count and random seed are per-run arguments to ``simulate_transport`` (and ``simulate_transmutation``), not ``Model`` constructor kwargs, so one model can be re-run at different counts/seeds without rebuilding it. ``seed`` defaults to 1 and ``total_particles`` to ``None``, no cap, so without it, ``max_runtime`` or convergence targets a CPU run goes on until every scored bin passes the statistical checks. A model without tallies, or a run on the GPU, has nothing to stop on then and raises ``ValueError``.
 
 Both CSG ``Geometry`` and ``MeshGeometry`` are accepted.
 
@@ -149,7 +149,7 @@ Notes:
 - Judge the benefit by the per-tally FOM printed at the end of the run rather than by the particles/s line. Histories no longer end at capture, so raw throughput often drops (in strongly absorbing media roulette can instead shorten histories and raise it), while the error bars shrink faster than the throughput changes. On absorption-dominated problems a FOM gain of roughly 2x is typical, which means the same error bars in about half the CPU time.
 - Most effective on absorption-dominated problems and deep tallies; for leakage-dominated problems it changes little.
 - At most one ``SurvivalBiasing`` entry is allowed in the list (duplicates are rejected). ``model.variance_reduction`` returns copies: configure technique objects and assign a whole list rather than mutating entries in place.
-- Composes with everything weight-aware: tallies, secondary-photon production, N1S decay photons, and transmutation reaction rates all score with the particle weight (photons inherit the parent neutron's pre-discount weight). ``compute='gpu'`` refuses ``variance_reduction`` (the kernel runs analog transport) rather than silently ignoring it.
+- Composes with everything weight-aware: tallies, secondary-photon production, N1S decay photons, and transmutation reaction rates all score with the particle weight (photons inherit the parent neutron's pre-discount weight). ``compute='gpu'`` supports it too.
 
 ### Weight windows
 
@@ -217,15 +217,14 @@ FEniCSx.
 ### Saving and loading results
 
 A ``TransportResults`` object can be written to a single Arrow file and read
-back in a later session. Format 5 stores signed, fractional score totals
-in the floating-point ``count`` column and preserves per-bin and aggregate moments,
+back in a later session. The file keeps signed, fractional score totals
+in the floating-point ``count`` column, and per-bin and aggregate moments,
 the score histogram and tail samples, convergence history and run provenance.
 The error of a tally total keeps the correlations between bins, including
 when [combining](#combining-results-from-separate-runs) saved and fresh runs.
 For an unstructured tally the file includes the vertices, tetrahedra and
 region selection, so reloading keeps the same bin order and volumes without
-needing the original geometry.
-Earlier files lack that information and must be regenerated. Captured tracks,
+needing the original geometry. Captured tracks,
 covariance products and nuclear-data replica sums are not saved.
 
 <!-- doctest: skip -->
@@ -276,16 +275,13 @@ The following are checked before combining, and any failure is a hard error:
 - distinct seeds across all contributing runs;
 - an explicit tally id must identify only one tally across all runs, even when different names keep the tallies separate;
 - same model: geometry, materials, source, physics settings and per-nuclide nuclear-data libraries (a library mismatch is reported per nuclide, e.g. ``n:Co58: "endf-b8.1" vs "fendl-3.2d"``);
-- same-name tallies must have identical configurations. Material, cell and surface filters are matched by the geometry objects their ids name, in bin order. Rebuilding the model with new ids still works. Surface tallies saved without surface-slot information cannot be pooled safely;
+- same-name tallies must have identical configurations. Material, cell and surface filters are matched by the geometry objects their ids name, in bin order. Rebuilding the model with new ids still works;
 - GPU-produced results are refused (the GPU path does not record the exact merge state).
-
-Runs under weight windows saved by versions that hashed the windows' bounds as text do not combine with runs from later versions, which hash them as raw numbers, and the window fingerprints they recorded differ from what later versions compute for the same windows.
 
 For a mesh geometry, matching bounds, volumes and material names are not
 enough. The fingerprint includes vertex coordinates, connectivity, boundary
 conditions, material assignments and properties. Keep mesh ordering the same
-between runs. Results saved before these mesh inputs were recorded do not
-combine with new mesh runs.
+between runs.
 
 Tallies present in only some runs are carried through unchanged with a ``UserWarning``. Their statistics come from the runs that scored them, and their FOM uses those runs' time only. ``results.runs`` lists the provenance (seed, history count, elapsed time, fingerprint, data libraries) of every contributing run.
 
@@ -336,6 +332,19 @@ doc = model.plot(basis="xz", color_by="material", outline="cell", n_samples=400)
 print(f'<iframe srcdoc="{html.escape(doc, quote=True)}" width="100%" height="520" style="border:1px solid #ddd;border-radius:4px"></iframe>')
 ```
 
+``n_samples`` source points are drawn and those within ``plane_tolerance`` cm of
+the slice are shown. A plasma source is thousands of small ones, so it takes more
+of them: the [tokamak](geometry.md#tokamak) with its
+[plasma source](sources.md#parametric-tokamak-plasma-source):
+
+```python
+plasma_model = yamc.Model(geometry=tokamak, source=sources)
+plasma_model.plot(
+    basis="xz", width=(2800.0, 1400.0), color_by="material", n_samples=200_000, plane_tolerance=20.0,
+).to_png("tokamak_with_source.png")
+```
+
+![Plasma source birth sites on the tokamak slice](models/tokamak_with_source.png)
 
 For manual matplotlib plotting:
 

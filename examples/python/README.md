@@ -12,9 +12,8 @@ python examples/python/tbr.py
 
 Scripts that read nuclear data will download the required Arrow data files into
 `~/.cache/yamc/` on first use (or read from the `tests/` paths some scripts
-configure explicitly). Scripts marked **(mesh)** below build geometry through
-the CadQuery -> `cad_to_yamc` -> Arrow pipeline and need those optional
-dependencies installed.
+configure explicitly). Scripts marked **(mesh)** below mesh CadQuery geometry
+and need `cadquery` installed.
 
 A small subset is run automatically in CI and by the pre-commit hook as a
 smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
@@ -44,12 +43,14 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 
 ## Sources
 
-- [`nwl_torus_ring_source.py`](nwl_torus_ring_source.py) -- toroidal ring source for neutron wall loading on a first wall.
+- [`tokamak_plasma_source.py`](tokamak_plasma_source.py) -- tokamak neutron source built from plasma shape and profiles.
+- [`stellarator_plasma_source.py`](stellarator_plasma_source.py) -- stellarator neutron source from a Fourier-Zernike shape and profiles.
 
 ## Tallies & results
 
 - [`sphere_li6_tritium.py`](sphere_li6_tritium.py) -- Li-6 (n,t) tritium-production rate; the simplest physics-relevant tally.
 - [`tbr.py`](tbr.py) -- tritium breeding ratio with a per-nuclide breakdown.
+- [`tbr_statistics.py`](tbr_statistics.py) -- the statistical-reliability output of a TBR tally.
 - [`flux.py`](flux.py) -- energy-resolved neutron flux spectra across elements.
 - [`mesh_tally_overlayed_response.py`](mesh_tally_overlayed_response.py) -- virtual `response=` overlay tally (a dose map for a nuclide or material not in the geometry).
 - [`tet_mesh_tally.py`](tet_mesh_tally.py) -- **(mesh)** per-tetrahedron flux scoring on a tet mesh.
@@ -67,16 +68,26 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 - [`flux_photon.py`](flux_photon.py) -- photon flux spectra for a photon source across elements.
 - [`flux_coupled_photon.py`](flux_coupled_photon.py) -- coupled neutron-photon flux spectra (14 MeV neutron source).
 - [`photon_heating.py`](photon_heating.py) -- photon heating from a 1 MeV photon source in an iron cube.
+- [`sphere_li_photon_source.py`](sphere_li_photon_source.py) -- photon source in a lithium sphere, exported to a page that re-runs in the browser.
+- [`sphere_li_coupled_photon.py`](sphere_li_coupled_photon.py) -- the same for coupled neutron-photon transport.
+
+## Weight windows
+
+- [`bioshield_degvr.py`](bioshield_degvr.py) -- neutrons through a 3 m concrete bioshield, against analog.
+- [`photon_shield_degvr.py`](photon_shield_degvr.py) -- photons through a thick iron sphere.
+- [`coupled_np_degvr.py`](coupled_np_degvr.py) -- neutron and secondary-photon windows from one call.
+- [`decay_photon_degvr.py`](decay_photon_degvr.py) -- windows for decay photon transport.
+- [`bioshield_timed_comparison.py`](bioshield_timed_comparison.py) and [`maze_timed_comparison.py`](maze_timed_comparison.py) -- against analog at equal wall-clock time, generation included.
+- [`ww_crossover_sweep.py`](ww_crossover_sweep.py) -- the shield thickness at which windows start to pay off.
+- [`degvr_density_reduction_study.py`](degvr_density_reduction_study.py) -- how the density reduction affects the cost.
 
 ## Plotting / visualization
 
 - [`manual_slice_plot_model.py`](manual_slice_plot_model.py) -- sample a model on a 2D grid and plot cells/materials/source with matplotlib.
 - [`manual_slice_outline_geometry_with_mesh_tally.py`](manual_slice_outline_geometry_with_mesh_tally.py) -- mesh-tally heatmap with a geometry-outline overlay.
-- [`plot_threads_auto_sweep.py`](plot_threads_auto_sweep.py) -- plot a particles/sec vs thread-count sweep (consumes data from the Rust `threads_auto_sweep` example).
 
 ## Performance / benchmarks
 
-- [`speed_comparison.py`](speed_comparison.py) -- particles/sec comparison against a reference code (no tallies).
 - [`tally_speed_comparision.py`](tally_speed_comparision.py) -- particles/sec comparison with tallies enabled.
 - [`benchmark_csg_vs_mesh.py`](benchmark_csg_vs_mesh.py) -- **(mesh)** CSG vs mesh geometry transport benchmark.
 - [`simple_tokamak.py`](simple_tokamak.py) -- larger tokamak model (configurable particle count and tracking mode).
@@ -95,6 +106,8 @@ data-light. Keep them runnable when changing the public API.
   The MPI test job additionally runs [`tbr.py`](tbr.py) under `mpirun`.
   ([`simple_tokamak.py`](simple_tokamak.py) is listed but commented out -- it
   runs 1M particles and OOMs the CI runner.)
+  "Run the CAD examples" runs every script marked **(mesh)** and
+  [`two_cubes_with_gap.py`](two_cubes_with_gap.py).
 - Pre-commit hook (`.pre-commit-config.yaml`, `python-examples`):
   [`nuclide_example.py`](nuclide_example.py), [`tbr.py`](tbr.py),
   [`usage_in_python.py`](usage_in_python.py),

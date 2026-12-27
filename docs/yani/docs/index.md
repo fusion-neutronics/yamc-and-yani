@@ -57,10 +57,10 @@ The sections below are in the same order as the menu.
 - [Method](method.md): the Bateman equations and how they are solved, from the transmutation
   network and the spectrum collapse through self-shielding, schedules and derived quantities to
   uncertainty propagation, with references
-- [Validation](validation.md): 497 measured cases from two IAEA CoNDERC archives, each with a
-  figure, the script that produced it, and another inventory code's result beside it
-- [Examples](examples/endf_to_transmutation.md): does my own ENDF evaluation activate iron like the
-  library?
+- [Validation](validation.md): 510 measured cases from the IAEA's CoNDERC collection, most
+  with FISPACT-II's published result beside them
+- [Examples](examples/first_wall_contact_dose.md): complete calculations from start to finish,
+  such as contact dose, waste, decay heat, gas production and dpa
 - [API reference](api.md): the type-annotated reference, generated from the package's stubs
 - [Download as PDF](https://fusion-energy.github.io/yamc-and-yani/yani/yani-documentation.pdf):
   all of the above as one document

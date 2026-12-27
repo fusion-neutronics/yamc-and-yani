@@ -22,7 +22,7 @@ Nuclide Inventory) is the inventory solver behind YAMC's transmutation, also ava
     server. Your script, model and results are never sent anywhere; the page
     only downloads yamc itself and the nuclear data your materials need.
 
-    [Run in your browser](gallery/online.md) lists the examples, and buttons
+    [Run in your browser](examples/online.md) lists the examples, and buttons
     through these docs open the one that goes with the page.
 
 YAMC's priorities are:
@@ -43,7 +43,7 @@ The sections below are in the same order as the menu.
 - [Installation](installation.md): install with `pip`, no compilation step
 - [Quick start](quick_start.md): a minimal simulation end to end
 - [Try it online](https://fusion-energy.github.io/yamc-and-yani/yamc-online/): run yamc in your
-  browser, nothing to install. [Run in your browser](gallery/online.md) lists the examples it opens.
+  browser, nothing to install. [Run in your browser](examples/online.md) lists the examples it opens.
 - [Usage guide](usage_guide.md): how each part of the code works, one feature per page. Each page
   covers every option the feature takes (defaults, units, when to change it, the errors to expect)
   with short snippets that run in seconds.
@@ -55,10 +55,6 @@ The sections below are in the same order as the menu.
       [transmutation](simulate_transmutation.md) and
       [decay photon transport](simulate_decay_photons.md) for shutdown dose rates
     - [Results](results.md): statistics, units, plotting and export
-    - Galleries, each feature's variety in pictures: [nuclear data](gallery/nuclear_data.md),
-      [materials](gallery/materials.md), [geometry](gallery/geometry.md),
-      [sources](gallery/sources.md), [visualisation](gallery/visualise.md) and
-      [particle tracks](gallery/particle_tracks.md)
 - [Examples](examples/index.md): end-to-end simulations of the kind a fusion neutronics analysis
   runs, each answering one question from materials to plots and a conclusion, and linking to the
   usage pages for the options it uses.

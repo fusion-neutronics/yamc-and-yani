@@ -128,11 +128,11 @@ fig.savefig("divertor_self_shielding.png", dpi=150)
 ```
 
 ```text
- 0.000114 years: dilute 1.41e+05 Sv/h, shielded 2.12e+04 Sv/h, ratio 0.15
-  0.00381 years: dilute 5.65e+04 Sv/h, shielded 9.69e+03 Sv/h, ratio 0.17
-    0.127 years: dilute 1.79e+03 Sv/h, shielded 1.72e+03 Sv/h, ratio 0.96
-     4.25 years: dilute 0.313 Sv/h, shielded 0.3 Sv/h, ratio 0.96
-      100 years: dilute 1.36e-05 Sv/h, shielded 7.31e-06 Sv/h, ratio 0.54
+ 0.000114 years: dilute 9.55e+04 Sv/h, shielded 1.44e+04 Sv/h, ratio 0.15
+  0.00381 years: dilute 3.84e+04 Sv/h, shielded 6.65e+03 Sv/h, ratio 0.17
+    0.127 years: dilute 1.28e+03 Sv/h, shielded 1.23e+03 Sv/h, ratio 0.96
+     4.25 years: dilute 0.221 Sv/h, shielded 0.212 Sv/h, ratio 0.96
+      100 years: dilute 8.83e-06 Sv/h, shielded 4.75e-06 Sv/h, ratio 0.54
 ```
 
 ![Contact dose of a tungsten monoblock with and without self-shielding](../images/divertor_self_shielding.png)
@@ -142,12 +142,12 @@ first days the dose is W187's, and the shielded monoblock reads a seventh of
 the dilute one: what a remote-handling design is sized for is overstated
 sevenfold if the shielding is left out. From a month to a few years the dose is
 Ta182 and Re184, made by fast reactions on W182 and W184, and the two runs
-agree within 4%. After a century the dilute run's dose is 39% Re186 and 13%
+agree within 4%. After a century the dilute run's dose is 40% Re186 and 12%
 Re186m, the pair fed by capture on Re185, and the shielded run's is mostly
 Hf178m2, with the Re186 pair cut by the same factor of seven. The dose falls
-from 14 to 7 µSv/h, either side of a 10 µSv/h hands-on limit: whether this
-tungsten can be handled after a century depends on getting its resonances
-right.
+from 8.8 to 4.8 µSv/h, from just under a 10 µSv/h hands-on limit to half of
+it: how much margin this tungsten has after a century depends on getting its
+resonances right.
 
 `get_self_shielding_info` on the dilute run is worth reading even when no
 correction is wanted: its `would_shield` names the nuclides whose own

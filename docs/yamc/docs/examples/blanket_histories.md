@@ -1,12 +1,16 @@
-# Particle tracks gallery
+# What happens to a 14 MeV neutron in a blanket?
 
-*A gallery of one feature, each picture with the code that draws it. [Simulate transport](../simulate_transport.md) explains every option used here, and the [Examples](../examples/index.md) put the features together into complete analyses.*
+A tally gives averages. Following single particles shows what they hide: where a
+neutron scatters, what it loses at each collision, and where the photons it makes
+come from. The model is a spherical blanket around a 14.06 MeV point source: a
+tungsten first wall, lithium lead, and a steel shield behind it. In which layer
+does a neutron collide most, and which collisions take its energy?
 
-Following single particles through a model shows what the averages hide:
-where neutrons scatter, what they lose at each collision, and where the
-photons they make come from. The model is a spherical blanket around a
-14.06 MeV point source: a tungsten first wall, lithium lead, and a steel
-shield behind it.
+**Uses:** ``capture_tracks`` and the tracks' DataFrame and VTK-HDF export
+([Simulating transport](../simulate_transport.md#particle-tracking)), and
+secondary photons ([Models](../models.md#photon-transport)).
+
+## The model
 
 ```python
 import matplotlib.pyplot as plt
@@ -38,7 +42,7 @@ geometry = yamc.Geometry(
 )
 ```
 
-## Neutron tracks
+## Twenty neutrons
 
 ``capture_tracks`` records every event of the histories it names, here the
 first 20. Tracks cost memory and time only for the histories captured.
@@ -71,13 +75,13 @@ def plot_tracks(tracks, filename):
 plot_tracks(tracks, "neutron_tracks.png")
 ```
 
-![Twenty neutron histories in the blanket](particle_tracks/neutron_tracks.png)
+![Twenty neutron histories in the blanket](blanket_histories/neutron_tracks.png)
 
 Each line runs straight from one event to the next: across the empty plasma
 region, then a random walk through the blanket, ending where the neutron is
 absorbed or leaks out.
 
-## Coupled neutron and photon tracks
+## The photons they make
 
 With ``transport_secondary_photons=True`` the photons that collisions make are
 followed too, and recorded in the same history. ``particle_type`` tells them
@@ -120,9 +124,9 @@ Pb207's, reached by scattering off Pb207 or by knocking a second neutron out of
 Pb208 (MT 16, (n,2n)). The 1.67 MeV photon is a capture gamma (MT 102) in the
 steel. The other photons in the plot are made by photons, by fluorescence and bremsstrahlung.
 
-![Five coupled neutron-photon histories](particle_tracks/coupled_tracks.png)
+![Five coupled neutron-photon histories](blanket_histories/coupled_tracks.png)
 
-## Tracks as a DataFrame
+## Where the energy goes
 
 Every event becomes a row, with its position, direction, energies, cell,
 nuclide and reaction, ready for pandas. Collisions per cell, and the energy a
@@ -159,7 +163,7 @@ Elastic collisions are 98% of all scatters but take only 3 keV each on average
 off a neutron, as lead is heavy. One inelastic collision takes about 1 MeV, and
 an (n,2n) leaves the outgoing neutron 12 MeV lighter.
 
-## Tracks in ParaView
+## In 3D
 
 ``tracks.to_vtkhdf`` writes a polyline per particle. Lengths are in cm, as in
 the geometry's own file, so the two overlay in
@@ -188,4 +192,11 @@ plotter.camera_position = [(0, 400, 150), (0, 0, 0), (0, 0, 1)]
 plotter.screenshot("tracks_3d.png")
 ```
 
-![Coupled tracks over the cut geometry](particle_tracks/tracks_3d.png)
+![Coupled tracks over the cut geometry](blanket_histories/tracks_3d.png)
+
+## Conclusion
+
+A neutron spends most of its collisions in the lithium lead, 69% of them here,
+against 26% in the shield and 5% in the first wall. Nearly all are elastic and
+take little energy each. The slowing down from 14 MeV is done by the few inelastic
+and (n,2n) collisions, which also make many of the photons that heat the blanket.

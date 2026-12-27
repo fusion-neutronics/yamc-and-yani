@@ -245,7 +245,7 @@ rather than as long costs up to 400 more CPU seconds, and repays them before a
 relative error of 0.1% on all of these but the straight duct. Stopping the
 probe's flux passes at 0.1 rather than 0.2 gained nothing.
 
-Against the mean-free-path cubes the generation chose before (below), over
+Against mean-free-path cubes (below), over
 two generations of each on the
 [benchmark suite](weight_window_benchmarks.md), the adapted mesh's figure of
 merit is 13 times higher in the labyrinth; 1.5 to 1.7 times higher on the
@@ -317,9 +317,8 @@ where each takes its own shape (with a relative error below 30%) the merged
 groups' windows stay within ``ratio`` of each other.
 
 The same alignment applies to groups given in ``energy_bins``. Groups each
-scaled to its own flux peak, as generation did before, sat 10 to 200 times
-apart behind a concrete shield, and every neutron slowing down there was
-rouletted.
+scaled to its own flux peak would sit 10 to 200 times apart behind a concrete
+shield, and every neutron slowing down there would be rouletted.
 
 Automatic groups keep the energy edges of the model's tallies. Every edge of a
 tally's ``energy_bins``, for a tally that scores the particle (no ``particle``
@@ -334,7 +333,7 @@ neutrons with slower ones never send them deep. On ``n_iron`` of
 |---|---|
 | analog | about 0.0003 (one score in four 60 s runs) |
 | one group | about 0.0006 |
-| automatic groups, before: merged into one | about 0.0003 |
+| automatic groups merged into one | about 0.0003 |
 | automatic groups keeping the tally's 1 MeV edge | 0.065 |
 
 ```python
@@ -348,7 +347,7 @@ Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md) (f
 per CPU second against windows of one group, default checks), aligned groups
 gain 1.4x to 2.2x on solid concrete shields and lose in ducts: down to 0.3x
 for a neutron dogleg at an ordinary generation budget, where the groups' flux
-shapes are noisy. Groups scaled each to its own peak, as before, averaged 0.6x
+shapes are noisy. Groups scaled each to its own peak averaged 0.6x
 for three groups chosen by hand and 0.06x chosen automatically. A window
 shaped like a group's flux says nothing about whether a particle at that
 energy will reach anything that matters, so one group remains the safe choice
@@ -890,7 +889,7 @@ voxel that is skipped.
 ```python
 windows = yamc.WeightWindowBounds(
     mesh=mesh,
-  lower_bounds=[1.0] * mesh.num_bins,  # one energy group, one bound per voxel
+    lower_bounds=[1.0] * mesh.num_bins,  # one energy group, one bound per voxel
     upper_bounds=None,         # or omit and pass ratio=
     ratio=5.0,
     particle="neutron",
@@ -1193,8 +1192,8 @@ longer generation sharpens it; without, the bin had too few scores.
 
 Over the benchmark suite in [``tools/vr_suite``](weight_window_benchmarks.md)
 (default windows, three runs of 30 s on 16 threads, figures of merit per CPU
-second, pooled), with lobes that carried a fixed half of the importance (the
-first version, before the share was measured), the same windows with their
+second, pooled), with lobes that carried a fixed half of the importance,
+the same windows with their
 lobes and without
 (``direction_lobes = None``), so the two columns differ only in what the
 lobes do in transport:
@@ -1254,8 +1253,8 @@ case where the windows gain least (see
 [the benchmarks](weight_window_benchmarks.md)), and the offset ducts' runs
 turned heavy-tailed (the coupled duct's photon runs spread from 0.18 to 2.0).
 
-The share was first fixed at one half. Measured per bin it is mostly
-higher: in the median bin the lobe carries 0.7 to 0.9 of the importance,
+The share is measured per bin rather than fixed at one half, since it is
+mostly higher: in the median bin the lobe carries 0.7 to 0.9 of the importance,
 depending on the case, and in a tenth of the bins less than 0.3 to 0.6. On
 default windows from three generations per
 case (seeds 1 to 3, 120 s on 16 threads), each run 1,000 times for 20,000
@@ -1416,10 +1415,10 @@ behind its bioshield (`tools/vr_suite`), the first run of 200 histories on
 16 threads under default windows took 14 s, against 31 s with every
 voxel tracing rays of its own, and on a 1 m window mesh 29 s, against
 239 s. On those windows and behind the suite's photon, neutron and coupled
-ducts and slabs, the voxels that see a region are those that did before,
+ducts and slabs, the voxels that see a region are those that do with rays of their own,
 but for one or two of the 140 to 8,600 per case and up to 13 more. On eight
 default window sets behind those ducts and slabs, each scored by 1,000 runs
-of 20,000 histories, 93% of the runs scored exactly as before, and the
+of 20,000 histories, 93% of the runs scored exactly the same, and the
 figure of merit rose 0% to 7% from the cheaper setup.
 
 Nor is a region aimed at whose score comes mostly from the source's own
@@ -1776,7 +1775,7 @@ prod = yamc.Model(geometry=geom, source=src, tallies=[n_flux, p_flux],
 results = prod.simulate_transport(total_particles=200_000)
 ```
 
-A single-string ``particle`` still returns one ``WeightWindowBounds`` (unchanged);
+A single-string ``particle`` returns one ``WeightWindowBounds``;
 a list returns a ``list`` in the same order. See
 ``examples/python/coupled_np_degvr.py``.
 
@@ -2035,20 +2034,20 @@ ten times); checking each photon where it is born is worth 1.6 to 2.5
 times; the 8 copies pay where photons rarely reach the tally (maintenance)
 and cost 15 to 30% a day after shutdown on the slabs, where they often do.
 
-These figures were measured before two changes: the pilot and the importance
-run now sample histories of their own, and a photon bin's entries count decay
-photons rather than their copies (fewer photon windows rest on an
-importance). Rerun on the slabs after them (one generation, two seeds each),
-the windows gained 22 and 76 times on steel and 117 and 55 times on copper,
+These figures are from an earlier version of the generator. Rerun on the
+slabs with the pilot and the importance run sampling histories of their own
+and a photon bin's entries counting decay photons rather than their copies
+(one generation, two seeds each), the windows
+gained 22 and 76 times on steel and 117 and 55 times on copper,
 against 26 to 28, 73 to 96, 125 to 134 and 56 to 63 times for the three
 earlier generations on the same seeds.
 
-The importance run in two parts (step 3) came later. Run whole under the
-flux windows, it transported every decay photon and its copies to the end:
+The importance run is in two parts (step 3) because, run whole under the
+flux windows, it transports every decay photon and its copies to the end:
 5,900 to 18,700 particles a history on the slabs and the maintenance
-example, against 72 to 254 in its second part now, which ran 43 to 199 times
+example, against 72 to 254 in its second part, which ran 43 to 199 times
 the histories a second of the first, and the whole run 30 to 146 times the
-histories of the whole run before in the same time. Figures of merit against
+histories in the same time. Figures of merit against
 the run whole under the flux windows, on the same slabs (shutdown and a day
 later; three generations each on 8 threads, four seeds of 90 s each) and
 the maintenance example (steps 0 to 4; three four-minute generations, 12
@@ -2063,11 +2062,11 @@ other's:
 | steel | 4 min | 1.13, 1.12 |
 | maintenance | 4 min | 4.2, 2.6, 0.92, 1.5, 1.3 |
 
-On steel the windows of a one-minute generation now do nearly as well as
-those of a four-minute one did (79 and 30 against 82 and 31, per CPU
+On steel the windows of a one-minute generation in two parts do nearly as
+well as those of a four-minute one run whole (79 and 30 against 82 and 31, per CPU
 second); on copper the generation's length hardly matters either way.
 
-The photon windows' direction lobes (step 4) came later still. On the steel
+The photon windows' direction lobes (step 4) were measured on the steel
 slab with a 5 cm radius duct through it, straight along the source's axis or
 a dogleg whose second half is 25 cm off it, the dose cube behind the duct's
 exit (three four-minute generations on 8 threads each, four seeds of 90 s;
@@ -2100,8 +2099,7 @@ slab above (two years at 1e14 n/s, the dose at shutdown and 1 d, 1e6 s, 1 a
 and 10 a after; the steel activated on a 6 x 6 x 20 mesh), two four-minute
 generations on 16 threads and eight seeds of 200 s on 16 threads each gave
 these figures of merit per CPU second, taken from the spread of the dose
-over the seeds (the runs predate ``standard_deviation`` carrying the neutron
-transport's noise, which dominates here):
+over the seeds:
 
 | | shutdown | 1 d | 1e6 s | 1 a | 10 a |
 |---|---|---|---|---|---|

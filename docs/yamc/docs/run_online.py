@@ -53,7 +53,7 @@ def _button(name: str) -> str:
     return f"[Run “{BY_NAME[name]['title']}” online]({URL}#example={name}){{ .md-button .md-button--primary }}"
 
 
-def _gallery() -> str:
+def _examples() -> str:
     sections = []
     for ex in BY_NAME.values():
         code = "\n".join(
@@ -67,5 +67,5 @@ def _gallery() -> str:
 
 
 def on_page_markdown(markdown: str, **_) -> str:
-    markdown = markdown.replace("<!-- online-examples -->", _gallery())
+    markdown = markdown.replace("<!-- online-examples -->", _examples())
     return MARKER.sub(lambda m: _button(m.group(1)), markdown)

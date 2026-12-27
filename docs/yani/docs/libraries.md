@@ -116,7 +116,7 @@ Photon data is not listed: no YANI calculation reads it. The photon
 attenuation behind `contact_dose()` is a built-in tabulation.
 
 [TENDL][cite-tendl] has neutron evaluations, but no decay or fission-yield
-sublibrary, so those two must come from one of the three that do. It is still
+sublibrary, so those two must come from a library that has them. It is still
 what you want for `reactions`, because it covers far more parent nuclides, and
 that is what decides whether an activation product appears in your inventory at
 all. `endf-b8.1`, `jeff-4.0` and `jendl-5.0` each supply a complete network from
@@ -177,7 +177,7 @@ release does not publish the category, rather than publishing an empty one.
 | [`jendl-5.0`][cite-jendl-5.0] | 795 | 146,146 | 5,397 | 4,070 | 31 | 13% |
 | [`fendl-3.2d`][cite-fendl-3.2d] | 192 | 27,963 | 657 | -- | -- | 35% |
 | [`tendl-2025`][cite-tendl-2025] | 2,848 | 442,793 | 42,647 | -- | -- | 100% |
-| [`tendl-2017`][cite-tendl-2017] | 2,801 | 442,497 | 42,451 | -- | -- | 100% |
+| [`tendl-2017`][cite-tendl-2017] | 2,801 | 442,504 | 42,451 | -- | -- | 100% |
 | [`ukdd-2012`][cite-ukdd-2012] | -- | -- | -- | 3,875 | -- | -- |
 | [`ukdd-2020`][cite-ukdd-2020] | -- | -- | -- | 4,035 | -- | -- |
 | [`ukfy-4.2`][cite-ukfy-4.2] | -- | -- | -- | -- | 223 | -- |
@@ -358,12 +358,11 @@ Every one of the 52 parent and energy rows gives some yield to them. On the
 fission decay-heat validation this moves nine of thirteen curves 0.1 to 0.6
 points of mean |ln(C/E)| further from the measurement, the short pulses most.
 Pairing the yields with ENDF/B-VIII.1's own decay data does not avoid it,
-since that is where the six are missing. Published releases before 2026-11-13
-booked these yields onto the ground state, which is why earlier results differ.
+since that is where the six are missing.
 
 ### Temperatures and size
 
-All six are converted at the same six temperatures, 250, 293.6, 600, 900, 1200
+The six libraries with cross sections are all converted at the same six temperatures, 250, 293.6, 600, 900, 1200
 and 2500 K, so a library swap never changes which temperature is available.
 
 Size is per nuclide rather than per library, because only the nuclides a run

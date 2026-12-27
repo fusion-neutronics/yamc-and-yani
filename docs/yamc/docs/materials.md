@@ -1,7 +1,6 @@
 # Materials
 
 !!! example "See it in use"
-    Pictures: [Materials gallery](gallery/materials.md).
     Used in: [What does five years do to a tungsten first wall?](examples/first_wall_transmutation.md), [When can activated parts leave the site?](examples/activation_waste.md), [How far can the nuclear data move an answer?](examples/data_uncertainty.md), [How many dpa does the first wall take?](examples/first_wall_dpa.md), [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [How hot does a liquid breeder get?](examples/thermal_coupling.md), [Which alloy lets the vacuum vessel become low level waste?](examples/vessel_material.md).
 
 ### Creating a material
@@ -121,6 +120,13 @@ mat = yamc.Material(
     density=5.0,
 )
 
+# Inside a formula: lithium orthosilicate, Li4SiO4, at 60% Li6
+pebbles = yamc.Material(
+    composition={"Li": yamc.enriched(4, target="Li6", percent=60.0), "Si": 1, "O": 4},
+    density=2.4,
+    name="Li4SiO4 60% Li6",
+)
+
 # Mass percent enrichment
 mat = yamc.Material(
     composition={
@@ -222,17 +228,27 @@ The flag is not needed for ``Material.transmute()`` (standalone transmutation wi
 
 Existing materials can be combined with ``Material.mix_materials()``. The ``fraction_type`` parameter controls whether fractions are by atom (``"atom"``), mass (``"mass"``), or volume (``"volume"``).
 
-```python
-steel = yamc.Material(composition={"Fe": 1.0}, density=7.874)
-water = yamc.Material(composition={"H2O": 1.0}, density=1.0)
+A model often smears a fine structure into one homogenised material. The breeder
+zone of a helium-cooled pebble bed blanket is ceramic pebbles, beryllium, helium
+and steel plates, by volume:
 
-# 80% steel, 20% water by volume
-mixed = yamc.Material.mix_materials(
-    materials=[steel, water],
-    fractions=[0.8, 0.2],
-    fraction_type="volume",
-    name="steel_water_mix",
+```python
+eurofer = yamc.Material(
+    composition={"Fe": 0.8888, "Cr": 0.09, "W": 0.011, "Mn": 0.004, "V": 0.002, "Ta": 0.0012, "C": 0.001},
+    density=7.78,
+    fraction_type="mass",
+    name="eurofer",
 )
+helium = yamc.Material(composition={"He4": 1.0}, density=8e-3, name="helium coolant")  # 8 MPa, 400 C
+beryllium = yamc.Material(composition={"Be": 1.0}, density=1.85, name="beryllium")
+
+breeder_zone = yamc.Material.mix_materials(
+    materials=[pebbles, beryllium, helium, eurofer],  # pebbles from Enrichment above
+    fractions=[0.15, 0.45, 0.30, 0.10],
+    fraction_type="volume",
+    name="breeder zone",
+)
+print(f"{breeder_zone.density:.3f} {breeder_zone.density_units}")  # 1.973 g/cm3
 ```
 
 ### Material collections
@@ -258,7 +274,7 @@ yamc.materials.pnnl.search("concrete")   # -> ['Concrete [Los Alamos (MCNP) Mix]
 yamc.materials.pnnl.names()              # -> all 410 names
 len(yamc.materials.pnnl)                 # -> 410
 "Steel, Stainless 304" in yamc.materials.pnnl
-yamc.materials.collections()             # -> ['pnnl']
+yamc.materials.collections()             # -> ['pnnl', 'fusion']
 ```
 
 An unrecognised name raises ``KeyError`` and suggests near matches.
@@ -390,7 +406,7 @@ for available libraries and the distinction from TENDL photonuclear evaluations.
 
 ### Macroscopic cross sections
 
-The macroscopic cross section for a reaction can be retrieved by name or MT number. Returns ``(xs_values, energy_grid)`` on the material's unified energy grid.
+The macroscopic cross section for a reaction can be retrieved by name or MT number. Returns ``(energy, cross_section)`` on the material's unified energy grid.
 
 <!-- doctest: skip -->
 ```python
@@ -428,6 +444,71 @@ from io import StringIO as _S
 _b = _S(); plt.savefig(_b, format="svg", bbox_inches="tight"); print(_b.getvalue())
 ```
 
+The cross section folds in the composition and density, so breeders and shields
+can be compared as built. Tritium production in three breeders:
+
+```python
+breeders = {
+    "FLiBe": yamc.Material(composition={"Li2BeF4": 1.0}, density=1.94),
+    "lithium orthosilicate": yamc.Material(composition={"Li4SiO4": 1.0}, density=2.4),
+    "lithium lead": yamc.Material(composition={"Pb": 0.83, "Li": 0.17}, density=9.4),
+}
+fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
+for name, material in breeders.items():
+    energy, xs = material.macroscopic_cross_section(reaction="H3-production")
+    ax.loglog(energy, xs, label=name)
+ax.set_xlabel("Energy [eV]")
+ax.set_ylabel("Tritium production [1/cm]")
+ax.legend()
+fig.savefig("breeder_cross_sections.png", dpi=100)
+```
+
+![Tritium production in FLiBe, lithium orthosilicate and lithium lead](materials/breeder_cross_sections.png)
+
+And neutron disappearance (MT 101, every reaction that absorbs the neutron) in
+three shielding materials:
+
+```python
+pnnl = yamc.materials.pnnl
+shields = {
+    "concrete": pnnl["Concrete, Portland"],
+    "polyethylene": pnnl["Polyethylene, Non-borated"],
+    "tungsten": pnnl["Tungsten"],
+}
+fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
+for name, material in shields.items():
+    energy, xs = material.macroscopic_cross_section(reaction=101)
+    ax.loglog(energy, xs, label=name)
+ax.set_xlabel("Energy [eV]")
+ax.set_ylabel("Neutron disappearance [1/cm]")
+ax.legend()
+fig.savefig("shield_cross_sections.png", dpi=100)
+```
+
+![Neutron disappearance in concrete, polyethylene and tungsten](materials/shield_cross_sections.png)
+
+#### Temperature
+
+Hotter nuclei move faster, which Doppler broadens each resonance: it is lower
+and wider. The same steel at three temperatures, around the Fe56 resonance at
+1.15 keV:
+
+```python
+fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
+for temperature in [294, 600, 1200]:
+    steel = pnnl.material("Steel, Stainless 316", temperature=temperature)
+    energy, xs = steel.macroscopic_cross_section(reaction="(n,total)")
+    ax.plot(energy, xs, label=f"{temperature} K")
+ax.set_xlim(1.142e3, 1.160e3)
+ax.set_ylim(0.0, 5.0)
+ax.set_xlabel("Energy [eV]")
+ax.set_ylabel("Total cross section [1/cm]")
+ax.legend()
+fig.savefig("temperature.png", dpi=100)
+```
+
+![Stainless steel total cross section at 294, 600 and 1200 K](materials/temperature.png)
+
 ### Mean free path
 
 The neutron mean free path at a given energy (in eV) is returned in cm.
@@ -436,6 +517,27 @@ The neutron mean free path at a given energy (in eV) is returned in cm.
 ```python
 mfp = mat.mean_free_path_neutron(14e6)  # 14 MeV
 ```
+
+It is one over the total macroscopic cross section, how far a neutron goes on
+average before its next collision, and it sizes everything from a blanket's
+thickness to a mesh's voxels. For the shields and the lithium lead above:
+
+```python
+import numpy as np
+
+energies = np.geomspace(1e-2, 14.1e6, 200)
+fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
+for name, material in {**shields, "lithium lead": breeders["lithium lead"]}.items():
+    mfp = [material.mean_free_path_neutron(energy) for energy in energies]
+    ax.loglog(energies, mfp, label=name)
+    print(f"{name}: {material.mean_free_path_neutron(14.06e6):.1f} cm at 14.06 MeV")
+ax.set_xlabel("Energy [eV]")
+ax.set_ylabel("Mean free path [cm]")
+ax.legend()
+fig.savefig("mean_free_path.png", dpi=100)
+```
+
+![Neutron mean free path in concrete, polyethylene, tungsten and lithium lead](materials/mean_free_path.png)
 
 ### Sampling
 
@@ -502,7 +604,7 @@ The transmutation network is assembled from the configured per-subsection source
 #### Clearance
 
 A transmuted material can be checked against the regulatory clearance,
-exemption and disposal limits directly, from yamc 0.14.0.
+exemption and disposal limits directly.
 ``clearance_index()`` divides each radionuclide's activity by its limit in a set
 and sums the ratios; the material meets the limits when the sum is below the
 set's threshold, normally 1. The sets cover the UK (EPR 2016, IRR 2017, and

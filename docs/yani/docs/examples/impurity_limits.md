@@ -23,8 +23,9 @@ The first-wall spectrum is the one assumed in
 comes from a transport calculation, which
 [yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
 [flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
-Eurofer97 is given by mass at its specified composition, with niobium and
-cobalt set per case and iron the balance:
+Eurofer97 is given by mass at its specified alloying composition, with niobium
+and cobalt set per case, 50 wppm each of nickel, copper and molybdenum, and
+iron the balance:
 
 ```python
 import yani
@@ -60,8 +61,8 @@ def eurofer(nb_ppm: float, co_ppm: float, mo_ppm: float = 50) -> yani.Material:
 
 ## Solve the sweep
 
-The specified maxima are 10 wppm of niobium and 50 of cobalt. Each is
-swept below that, fifteen steels in all. They share one
+The specified maxima are 50 wppm of niobium and 100 of cobalt. The sweep
+stays below them, up to 10 of niobium and 50 of cobalt, fifteen steels in all. They share one
 [schedule](../usage.md#schedules), five full-power years at 5e14 n/cm²/s and
 then a single cooling step of 100 years, so one
 [batch call](../usage.md#several-materials-at-once) solves them together:
@@ -108,7 +109,7 @@ fig.savefig("impurity_limits.png", dpi=150)
 
 ![Contact dose of Eurofer after 100 years against its niobium and cobalt content](../images/impurity_limits.png)
 
-At the specified maxima the steel reads 330 µSv/h after a century, and both
+With 10 wppm of niobium and 50 of cobalt the steel reads 330 µSv/h after a century, and both
 impurities matter. Niobium makes Nb94, with a 20,000-year half-life, by
 capture on Nb93, and each wppm of it adds about 22 µSv/h. Cobalt makes Co60, which at 5.3 years has gone
 through only 19 half-lives by 100 years, so 50 wppm still adds 63 µSv/h;

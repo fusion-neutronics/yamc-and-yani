@@ -46,8 +46,6 @@ python tools/plot_transmute_bench.py               # this table and the graph
 | 5c parallel setup | 0.51 s (9.99x) | 0.14 s (35.25x) | 1.38 s (12.19x) | 1.01 s (16.69x) |
 | 1b indexed reads | 0.48 s (10.52x) | 0.13 s (37.96x) | 1.35 s (12.50x) | 0.98 s (17.19x) |
 
-![wall time and cumulative speedup across the twelve findings](transmute_speed.png)
-
 ## Reading it
 
 Four things carry almost all of it, and they are not the four that were

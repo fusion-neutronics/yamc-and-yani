@@ -84,7 +84,7 @@ schedule = yani.PulseSchedule(
     + yani.cooldown_steps((1, "d"), (10, "a"), 10)
 )
 results = yani.transmute(materials=[breeder], schedules=schedule, processing=loop)
-print(results.material_ids)
+print(sorted(results.material_ids))
 
 def tritium_grams(material: yani.Material, step: int) -> float:
     """The tritium in `material` at the end of `step`, in grams."""
@@ -101,22 +101,22 @@ for step in [1, 2, 10, 30, 31, 40]:
 ```
 
 ```text
-[2, 1]
-day     1.0: breeder 0.566 g, tank 4.143 g
-day     2.0: breeder 0.566 g, tank 8.85 g
-day    10.0: breeder 0.565 g, tank 46.45 g
+[1, 2]
+day     1.0: breeder 0.566 g, tank 4.144 g
+day     2.0: breeder 0.566 g, tank 8.853 g
+day    10.0: breeder 0.565 g, tank 46.46 g
 day    30.0: breeder 0.563 g, tank 140 g
-day    31.0: breeder 0.000137 g, tank 140.5 g
-day  3682.5: breeder 0 g, tank 80.08 g
+day    31.0: breeder 0.000137 g, tank 140.6 g
+day  3682.5: breeder 0 g, tank 80.1 g
 ```
 
 ```python
 import matplotlib.pyplot as plt
 
-steps = range(len(elapsed))
+steps = range(1, len(elapsed))  # the tank is empty at step 0
 fig, ax = plt.subplots()
-ax.plot(elapsed, [tritium_grams(breeder, s) for s in steps], label="in the breeder")
-ax.plot(elapsed, [tritium_grams(tank, s) for s in steps], label="extracted to the tank")
+ax.plot(elapsed[1:], [tritium_grams(breeder, s) for s in steps], label="in the breeder")
+ax.plot(elapsed[1:], [tritium_grams(tank, s) for s in steps], label="extracted to the tank")
 ax.set_xscale("symlog", linthresh=1)
 ax.set_xlabel("days from the start of operation")
 ax.set_ylabel("tritium [g]")

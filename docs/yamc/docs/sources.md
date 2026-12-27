@@ -1,7 +1,6 @@
 # Sources
 
 !!! example "See it in use"
-    Pictures: [Sources gallery](gallery/sources.md).
     Used in: [What TBR does my blanket give?](examples/tbr_sweep.md), [How much faster is variance reduction behind a shield?](examples/variance_reduction.md), [Can one sector stand for the whole machine?](examples/sector_model.md).
 
 ### Source
@@ -44,6 +43,24 @@ source = yamc.NeutronSource(
 )
 ```
 
+Its birth sites, drawn with [``sample_n``](#sampling-birth-sites), seen from above:
+
+```python
+import matplotlib.pyplot as plt
+import numpy as np
+
+positions, _ = source.sample_n(2_000)
+x, y, z = np.array(positions).T
+fig, ax = plt.subplots(figsize=(5, 5), layout="constrained")
+ax.scatter(x, y, s=1)
+ax.set_aspect("equal")
+ax.set_xlabel("x [cm]")
+ax.set_ylabel("y [cm]")
+fig.savefig("ring_source.png", dpi=100)
+```
+
+![Ring source birth sites, seen from above](sources/ring_source.png)
+
 ### Source on a mesh
 
 ``yamc.sources.MeshDistribution`` spreads a source over the elements of a mesh:
@@ -78,6 +95,58 @@ inside those cells, or inside the cells filled with those materials. A decay
 photon source on a voxel half filled with steel is then born in the steel, not
 in the void beside it. These need the geometry, so they apply in a ``Model``
 run; ``space.sample()`` on its own draws from the whole element.
+
+A source whose strength falls off as a Gaussian from the middle of a 1 m cube:
+
+```python
+import matplotlib.pyplot as plt
+import numpy as np
+
+cube = yamc.RegularRectangularMesh(lower_left=[-50, -50, -50], upper_right=[50, 50, 50], shape=[20, 20, 20])
+centres = np.linspace(-47.5, 47.5, 20)
+z, y, x = np.meshgrid(centres, centres, centres, indexing="ij")  # tally bin order: x fastest
+strengths = np.exp(-(x**2 + y**2 + z**2) / (2 * 20.0**2)).ravel()
+mesh_source = yamc.NeutronSource(
+    position=yamc.sources.MeshDistribution(cube, strengths=strengths.tolist())
+)
+positions, _ = mesh_source.sample_n(20_000)
+fig, ax = plt.subplots(figsize=(5, 5), layout="constrained")
+ax.hist2d(np.array(positions)[:, 0], np.array(positions)[:, 1], bins=20, range=[[-50, 50], [-50, 50]])
+ax.set_aspect("equal")
+ax.set_xlabel("x [cm]")
+ax.set_ylabel("y [cm]")
+fig.savefig("mesh_source.png", dpi=100)
+```
+
+![Birth sites of a Gaussian source on a regular mesh](sources/mesh_source.png)
+
+The tets of a CAD body with no strengths given, a source uniform through the
+body, here a 10 cm sphere:
+
+```python
+import cadquery as cq
+
+assembly = cq.Assembly()
+assembly.add(cq.Workplane("XY").sphere(10.0), name="pellet")
+pellet = yamc.MeshGeometry.from_cadquery(
+    assembly,
+    materials={"pellet": yamc.Material(composition={"Li6": 1.0}, density=0.46)},
+    tet_volumes=["pellet"],
+    target_edge_length=2.0,
+)
+tet_source = yamc.NeutronSource(position=yamc.sources.MeshDistribution(pellet))
+positions, _ = tet_source.sample_n(20_000)
+radius = np.linalg.norm(np.array(positions), axis=1)
+fig, ax = plt.subplots(figsize=(6, 4), layout="constrained")
+ax.hist(radius, bins=50, density=True, label="sampled")
+r = np.linspace(0, 10, 100)
+ax.plot(r, 3 * r**2 / 10**3, label="uniform sphere")
+ax.set_xlabel("Birth radius [cm]")
+ax.legend()
+fig.savefig("tet_source.png", dpi=100)
+```
+
+![Radius of the birth sites in a tet-meshed sphere, against a uniform sphere](sources/tet_source.png)
 
 ### Energy distributions
 
@@ -114,6 +183,48 @@ energy = yamc.sources.fusion_neutron_spectrum(ion_temp=20000.0)
 # DD fusion neutron spectrum
 energy = yamc.sources.fusion_neutron_spectrum(ion_temp=20000.0, reactants='DD')
 ```
+
+The D-T spectrum at an ion temperature of 20 keV: the ions' thermal motion
+spreads the neutrons around 14.06 MeV.
+
+```python
+import matplotlib.pyplot as plt
+import numpy as np
+
+point = yamc.NeutronSource(
+    position=(0.0, 0.0, 0.0),
+    energy=yamc.sources.fusion_neutron_spectrum(ion_temp=20e3),
+)
+positions, energies = point.sample_n(100_000)
+fig, ax = plt.subplots(figsize=(7, 4), layout="constrained")
+ax.hist(np.array(energies) / 1e6, bins=100)
+ax.set_xlabel("Energy [MeV]")
+ax.set_ylabel("Neutrons")
+fig.savefig("point_source_energy.png", dpi=100)
+```
+
+![Energy of D-T neutrons from a 20 keV plasma](sources/point_source_energy.png)
+
+The lines of a decay are in the decay data, so a radionuclide's gamma source can
+come from a material of it rather than from a table typed in:
+
+```python
+yamc.transmutation_decay_data = "endf-b8.1"
+
+cobalt = yamc.Material(composition={"Co60": 1.0}, density=8.9, volume=1.0)
+energies, rates = cobalt.decay_photon_spectrum()
+for energy, rate in zip(energies, rates):
+    if rate > 1e-3 * max(rates):
+        print(f"{energy / 1e6:.4f} MeV: {rate:.3e} photons/s")
+co60 = yamc.PhotonSource(energy=yamc.sources.Discrete(energies, rates))
+```
+
+```text
+1.1732 MeV: 3.721e+14 photons/s
+1.3325 MeV: 3.726e+14 photons/s
+```
+
+Two lines of equal intensity, from 1 cm3 of Co-60.
 
 ### Angular distributions
 
@@ -333,15 +444,16 @@ radii = [math.hypot(x, y) for x, y, _ in positions]
 heights = [z for _, _, z in positions]
 energies = [energy / 1e6 for energy in sampled]
 
-fig, ax = plt.subplots(figsize=(7, 7))
-scatter = ax.scatter(radii, heights, c=energies, s=2, alpha=0.4, cmap="plasma")
+fig, ax = plt.subplots(figsize=(5, 6), layout="constrained")
+scatter = ax.scatter(radii, heights, c=energies, s=1, cmap="plasma")
 ax.set_xlabel("R [cm]")
 ax.set_ylabel("Z [cm]")
 ax.set_aspect("equal")
-ax.set_title("Neutron birth sites, coloured by energy")
 fig.colorbar(scatter, ax=ax, label="Birth energy [MeV]")
-plt.show()
+fig.savefig("tokamak_source.png", dpi=100)
 ```
+
+![Tokamak plasma source birth sites, coloured by energy](sources/tokamak_source.png)
 
 Emission crowds towards the magnetic axis, where the plasma is hottest, and
 the sparse 2.5 MeV points are the D-D component, about 0.5% of the yield for
