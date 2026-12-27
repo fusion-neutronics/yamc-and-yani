@@ -21,7 +21,7 @@ use crate::uncertainty::{
     check_convergence, densities_of, DataUncertainty, Ensemble, Info, BLOCK, MAX_SAMPLES,
 };
 use crate::{reaction_type_to_mt, ForwardEulerStepper, TransmutationStepper};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use yamc_materials::material::{DensityUnits, Material};
 use yamc_nuclide::load_scope::LoadScope;
@@ -879,7 +879,7 @@ pub fn data_releases_read(
     parts: yani::ChainParts,
     branch: &BranchTable,
     files: &[std::path::PathBuf],
-) -> std::collections::BTreeMap<String, yamc_nuclide::storage::release::DataRelease> {
+) -> BTreeMap<String, yamc_nuclide::storage::release::DataRelease> {
     // Owned, so the settings are not held locked while the releases are read.
     let mut subsections: Vec<(String, &str)> = Vec::new();
     {
@@ -2638,8 +2638,8 @@ fn repair_report(infos: &[&Info], verbose: yamc_nuclide::output::Verbose) -> Vec
 /// repair touched, so the evaluation's makers can see it. The run samples
 /// the repaired matrix either way: the nearest one the evaluation allows.
 fn repair_warnings<'a>(infos: impl Iterator<Item = &'a Info>) -> Vec<String> {
-    type Reactions = std::collections::BTreeMap<i32, crate::covariance_sample::ReactionRepair>;
-    let mut seen: std::collections::BTreeMap<&str, (Option<&str>, &Reactions)> = Default::default();
+    type Reactions = BTreeMap<i32, crate::covariance_sample::ReactionRepair>;
+    let mut seen: BTreeMap<&str, (Option<&str>, &Reactions)> = Default::default();
     for info in infos {
         for (name, reactions) in &info.covariance_repaired_reactions {
             seen.entry(name.as_str()).or_insert((
@@ -3005,22 +3005,32 @@ fn first_order_contributors(
         }
     }
 
-    // Largest reach first: by the variance summed over the last step.
-    let reach = |c: &Contributor| -> f64 { c.variance.last().map_or(0.0, |m| m.values().sum()) };
     out.retain(|c| c.variance.iter().any(|m| !m.is_empty()));
-    out.sort_by(|a, b| {
-        reach(b)
-            .partial_cmp(&reach(a))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| {
-                (&a.source, &a.nuclide, &a.reaction).cmp(&(&b.source, &b.nuclide, &b.reaction))
-            })
-    });
+    rank_by_reach(&mut out);
     Ok(FirstOrder {
         contributors: out,
         sensitivities,
         nominal,
     })
+}
+
+/// Order `contributors` by reach, largest first: the variance each gives,
+/// summed over the last step's nuclides. Equal reaches go by source, nuclide
+/// and reaction.
+fn rank_by_reach(contributors: &mut [crate::uncertainty::Contributor]) {
+    contributors.sort_by_cached_key(|c| {
+        // Summed in name order, so that contributors that tie sum to the same
+        // bits.
+        let last: BTreeMap<_, _> = c.variance.last().into_iter().flatten().collect();
+        let reach = last.into_values().fold(0.0, |sum, v| sum + v);
+        // Never negative or NaN, so the bits order as the values do.
+        (
+            std::cmp::Reverse(reach.to_bits()),
+            c.source.clone(),
+            c.nuclide.clone(),
+            c.reaction.clone(),
+        )
+    });
 }
 
 /// What [`first_order_contributors`] found: the contributions, the raw
@@ -3350,8 +3360,7 @@ fn linearity_of(
                     }
                     let residual_share = ((s.rr - s.r * s.r / n) / variance).max(0.0);
                     let r2 = correlation_squared(s.a, s.aa, s.p, s.pp, s.ap);
-                    let by_contributor: std::collections::BTreeMap<(String, String), f64> = terms
-                        [step][o]
+                    let by_contributor: BTreeMap<(String, String), f64> = terms[step][o]
                         .iter()
                         .map(|(&key, t)| {
                             (
@@ -6014,6 +6023,36 @@ mod tests {
             s: vec![HashMap::from([("X".to_string(), s)])],
         };
         (ensemble, sensitivity, h, seed)
+    }
+
+    /// Contributors that tie are ranked by name whatever order their maps hold
+    /// the nuclides in, and one that gives the last step nothing comes last.
+    #[test]
+    fn equal_contributors_are_ranked_by_name() {
+        use crate::uncertainty::Contributor;
+        // Every map has its own order, and thirds do not sum exactly.
+        let contributor = |reaction: &str, n: u32| Contributor {
+            source: "cross_sections".to_string(),
+            nuclide: "Fe56".to_string(),
+            reaction: Some(reaction.to_string()),
+            variance: vec![(1..=n)
+                .map(|i| (format!("X{i}"), 1.0 / f64::from(3 * i)))
+                .collect()],
+        };
+        for _ in 0..100 {
+            let mut ranked = vec![
+                contributor("(n,a)", 0),
+                contributor("(n,p)", 40),
+                contributor("(n,gamma)", 40),
+                contributor("(n,2n)", 41),
+            ];
+            rank_by_reach(&mut ranked);
+            let order: Vec<_> = ranked
+                .iter()
+                .filter_map(|c| c.reaction.as_deref())
+                .collect();
+            assert_eq!(order, ["(n,2n)", "(n,gamma)", "(n,p)", "(n,a)"]);
+        }
     }
 
     /// A per-source linearity check ranks only that source's contributors: a
