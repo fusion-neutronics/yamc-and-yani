@@ -19,8 +19,8 @@ const MAX_DEPTH: u32 = 16;
 /// BlanketModule (48140 boundary triangles, 90550 tets) grinds for over 15
 /// minutes and then FAILS, after which the legacy mesh is kept anyway.
 ///
-/// Every carve that SUCCEEDS is cheap, and this is 11x the most expensive one
-/// measured, so it cannot cost a case that would have converged:
+/// Every carve that SUCCEEDS is cheap, and this is about 3x the most expensive
+/// one measured, so it should not cost a case that would have converged:
 ///
 ///   LShaped                 4.5e5   exact
 ///   Ellipsoid               1.6e8   exact
@@ -29,7 +29,7 @@ const MAX_DEPTH: u32 = 16;
 ///
 /// 1e8 bails on EllipticCylinder's healthy carve (fill error 1.7e-13 ->
 /// 9.5e-5), which is what this headroom is for.
-const MAX_WORK: u64 = 4_000_000_000;
+const MAX_WORK: u64 = 1_000_000_000;
 
 /// When to stop trying. Every bound is a count, scaled to the boundary, and
 /// not a time, so one input conforms or bails alike on any machine. Bailing
