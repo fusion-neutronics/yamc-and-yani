@@ -57,7 +57,7 @@ pub use crate::options::{TrackingMode, Verbose};
 // `run_internal` calls into these (tests import `handle_photon_collision`
 // directly inside the `tests` module).
 use crate::transport::{
-    cell_mean_chord, transport_particle, transport_particle_woodcock, TransportCtx,
+    cell_mean_chord, transport_particle, transport_particle_woodcock, TransportCtx, Walk,
 };
 
 // Debug-instrumentation cluster (statics + dual-cfg helpers) moved to

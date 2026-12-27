@@ -1195,7 +1195,7 @@ fn hybrid_low_density_material_matches_surface() {
 /// low-density Fe cavity (its photon Σ_t is a small fraction of the
 /// dense Fe shell that sets the photon majorant, and its chord is large)
 /// is surface-tracked, exercising the photon branch of the hybrid
-/// surface step (cross + `do_photon_collision`). Photon flux in the
+/// surface step (cross + `Walk::photon_collision`). Photon flux in the
 /// cavity must match surface tracking within 3σ.
 #[test]
 fn hybrid_photon_low_density_matches_surface() {

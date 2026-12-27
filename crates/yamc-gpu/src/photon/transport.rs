@@ -3476,7 +3476,7 @@ pub fn run_multi_cell_photon_transport(
     // Photon weight windows, or `off()`.
     vr: &VarianceReductionInputs,
     // Whether these photons were born in neutrons' collisions: each then plays
-    // its window at birth, as the CPU's `handle_neutron_collision` does, since
+    // its window at birth, as the CPU's `Walk::neutron_collision` does, since
     // it carries its neutron's weight, which may be far outside the band there.
     windows_at_birth: bool,
     // Tally variance mode: `PerStep` is the byte-identical

@@ -614,24 +614,24 @@ impl<'a> Histories<'a> {
             photon_xs,
         } = &mut *h.worker;
         let rng = copy_rng.as_mut().unwrap_or(rng);
+        let walk = Walk {
+            ctx,
+            particle: &mut particle,
+            rng,
+            pcg: &mut pcg_state,
+            tracker,
+            neighbors,
+            bank,
+            particle_idx: h.id.in_chunk,
+            stats: h.stats,
+            photon_xs,
+        };
         match self.setup.model.tracking_mode {
-            TrackingMode::Surface => transport_particle(
-                ctx,
-                &mut particle,
-                rng,
-                &mut pcg_state,
-                tracker,
-                neighbors,
-                bank,
-                h.id.in_chunk,
-                h.stats,
-                photon_xs,
-            ),
+            TrackingMode::Surface => transport_particle(walk),
             // The photon majorant is Some whenever transport_secondary_photons
             // is on, and the chords are only read in hybrid mode.
             mode @ (TrackingMode::Woodcock | TrackingMode::Hybrid) => transport_particle_woodcock(
-                ctx,
-                &mut particle,
+                walk,
                 self.setup
                     .majorant
                     .as_deref()
@@ -639,14 +639,6 @@ impl<'a> Histories<'a> {
                 self.setup.photon_majorant.as_deref(),
                 &self.setup.cell_mean_chords,
                 mode == TrackingMode::Hybrid,
-                rng,
-                &mut pcg_state,
-                tracker,
-                neighbors,
-                bank,
-                h.id.in_chunk,
-                h.stats,
-                photon_xs,
             ),
         }
         // Whatever this walk banked descends from it.
