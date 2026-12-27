@@ -18,36 +18,28 @@ pub struct PyReactionProduct {
 #[pymethods]
 impl PyReactionProduct {
     fn __repr__(&self) -> String {
-        let particle = match self.inner.particle {
-            ParticleType::Neutron => "neutron",
-            ParticleType::Photon => "photon",
-        };
         format!(
             "ReactionProduct(particle='{}', emission_mode='{}', distributions={})",
-            particle,
+            self.inner.particle,
             self.inner.emission_mode,
             self.inner.distribution.len()
         )
     }
 
     #[new]
-    fn new(particle: String, emission_mode: String, decay_rate: f64) -> Self {
-        let particle_type = match particle.as_str() {
-            "neutron" => ParticleType::Neutron,
-            "photon" => ParticleType::Photon,
-            _ => ParticleType::Neutron, // Default fallback
-        };
-
-        Self {
+    fn new(particle: &str, emission_mode: String, decay_rate: f64) -> PyResult<Self> {
+        Ok(Self {
             inner: ReactionProduct {
-                particle: particle_type,
+                particle: particle
+                    .parse()
+                    .map_err(pyo3::exceptions::PyValueError::new_err)?,
                 emission_mode,
                 decay_rate,
                 applicability: vec![],
                 distribution: vec![],
                 product_yield: None,
             },
-        }
+        })
     }
 
     /// Sample an outgoing particle from this product
@@ -66,12 +58,9 @@ impl PyReactionProduct {
 
     /// Check if this product represents a specific particle type
     fn is_particle_type(&self, particle_name: &str) -> bool {
-        let particle_type = match particle_name {
-            "neutron" => ParticleType::Neutron,
-            "photon" => ParticleType::Photon,
-            _ => return false,
-        };
-        self.inner.is_particle_type(&particle_type)
+        particle_name
+            .parse()
+            .is_ok_and(|particle| self.inner.is_particle_type(&particle))
     }
 
     /// Check if this is a prompt emission

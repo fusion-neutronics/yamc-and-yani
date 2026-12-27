@@ -10,19 +10,19 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "EnergyFilter requires at least 2 bin boundaries")]
+    #[should_panic(expected = "requires at least 2 boundaries")]
     fn test_energy_filter_too_few_bins() {
         EnergyFilter::new(vec![1e6]);
     }
 
     #[test]
-    #[should_panic(expected = "Energy bins must be in strictly ascending order")]
+    #[should_panic(expected = "energy_bins must be in strictly ascending order")]
     fn test_energy_filter_non_ascending() {
         EnergyFilter::new(vec![1e6, 10e6, 5e6]);
     }
 
     #[test]
-    #[should_panic(expected = "Energy bins must be in strictly ascending order")]
+    #[should_panic(expected = "energy_bins must be in strictly ascending order")]
     fn test_energy_filter_duplicate_bins() {
         EnergyFilter::new(vec![1e6, 10e6, 10e6, 20e6]);
     }

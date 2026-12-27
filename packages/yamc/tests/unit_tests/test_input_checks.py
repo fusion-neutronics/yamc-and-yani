@@ -170,3 +170,38 @@ def test_a_position_may_be_drawn_from_negative_values():
     """The distributions refuse a negative energy, not a negative position."""
     for z in (yamc.sources.Uniform(-5, 5), yamc.sources.Normal(0, 1), yamc.sources.Discrete([-1.0], [1.0])):
         yamc.sources.CylindricalRing(radius=1.0, z=z)
+
+
+def test_a_tally_refuses_a_bin_that_could_never_score():
+    ball = yamc.Sphere(radius=5, boundary="vacuum")
+    cell = yamc.Cell(region=ball.below, id=3)
+    with pytest.raises(ValueError, match="cell 3 is given twice"):
+        yamc.Tally(scores=["flux"], cells=[cell, cell])
+    with pytest.raises(ValueError, match="is given twice"):
+        yamc.Tally(scores=["current-net"], surfaces=[ball, ball])
+    with pytest.raises(ValueError, match="Mn56 is given twice"):
+        yamc.Tally(scores=["flux"], parent_nuclides=["Mn56", "Mn56"])
+
+
+def test_a_tally_refuses_a_nan_and_units_that_are_not_text():
+    with pytest.raises(ValueError, match="strictly ascending"):
+        yamc.Tally(scores=["flux"], energy_bins=[1.0, NAN, 3.0])
+    with pytest.raises(ValueError, match="finite"):
+        yamc.Tally(
+            scores=["flux"], energy_function=([1.0, 2.0], [1.0, NAN]), interpolation="linear"
+        )
+    with pytest.raises(TypeError, match="must be strings"):
+        yamc.Tally(scores=["flux"], energy_function=([1.0, 2.0], [1.0, 2.0], 5, "linear"))
+
+
+def test_a_refused_cell_leaves_the_tally_as_it_was():
+    cell = yamc.Cell(region=yamc.Sphere(radius=5).below, id=3)
+    tally = yamc.Tally(scores=["flux"], cells=cell)
+    with pytest.raises(TypeError, match="cells must be"):
+        tally.cells = "steel"
+    assert tally.cells == [3]
+
+
+def test_a_reaction_product_refuses_an_unknown_particle():
+    with pytest.raises(ValueError, match="'neutron' or 'photon'"):
+        yamc.ReactionProduct("electron", "prompt", 0.0)

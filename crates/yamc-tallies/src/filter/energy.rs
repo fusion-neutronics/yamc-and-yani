@@ -18,20 +18,24 @@ impl EnergyFilter {
     /// A new EnergyFilter
     ///
     /// # Panics
-    /// Panics if bins are not in ascending order or if there are fewer than 2 bins
+    /// Panics where [`EnergyFilter::try_new`] refuses the bins
     pub fn new(bins: Vec<f64>) -> Self {
+        Self::try_new(bins).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// [`EnergyFilter::new`] for boundaries a user gave.
+    ///
+    /// # Errors
+    /// If there are fewer than 2 boundaries, or they do not strictly ascend
+    /// (a NaN never does).
+    pub fn try_new(bins: Vec<f64>) -> Result<Self, String> {
         if bins.len() < 2 {
-            panic!("EnergyFilter requires at least 2 bin boundaries (to create at least 1 bin)");
+            return Err("energy_bins requires at least 2 boundaries".into());
         }
-
-        // Verify bins are in ascending order
-        for i in 1..bins.len() {
-            if bins[i] <= bins[i - 1] {
-                panic!("Energy bins must be in strictly ascending order");
-            }
+        if !bins.is_sorted_by(|a, b| a < b) {
+            return Err("energy_bins must be in strictly ascending order".into());
         }
-
-        Self { bins }
+        Ok(Self { bins })
     }
 
     /// Create an EnergyFilter from a named group structure

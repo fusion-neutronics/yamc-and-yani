@@ -166,15 +166,7 @@ pub fn dose_coefficients(
     // Parse data source, defaulting to the newest publication that
     // tabulates the requested quantity.
     let data_source = data_source.unwrap_or(if ambient { "icrp74" } else { "icrp116" });
-    let source = match data_source.to_lowercase().as_str() {
-        "icrp74" => DoseDataSource::ICRP74,
-        "icrp116" => DoseDataSource::ICRP116,
-        _ => {
-            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "Invalid data_source '{data_source}'. Must be 'icrp74' or 'icrp116'"
-            )));
-        }
-    };
+    let source: DoseDataSource = data_source.parse().map_err(PyValueError::new_err)?;
 
     if ambient {
         if let Some(geometry) = geometry {
@@ -204,19 +196,7 @@ pub fn dose_coefficients(
 
     // Parse geometry
     let geometry = geometry.unwrap_or("AP");
-    let geom = match geometry.to_uppercase().as_str() {
-        "AP" => DoseGeometry::AP,
-        "PA" => DoseGeometry::PA,
-        "LLAT" => DoseGeometry::LLAT,
-        "RLAT" => DoseGeometry::RLAT,
-        "ROT" => DoseGeometry::ROT,
-        "ISO" => DoseGeometry::ISO,
-        _ => {
-            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "Invalid geometry '{geometry}'. Must be one of: AP, PA, LLAT, RLAT, ROT, ISO"
-            )));
-        }
-    };
+    let geom: DoseGeometry = geometry.parse().map_err(PyValueError::new_err)?;
 
     let (energy, coefficients) = rust_dose_coefficients(particle_kind, geom, source);
     Ok(PyDoseCoefficients {

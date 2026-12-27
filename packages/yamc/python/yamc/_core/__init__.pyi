@@ -6525,7 +6525,8 @@ class Tally:
     @cells.setter
     def cells(self, value: typing.Optional[typing.Any]) -> None:
         r"""
-        Set the cell filter. Accepts a single Cell or a list of Cells.
+        Set the cell filter. Accepts a single Cell or a list of Cells. A value
+        that is refused leaves the filter as it was.
         """
     @property
     def surfaces(self) -> typing.Optional[builtins.list[builtins.int]]:

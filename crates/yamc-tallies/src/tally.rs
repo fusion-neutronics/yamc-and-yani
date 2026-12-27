@@ -14,10 +14,12 @@ pub use crate::score::{
 };
 
 mod bin_index;
+mod build;
 mod mesh_slice;
 mod overlay_xs;
 mod scoring;
 
+pub use build::{DoseCoefficients, EnergyBins, EnergyFunction, Response, TallyInputs};
 pub use scoring::{ScoreEvent, Track};
 
 /// Pre-loaded microscopic cross section data for overlay tallying.
@@ -203,6 +205,12 @@ pub struct Tally {
     /// Welford statistics, score-index caches, and the overlay XS cache. All
     /// `Tally` scoring methods delegate to this accumulator internally.
     pub(crate) accumulator: TallyAccumulator,
+}
+
+/// The first item that has come before.
+fn repeated<T: Eq + std::hash::Hash>(items: &[T]) -> Option<&T> {
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    items.iter().find(|&item| !seen.insert(item))
 }
 
 /// The most bins a tally may carry a covariance for. At this size the
@@ -1085,6 +1093,26 @@ impl Tally {
                     self.display_name(),
                     count,
                     filter_type
+                ));
+            }
+        }
+
+        // A bin is found by its id, so a second bin with the same one would
+        // read zero.
+        for filter in &self.filters {
+            let twice = match filter {
+                Filter::Cell(f) => repeated(&f.cell_ids).map(|id| format!("cell {id}")),
+                Filter::Material(f) => repeated(&f.material_ids).map(|id| format!("material {id}")),
+                Filter::Surface(f) => repeated(&f.surface_ids).map(|id| format!("surface {id}")),
+                Filter::ParentNuclide(f) => {
+                    repeated(&f.nuclides).map(|name| format!("parent nuclide {name}"))
+                }
+                _ => None,
+            };
+            if let Some(twice) = twice {
+                return Err(format!(
+                    "Tally '{}': {twice} is given twice, and its second bin would never score",
+                    self.display_name()
                 ));
             }
         }

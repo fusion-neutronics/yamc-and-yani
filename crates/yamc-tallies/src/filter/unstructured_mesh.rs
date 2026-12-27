@@ -126,6 +126,34 @@ impl UnstructuredMeshFilter {
         filter
     }
 
+    /// [`UnstructuredMeshFilter::new`] for a volume a user named.
+    ///
+    /// # Errors
+    /// If the mesh has no such volume, or the volume has no tets: the tally
+    /// would have no bins and silently score nothing.
+    pub fn on_volume(
+        mesh: Arc<yamt::MeshGeometry>,
+        volume_id: yamt::VolumeId,
+    ) -> Result<Self, String> {
+        let volumes = mesh.topology.num_volumes;
+        if volume_id >= volumes {
+            return Err(format!(
+                "volume_id {volume_id} out of range (mesh has {volumes} volumes)"
+            ));
+        }
+        let filter = Self::new(mesh, volume_id);
+        if filter.num_bins() == 0 {
+            return Err(format!(
+                "mesh volume {volume_id} has no tetrahedra, so a per-tet tally would have zero \
+                 bins. Tet tallies need a tet-meshed volume (e.g. \
+                 `MeshGeometry.from_cadquery(..., tet_volumes=[...])` or \
+                 `geometry.add_tets([...])`); a surface-only mesh can be tallied with cells= or \
+                 mesh= instead"
+            ));
+        }
+        Ok(filter)
+    }
+
     /// A filter scoring on several volumes of one mesh at once, in one set of
     /// bins (global tet ids): one tet-sized buffer where a filter per volume
     /// would need one each. A track step is walked through each volume.

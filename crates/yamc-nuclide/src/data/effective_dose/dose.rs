@@ -4,6 +4,8 @@
 //! for neutrons and photons in various irradiation geometries, and
 //! fluence-to-ambient-dose-equivalent H*(10) coefficients from ICRP-74.
 
+use std::str::FromStr;
+
 /// Irradiation geometry for dose coefficients
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DoseGeometry {
@@ -37,6 +39,36 @@ pub enum DoseParticle {
     Neutron,
     /// Photons
     Photon,
+}
+
+impl FromStr for DoseGeometry {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_uppercase().as_str() {
+            "AP" => Ok(Self::AP),
+            "PA" => Ok(Self::PA),
+            "LLAT" => Ok(Self::LLAT),
+            "RLAT" => Ok(Self::RLAT),
+            "ROT" => Ok(Self::ROT),
+            "ISO" => Ok(Self::ISO),
+            _ => Err(format!(
+                "Invalid geometry '{s}'. Must be one of: AP, PA, LLAT, RLAT, ROT, ISO"
+            )),
+        }
+    }
+}
+
+impl FromStr for DoseDataSource {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_lowercase().as_str() {
+            "icrp74" => Ok(Self::ICRP74),
+            "icrp116" => Ok(Self::ICRP116),
+            _ => Err(format!(
+                "Invalid data_source '{s}'. Must be 'icrp74' or 'icrp116'"
+            )),
+        }
+    }
 }
 
 // Embed the data files at compile time
