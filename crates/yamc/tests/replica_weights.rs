@@ -7,6 +7,7 @@
 //! Fe56, whose covariance covers elastic, capture and the total inelastic.
 //! Self-skips where the fixture carries no covariance.
 
+use crate::common::replicas::rerun_material;
 use crate::common::setup::{
     loaded_material, point_neutrons, quiet_model, read_data, sphere_geometry, tally_of,
 };
@@ -25,7 +26,6 @@ use yamc_tallies::tally::Tally;
 use yamc_tallies::Estimator;
 use yani_transmute::covariance_fold::transport_fields;
 use yani_transmute::covariance_sample::Sampler;
-use yani_transmute::xs_perturbation::perturbed_material;
 
 const SEED: u64 = 11;
 
@@ -178,19 +178,6 @@ fn replica(t: &Arc<Tally>, k: usize) -> (f64, f64) {
     (mean, (var / h).sqrt())
 }
 
-/// The material with replica `k`'s draw applied to its data.
-fn rerun_material(m: &Material, k: u64) -> Material {
-    let (fields, _) = transport_fields(m, &Default::default());
-    let cells = fields
-        .iter()
-        .filter_map(|(n, t)| t.field.clone().map(|f| (n.clone(), f)))
-        .collect();
-    let draw = Sampler::new(&cells, &[]).draw(SEED, k);
-    perturbed_material(m, &fields, &draw, &Default::default())
-        .expect("perturb")
-        .0
-}
-
 #[test]
 fn the_nominal_tally_is_unchanged_by_the_replicas() {
     let Some(dir) = fixture() else {
@@ -294,7 +281,7 @@ fn collision_estimator_replicas_match_independent_reruns() {
         );
         for replica_index in 0..4 {
             let rerun = run_estimator(
-                rerun_material(&material, replica_index as u64),
+                rerun_material(&material, SEED, replica_index as u64),
                 0.2,
                 0.0253,
                 40_000,
@@ -345,7 +332,15 @@ fn each_replica_matches_its_rerun_on_a_thin_target() {
     let nominal = weighted[1].get_mean()[0];
     for k in 0..replicas {
         let (x, _) = replica(&weighted[1], k);
-        let y = run(rerun_material(&m, k as u64), 0.2, 0.0253, 20_000, 7, None)[1].get_mean()[0];
+        let y = run(
+            rerun_material(&m, SEED, k as u64),
+            0.2,
+            0.0253,
+            20_000,
+            7,
+            None,
+        )[1]
+        .get_mean()[0];
         assert!(
             (x / y - 1.0).abs() < 2e-3,
             "replica {k}: weighted capture {x:e}, rerun {y:e} (nominal {nominal:e})"
@@ -383,7 +378,7 @@ fn heating_and_damage_match_their_reruns_on_a_thin_target() {
         for k in 0..replicas {
             let (x, _) = replica(&weighted[i], k);
             let y = run_scores(
-                rerun_material(&m, k as u64),
+                rerun_material(&m, SEED, k as u64),
                 0.2,
                 14.1e6,
                 20_000,
@@ -432,7 +427,15 @@ fn a_nuclide_without_covariance_still_dilutes_the_rate_it_shares() {
     );
     for k in 0..replicas {
         let (x, _) = replica(&weighted[1], k);
-        let y = run(rerun_material(&m, k as u64), 0.2, 0.0253, 20_000, 7, None)[1].get_mean()[0];
+        let y = run(
+            rerun_material(&m, SEED, k as u64),
+            0.2,
+            0.0253,
+            20_000,
+            7,
+            None,
+        )[1]
+        .get_mean()[0];
         assert!(
             (x / y - 1.0).abs() < 2e-3,
             "replica {k}: weighted capture {x:e}, rerun {y:e}"
@@ -466,7 +469,7 @@ fn each_replica_matches_its_rerun_through_a_thick_sphere() {
     );
     for k in 0..replicas {
         let rerun = run(
-            rerun_material(&m, k as u64),
+            rerun_material(&m, SEED, k as u64),
             8.0,
             14.1e6,
             particles,
@@ -600,7 +603,7 @@ fn tritium_production_matches_its_rerun_on_a_thin_lithium_target() {
     for k in 0..replicas {
         let (x, _) = replica(&weighted[0], k);
         let y = run_scores(
-            rerun_material(&m, k as u64),
+            rerun_material(&m, SEED, k as u64),
             0.2,
             0.0253,
             20_000,
@@ -641,7 +644,7 @@ fn tritium_production_matches_its_rerun_through_a_thick_lithium_sphere() {
     );
     for k in 0..replicas {
         let rerun = run_scores(
-            rerun_material(&m, k as u64),
+            rerun_material(&m, SEED, k as u64),
             30.0,
             14.1e6,
             particles,
@@ -661,15 +664,28 @@ fn tritium_production_matches_its_rerun_through_a_thick_lithium_sphere() {
 
 /// W184, from the fixtures: its probability tables cover 10 to 100 keV as
 /// factors on the smooth cross sections, with covariance on elastic and
-/// capture there.
+/// capture there, loaded with everything [`load_all`] names.
 fn tungsten() -> Option<Material> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/W184.arrow");
     if !dir.join("covariance.arrow").is_file() || !dir.join("urr.arrow").is_file() {
         return None;
     }
     let mut m = loaded_material("W184", 19.3, &dir.to_string_lossy());
-    m.ensure_covariance_loaded().expect("covariance");
+    load_all(&mut m);
     Some(m)
+}
+
+/// Load every section a run with replicas reads. A section loaded later
+/// re-reads the nuclide from its folder, which would undo
+/// [`with_absolute_tables`].
+fn load_all(m: &mut Material) {
+    m.ensure_covariance_loaded().expect("covariance");
+    m.ensure_angular_covariance_loaded()
+        .expect("angular covariance");
+    m.ensure_fission_covariance_loaded()
+        .expect("fission covariance");
+    m.ensure_resonance_parameters_loaded()
+        .expect("resonance parameters");
 }
 
 /// `m` with W184's factor tables rewritten as the absolute cross sections
@@ -700,6 +716,16 @@ fn with_absolute_tables(m: &Material) -> Material {
     out.nuclide_data
         .insert("W184".to_string(), Arc::new(nuclide));
     out.invalidate_xs_cache();
+    let mut reloaded = out.clone();
+    load_all(&mut reloaded);
+    assert!(
+        reloaded.nuclide_data["W184"]
+            .urr_data
+            .iter()
+            .flatten()
+            .all(|urr| !urr.multiply_smooth),
+        "a run would read the factor tables back from the folder"
+    );
     out
 }
 
@@ -726,7 +752,7 @@ fn urr_replicas_match_their_reruns(m: Material) {
     let mut failures = Vec::new();
     for k in 0..replicas {
         let rerun = run_scores(
-            rerun_material(&m, k as u64),
+            rerun_material(&m, SEED, k as u64),
             radius,
             energy,
             particles,
@@ -825,7 +851,7 @@ fn urr_transmission_matches_its_rerun(m: Material) {
     let mut failures = Vec::new();
     for k in 0..replicas {
         let rerun = transmitted_flux(
-            rerun_material(&m, k as u64),
+            rerun_material(&m, SEED, k as u64),
             radius,
             energy,
             particles,

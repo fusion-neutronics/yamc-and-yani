@@ -41,10 +41,9 @@ const RADIUS: f64 = 5.0;
 
 type Chain = Arc<HashMap<String, yani::ChainNuclide>>;
 
-/// A copy of the cached `name` directory with the covariance, and the
-/// resonance parameters where the evaluation `endf` states them, that the
-/// real converter writes from it, or `None` when the fixture is missing.
-fn with_covariance(tmp: &Path, name: &str, endf: &[u8]) -> Option<PathBuf> {
+/// A copy of the cached `name` directory under `tmp`, or `None` when the
+/// fixture is missing.
+fn copied(tmp: &Path, name: &str) -> Option<PathBuf> {
     let cached = PathBuf::from(yamc_test_cache::nuclide(name)?);
     let dir = tmp.join(format!("{name}.arrow"));
     std::fs::create_dir_all(&dir).expect("mkdir");
@@ -54,6 +53,24 @@ fn with_covariance(tmp: &Path, name: &str, endf: &[u8]) -> Option<PathBuf> {
             std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy section");
         }
     }
+    Some(dir)
+}
+
+/// [`copied`] without its covariance, which a published folder may carry.
+fn without_covariance(tmp: &Path, name: &str) -> Option<PathBuf> {
+    let dir = copied(tmp, name)?;
+    let covariance = dir.join("covariance.arrow");
+    if covariance.exists() {
+        std::fs::remove_file(covariance).expect("remove covariance");
+    }
+    Some(dir)
+}
+
+/// A copy of the cached `name` directory with the covariance, and the
+/// resonance parameters where the evaluation `endf` states them, that the
+/// real converter writes from it, or `None` when the fixture is missing.
+fn with_covariance(tmp: &Path, name: &str, endf: &[u8]) -> Option<PathBuf> {
+    let dir = copied(tmp, name)?;
     let mut raw = Vec::new();
     lzma_rs::xz_decompress(&mut &endf[..], &mut raw).expect("fixture decompresses");
     let text = String::from_utf8(raw).expect("ENDF is text");
@@ -376,7 +393,7 @@ fn a_product_keeps_its_draw_whatever_scope_holds_it() {
 fn a_product_that_enters_transport_is_drawn_there() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let (Some(b10), Some(li7), Some(chain)) = (
-        yamc_test_cache::nuclide("B10"),
+        without_covariance(tmp.path(), "B10"),
         with_covariance(tmp.path(), "Li7", LI7_ENDF),
         chain(),
     ) else {
@@ -385,7 +402,7 @@ fn a_product_that_enters_transport_is_drawn_there() {
     };
     yamc_nuclide::config::Config::global()
         .set_cross_section("Li7", Some(li7.to_string_lossy().as_ref()));
-    let boron = || pure("B10", Path::new(&b10), 2.3);
+    let boron = || pure("B10", &b10, 2.3);
     let schedule = Schedule::new(vec![
         ScheduleStep {
             rate: 1.0e20,
