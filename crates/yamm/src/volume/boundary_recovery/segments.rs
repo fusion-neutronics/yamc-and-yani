@@ -93,7 +93,7 @@ struct SegmentRecovery<'a> {
 /// the geometry - and hence the enclosed volume - is preserved exactly.
 ///
 /// GUARANTEED TO TERMINATE: a split replaces a segment by strictly shorter
-/// ones, and [`Budget`] caps the splits, their depth and their cost.
+/// ones, and `Budget` caps the splits, their depth and their cost.
 pub fn recover_segments_with_steiner(
     tets: &mut Delaunay3D,
     cur_faces: &mut Vec<[usize; 3]>,
