@@ -333,7 +333,14 @@ macro_rules! particle_source_pyclass {
             /// distribution object.
             #[getter]
             pub fn position(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-                source_spatial_distribution_into_py(py, self.inner.source().space.clone())
+                source_spatial_distribution_into_py(
+                    py,
+                    self.inner
+                        .source()
+                        .expect("built from distributions")
+                        .space
+                        .clone(),
+                )
             }
 
             /// Set the birth location: an ``(x, y, z)`` point in cm, a
@@ -344,7 +351,10 @@ macro_rules! particle_source_pyclass {
             ///         The position is then left as it was.
             #[setter(position)]
             pub fn set_position(&mut self, position: &Bound<'_, PyAny>) -> PyResult<()> {
-                self.inner.source_mut().space = extract_source_spatial_distribution(position)?;
+                self.inner
+                    .source_mut()
+                    .expect("built from distributions")
+                    .space = extract_source_spatial_distribution(position)?;
                 Ok(())
             }
 
@@ -352,12 +362,22 @@ macro_rules! particle_source_pyclass {
             /// Returns a `Discrete`, `Uniform`, or `Normal` distribution.
             #[getter]
             pub fn energy(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-                source_energy_distribution_into_py(py, self.inner.source().energy.clone())
+                source_energy_distribution_into_py(
+                    py,
+                    self.inner
+                        .source()
+                        .expect("built from distributions")
+                        .energy
+                        .clone(),
+                )
             }
 
             #[setter(energy)]
             pub fn set_energy(&mut self, energy: &Bound<'_, PyAny>) -> PyResult<()> {
-                self.inner.source_mut().energy = extract_source_energy_distribution(energy)?;
+                self.inner
+                    .source_mut()
+                    .expect("built from distributions")
+                    .energy = extract_source_energy_distribution(energy)?;
                 Ok(())
             }
 
@@ -365,12 +385,22 @@ macro_rules! particle_source_pyclass {
             /// Returns an `Isotropic` or `Monodirectional` distribution.
             #[getter]
             pub fn direction(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-                angular_distribution_into_py(py, self.inner.source().angle.clone())
+                angular_distribution_into_py(
+                    py,
+                    self.inner
+                        .source()
+                        .expect("built from distributions")
+                        .angle
+                        .clone(),
+                )
             }
 
             #[setter(direction)]
             pub fn set_direction(&mut self, direction: &Bound<'_, PyAny>) -> PyResult<()> {
-                self.inner.source_mut().angle = extract_angular_distribution(direction)?;
+                self.inner
+                    .source_mut()
+                    .expect("built from distributions")
+                    .angle = extract_angular_distribution(direction)?;
                 Ok(())
             }
 
@@ -391,7 +421,10 @@ macro_rules! particle_source_pyclass {
             pub fn set_strength(&mut self, value: f64) -> PyResult<()> {
                 yamc_source::source::check_strength(value)
                     .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
-                self.inner.source_mut().strength = value;
+                self.inner
+                    .source_mut()
+                    .expect("built from distributions")
+                    .strength = value;
                 Ok(())
             }
 
@@ -410,7 +443,11 @@ macro_rules! particle_source_pyclass {
             }
 
             pub fn __repr__(&self) -> String {
-                source_repr($py_name, self.inner.source(), self.inner.strength())
+                source_repr(
+                    $py_name,
+                    self.inner.source().expect("built from distributions"),
+                    self.inner.strength(),
+                )
             }
         }
     };

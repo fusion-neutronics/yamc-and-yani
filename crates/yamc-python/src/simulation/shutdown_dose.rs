@@ -223,6 +223,7 @@ pub fn simulate_decay_photons(
             data_uncertainty: None,
             convergence: Default::default(),
             weight_window_maps: false,
+            record_surfaces: Vec::new(),
         };
         let model = &model.inner;
         let dose = py
@@ -470,6 +471,7 @@ pub(crate) fn generate_schedule_windows(
         data_uncertainty: None,
         convergence: Default::default(),
         weight_window_maps: false,
+        record_surfaces: Vec::new(),
     };
     let inner = py
         .detach(|| {

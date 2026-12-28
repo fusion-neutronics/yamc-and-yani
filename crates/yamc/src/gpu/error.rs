@@ -27,11 +27,9 @@ pub enum GpuTranslateError {
         cell_id: Option<u32>,
         reason: String,
     },
-    /// A source that emits something other than a neutron reached the
-    /// NEUTRON translation. Photon sources have their own kernel and are
-    /// routed to it by the dispatch (all-photon models to the photon pass,
-    /// neutron+photon models to the mixed pass) before they get here.
-    NonNeutronSource { particle_type: String },
+    /// The run replays a recorded surface source or records one, which only
+    /// the CPU does: a history there starts any number of particles.
+    SurfaceSourceUnsupported,
     /// A photon source reached the NEUTRON translation. Defensive: the
     /// dispatch routes photon-source models to the photon kernel first.
     /// Coupled neutron->photon transport (`transport_secondary_photons`) and
@@ -78,10 +76,9 @@ impl fmt::Display for GpuTranslateError {
                 Some(id) => write!(f, "cell {id}: region not supported on GPU ({reason})"),
                 None => write!(f, "cell: region not supported on GPU ({reason})"),
             },
-            Self::NonNeutronSource { particle_type } => write!(
+            Self::SurfaceSourceUnsupported => write!(
                 f,
-                "source emits `{particle_type}`; the GPU neutron kernel only handles \
-                 neutron sources"
+                "recording or replaying a surface source is CPU only: use compute='cpu'"
             ),
             Self::PhotonSourceOnNeutronPath => write!(
                 f,

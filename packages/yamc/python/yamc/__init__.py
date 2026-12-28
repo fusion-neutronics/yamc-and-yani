@@ -49,6 +49,7 @@ from yamc._core import (  # noqa: F811
     Model as Model,
     NeutronSource as NeutronSource,
     PhotonSource as PhotonSource,
+    SurfaceSource as SurfaceSource,
     Processing as Processing,
     Region as Region,
     Tally as Tally,

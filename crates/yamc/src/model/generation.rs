@@ -1284,12 +1284,20 @@ impl Model {
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
             .ok_or("DeGVR auto density_reduction requires at least one source")?;
-        let s = src.source();
         let mut rng = StdRng::seed_from_u64(0x0DE6_2023);
+        let Some(s) = src.source() else {
+            let p = src.sample(&mut rng);
+            return Ok((p.position, p.energy, p.particle_type));
+        };
         let pos = s.space.sample(&mut rng);
         // Representative energy: mean of several draws (exact when monoenergetic).
         let e = (0..64).map(|_| s.energy.sample(&mut rng)).sum::<f64>() / 64.0;
-        Ok((pos, e, src.particle_type()))
+        let particle = if src.emits(yamc_particle::ParticleType::Photon) {
+            yamc_particle::ParticleType::Photon
+        } else {
+            yamc_particle::ParticleType::Neutron
+        };
+        Ok((pos, e, particle))
     }
 
     /// A high percentile of the per-voxel optical depth from `src_pos` to each
@@ -1434,9 +1442,10 @@ impl Model {
         use yamc_tallies::filter::Filter;
         let mut out: Vec<ParticleType> = Vec::new();
         for s in &self.sources {
-            let p = s.particle_type();
-            if !out.contains(&p) {
-                out.push(p);
+            for p in [ParticleType::Neutron, ParticleType::Photon] {
+                if s.emits(p) && !out.contains(&p) {
+                    out.push(p);
+                }
             }
         }
         if out.is_empty() {
@@ -2541,7 +2550,7 @@ impl Model {
             ..generator.clone()
         };
         let generator = &source_field;
-        if self.sources.is_empty() || self.sources.iter().any(|s| s.particle_type() != particle) {
+        if self.sources.is_empty() || self.sources.iter().any(|s| !s.emits_only(particle)) {
             return Err(format!(
                 "targets= makes windows for the particle the sources emit, and these sources \
                  do not all emit {}s",
@@ -2943,8 +2952,10 @@ impl Model {
         let energy = self
             .sources
             .first()
-            .map(|s| s.source().energy.clone())
-            .ok_or("targets= needs the model to have a source")?;
+            .ok_or("targets= needs the model to have a source")?
+            .source()
+            .map(|s| s.energy.clone())
+            .ok_or("targets= does not support a recorded surface source")?;
         let mut out = Vec::new();
         for &id in &generator.targets {
             let cell = self

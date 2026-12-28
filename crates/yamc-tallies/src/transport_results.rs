@@ -83,6 +83,10 @@ pub struct RunProvenance {
     /// results written before it was recorded.
     #[serde(default)]
     pub weight_windows: BTreeMap<String, String>,
+    /// Whether the run replayed particles recorded at a surface. Two such runs
+    /// of one recording share its histories, so `combine_results` refuses them.
+    #[serde(default)]
+    pub replays_recording: bool,
     /// Compute path that produced the run: `"cpu"` or `"gpu"`. GPU runs
     /// carry no Welford merge state and are refused by `combine_results`.
     pub compute: String,

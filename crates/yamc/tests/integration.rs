@@ -290,6 +290,8 @@ mod set_material_state;
 mod surface;
 #[path = "surface_current_tally.rs"]
 mod surface_current_tally;
+#[path = "surface_source.rs"]
+mod surface_source;
 #[path = "tallies_cylindrical_mesh.rs"]
 mod tallies_cylindrical_mesh;
 #[path = "tallies_filter.rs"]

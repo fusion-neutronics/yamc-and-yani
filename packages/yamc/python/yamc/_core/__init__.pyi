@@ -68,6 +68,7 @@ __all__ = [
     "Sphere",
     "StatisticalChecks",
     "Surface",
+    "SurfaceSource",
     "SurvivalBiasing",
     "Tabulated",
     "Tally",
@@ -3741,7 +3742,8 @@ class Model:
         Source distribution(s) for particle sampling.
         
         Returns:
-            list: List of NeutronSource / PhotonSource objects
+            list: List of NeutronSource / PhotonSource objects, or the one
+            SurfaceSource
         """
     @property
     def convergence_targets(self) -> builtins.list[ConvergenceTarget]:
@@ -3878,7 +3880,7 @@ class Model:
         Returns:
             List of LostParticle objects
         """
-    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: Tally | typing.Sequence[Tally] | None = None, source: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
+    def __new__(cls, geometry: Geometry | MeshGeometry, tallies: Tally | typing.Sequence[Tally] | None = None, source: NeutronSource | PhotonSource | SurfaceSource | typing.Sequence[NeutronSource | PhotonSource] | None = None, transport_secondary_photons: builtins.bool = False, use_decay_photons: builtins.bool = False, photon_cutoff_energy: builtins.float = 1000.0, electron_treatment: typing.Literal['ttb', 'local'] | None = None, free_gas_threshold: builtins.float = 400.0, max_lost_particles: builtins.int = 10, gpu_max_steps_per_particle: typing.Optional[builtins.int] = None, verbose: typing.Optional[typing.Sequence[builtins.str]] = None, tracking_mode: builtins.str = 'surface', variance_reduction: SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows | typing.Sequence[SurvivalBiasing | WeightWindowBounds | DecayPhotonWeightWindows] | None = None, gpu_fission_bank: builtins.bool = True) -> Model:
         r"""
         Create a new Model.
         """
@@ -4225,7 +4227,7 @@ class Model:
         Examples:
             >>> model = yamc.Model.from_json("blanket_v3.json")
         """
-    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None, weight_window_maps: builtins.bool = False) -> TransportResults:
+    def simulate_transport(self, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, capture_tracks: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', max_runtime: typing.Optional[typing.Any] = None, data_uncertainty: typing.Optional[DataUncertainty] = None, convergence: typing.Optional[builtins.str] = None, weight_window_maps: builtins.bool = False, record_surfaces: Surface | typing.Sequence[Surface] | None = None) -> TransportResults:
         r"""
         Run the Monte Carlo simulation.
         
@@ -4346,6 +4348,14 @@ class Model:
                 without weight windows; CPU only.
                 ``model.data_uncertainty_coverage()`` lists what the evaluations
                 cover. Default ``None``.
+            record_surfaces: A ``Surface``, or a list of them, to stop every
+                particle at and save it, read back from
+                ``results.surface_source`` as the source of a second run. The
+                two runs' tallies add up to those of one run of the whole
+                problem: this run scores what happens before a particle first
+                reaches a surface, the second run everything after, including
+                what comes back through it. CPU only, on CSG surfaces, with
+                ``tracking_mode="surface"``.
         
         Returns:
             ``TransportResults`` containing finalized ``TallyResult``s for
@@ -6302,6 +6312,111 @@ class Surface:
         axis_index: 0=X, 1=Y, 2=Z
         is_upper_bound: True if this constrains the upper bound, False for lower bound
         """
+
+@typing.final
+class SurfaceSource:
+    r"""
+    The particles a run stopped at its ``record_surfaces``, as the source of a
+    second run.
+    
+    It splits a deep problem in two. The first run stops every particle at its
+    first crossing of the surface; the second starts from there, over the whole
+    geometry. Each tally's answer is the sum of the two runs'. Particles that
+    come back through the surface are the second run's, so nothing is counted
+    twice wherever the surface is.
+    
+    Get one from ``results.surface_source`` or ``SurfaceSource.from_arrow``. The
+    second run's tallies are per source particle of the first run, and each of
+    its histories starts every particle one history of the first run sent
+    through, so its standard errors hold the first run's noise too. It runs at
+    most ``source_particles`` histories, and all of them when no
+    ``total_particles`` is given; most cost nothing in a deep problem. Combine
+    the two runs' errors in quadrature (they are nearly independent, and
+    exactly so for a tally only one of them reaches).
+    
+    Examples:
+        >>> first = model.simulate_transport(1_000_000, record_surfaces=surface)
+        >>> second = yamc.Model(
+        ...     geometry=geometry,
+        ...     source=first.surface_source.with_replays(10),
+        ...     tallies=[tally],
+        ... ).simulate_transport()
+        >>> mean = first[tally].mean + second[tally].mean
+    """
+    @property
+    def source_particles(self) -> builtins.int:
+        r"""
+        Source particles of the run that recorded it: the most histories a run
+        of it may have.
+        """
+    @property
+    def contributing_histories(self) -> builtins.int:
+        r"""
+        How many of them sent at least one particle through the surface: what
+        the second run's statistics rest on.
+        """
+    @property
+    def weight_per_source_particle(self) -> builtins.float:
+        r"""
+        Weight that crossed the surface for the first time, per source particle
+        of the run that recorded it.
+        """
+    @property
+    def replays(self) -> builtins.int:
+        r"""
+        Times a run starts each particle.
+        """
+    def __len__(self) -> builtins.int:
+        r"""
+        Particles recorded.
+        """
+    def with_replays(self, replays: builtins.int) -> SurfaceSource:
+        r"""
+        The same particles, each started ``replays`` times by a run, on
+        different random numbers and with that share of its weight. It lowers
+        the noise the second run adds, not the first run's own, and the errors
+        say so.
+        
+        Args:
+            replays: Times to start each particle, at least 1.
+        """
+    def moved(self, rotation: typing.Sequence[typing.Sequence[builtins.float]] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], translation: typing.Sequence[builtins.float] = [0.0, 0.0, 0.0]) -> SurfaceSource:
+        r"""
+        The same particles turned about the origin and then moved, for a second
+        model built in another frame.
+        
+        Args:
+            rotation: Rotation matrix, as its three rows. Defaults to no
+                rotation.
+            translation: ``(x, y, z)`` in cm, added after the rotation.
+        """
+    def to_dict(self) -> dict:
+        r"""
+        The particles as a dict of columns, for ``pandas.DataFrame``:
+        ``history``, ``particle``, ``x``, ``y``, ``z`` (cm), ``u``, ``v``,
+        ``w``, ``energy`` (eV) and ``weight``.
+        """
+    def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
+        r"""
+        Save the particles to an Arrow IPC file, one row each, for
+        ``from_arrow`` to load in another session.
+        
+        Args:
+            path (str | os.PathLike | None): Where to write.
+        
+        Returns:
+            bytes | None: The file's bytes when ``path`` is None.
+        """
+    @classmethod
+    def from_arrow(cls, source: typing.Any) -> SurfaceSource:
+        r"""
+        Load particles that ``to_arrow`` saved.
+        
+        Args:
+            source (str | os.PathLike | bytes): A file path, or the bytes
+                ``to_arrow()`` returned.
+        """
+    def __repr__(self) -> builtins.str: ...
 
 @typing.final
 class SurvivalBiasing:
@@ -9332,6 +9447,13 @@ class TransportResults:
           not fill its box.
         """
     @property
+    def surface_source(self) -> typing.Optional[SurfaceSource]:
+        r"""
+        The particles the run stopped at its ``record_surfaces``, as a
+        ``SurfaceSource`` for the source of a second run; ``None`` when it
+        recorded no surface, and for combined or reloaded results.
+        """
+    @property
     def weight_window_maps(self) -> typing.Optional[dict]:
         r"""
         Per-voxel maps of what the weight windows did, from a run with
@@ -9384,7 +9506,7 @@ class TransportResults:
         Provenance of the run(s) behind these results: a list of dicts
         with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
         ``data_libraries``, ``data_releases``, ``material_slots``,
-        ``cell_slots``, ``surface_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+        ``cell_slots``, ``surface_slots``, ``weight_windows``, ``replays_recording``, ``compute``, ``yamc_version``,
         ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
         run; concatenated by ``combine_results``.
         

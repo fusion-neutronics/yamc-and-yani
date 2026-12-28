@@ -432,6 +432,7 @@ pub(super) mod fixture {
             inelastic_flat_cache: &inelastic,
             replica: None,
             surface_scoring: None,
+            record_surfaces: &[],
             importance: None,
             photon_aim: None,
             neutron_aim: None,

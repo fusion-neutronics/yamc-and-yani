@@ -381,8 +381,8 @@ impl WasmSimulation {
             let entries: Vec<serde_json::Value> = model
                 .sources
                 .iter()
-                .map(|ps| {
-                    let src = ps.source();
+                .filter_map(|ps| ps.source())
+                .map(|src| {
                     serde_json::json!({
                         "strength": src.strength,
                         "spatial": &src.space,
@@ -798,6 +798,7 @@ impl WasmSimulation {
             data_uncertainty: None,
             convergence: Default::default(),
             weight_window_maps: false,
+            record_surfaces: Vec::new(),
         };
 
         // Captured before the &mut borrow of `geometry` below. Photon data

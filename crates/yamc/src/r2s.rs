@@ -1576,7 +1576,7 @@ fn r2s(
         || model
             .sources
             .iter()
-            .any(|s| s.particle_type() != ParticleType::Neutron)
+            .any(|s| !s.emits_only(ParticleType::Neutron) || s.recorded().is_some())
     {
         return Err(
             "R2S irradiates with neutron sources: give the pulses one, or the model".into(),

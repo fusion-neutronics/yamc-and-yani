@@ -61,6 +61,64 @@ fig.savefig("ring_source.png", dpi=100)
 
 ![Ring source birth sites, seen from above](sources/ring_source.png)
 
+### Splitting a deep problem at a surface
+
+A run can stop every particle that reaches a surface and save it, and a second
+run can start from them. It helps when one part of a problem is run once and
+the other many times (a machine, then several layouts of the shield around it),
+or when each half needs a different treatment.
+
+```python
+split = yamc.Plane(axis="x", offset=15)  # a surface two cells share
+
+first = model.simulate_transport(1_000_000, record_surfaces=split)
+assert first.surface_source is not None  # None only without record_surfaces
+first.surface_source.to_arrow("split.arrow")
+
+second = yamc.Model(
+    geometry=geometry,
+    source=yamc.SurfaceSource.from_arrow("split.arrow").with_replays(10),
+    tallies=[tally],
+).simulate_transport()
+
+mean = first[tally].mean[0] + second[tally].mean[0]
+```
+
+**Add the two runs' tallies.** The first scores what happens before a particle
+first reaches the surface; the second everything after, including what comes
+back through it. Give the second run the whole geometry, so that what comes
+back is transported. A tally only the second run can reach is the second run's
+alone.
+
+**Results are per source particle of the first run**, in both. Each history of
+the second run starts every particle, neutrons and photons, that one history of
+the first sent through. Its standard errors therefore hold the first run's noise
+as well as its own, and it has at most as many histories as the first run. It
+runs all of them unless ``total_particles`` or another stop condition ends it
+sooner.
+
+**``with_replays(n)``** starts each particle ``n`` times with a share of its
+weight. It lowers the noise the second run adds, not the first run's. When more
+replays no longer lower the error, record more source particles.
+
+The second run can only start what the first one caught. When a few rare
+particles carry most of the answer, a first run without weight windows may catch
+almost none of them, and the second then reads low with an error bar that does
+not show it. Record under weight windows in that case. On a tokamak with a 3 m
+concrete shield, 10 million histories without windows caught 3 of the fast
+neutrons heading for the detector and gave a neutron dose far too low; 4 million
+under windows caught 7 million, and two such runs came within 0.2 % and 3 % of
+the unsplit dose, each with a standard error of 2 %.
+
+Weight windows work in both runs. Windows made for the whole problem serve both
+halves, and are the better choice when they can be made: behind 40 cm of iron
+split at 5 cm they made the second run about 5 times more efficient, against
+about 3 times for windows generated from the recording. ``source.moved(rotation, translation)`` carries the particles into
+a second model built in another frame, and ``source.to_dict()`` gives them as
+columns. Recording needs a CSG surface that particles can cross (not a vacuum,
+reflective or periodic one) and ``tracking_mode="surface"``; both runs are CPU
+only.
+
 ### Source on a mesh
 
 ``yamc.sources.MeshDistribution`` spreads a source over the elements of a mesh:

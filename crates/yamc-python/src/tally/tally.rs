@@ -76,28 +76,33 @@ pub fn cell_filter_ids(cells: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
 /// handed out when none is given), so a missing id means the surface came
 /// from somewhere that set none.
 fn surface_filter_ids(surfaces: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+    surface_ids(surfaces, "surfaces")
+}
+
+/// The ids of the `Surface` or sequence of them given as `argument`.
+pub(crate) fn surface_ids(surfaces: &Bound<'_, PyAny>, argument: &str) -> PyResult<Vec<usize>> {
     let py_surfaces: Vec<pyo3::PyRef<'_, PySurface>> =
         if let Ok(list) = surfaces.extract::<Vec<pyo3::PyRef<'_, PySurface>>>() {
             list
         } else if let Ok(single) = surfaces.extract::<pyo3::PyRef<'_, PySurface>>() {
             vec![single]
         } else {
-            return Err(PyTypeError::new_err(
-                "surfaces must be a Surface or a list of Surface instances",
-            ));
+            return Err(PyTypeError::new_err(format!(
+                "{argument} must be a Surface or a list of Surface instances"
+            )));
         };
     if py_surfaces.is_empty() {
-        return Err(PyValueError::new_err(
-            "surfaces must contain at least one Surface",
-        ));
+        return Err(PyValueError::new_err(format!(
+            "{argument} must contain at least one Surface"
+        )));
     }
     py_surfaces
         .iter()
         .map(|s| {
             s.inner.surface_id.ok_or_else(|| {
-                PyValueError::new_err(
-                    "cannot tally on a Surface with no id: give it one with surface_id=",
-                )
+                PyValueError::new_err(format!(
+                    "{argument} holds a Surface with no id: give it one with surface_id="
+                ))
             })
         })
         .collect()

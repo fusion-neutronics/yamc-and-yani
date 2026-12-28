@@ -950,6 +950,9 @@ pub struct PyTransportResults {
     /// without windows, and for combined, reloaded or transmutation-step
     /// results.
     pub weight_window_findings: Vec<yamc::ww_diagnose::Finding>,
+    /// The particles the run stopped at its recorded surfaces, if it recorded
+    /// any.
+    pub surface_source: Option<super::PySurfaceSource>,
     /// Why the run stopped, or `None` for GPU runs and for combined or
     /// reloaded results.
     pub stop_reason: Option<&'static str>,
@@ -1218,6 +1221,7 @@ impl PyTransportResults {
             weight_window_coverage: self.weight_window_coverage.clone(),
             weight_window_maps: self.weight_window_maps.clone(),
             weight_window_findings: self.weight_window_findings.clone(),
+            surface_source: self.surface_source.clone(),
             stop_reason: self.stop_reason,
         })
     }
@@ -1353,6 +1357,14 @@ impl PyTransportResults {
         }
         d.set_item("coverage", coverage)?;
         Ok(Some(d))
+    }
+
+    /// The particles the run stopped at its ``record_surfaces``, as a
+    /// ``SurfaceSource`` for the source of a second run; ``None`` when it
+    /// recorded no surface, and for combined or reloaded results.
+    #[getter]
+    fn surface_source(&self) -> Option<super::PySurfaceSource> {
+        self.surface_source.clone()
     }
 
     /// Per-voxel maps of what the weight windows did, from a run with
@@ -1500,7 +1512,7 @@ impl PyTransportResults {
     /// Provenance of the run(s) behind these results: a list of dicts
     /// with ``seed``, ``n_histories``, ``elapsed_secs``, ``fingerprint``,
     /// ``data_libraries``, ``data_releases``, ``material_slots``,
-    /// ``cell_slots``, ``surface_slots``, ``weight_windows``, ``compute``, ``yamc_version``,
+    /// ``cell_slots``, ``surface_slots``, ``weight_windows``, ``replays_recording``, ``compute``, ``yamc_version``,
     /// ``mpi_size`` and ``mpi_rank``. One entry per ``simulate_transport``
     /// run; concatenated by ``combine_results``.
     ///
@@ -1552,6 +1564,7 @@ impl PyTransportResults {
                 d.set_item("cell_slots", run.cell_slots.clone())?;
                 d.set_item("surface_slots", run.surface_slots.clone())?;
                 d.set_item("weight_windows", run.weight_windows.clone())?;
+                d.set_item("replays_recording", run.replays_recording)?;
                 d.set_item("compute", run.compute.clone())?;
                 d.set_item("yamc_version", run.yamc_version.clone())?;
                 d.set_item("mpi_size", run.mpi_size)?;
@@ -1653,6 +1666,7 @@ impl PyTransportResults {
             weight_window_coverage: Vec::new(),
             weight_window_maps: Vec::new(),
             weight_window_findings: Vec::new(),
+            surface_source: None,
             stop_reason: None,
         })
     }
@@ -1959,6 +1973,7 @@ pub(crate) fn build_results(
         weight_window_coverage: model.last_weight_window_coverage.clone(),
         weight_window_maps: model.last_weight_window_maps.clone(),
         weight_window_findings: model.last_weight_window_findings.clone(),
+        surface_source: model.last_surface_source.clone().map(Into::into),
         stop_reason: model.last_stop_reason.map(|r| r.name()),
         ..results
     })
@@ -1981,6 +1996,7 @@ impl From<TransportResults> for PyTransportResults {
             weight_window_coverage: Vec::new(),
             weight_window_maps: Vec::new(),
             weight_window_findings: Vec::new(),
+            surface_source: None,
             stop_reason: None,
         }
     }
@@ -2011,6 +2027,7 @@ pub(crate) fn combine_inner(
         weight_window_coverage: Vec::new(),
         weight_window_maps: Vec::new(),
         weight_window_findings: Vec::new(),
+        surface_source: None,
         stop_reason: None,
     })
 }

@@ -195,6 +195,7 @@ impl Model {
             cell_slots: self.cell_slots(),
             surface_slots: self.surface_slots(),
             weight_windows: self.weight_window_fingerprints(),
+            replays_recording: self.recorded_source().is_some(),
             compute: compute.to_string(),
             yamc_version,
             mpi_size: crate::mpi_context::mpi_size(),

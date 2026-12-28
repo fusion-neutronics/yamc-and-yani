@@ -175,8 +175,14 @@ fn a_saved_source_loads_back_exactly() {
         let json = serde_json::to_value(&saved).unwrap();
         let loaded = load(json.clone()).unwrap();
         assert_eq!(serde_json::to_value(&loaded).unwrap(), json);
-        assert_eq!(loaded.source().energy, saved.source().energy);
-        assert_eq!(loaded.source().space, saved.source().space);
+        assert_eq!(
+            loaded.source().unwrap().energy,
+            saved.source().unwrap().energy
+        );
+        assert_eq!(
+            loaded.source().unwrap().space,
+            saved.source().unwrap().space
+        );
     }
 }
 

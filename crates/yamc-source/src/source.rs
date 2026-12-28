@@ -1,5 +1,6 @@
 use crate::distribution::energy::{Discrete, Histogram, Normal, Uniform};
 use crate::distribution::spatial::{CylindricalRing, Point};
+use crate::surface_source::SurfaceSource;
 use serde::{Deserialize, Serialize};
 use yamc_particle::ParticleType;
 
@@ -282,56 +283,91 @@ impl SourceSelector {
     }
 }
 
-/// A particle source tagged with its particle type.
+/// A particle source: distributions of one particle type, or the particles
+/// another run recorded at a surface.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ParticleSource {
     Neutron(Source),
     Photon(Source),
+    /// Whole histories of recorded particles, of either type. A run replays
+    /// them history by history (see [`SurfaceSource`]); [`Self::sample`]
+    /// draws single particles for the checks made before one.
+    Recorded(std::sync::Arc<SurfaceSource>),
 }
 
 impl ParticleSource {
-    pub fn particle_type(&self) -> ParticleType {
+    /// Whether the source emits particles of `particle_type`.
+    pub fn emits(&self, particle_type: ParticleType) -> bool {
         match self {
-            ParticleSource::Neutron(_) => ParticleType::Neutron,
-            ParticleSource::Photon(_) => ParticleType::Photon,
+            ParticleSource::Neutron(_) => particle_type == ParticleType::Neutron,
+            ParticleSource::Photon(_) => particle_type == ParticleType::Photon,
+            ParticleSource::Recorded(r) => r.emits(particle_type),
         }
     }
 
-    pub fn source(&self) -> &Source {
+    /// Whether the source emits particles of `particle_type` and no other.
+    pub fn emits_only(&self, particle_type: ParticleType) -> bool {
+        [ParticleType::Neutron, ParticleType::Photon]
+            .into_iter()
+            .all(|p| self.emits(p) == (p == particle_type))
+    }
+
+    /// The source's distributions; `None` for recorded particles.
+    pub fn source(&self) -> Option<&Source> {
         match self {
-            ParticleSource::Neutron(s) | ParticleSource::Photon(s) => s,
+            ParticleSource::Neutron(s) | ParticleSource::Photon(s) => Some(s),
+            ParticleSource::Recorded(_) => None,
         }
     }
 
-    pub fn source_mut(&mut self) -> &mut Source {
+    pub fn source_mut(&mut self) -> Option<&mut Source> {
         match self {
-            ParticleSource::Neutron(s) | ParticleSource::Photon(s) => s,
+            ParticleSource::Neutron(s) | ParticleSource::Photon(s) => Some(s),
+            ParticleSource::Recorded(_) => None,
+        }
+    }
+
+    /// The recorded particles, when that is what the source is.
+    pub fn recorded(&self) -> Option<&std::sync::Arc<SurfaceSource>> {
+        match self {
+            ParticleSource::Recorded(r) => Some(r),
+            _ => None,
         }
     }
 
     pub fn strength(&self) -> f64 {
-        self.source().strength
+        self.source().map_or(1.0, |s| s.strength)
     }
 
     pub fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> yamc_particle::Particle {
-        let position = self.source().space.sample(rng);
-        self.sample_at(position, rng)
+        match self {
+            ParticleSource::Neutron(s) | ParticleSource::Photon(s) => {
+                let position = s.space.sample(rng);
+                self.sample_at(position, rng)
+            }
+            ParticleSource::Recorded(r) => r.sample(rng),
+        }
     }
 
     /// A particle born at `position`, with this source's direction, energy
     /// and particle type: for a position drawn with knowledge of the
-    /// geometry, as a mesh source limited to some cells is.
+    /// geometry, as a mesh source limited to some cells is. Recorded
+    /// particles keep their own positions.
     pub fn sample_at<R: rand::Rng + ?Sized>(
         &self,
         sampled_space: [f64; 3],
         rng: &mut R,
     ) -> yamc_particle::Particle {
-        let src = self.source();
+        let (src, particle_type) = match self {
+            ParticleSource::Neutron(s) => (s, ParticleType::Neutron),
+            ParticleSource::Photon(s) => (s, ParticleType::Photon),
+            ParticleSource::Recorded(r) => return r.sample(rng),
+        };
         let sampled_angle = src.angle.sample(rng);
         let sampled_energy = src.energy.sample(rng);
         let mut particle =
             yamc_particle::Particle::new(sampled_space, sampled_angle, sampled_energy);
-        particle.particle_type = self.particle_type();
+        particle.particle_type = particle_type;
         particle
     }
 }
