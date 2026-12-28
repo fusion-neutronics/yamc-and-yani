@@ -780,34 +780,26 @@ impl PyGeometry {
     /// Returns:
     ///     A :class:`GeometrySliceData` with ``cell_ids``, ``material_ids``,
     ///     ``h_edges``, ``v_edges``, ``extent``, ``h_label``, ``v_label``, and
-    ///     an ``edges()`` method.  Also supports tuple unpacking:
-    ///     ``cell_ids, material_ids = geometry.sample_slice(...)``.
+    ///     an ``edges()`` method.
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy"))]
     pub fn sample_slice(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
-        py: pyo3::Python<'_>,
-    ) -> pyo3::PyResult<crate::id_map_helper::PyGeometrySliceData> {
-        use crate::id_map_helper::{cell_to_ids, compute_sample_slice};
-
-        let geometry = &self.inner;
-        compute_sample_slice(
+    ) -> pyo3::PyResult<crate::slice::PyGeometrySliceData> {
+        let grid = crate::slice::slice_grid(
             origin,
             width,
             resolution,
             basis,
-            &geometry.bounding_box(),
-            py,
-            |point| {
-                geometry
-                    .find_cell(point)
-                    .map(|c| cell_to_ids(c, &geometry.materials))
-                    .unwrap_or((-1, -1))
-            },
-        )
+            &self.inner.bounding_box(),
+            crate::slice::SLICE_PIXELS,
+        )?;
+        Ok(crate::slice::PyGeometrySliceData::sample(&grid, |point| {
+            self.inner.ids_at(point)
+        }))
     }
 
     /// Rasterize this geometry onto a 3D voxel grid (the compiled core of
@@ -827,22 +819,18 @@ impl PyGeometry {
         lower_left: [f64; 3],
         spacing: [f64; 3],
         shape: (usize, usize, usize),
-    ) -> crate::id_map_helper::PyVoxelData {
-        use crate::id_map_helper::{cell_to_ids, generate_voxel_grid, PyVoxelData, VoxelParams};
-
-        let geometry = &self.inner;
-        let params = VoxelParams {
+    ) -> crate::slice::PyVoxelData {
+        let ids = yamc::geo::VoxelGrid {
             lower_left,
             spacing,
             shape: [shape.0, shape.1, shape.2],
-        };
-        let (cell_ids, material_ids) = generate_voxel_grid(&params, |point| {
-            geometry
-                .find_cell(point)
-                .map(|c| cell_to_ids(c, &geometry.materials))
-                .unwrap_or((-1, -1))
-        });
-        PyVoxelData {
+        }
+        .sample(|point| self.inner.ids_at(point));
+        let (cell_ids, material_ids) = ids
+            .into_iter()
+            .map(|[cell, material]| (cell, material))
+            .unzip();
+        crate::slice::PyVoxelData {
             cell_ids,
             material_ids,
             shape,
@@ -878,9 +866,9 @@ impl PyGeometry {
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy", color_by="cell", outline="cell", axis_units="cm", colors=None, font_size=2, contour_kwargs=None))]
     pub fn plot(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
         color_by: &str,
         outline: Option<&str>,
@@ -888,130 +876,27 @@ impl PyGeometry {
         colors: Option<Bound<'_, PyDict>>,
         font_size: usize,
         contour_kwargs: Option<Bound<'_, PyDict>>,
-        py: pyo3::Python<'_>,
     ) -> pyo3::PyResult<crate::ui::PyInteractivePlot> {
-        yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
-        crate::id_map_helper::check_plot_colors(color_by, outline)?;
-        use crate::id_map_helper::parse_sample_slice_params;
-        use crate::ui::parse_colors_ids_cells_materials;
-        use crate::ui::{
-            build_interactive_html, parse_contour_kwargs, InteractiveViewParams, PyInteractivePlot,
-            SourceParams,
-        };
-        use yamc::geometry::conversion::geometry_to_csg;
-
-        let color_map = parse_colors_ids_cells_materials(colors)?;
-        let contour = parse_contour_kwargs(contour_kwargs.as_ref())?;
-        let source = SourceParams::default();
         let bbox = self.inner.bounding_box();
-        let params = parse_sample_slice_params(
+        let params = crate::ui::view_params(
+            &bbox,
             origin,
             width,
             resolution,
             basis,
-            &bbox,
-            crate::id_map_helper::PLOT_PIXELS,
-            py,
-        )?;
-
-        // Convert geometry to serializable form
-        let csg = geometry_to_csg(&self.inner);
-        let geometry_json = serde_json::to_string(&csg)
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-
-        // Build name maps
-        let mut cell_names = std::collections::HashMap::new();
-        let mut material_names = std::collections::HashMap::new();
-        for cell in &csg.cells {
-            if let Some(ref name) = cell.name {
-                cell_names.insert(cell.cell_id, name.clone());
-            }
-            if cell.material_id != -1
-                && let Some(ref name) = cell.material_name
-            {
-                material_names.insert(cell.material_id, name.clone());
-            }
-        }
-
-        let view_params = InteractiveViewParams {
-            origin: params.origin,
-            width: params.width,
-            total_pixels: params.pixels.0 * params.pixels.1,
-            basis: params.basis.clone(),
-            color_by: color_by.to_string(),
-            outline: outline.map(|s| s.to_string()),
-            axis_units: axis_units.to_string(),
-            bbox_widths: bbox.width(),
-            outline_color: contour.colors.clone(),
-            outline_thickness: contour.linewidths,
-            n_samples: None,
-            plane_tolerance: 1.0,
-            source_color: source.color.clone(),
-            source_size: source.size,
-        };
-
-        // Pre-sample the initial view with native Rust
-        let presampled = {
-            use crate::id_map_helper::{cell_to_ids, generate_presampled_grid};
-            let geometry = &self.inner;
-            generate_presampled_grid(&params, |point| {
-                geometry
-                    .find_cell(point)
-                    .map(|c| cell_to_ids(c, &geometry.materials))
-                    .unwrap_or((-1, -1))
-            })
-        };
-
-        // Skip embedding the pre-sample for CSG -- the browser sampler (Patch 2
-        // worker pool) is fast enough to render the initial view directly,
-        // and the ~3-4 MB base64-encoded grid was the dominant file-size cost.
-        // We still generate `presampled` above because PyInteractivePlot::new
-        // uses it for PNG rendering.
-        //
-        // A geometry with bodies is the exception: the browser sampler
-        // cannot resolve a body from `geometry_json` (bodies serialize as an
-        // identity fingerprint), so it would draw the bare CSG frame. Ship the
-        // body-aware raster and let `viewer.js` refuse to re-sample. So is a
-        // surface kind the browser cannot evaluate (e.g. a flux surface):
-        // `viewer.js` then keeps this raster rather than re-sample.
-        let has_bodies = self.inner.has_bodies();
-        let presampled_for_html = if has_bodies || !yamc_plot::browser_can_sample(&csg) {
-            Some(&presampled)
-        } else {
-            None
-        };
-        let csg = yamc::geometry::conversion::geometry_to_csg(&self.inner);
-        let surface_table = yamc_plot::build_surface_table(&csg);
-        let html = build_interactive_html(
-            &geometry_json,
-            "csg",
-            None,
-            &view_params,
-            &cell_names,
-            &material_names,
-            color_map.as_ref(),
-            None,
-            presampled_for_html,
-            has_bodies,
-            Some(&surface_table),
-        );
-
-        PyInteractivePlot::new(
-            html,
-            &presampled,
             color_by,
             outline,
-            color_map.as_ref(),
-            params.origin,
-            params.width,
-            basis,
             axis_units,
-            font_size,
-            &contour.colors,
-            contour.linewidths,
+            colors,
+            contour_kwargs.as_ref(),
+        )?;
+        crate::ui::PyInteractivePlot::new(
+            &crate::ui::csg_plot_geometry(&self.inner),
+            &params,
+            |point| self.inner.ids_at(point),
             None,
-            &cell_names,
-            &material_names,
+            &[],
+            font_size,
         )
     }
 }

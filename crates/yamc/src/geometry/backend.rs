@@ -360,6 +360,15 @@ impl GeometryKind {
         self.find_cell_index(point).map(|idx| &self.cells()[idx])
     }
 
+    /// The ids of the cell at `point` and of its material, -1 for none.
+    pub fn ids_at(&self, point: (f64, f64, f64)) -> [i32; 2] {
+        match self {
+            GeometryKind::Csg(g) => g.ids_at(point),
+            #[cfg(feature = "mesh")]
+            GeometryKind::Mesh(g) => g.ids_at(point),
+        }
+    }
+
     /// Find the closest boundary crossing from a position along a direction.
     ///
     /// For CSG: tests all surfaces of the cell and returns the nearest

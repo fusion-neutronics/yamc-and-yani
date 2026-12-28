@@ -1,20 +1,4 @@
-//! Python-facing wrapper for the interactive mesh-tally viewer.
-//!
-//! The pure-Rust core (templating, the ~1k-line JS body, all the
-//! tally-specific structs) moved to `yamc_plot::tally_html` in the
-//! share-tally-viewer refactor so the geometry viewer and the tally
-//! viewer can share infrastructure (escape_js, parse_hex_color, and
-//! eventually surface-hover tooltips).
-//!
-//! This file now keeps only what talks to Python:
-//! - `PyInteractiveTallyPlot` (the `_repr_html_` / `save()` pyclass)
-//!
-//! Re-exports the moved items so existing callers inside yamc-python
-//! (`tally.rs`, etc.) can keep importing through this module.
-
-pub use yamc_plot::{
-    build_interactive_tally_html, EmbeddedSlice, ExtraValueSlices, InteractiveTallyParams, MeshMeta,
-};
+//! The plot `tally.plot()` returns, around the page `yamc-plot` makes.
 
 use pyo3::prelude::*;
 use pyo3::types::PyDictMethods;
@@ -23,10 +7,9 @@ use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 /// Result object for interactive tally plots.
 ///
 /// Renders inline in Jupyter notebooks via ``_repr_html_()``.
-/// Use :meth:`save` to write the result to disk.
 ///
 /// Examples:
-///     >>> plot = tally.interactive_plot(geometry=geo, basis="xy")
+///     >>> plot = tally.plot(geometry=geo, basis="xy")
 ///     >>> plot.to_html("tally.html")   # interactive HTML
 #[gen_stub_pyclass]
 #[pyclass(name = "InteractiveTallyPlot", module = "yamc._core", unsendable)]

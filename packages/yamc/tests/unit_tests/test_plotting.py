@@ -1,3 +1,7 @@
+import inspect
+import re
+from pathlib import Path
+
 import pytest
 
 import yamc
@@ -44,3 +48,19 @@ def test_region_plot_refuses_an_unknown_axis_unit():
     _, region, _ = _make_cell_and_geometry()
     with pytest.raises(ValueError, match="'mm', 'cm', 'm' or 'km'"):
         region.plot(axis_units="inch")
+
+
+@pytest.mark.parametrize(
+    "viewer, plots",
+    [
+        ("viewer.js", [yamc.Geometry.plot, yamc.Model.plot]),
+        ("tally_viewer.js", [yamc.Tally.plot]),
+    ],
+)
+def test_the_code_a_page_copies_calls_plot_as_it_is(viewer, plots):
+    """'Copy Python Code' in a page writes only arguments that `plot` takes."""
+    source = (Path("crates/yamc-plot/src") / viewer).read_text()
+    copied = set(re.findall(r"^ *(?:lines\.push\(|\.\.\..*\[)?'    (\w+)=", source, re.M))
+    taken = set().union(*(inspect.signature(plot).parameters for plot in plots))
+    assert {"basis", "outline", "axis_units"} <= copied <= taken
+    assert ".plot('," in source

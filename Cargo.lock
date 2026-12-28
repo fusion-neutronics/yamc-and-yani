@@ -6205,12 +6205,11 @@ dependencies = [
 name = "yamc-geo"
 version = "0.1.0"
 dependencies = [
- "console_error_panic_hook",
  "criterion",
  "libm",
+ "rayon",
  "serde",
  "serde_json",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -6300,6 +6299,7 @@ name = "yamc-plot"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "serde",
  "serde_json",
  "yamc-geo",
 ]

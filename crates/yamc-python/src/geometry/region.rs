@@ -172,31 +172,21 @@ impl PyRegion {
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy"))]
     pub fn sample_slice(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
-        py: pyo3::Python<'_>,
     ) -> pyo3::PyResult<Vec<Vec<i32>>> {
-        use crate::id_map_helper::compute_sample_slice;
-
-        let region = &self.region;
-        let result = compute_sample_slice(
+        let grid = crate::slice::slice_grid(
             origin,
             width,
             resolution,
             basis,
-            &region.bounding_box(),
-            py,
-            |point| {
-                if region.contains(point) {
-                    (1, -1)
-                } else {
-                    (-1, -1)
-                }
-            },
+            &self.region.bounding_box(),
+            crate::slice::SLICE_PIXELS,
         )?;
-        Ok(result.cell_ids)
+        let inside = grid.sample(|point| if self.region.contains(point) { 1 } else { -1 });
+        Ok(crate::slice::rows(inside, grid.pixels[0]))
     }
 
     /// Rasterize this region onto a 3D voxel grid (the compiled core of
@@ -216,15 +206,9 @@ impl PyRegion {
         spacing: [f64; 3],
         shape: (usize, usize, usize),
     ) -> Vec<i32> {
-        use crate::id_map_helper::{generate_voxel_mask, VoxelParams};
-
-        let region = &self.region;
-        let params = VoxelParams {
-            lower_left,
-            spacing,
-            shape: [shape.0, shape.1, shape.2],
-        };
-        generate_voxel_mask(&params, |point| region.contains(point))
+        crate::slice::voxel_mask(lower_left, spacing, shape, |point| {
+            self.region.contains(point)
+        })
     }
 
     /// Generate an interactive 2D plot of this region.
@@ -252,18 +236,16 @@ impl PyRegion {
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy", outline="cell", axis_units="cm", colors=None, font_size=2, contour_kwargs=None))]
     pub fn plot(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
         outline: Option<&str>,
         axis_units: &str,
         colors: Option<Bound<'_, PyDict>>,
         font_size: usize,
         contour_kwargs: Option<Bound<'_, PyDict>>,
-        py: pyo3::Python<'_>,
     ) -> pyo3::PyResult<crate::ui::PyInteractivePlot> {
-        yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
         use crate::geometry::PyGeometry;
         // Build a temporary Cell + Geometry and delegate
         let rust_cell = yamc::geometry::cell::Cell::new(Some(1), self.region.clone(), None, None);
@@ -281,7 +263,6 @@ impl PyRegion {
             colors,
             font_size,
             contour_kwargs,
-            py,
         )
     }
 
@@ -422,20 +403,11 @@ impl PyHalfspace {
         spacing: [f64; 3],
         shape: (usize, usize, usize),
     ) -> Vec<i32> {
-        use crate::id_map_helper::{generate_voxel_mask, VoxelParams};
-
         Python::attach(|py| {
-            let surface = self.surface.bind(py);
-            let s = surface.borrow();
-            let is_above = self.is_above;
-            let params = VoxelParams {
-                lower_left,
-                spacing,
-                shape: [shape.0, shape.1, shape.2],
-            };
-            generate_voxel_mask(&params, |point| {
-                let v = s.inner.evaluate(point);
-                if is_above {
+            let surface = std::sync::Arc::clone(&self.surface.borrow(py).inner);
+            crate::slice::voxel_mask(lower_left, spacing, shape, |point| {
+                let v = surface.evaluate(point);
+                if self.is_above {
                     v > 0.0
                 } else {
                     v < 0.0

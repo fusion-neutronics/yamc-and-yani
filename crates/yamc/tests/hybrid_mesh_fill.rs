@@ -533,16 +533,12 @@ fn fill_material_id_collision_with_different_material_is_rejected() {
 }
 
 #[test]
-fn sample_slice_shows_the_body() {
+fn the_ids_at_a_point_are_the_bodys() {
     let g = filled_sphere_geometry([0.0; 3], [0.0; 3]).unwrap();
-    // 1-pixel probes through the fuel half and through the gap.
-    let (cells, mats) = g.sample_slice((0.25, 0.5, 0.5), (0.01, 0.01), (1, 1), "xy");
     let fuel_idx = g.find_cell_index((0.25, 0.5, 0.5)).unwrap();
-    assert_eq!(cells[0][0], g.cells[fuel_idx].cell_id.unwrap() as i32);
-    assert_eq!(mats[0][0], 2, "fuel material id");
-    let (cells, mats) = g.sample_slice((0.5, 0.5, 2.0), (0.01, 0.01), (1, 1), "xy");
-    assert_eq!(cells[0][0], 1, "host cell id in the gap");
-    assert_eq!(mats[0][0], 1, "complement material id in the gap");
+    let fuel_cell = g.cells[fuel_idx].cell_id.unwrap() as i32;
+    assert_eq!(g.ids_at((0.25, 0.5, 0.5)), [fuel_cell, 2]);
+    assert_eq!(g.ids_at((0.5, 0.5, 2.0)), [1, 1], "the host in the gap");
 }
 
 #[test]

@@ -340,49 +340,39 @@ impl PyCell {
     ///     basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
     ///
     /// Returns:
-    ///     A :class:`GeometrySliceData` -- also supports tuple unpacking.
+    ///     GeometrySliceData
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy"))]
     pub fn sample_slice(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
         py: pyo3::Python<'_>,
-    ) -> pyo3::PyResult<crate::id_map_helper::PyGeometrySliceData> {
-        use crate::id_map_helper::{cell_to_ids, compute_sample_slice};
-
+    ) -> pyo3::PyResult<crate::slice::PyGeometrySliceData> {
         let cell = &self.inner;
-        // PyCell isn't placed in a Geometry here; construct a transient
-        // single-material slice view on the fly.
-        let materials: Vec<std::sync::Arc<yamc_materials::material::Material>> =
+        let ids = [
+            cell.cell_id.map_or(-1, |id| id as i32),
             match &self.py_material {
-                Some(py_mat) => vec![std::sync::Arc::new(
-                    py_mat.bind(py).borrow().internal.clone(),
-                )],
-                None => Vec::new(),
-            };
-        let cell_view = yamc::geometry::cell::Cell::new(
-            cell.cell_id,
-            cell.region.clone(),
-            cell.name.clone(),
-            if materials.is_empty() { None } else { Some(0) },
-        );
-        compute_sample_slice(
+                Some(material) => material.borrow(py).material_id()? as i32,
+                None => -1,
+            },
+        ];
+        let grid = crate::slice::slice_grid(
             origin,
             width,
             resolution,
             basis,
             &cell.region.bounding_box(),
-            py,
-            |point| {
-                if cell_view.contains(point) {
-                    cell_to_ids(&cell_view, &materials)
-                } else {
-                    (-1, -1)
-                }
-            },
-        )
+            crate::slice::SLICE_PIXELS,
+        )?;
+        Ok(crate::slice::PyGeometrySliceData::sample(&grid, |point| {
+            if cell.region.contains(point) {
+                ids
+            } else {
+                [-1; 2]
+            }
+        }))
     }
 
     /// Rasterize this cell onto a 3D voxel grid (the compiled core of
@@ -405,15 +395,9 @@ impl PyCell {
         spacing: [f64; 3],
         shape: (usize, usize, usize),
     ) -> Vec<i32> {
-        use crate::id_map_helper::{generate_voxel_mask, VoxelParams};
-
-        let cell = &self.inner;
-        let params = VoxelParams {
-            lower_left,
-            spacing,
-            shape: [shape.0, shape.1, shape.2],
-        };
-        generate_voxel_mask(&params, |point| cell.contains(point))
+        crate::slice::voxel_mask(lower_left, spacing, shape, |point| {
+            self.inner.contains(point)
+        })
     }
 
     /// Generate an interactive 2D plot of this cell.
@@ -442,9 +426,9 @@ impl PyCell {
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy", color_by="cell", outline="cell", axis_units="cm", colors=None, font_size=2, contour_kwargs=None))]
     pub fn plot(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
         color_by: &str,
         outline: Option<&str>,
@@ -454,7 +438,6 @@ impl PyCell {
         contour_kwargs: Option<Bound<'_, PyDict>>,
         py: pyo3::Python<'_>,
     ) -> pyo3::PyResult<crate::ui::PyInteractivePlot> {
-        yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
         use crate::geometry::PyGeometry;
         // Build a single-cell Geometry and delegate. Materialise the cell's
         // PyMaterial into the flat Vec that Geometry::new now expects.
@@ -485,7 +468,6 @@ impl PyCell {
             colors,
             font_size,
             contour_kwargs,
-            py,
         )
     }
 }

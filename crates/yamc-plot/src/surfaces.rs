@@ -2,7 +2,7 @@
 //! and produce a display-name table the viewer uses for hover tooltips.
 //!
 //! The viewer's hover handler does the actual nearest-surface lookup
-//! in JS (cheap per-mouse-move; see `viewer.js::surfacesAtPoint`); this
+//! in JS (cheap per-mouse-move; see `common.js::surfacesAtPoint`); this
 //! module is just responsible for the *name* one of the listed surfaces
 //! should show as.
 //!
@@ -15,13 +15,17 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use serde::Serialize;
 use yamc_geo::geometry::CsgGeometry;
 use yamc_geo::region::{HalfspaceType, RegionExpr};
 use yamc_geo::surface::{Surface, SurfaceKind};
 
 /// One row of the surface table the viewer sees.
+#[derive(Serialize)]
 pub struct SurfaceTableEntry {
+    /// In full, so the viewer can evaluate it at the pointer.
     pub surface: Arc<Surface>,
+    #[serde(rename = "name")]
     pub display_name: String,
 }
 
@@ -62,21 +66,16 @@ pub fn build_surface_table(csg: &CsgGeometry) -> Vec<SurfaceTableEntry> {
     out
 }
 
-/// Whether the browser samplers can evaluate every surface of `csg`.
-///
-/// `surfaceEval` (viewer.js, tally_viewer.js and the CSG worker in
-/// viewer_html.rs) knows planes, spheres, cylinders and z-tori only. For any
-/// other kind (e.g. a flux surface) the viewer keeps the image yamc rendered
-/// rather than re-sample, so the HTML has to carry that image.
+/// Whether the browser can evaluate every surface of `csg`: all kinds but the
+/// flux and implicit surfaces, for which common.js `surfaceEval` gives NaN. A
+/// page of a geometry with one keeps the image yamc rendered rather than
+/// re-sample, so has to carry that image.
 pub fn browser_can_sample(csg: &CsgGeometry) -> bool {
     fn evaluable(expr: &RegionExpr) -> bool {
         match expr {
-            RegionExpr::Halfspace(HalfspaceType::Above(s) | HalfspaceType::Below(s)) => matches!(
+            RegionExpr::Halfspace(HalfspaceType::Above(s) | HalfspaceType::Below(s)) => !matches!(
                 s.kind,
-                SurfaceKind::Plane { .. }
-                    | SurfaceKind::Sphere { .. }
-                    | SurfaceKind::Cylinder { .. }
-                    | SurfaceKind::ZTorus { .. }
+                SurfaceKind::Flux { .. } | SurfaceKind::Implicit { .. }
             ),
             RegionExpr::Union(a, b) | RegionExpr::Intersection(a, b) => {
                 evaluable(a) && evaluable(b)

@@ -121,7 +121,7 @@ _VTKHDF = ("to_vtkhdf", _m(
     "Write to a VTK-HDF file for ParaView."))
 
 # Methods added to _core classes at runtime in packages/yamc/python/yamc/__init__.py (monkey-
-# patched, so invisible to pyo3-stub-gen) plus the .plot()/interactive_plot()
+# patched, so invisible to pyo3-stub-gen) plus the .plot()
 # methods skipped in Rust (pyo3-stub-gen Option<&str>-default bug). Injected
 # here with import-clean signatures. class -> [(method_name, source_block)].
 INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
@@ -153,8 +153,8 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
     "Tracks": [("to_vtkhdf", _m(
         'to_vtkhdf(self, path: builtins.str, *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
         "Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."))],
-    "Tally": [_VTKHDF, ("interactive_plot", _m(
-        "interactive_plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot",
+    "Tally": [_VTKHDF, ("plot", _m(
+        "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot",
         "Render an interactive mesh-tally plot. See the docs for keyword arguments."))],
     "Model": [
         _VTKHDF,

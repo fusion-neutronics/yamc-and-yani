@@ -27,8 +27,6 @@ use crate::query::point_in_volume;
 #[derive(Deserialize)]
 struct GeoMeshJson {
     volumes: Vec<GeoMeshVolumeJson>,
-    global_min: [f64; 3],
-    global_max: [f64; 3],
 }
 
 #[cfg(feature = "wasm")]
@@ -66,8 +64,6 @@ struct VolumeBvhData {
 #[wasm_bindgen]
 pub struct WasmMeshPlotter {
     volumes: Vec<VolumeBvhData>,
-    global_min: [f64; 3],
-    global_max: [f64; 3],
 }
 
 #[cfg(feature = "wasm")]
@@ -136,17 +132,14 @@ impl WasmMeshPlotter {
             });
         }
 
-        Ok(WasmMeshPlotter {
-            volumes,
-            global_min: geo.global_min,
-            global_max: geo.global_max,
-        })
+        Ok(WasmMeshPlotter { volumes })
     }
 
     /// Sample a grid of points and return interleaved [cell_id, material_id, ...].
     ///
     /// `basis`: "xy", "xz", or "yz"
-    /// Returns an Int32Array of length `ph * pv * 2`.
+    /// Returns an Int32Array of length `ph * pv * 2`, the top row first. Each
+    /// pixel is sampled at its centre, as `yamc_geo::SliceGrid` does.
     #[wasm_bindgen(js_name = sampleGrid)]
     #[allow(clippy::too_many_arguments)]
     pub fn sample_grid(
@@ -166,17 +159,9 @@ impl WasmMeshPlotter {
         let half_v = wv / 2.0;
 
         for i in 0..pv {
-            let v = if pv > 1 {
-                half_v - wv * (i as f64) / ((pv - 1) as f64)
-            } else {
-                0.0
-            };
+            let v = half_v - wv * (f64::from(i) + 0.5) / f64::from(pv);
             for j in 0..ph {
-                let h = if ph > 1 {
-                    -half_h + wh * (j as f64) / ((ph - 1) as f64)
-                } else {
-                    0.0
-                };
+                let h = wh * (f64::from(j) + 0.5) / f64::from(ph) - half_h;
 
                 let (px, py, pz) = match basis {
                     "xz" => (ox + h, oy, oz + v),
@@ -217,21 +202,6 @@ impl WasmMeshPlotter {
         }
 
         data
-    }
-
-    /// Return the global bounding box as [cx, cy, cz, wx, wy, wz].
-    #[wasm_bindgen(js_name = boundingBox)]
-    pub fn bounding_box(&self) -> Vec<f64> {
-        let mn = self.global_min;
-        let mx = self.global_max;
-        vec![
-            (mn[0] + mx[0]) / 2.0,
-            (mn[1] + mx[1]) / 2.0,
-            (mn[2] + mx[2]) / 2.0,
-            mx[0] - mn[0],
-            mx[1] - mn[1],
-            mx[2] - mn[2],
-        ]
     }
 }
 

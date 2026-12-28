@@ -1332,9 +1332,9 @@ impl PyMeshGeometry {
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy", color_by="cell", outline="cell", axis_units="cm", colors=None, font_size=2, contour_kwargs=None))]
     pub fn plot(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
         color_by: &str,
         outline: Option<&str>,
@@ -1344,103 +1344,26 @@ impl PyMeshGeometry {
         contour_kwargs: Option<pyo3::prelude::Bound<'_, pyo3::types::PyDict>>,
         py: pyo3::Python<'_>,
     ) -> PyResult<crate::ui::PyInteractivePlot> {
-        yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
-        use crate::ui::{
-            build_interactive_html, parse_colors_ids_cells_materials, parse_contour_kwargs,
-            InteractiveViewParams, PyInteractivePlot, SourceParams,
-        };
-        use yamc::geometry::conversion::mesh_geometry_to_geo_mesh;
-
-        let contour = parse_contour_kwargs(contour_kwargs.as_ref())?;
-        let color_map = parse_colors_ids_cells_materials(colors)?;
-        let source = SourceParams::default();
         let bbox = self.inner.bounding_box();
-        let params = crate::id_map_helper::parse_sample_slice_params(
+        let params = crate::ui::view_params(
+            &bbox,
             origin,
             width,
             resolution,
             basis,
-            &bbox,
-            crate::id_map_helper::PLOT_PIXELS,
-            py,
-        )?;
-
-        let geo_mesh = mesh_geometry_to_geo_mesh(&self.inner);
-        let geometry_json = serde_json::to_string(&geo_mesh)
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-
-        let mut cell_names = std::collections::HashMap::new();
-        let mut material_names = std::collections::HashMap::new();
-        for vol in &geo_mesh.volumes {
-            cell_names.insert(vol.cell_id, format!("Volume {}", vol.cell_id));
-            if vol.material_id != -1
-                && let Some(ref name) = vol.material_name
-            {
-                material_names.insert(vol.material_id, name.clone());
-            }
-        }
-
-        let view_params = InteractiveViewParams {
-            origin: params.origin,
-            width: params.width,
-            total_pixels: params.pixels.0 * params.pixels.1,
-            basis: params.basis.clone(),
-            color_by: color_by.to_string(),
-            outline: outline.map(|s| s.to_string()),
-            axis_units: axis_units.to_string(),
-            bbox_widths: self.inner.bounding_box().width(),
-            outline_color: contour.colors.clone(),
-            outline_thickness: contour.linewidths,
-            n_samples: None,
-            plane_tolerance: 1.0,
-            source_color: source.color.clone(),
-            source_size: source.size,
-        };
-
-        // Pre-sample the initial view with native Rust (BVH)
-        let presampled = {
-            use crate::id_map_helper::{cell_to_ids, generate_presampled_grid};
-            let mesh = &self.inner;
-            generate_presampled_grid(&params, |point| {
-                mesh.find_cell_index(point)
-                    .map(|idx| cell_to_ids(&mesh.cells[idx], &mesh.materials))
-                    .unwrap_or((-1, -1))
-            })
-        };
-
-        let html = build_interactive_html(
-            &geometry_json,
-            "mesh",
-            crate::ui::mesh_engine(py)?.as_ref(),
-            &view_params,
-            &cell_names,
-            &material_names,
-            color_map.as_ref(),
-            None,
-            Some(&presampled),
-            // A pure mesh geometry has no bodies; the WASM mesh sampler
-            // resolves its volumes directly.
-            false,
-            // Mesh geometries don't carry CSG surfaces to hover over.
-            None,
-        );
-
-        PyInteractivePlot::new(
-            html,
-            &presampled,
             color_by,
             outline,
-            color_map.as_ref(),
-            params.origin,
-            params.width,
-            basis,
             axis_units,
-            font_size,
-            &contour.colors,
-            contour.linewidths,
+            colors,
+            contour_kwargs.as_ref(),
+        )?;
+        crate::ui::PyInteractivePlot::new(
+            &crate::ui::mesh_plot_geometry(py, &self.inner)?,
+            &params,
+            |point| self.inner.ids_at(point),
             None,
-            &cell_names,
-            &material_names,
+            &[],
+            font_size,
         )
     }
 
