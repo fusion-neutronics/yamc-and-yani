@@ -59,9 +59,9 @@ use std::time::Instant;
 
 use yamc_gpu::common::tallies::TallyVarianceMode;
 use yamc_gpu::common::tallies::{
-    efunc_table_len, per_mt_fixed_point_scales, TalliesPack, DEFAULT_FIXED_POINT_SCALE,
-    KERMA_FIXED_POINT_SCALE, MESH_CYLINDRICAL, MESH_NONE, MESH_RECT_ROWMAJOR, NOT_IN_TALLY,
-    SCORE_CURRENT, SCORE_FLUX, SCORE_PER_MT, SCORE_TOTAL,
+    efunc_table_len, per_mt_fixed_point_scales, windowed_fixed_point_scale, TalliesPack,
+    DEFAULT_FIXED_POINT_SCALE, KERMA_FIXED_POINT_SCALE, MESH_CYLINDRICAL, MESH_NONE,
+    MESH_RECT_ROWMAJOR, NOT_IN_TALLY, SCORE_CURRENT, SCORE_FLUX, SCORE_PER_MT, SCORE_TOTAL,
 };
 use yamc_gpu::neutron::transport_inputs::TransportInputs;
 #[cfg(not(target_os = "macos"))]
@@ -979,7 +979,14 @@ fn run_on_gpu_dispatch(
     let pack = if validated.is_empty() {
         TalliesPack::dummy_single_bin(n_cells as u32)
     } else {
-        build_tallies_pack(&validated, geometry, n_cells, &score_mts, &per_mt_scales)?
+        build_tallies_pack(
+            &validated,
+            geometry,
+            n_cells,
+            &score_mts,
+            &per_mt_scales,
+            windowed(model, Some(ParticleType::Neutron)),
+        )?
     };
 
     let max_steps = model.gpu_max_steps_per_particle;
@@ -1555,6 +1562,18 @@ fn urr_stream_key(geometry: &Geometry, name: &str) -> u32 {
         .map_or(u32::MAX, |n| n.urr_stream_key())
 }
 
+/// Whether `model` runs `particle` under weight windows, or either particle
+/// when `None`. A run of one particle under its windows, and a run of both
+/// always, accumulates each source particle in tally words of its own.
+fn windowed(model: &Model, particle: Option<ParticleType>) -> bool {
+    model.variance_reduction.iter().any(|vr| match vr {
+        crate::variance_reduction::VarianceReduction::WeightWindowBounds(w) => {
+            particle.is_none_or(|p| w.particle == p)
+        }
+        _ => false,
+    })
+}
+
 /// Translate the validated tallies into a flat `TalliesPack` for the
 /// kernel. Builds the per-tally cell-bin map (every geom cell either
 /// indexes into the tally's cell bins or is `NOT_IN_TALLY`), the
@@ -1566,6 +1585,7 @@ fn build_tallies_pack(
     n_geom_cells: usize,
     score_slots: &[ScoreSlot<'_>],
     per_mt_scales: &[f64],
+    windowed: bool,
 ) -> Result<TalliesPack, GpuDispatchError> {
     let n_tallies = validated.len();
     let mut score_kinds = Vec::with_capacity(n_tallies);
@@ -1689,7 +1709,11 @@ fn build_tallies_pack(
                 .unwrap_or(DEFAULT_FIXED_POINT_SCALE),
             None => DEFAULT_FIXED_POINT_SCALE,
         };
-        fixed_point_scales.push(scale);
+        fixed_point_scales.push(if windowed {
+            windowed_fixed_point_scale(scale)
+        } else {
+            scale
+        });
 
         // Spatial-bin map. The kernel has one spatial dimension per tally
         // (`cell_to_bin`, indexed by geometry cell), and BOTH the CellFilter
@@ -3918,7 +3942,14 @@ pub(super) fn run_on_gpu_photon(
     let mut pack = if validated.is_empty() {
         TalliesPack::dummy_single_bin(n_cells as u32)
     } else {
-        build_tallies_pack(&validated, geometry, n_cells, &[], &[])?
+        build_tallies_pack(
+            &validated,
+            geometry,
+            n_cells,
+            &[],
+            &[],
+            windowed(model, Some(ParticleType::Photon)),
+        )?
     };
     // Refinement A: raw MT into score_data so the photon kernel switches on it.
     if !validated.is_empty() {
@@ -4244,7 +4275,14 @@ fn run_on_gpu_coupled(
     let pack_n = if validated_n.is_empty() {
         TalliesPack::dummy_single_bin(n_cells as u32)
     } else {
-        build_tallies_pack(&validated_n, geometry, n_cells, &score_mts, &per_mt_scales)?
+        build_tallies_pack(
+            &validated_n,
+            geometry,
+            n_cells,
+            &score_mts,
+            &per_mt_scales,
+            windowed(model, None),
+        )?
     };
 
     // Coupled photon-production inputs (prompt) and N1S decay-photon inputs are
@@ -4291,7 +4329,14 @@ fn run_on_gpu_coupled(
     let mut pack_p = if validated_p.is_empty() {
         TalliesPack::dummy_single_bin(n_cells as u32)
     } else {
-        build_tallies_pack(&validated_p, geometry, n_cells, &[], &[])?
+        build_tallies_pack(
+            &validated_p,
+            geometry,
+            n_cells,
+            &[],
+            &[],
+            windowed(model, None),
+        )?
     };
     // Photon kernel reads the raw MT out of `score_data` (refinement A), same
     // convention as `run_on_gpu_photon`.
@@ -4796,7 +4841,14 @@ fn run_on_gpu_mixed(
     let pack_n = if validated_n.is_empty() {
         TalliesPack::dummy_single_bin(n_cells as u32)
     } else {
-        build_tallies_pack(&validated_n, geometry, n_cells, &score_mts, &per_mt_scales)?
+        build_tallies_pack(
+            &validated_n,
+            geometry,
+            n_cells,
+            &score_mts,
+            &per_mt_scales,
+            windowed(model, None),
+        )?
     };
     let vr = vr_inputs(model);
     let photon_vr = photon_vr_inputs(model);
@@ -4817,7 +4869,14 @@ fn run_on_gpu_mixed(
     let mut pack_p = if validated_p.is_empty() {
         TalliesPack::dummy_single_bin(n_cells as u32)
     } else {
-        build_tallies_pack(&validated_p, geometry, n_cells, &[], &[])?
+        build_tallies_pack(
+            &validated_p,
+            geometry,
+            n_cells,
+            &[],
+            &[],
+            windowed(model, None),
+        )?
     };
     if !validated_p.is_empty() {
         for (i, v) in validated_p.iter().enumerate() {
@@ -6395,7 +6454,7 @@ mod tests {
         let t = nuclide_tally(&["(n,gamma)"], &["W186", "total"]);
         let v = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
         let slots = collect_score_mts(&v);
-        let pack = build_tallies_pack(&v, &one_cell_geometry(), 1, &slots, &[]).unwrap();
+        let pack = build_tallies_pack(&v, &one_cell_geometry(), 1, &slots, &[], false).unwrap();
         assert_eq!(pack.score_mt, vec![102, 102]);
         assert_eq!(pack.score_urr_key, vec![u32::MAX, 0]);
         // Each entry reads its own slot of the score table.
@@ -6413,7 +6472,7 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert!(v[0].scores_nothing && !v[1].scores_nothing);
         assert!(collect_score_mts(&v).iter().all(|&(_, n)| n.is_none()));
-        let pack = build_tallies_pack(&v, &one_cell_geometry(), 1, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&v, &one_cell_geometry(), 1, &[], &[], false).unwrap();
         assert_eq!(pack.cell_to_bin, vec![NOT_IN_TALLY, 0]);
     }
 
@@ -6468,8 +6527,12 @@ mod tests {
             crate::geo::Region::new_from_halfspace(crate::geo::HalfspaceType::Below(sphere));
         let cell = crate::geometry::cell::Cell::new(Some(1), region, None, None);
         let geometry = crate::geometry::Geometry::new(vec![cell], Vec::new()).unwrap();
-        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[], false).unwrap();
         assert_eq!(pack.is_collision, vec![1]);
+        // Under weight windows a tally word holds one source particle, in finer
+        // steps.
+        let fine = build_tallies_pack(&validated, &geometry, 1, &[], &[], true).unwrap();
+        assert!(fine.fixed_point_scales[0] > 1e3 * pack.fixed_point_scales[0]);
     }
 
     #[test]
@@ -6492,7 +6555,7 @@ mod tests {
             crate::geo::Region::new_from_halfspace(crate::geo::HalfspaceType::Below(sphere));
         let cell = crate::geometry::cell::Cell::new(Some(1), region, None, None);
         let geometry = crate::geometry::Geometry::new(vec![cell], Vec::new()).unwrap();
-        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[], false).unwrap();
         assert_eq!(pack.is_collision, vec![0]);
     }
 
@@ -6653,7 +6716,7 @@ mod tests {
             &[(1, Some(0)), (2, Some(1)), (3, Some(0))],
             vec![bare_material(10), bare_material(20)],
         );
-        let pack = build_tallies_pack(&validated, &geometry, 3, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 3, &[], &[], false).unwrap();
         assert_eq!(pack.n_cells_per_tally, vec![2]);
         assert_eq!(pack.cell_to_bin, vec![0, 1, 0]);
         assert_eq!(pack.out_offsets, vec![0, 2]);
@@ -6670,7 +6733,7 @@ mod tests {
             &[(1, Some(0)), (2, Some(1)), (3, None)],
             vec![bare_material(10), bare_material(20)],
         );
-        let pack = build_tallies_pack(&validated, &geometry, 3, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 3, &[], &[], false).unwrap();
         assert_eq!(pack.n_cells_per_tally, vec![1]);
         assert_eq!(pack.cell_to_bin, vec![NOT_IN_TALLY, 0, NOT_IN_TALLY]);
     }
@@ -6683,7 +6746,7 @@ mod tests {
         let t = material_tally(vec![10, 99], None);
         let validated = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
         let geometry = geometry_with_materials(&[(1, Some(0))], vec![bare_material(10)]);
-        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[], false).unwrap();
         assert_eq!(
             pack.n_cells_per_tally,
             vec![2],
@@ -6712,7 +6775,7 @@ mod tests {
             &[(1, Some(0)), (2, Some(1)), (3, Some(0))],
             vec![bare_material(10), bare_material(20)],
         );
-        let pack = build_tallies_pack(&validated, &geometry, 3, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 3, &[], &[], false).unwrap();
         assert_eq!(pack.n_cells_per_tally, vec![6]);
         // cell_bin * 2 + material_bin: (0,0) -> 0, (1,1) -> 3, (2,0) -> 4.
         assert_eq!(pack.cell_to_bin, vec![0, 3, 4]);
@@ -6908,7 +6971,8 @@ mod tests {
         let y = vec![1.0, 2.0, 3.0, 4.0];
         let t = efunc_tally(energy.clone(), y.clone());
         let validated = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
-        let pack = build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[]).unwrap();
+        let pack =
+            build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[], false).unwrap();
 
         // `[n_points, mode, energy[n], words[4*(n-1)]]`.
         assert_eq!(pack.efunc_offsets, vec![0, efunc_table_len(4) as u32]);
@@ -6951,7 +7015,8 @@ mod tests {
         let y = vec![0.0, 2.0, 100.0, 10.0, 80.0, 1.0];
         let t = efunc_tally_with(energy, y, yamc_tallies::Interpolation::LogLog);
         let validated = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
-        let pack = build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[]).unwrap();
+        let pack =
+            build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[], false).unwrap();
         let filter = t.get_energy_function_filter().unwrap();
         assert_eq!(
             pack.efunc_params[1],
@@ -6970,7 +7035,8 @@ mod tests {
         // tally must leave the offsets equal rather than pushing a placeholder.
         let t = tally_with_score(vec![1], "flux".parse().unwrap());
         let validated = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
-        let pack = build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[]).unwrap();
+        let pack =
+            build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[], false).unwrap();
         assert_eq!(pack.efunc_offsets, vec![0, 0]);
         assert!(pack.efunc_params.is_empty());
     }
@@ -6984,7 +7050,8 @@ mod tests {
         let y = vec![0.5, 2.0, 7.0, 3.0];
         let t = efunc_tally(energy.clone(), y.clone());
         let validated = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
-        let pack = build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[]).unwrap();
+        let pack =
+            build_tallies_pack(&validated, &one_cell_geometry(), 1, &[], &[], false).unwrap();
         let filter = t.get_energy_function_filter().unwrap();
 
         for &e in &[0.5, 1.0, 5.5, 10.0, 55.0, 100.0, 550.0, 1000.0, 1000.1] {
@@ -7208,7 +7275,7 @@ mod tests {
         );
         let tallies = [flux, current];
         let validated = validate_tallies(&tallies, ParticleType::Neutron).unwrap();
-        let pack = build_tallies_pack(&validated, &geometry, 2, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 2, &[], &[], false).unwrap();
         use yamc_gpu::common::tallies::{CURRENT_NET, ESTIMATOR_SURFACE};
         assert_eq!(pack.is_collision, vec![0, ESTIMATOR_SURFACE]);
         assert!(pack.has_surface_tallies());
@@ -7227,7 +7294,7 @@ mod tests {
         let geometry = geometry_with_materials(&[(1, None)], Vec::new());
         let t = flux_tally_cell_energy(vec![1], vec![1e-3, 1.0, 1e3]);
         let validated = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
-        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[]).unwrap();
+        let pack = build_tallies_pack(&validated, &geometry, 1, &[], &[], false).unwrap();
         assert!(pack.surface_to_bin.is_empty() && !pack.has_surface_tallies());
     }
 
@@ -7236,7 +7303,7 @@ mod tests {
         let geometry = geometry_with_materials(&[(1, None)], Vec::new());
         let t = surface_tally(vec![1, 99], yamc_tallies::CurrentScore::ABOVE, None);
         let validated = validate_tallies(std::slice::from_ref(&t), ParticleType::Neutron).unwrap();
-        let err = build_tallies_pack(&validated, &geometry, 1, &[], &[]).unwrap_err();
+        let err = build_tallies_pack(&validated, &geometry, 1, &[], &[], false).unwrap_err();
         assert!(matches!(
             err,
             GpuDispatchError::SurfaceNotInGeometry { surface_id: 99, .. }
