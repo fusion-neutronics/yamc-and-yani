@@ -3,6 +3,7 @@
 
 use super::distributions::*;
 use super::*;
+use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_nuclide::nuclide::{Nuclide, SCATTERING_MTS_NON_INELASTIC};
@@ -722,6 +723,13 @@ pub fn finest_energy_grid<'a>(
     best.ok_or_else(|| NuclideXsError::MissingEnergyGrid(temperature.to_string()))
 }
 
+/// `f` at every energy of `grid`, over the rayon threads. A material's grid can
+/// hold hundreds of thousands of points, and each point's value depends on
+/// nothing but its energy, so the result is the serial loop's.
+fn on_grid<T: Send>(grid: &[f64], f: impl Fn(f64) -> T + Sync + Send) -> Vec<T> {
+    grid.par_iter().with_min_len(2048).map(|&e| f(e)).collect()
+}
+
 /// Aggregate macroscopic cross sections across nuclides weighted by
 /// atomic densities. Returns a single `GpuNuclideXs` representing the
 /// material as one effective lookup.
@@ -834,14 +842,14 @@ pub fn extract_material_xs(
             .ok_or(NuclideXsError::MissingAtomicWeightRatio)?;
 
         let bound = thermal_of(thermal, n);
-        for (i, &e) in energy_grid.iter().enumerate() {
-            let (xs_e, xs_t) = match bound {
-                Some(t) => bound_elastic_and_total_at(nuclide, temp_idx, e, t),
-                None => (
-                    elastic.cross_section_at(e).unwrap_or(0.0),
-                    total_xs_at(nuclide, temp_idx, e),
-                ),
-            };
+        let at_grid = on_grid(&energy_grid, |e| match bound {
+            Some(t) => bound_elastic_and_total_at(nuclide, temp_idx, e, t),
+            None => (
+                elastic.cross_section_at(e).unwrap_or(0.0),
+                total_xs_at(nuclide, temp_idx, e),
+            ),
+        });
+        for (i, (xs_e, xs_t)) in at_grid.into_iter().enumerate() {
             xs_elastic_total[i] += density * xs_e;
             xs_total_aggregate[i] += density * xs_t;
         }
@@ -856,8 +864,9 @@ pub fn extract_material_xs(
                 if rxn.redundant {
                     continue;
                 }
-                for (i, &e) in energy_grid.iter().enumerate() {
-                    xs_inelastic_total[i] += density * rxn.cross_section_at(e).unwrap_or(0.0);
+                let xs = on_grid(&energy_grid, |e| rxn.cross_section_at(e).unwrap_or(0.0));
+                for (total, xs) in xs_inelastic_total.iter_mut().zip(xs) {
+                    *total += density * xs;
                 }
             }
         }
@@ -875,8 +884,8 @@ pub fn extract_material_xs(
                 }
                 let off = slot * n_coarse;
                 let mut peak_xs = 0.0;
-                for (i, &e) in coarse_grid.iter().enumerate() {
-                    let xs = rxn.cross_section_at(e).unwrap_or(0.0);
+                let xs_at = on_grid(&coarse_grid, |e| rxn.cross_section_at(e).unwrap_or(0.0));
+                for (i, &xs) in xs_at.iter().enumerate() {
                     xs_inelastic_per_mt[off + i] += density * xs;
                     if xs > peak_xs {
                         peak_xs = xs;
@@ -909,7 +918,7 @@ pub fn extract_material_xs(
                     let yield_curve = neutron_product.product_yield.as_ref();
                     for (i, &e) in coarse_grid.iter().enumerate() {
                         let y = yield_curve.map(|c| c.evaluate(e)).unwrap_or(1.0);
-                        let xs = rxn_ref.cross_section_at(e).unwrap_or(0.0);
+                        let xs = xs_at[i];
                         yield_sigma_per_mt[off + i] += density * xs * y;
                         yield_weight_per_mt[off + i] += density * xs;
                     }
@@ -1618,7 +1627,13 @@ pub fn extract_per_nuclide_inelastic(
         let mut nuc_nu_sigma_f: Vec<f64> = Vec::with_capacity(n_grid);
         let mut nuc_nu_d_sigma_f: Vec<f64> = Vec::with_capacity(n_grid);
         let delayed = nuclide.delayed_neutrons(temperature);
-        for &e in fine_grid {
+        let inelastic: Vec<&Reaction> = MT_SLOTS
+            .iter()
+            .filter_map(|mt| reactions.get(mt))
+            .map(|rxn| rxn.as_ref())
+            .filter(|rxn| !rxn.redundant)
+            .collect();
+        let at_grid = on_grid(fine_grid, |e| {
             let (xs_e, xs_t) = match thermal_of(thermal, n) {
                 Some(t) => bound_elastic_and_total_at(nuclide, temp_idx, e, t),
                 None => (
@@ -1629,14 +1644,8 @@ pub fn extract_per_nuclide_inelastic(
             let s_e = density * xs_e;
             let s_t = density * xs_t;
             let mut s_i = 0.0_f64;
-            for (slot, &mt) in MT_SLOTS.iter().enumerate() {
-                if let Some(rxn) = reactions.get(&mt) {
-                    if rxn.redundant {
-                        continue;
-                    }
-                    let _ = slot;
-                    s_i += density * rxn.cross_section_at(e).unwrap_or(0.0);
-                }
+            for rxn in &inelastic {
+                s_i += density * rxn.cross_section_at(e).unwrap_or(0.0);
             }
             let mut s_f = 0.0_f64;
             let mut xs_f_micro = 0.0_f64;
@@ -1668,6 +1677,9 @@ pub fn extract_per_nuclide_inelastic(
                 }
             }
             let s_a = (s_t - s_e - s_i - s_f).max(0.0);
+            [s_e, s_i, s_f, s_a, xs_f_micro, nu_sigma_f, nu_d_sigma_f]
+        });
+        for [s_e, s_i, s_f, s_a, xs_f_micro, nu_sigma_f, nu_d_sigma_f] in at_grid {
             pool.sigma_elastic.push(s_e);
             pool.sigma_inelastic.push(s_i);
             pool.sigma_fission.push(s_f);
@@ -1701,8 +1713,8 @@ pub fn extract_per_nuclide_inelastic(
                 }
                 let off = slot * n_coarse;
                 let mut peak_xs = 0.0_f64;
-                for (i, &e) in coarse_grid.iter().enumerate() {
-                    let xs = rxn.cross_section_at(e).unwrap_or(0.0);
+                let xs_at = on_grid(coarse_grid, |e| rxn.cross_section_at(e).unwrap_or(0.0));
+                for (i, &xs) in xs_at.iter().enumerate() {
                     nuc_xs_per_mt[off + i] = density * xs;
                     if xs > peak_xs {
                         peak_xs = xs;
@@ -1717,7 +1729,7 @@ pub fn extract_per_nuclide_inelastic(
                     let yield_curve = neutron_product.product_yield.as_ref();
                     for (i, &e) in coarse_grid.iter().enumerate() {
                         let y = yield_curve.map(|c| c.evaluate(e)).unwrap_or(1.0);
-                        let xs = rxn.cross_section_at(e).unwrap_or(0.0);
+                        let xs = xs_at[i];
                         yield_sigma_per_mt[off + i] += density * xs * y;
                         yield_weight_per_mt[off + i] += density * xs;
                     }
