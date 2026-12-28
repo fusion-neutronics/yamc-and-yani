@@ -19,7 +19,7 @@
 // Needs `node build.mjs` first, and the repository's fixtures:
 //   python3 scripts/fetch_test_fixtures.py   (at the repository root)
 // The Python tab's checks read those too, or what `node
-// scripts/fetch-fixtures.mjs` downloads into .fixtures/ (see serve.mjs).
+// scripts/fetch-fixtures.mjs` downloads into .fixtures/ (see ../serve.mjs).
 
 import { chromium } from "playwright";
 import { readFile, writeFile } from "node:fs/promises";
@@ -41,12 +41,12 @@ import { SHARE_FLOOR, coolingLabel, shareTable } from "./src/tables.js";
 import { SOURCE, SPECTRA } from "./src/spectra.js";
 import { CREDITS, LIBRARIES, citations, citeListHtml, citePython, citeTitle, doiUrl } from "./src/libraries.js";
 import { durationToSeconds, initSync } from "../../crates/yani-wasm/pkg/yani_wasm.js";
-import { serve, FETCHED_FIXTURES } from "./serve.mjs";
+import { serve, FETCHED_FIXTURES } from "../serve.mjs";
 
-// Core's downloaded test fixtures. Override with YANI_FIXTURES; the default is
+// Core's downloaded test fixtures. Override with YAMC_FIXTURES; the default is
 // a sibling checkout, which is where they land after
 // `python3 scripts/fetch_test_fixtures.py` at the repository root.
-const FIXTURES = process.env.YANI_FIXTURES || "../../crates/yamc/tests";
+const FIXTURES = process.env.YAMC_FIXTURES || "../../crates/yamc/tests";
 const CHAIN = `${FIXTURES}/transmutation-endf-b8.1-sfr.arrow`;
 const ORIGIN = "https://yamc-data.xsplot.com";
 
@@ -1289,7 +1289,7 @@ async function main() {
   const haveFixtures = existsSync(`${CHAIN}/decay/nuclides.arrow`);
   if (!haveFixtures) {
     console.log(`note  no fixtures at ${CHAIN}: skipping the transmutation`);
-    console.log("note  set YANI_FIXTURES, or run scripts/fetch_test_fixtures.py at the repository root");
+    console.log("note  set YAMC_FIXTURES, or run scripts/fetch_test_fixtures.py at the repository root");
   }
 
   // Only pin the binary when this environment ships one at a fixed path. On a
@@ -2741,7 +2741,7 @@ async function checkPythonTab(browser) {
 
     if (!haveIron) {
       console.log(`note  no Fe56 and chain fixtures under ${FIXTURES} or ${FETCHED_FIXTURES}: skipping the Python runs`);
-      console.log("note  run node scripts/fetch-fixtures.mjs, or set YANI_FIXTURES");
+      console.log("note  run node scripts/fetch-fixtures.mjs, or set YAMC_FIXTURES");
     } else {
       // -- The iron example ------------------------------------------------
       // One click, as a first visitor would.

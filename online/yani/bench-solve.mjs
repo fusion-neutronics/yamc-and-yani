@@ -18,14 +18,14 @@ import { chromium } from "playwright";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 
-const FIXTURES = process.env.YANI_FIXTURES || "../../crates/yamc/tests";
+const FIXTURES = process.env.YAMC_FIXTURES || "../../crates/yamc/tests";
 const CHAIN = `${FIXTURES}/transmutation-endf-b8.1-sfr.arrow`;
 const ORIGIN = "https://yamc-data.xsplot.com";
 const label = process.argv[2] || "run";
 const repeats = Number(process.argv[3] || 6);
 
 if (!existsSync(`${CHAIN}/decay/nuclides.arrow`)) {
-  console.error(`no fixtures at ${CHAIN}: set YANI_FIXTURES, or run scripts/fetch_test_fixtures.py at the repository root`);
+  console.error(`no fixtures at ${CHAIN}: set YAMC_FIXTURES, or run scripts/fetch_test_fixtures.py at the repository root`);
   process.exit(2);
 }
 

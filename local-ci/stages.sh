@@ -221,7 +221,7 @@ stage_pyodide() {
             npm ci
             npx playwright install chromium
             node scripts/fetch-fixtures.mjs .fixtures
-            YAMC_FIXTURES=.fixtures YANI_FIXTURES=.fixtures node verify.mjs
+            YAMC_FIXTURES=.fixtures node verify.mjs
             [ $p = yani ] || YAMC_FIXTURES=.fixtures node scripts/check-download-sizes.mjs
         )
     done

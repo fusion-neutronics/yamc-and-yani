@@ -1,4 +1,5 @@
-// Rebuild vendor/codemirror.js from the versions pinned in package-lock.json.
+// Rebuild ../vendor/codemirror.js, which both pages use, from the versions
+// pinned in package-lock.json.
 //
 // The bundle is committed, so `node build.mjs` and the Pages
 // workflow need no npm install to produce the page. Run this after bumping a
@@ -14,8 +15,8 @@ const result = await build({
   format: "esm",
   minify: true,
   legalComments: "eof",
-  outfile: new URL("../vendor/codemirror.js", import.meta.url).pathname,
+  outfile: new URL("../../vendor/codemirror.js", import.meta.url).pathname,
   metafile: true,
 });
 const bytes = Object.values(result.metafile.outputs)[0].bytes;
-console.log(`vendor/codemirror.js  ${(bytes / 1024).toFixed(0)} kB`);
+console.log(`../vendor/codemirror.js  ${(bytes / 1024).toFixed(0)} kB`);

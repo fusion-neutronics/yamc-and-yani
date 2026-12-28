@@ -21,7 +21,7 @@
 
 import { chromium } from "playwright";
 
-import { serve } from "../serve.mjs";
+import { serve } from "../../serve.mjs";
 
 const args = process.argv.slice(2);
 const live = args.includes("--live");
