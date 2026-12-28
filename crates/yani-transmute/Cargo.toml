@@ -1,10 +1,10 @@
 [package]
 name = "yani-transmute"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Transmutation and activation driver over the yani solver -- irradiation schedules, multigroup spectrum collapse, per-material inventories"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 # Integration tests are listed below: see tests/integration.rs.
 autotests = false
 
@@ -32,7 +32,7 @@ yamc-units = { path = "../yamc-units" }
 yamc-materials = { path = "../yamc-materials" }
 # The regulatory clearance tables, for how long an inventory takes to clear.
 # Pure Rust, so the wasm build keeps it.
-radiological-material-clearance-finder = "0.2"
+radiological-material-clearance-finder.workspace = true
 # The displacement threshold energies and the NRT conversion, shared with the
 # transport side's damage-energy tally. Already reached through
 # `yamc-materials`, so the edge adds nothing to the build.
@@ -43,12 +43,12 @@ yamc-nuclide = { path = "../yamc-nuclide" }
 # saving a result adds no crate to the tree, wasm included. `float_roundtrip`
 # (which `yamc` already turns on) so every f64 in the JSON metadata parses back
 # to the bits it was written from.
-arrow-array = "60"
-arrow-ipc = "60"
-arrow-schema = "60"
-serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = { version = "1.0.129", features = ["float_roundtrip"] }
-sha2 = "0.10"
+arrow-array.workspace = true
+arrow-ipc.workspace = true
+arrow-schema.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
 
 # Split on target the way `yani/Cargo.toml` splits faer, and for the same
 # reason: rayon has no thread pool on wasm32, where the browser has one thread
@@ -57,16 +57,16 @@ sha2 = "0.10"
 # cannot drift apart. No feature flag: this is a target-level concern, not a
 # user-tunable knob.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rayon = "1.10"
+rayon.workspace = true
 # The dense symmetric eigensolver and matrix products behind every covariance
 # factorization and nearest-correlation repair, split on target as `yani`
 # splits it (and already in the build through it, so the edge adds nothing).
 # Its parallelism runs at a fixed degree on a pool of its own (see
 # `covariance_sample::dense_eigen`).
-faer = { version = "0.24", default-features = false, features = ["std", "rayon"] }
+faer = { workspace = true, features = ["rayon"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-faer = { version = "0.24", default-features = false, features = ["std"] }
+faer.workspace = true
 
 [features]
 download = ["yamc-nuclide/download", "yamc-materials/download"]
@@ -82,12 +82,12 @@ debug_transmutation = []
 # real converter from the committed ENDF fixture. No cycle: `yamc-convert` does
 # not depend on this crate.
 yamc-convert = { path = "../yamc-convert" }
-lzma-rs = "0.3"
-tempfile = "3"
+lzma-rs.workspace = true
+tempfile.workspace = true
 # Explicit thread pools for the thread-count determinism test. A dev-dependency
 # rather than a target-split one: dev-deps are not built for wasm32, so there is
 # no wasm build to keep working here.
-rayon = "1.10"
+rayon.workspace = true
 # Resolves the nuclear-data fixture cache the same way the loader does,
 # rather than through `HOME` alone.
 yamc-test-cache = { path = "../yamc-test-cache" }

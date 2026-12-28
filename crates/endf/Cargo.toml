@@ -2,9 +2,9 @@
 name = "endf"
 description = "Parser for ENDF-6 formatted evaluated nuclear data files"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
+license.workspace = true
 repository = "https://github.com/fusion-energy/yamc-and-yani"
 readme = "README.md"
 keywords = ["endf", "nuclear", "ace", "physics", "parser"]
@@ -27,7 +27,7 @@ categories = ["science", "parser-implementations"]
 # commit, and a test checks the two agree.
 [dependencies]
 # `erfc` for the free-gas Doppler kernel: `f64::erfc` is not stable.
-libm = "0.2.16"
+libm.workspace = true
 rustjoy = { git = "https://github.com/nuclidahq/rustjoy", rev = "10d565856fcc4dbfdf5a8f618501ba9118fed51a", optional = true }
 
 [features]
@@ -39,11 +39,10 @@ njoy = ["dep:rustjoy"]
 # one), and this reads them and writes the goldens. Pure Rust, so there is no C
 # toolchain to have, and unlike `lzma-rs` its encoder actually compresses.
 [dev-dependencies]
-lzma-rust2 = "0.21"
+lzma-rust2.workspace = true
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true
 
 [[test]]
 name = "integration"

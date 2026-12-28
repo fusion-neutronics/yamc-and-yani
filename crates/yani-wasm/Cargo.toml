@@ -1,10 +1,10 @@
 [package]
 name = "yani-wasm"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "WebAssembly bindings for yani -- transmutation and activation in the browser"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 
 [lib]
 name = "yani_wasm"
@@ -21,18 +21,17 @@ yani-decay = { path = "../yani-decay" }
 yamc-materials = { path = "../yamc-materials" }
 yamc-nuclide = { path = "../yamc-nuclide" }
 yamc-units = { path = "../yamc-units" }
-serde_json = "1.0"
-wasm-bindgen = "0.2"
-console_error_panic_hook = "0.1"
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+console_error_panic_hook.workspace = true
 
 [dev-dependencies]
-wasm-bindgen-test = "0.3"
+wasm-bindgen-test.workspace = true
 # The writer of the byte-range index, so the round-trip test can build the
 # ranges the browser reads out of `version.json` and hand the solver the spliced
 # stream they produce. Fixtures predate the index, so it is computed rather than
 # read. Dev-only: nothing in the wasm build depends on the converter.
 yamc-convert = { path = "../yamc-convert" }
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true

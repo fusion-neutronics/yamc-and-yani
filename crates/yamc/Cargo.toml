@@ -1,10 +1,10 @@
 [package]
 name = "yamc"
 version = "0.3.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Yet Another Monte Carlo code for neutron transport simulations"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 exclude = [
     "*.py",
     "examples/python/",
@@ -21,26 +21,26 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-once_cell = "1.21.3"
-rand = "0.10"
+once_cell.workspace = true
+rand.workspace = true
 rand_chacha = { version = "0.10", optional = true }
-rayon = "1.10"
+rayon.workspace = true
 parking_lot = "0.12"
 # `CachePadded`: per-thread transport state on its own cache line.
 crossbeam-utils = "0.8"
-serde = { version = "1.0", features = ["derive", "rc"] }
+serde.workspace = true
 # `float_roundtrip` parses every float in a model file back to the one that
 # was saved. The default parser can land a 17-digit float, such as a flux
 # surface's mode coefficient, one ulp off, so a loaded model would not be the
 # saved one. It costs some speed in parsing floats, nothing in writing them.
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
-arrow-array = "60"
-arrow-ipc = "60"
-arrow-schema = "60"
-sha2 = "0.10"
-wasm-bindgen = { version = "0.2", optional = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+arrow-array.workspace = true
+arrow-ipc.workspace = true
+arrow-schema.workspace = true
+sha2.workspace = true
+wasm-bindgen = { workspace = true, optional = true }
 js-sys = { version = "0.3", optional = true }
-console_error_panic_hook = { version = "0.1", optional = true }
+console_error_panic_hook = { workspace = true, optional = true }
 # `WasmSimulation.fetchNuclearData` pulls the model's nuclear data through the
 # browser's own `fetch`: wasm-bindgen-futures turns its Promises into futures
 # and back, web-sys types the Response. Only the three web-sys interfaces the
@@ -50,8 +50,8 @@ web-sys = { version = "0.3", features = ["Headers", "RequestInit", "Response"], 
 # The byte-range index that rides in each nuclide's version.json, which the
 # browser fetcher plans its ranged requests from.
 nuclear-data-schema = { path = "../nuclear-data-schema", optional = true }
-getrandom = { version = "0.3", features = ["wasm_js"] }
-getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+getrandom.workspace = true
+getrandom_v04.workspace = true
 mpi = { version = "0.8", optional = true }
 yamt = { path = "../yamt", optional = true }
 yani = { path = "../yani" }
@@ -83,10 +83,10 @@ yamc-test-cache = { path = "../yamc-test-cache" }
 # need data newer than the published fixtures.
 yamc-convert = { path = "../yamc-convert" }
 # Decompresses the committed MF=33 tapes those tests convert.
-lzma-rs = "0.3"
-tempfile = "3"
-wasm-bindgen-test = "0.3"
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+lzma-rs.workspace = true
+tempfile.workspace = true
+wasm-bindgen-test.workspace = true
+criterion.workspace = true
 
 [[bench]]
 name = "cell_finding"
@@ -157,9 +157,8 @@ gpu = ["dep:yamc-gpu", "dep:rand_chacha"]
 # so cargo-machete can't see they're needed.
 ignored = ["getrandom", "getrandom_v04"]
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true
 
 [[test]]
 name = "integration"

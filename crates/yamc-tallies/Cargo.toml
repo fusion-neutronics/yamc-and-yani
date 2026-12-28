@@ -1,23 +1,23 @@
 [package]
 name = "yamc-tallies"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Tallies (filters, scores, simulation results) for yamc"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 
 [lib]
 name = "yamc_tallies"
 path = "src/lib.rs"
 
 [dependencies]
-arrow-array = "60"
-arrow-ipc = "60"
-arrow-schema = "60"
+arrow-array.workspace = true
+arrow-ipc.workspace = true
+arrow-schema.workspace = true
 rustc-hash = "2"
-serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
-smallvec = "1"
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+smallvec.workspace = true
 statrs = { version = "0.18", default-features = false }
 yamc-element = { path = "../yamc-element" }
 yamc-materials = { path = "../yamc-materials" }
@@ -33,6 +33,5 @@ mesh = ["dep:yamt"]
 # accumulator) are compiled in unconditionally and selected at runtime
 # via `Tally::variance_method`.
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true
