@@ -138,6 +138,34 @@ pub const DEFAULT_FIXED_POINT_SCALE: f64 = 1_073_741_824.0;
 /// statistical noise.
 pub const KERMA_FIXED_POINT_SCALE: f64 = 1.0;
 
+/// How much finer a tally's fixed-point scale is under weight windows.
+///
+/// A run under windows accumulates each source particle in words of its own
+/// (`TallyVarianceMode::PerSource` or `PerSourceDirect`), so a word holds one
+/// history's total, not a launch's, and has that much more room. It needs it:
+/// deep in a shield a history scores with weights many orders of magnitude
+/// below 1, and at the launch scales those scores rounded to nothing. Behind
+/// 3 m of iron every fast-neutron heating score did, at one eV a step, and
+/// the tally came out zero with no error.
+///
+/// A flux word then holds 2e6 cm of track per source particle, in steps of
+/// 5e-13 cm.
+pub const WINDOWED_SCALE_FACTOR: f64 = 2048.0; // 2^11
+/// [`WINDOWED_SCALE_FACTOR`] for the KERMA-shape tallies: a word holds
+/// 275 GeV per source particle, over a thousand fissions, in steps of 6e-8 eV.
+pub const WINDOWED_KERMA_SCALE_FACTOR: f64 = 16_777_216.0; // 2^24
+
+/// The fixed-point scale of a tally in a run under weight windows, from its
+/// scale without them.
+pub fn windowed_fixed_point_scale(scale: f64) -> f64 {
+    let factor = if scale <= KERMA_FIXED_POINT_SCALE {
+        WINDOWED_KERMA_SCALE_FACTOR
+    } else {
+        WINDOWED_SCALE_FACTOR
+    };
+    (scale * factor).min(FIXED_POINT_ACC_CEILING)
+}
+
 /// Upper bound for the signed fixed-point accumulator. The atomic
 /// accumulator is a `u64` reinterpreted as two's-complement `i64`,
 /// so the magnitude of the running sum must stay below `2^63`. We

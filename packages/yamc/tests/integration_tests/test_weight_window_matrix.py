@@ -334,6 +334,54 @@ def test_window_applies_on_decay_photons():
     assert_unbiased(analog[:2], ww[:2], "N1S decay-photon window")
 
 
+def test_gpu_keeps_deep_heating_under_windows():
+    """Behind 3 m of iron a history under windows deposits far less than 1 eV.
+
+    The GPU adds scores up in fixed point, and heating was held in whole eV: the
+    tally came out zero, with no error, where the CPU scored.
+    """
+    if not yamc.parallel.gpu_available():
+        pytest.skip("no f64 GPU, or yamc built without the gpu feature")
+    inner = yamc.Sphere(radius=295.0)
+    outer = yamc.Sphere(radius=300.0, boundary="vacuum")
+    cells = [
+        yamc.Cell(name="shield", region=inner.below, material=iron()),
+        yamc.Cell(name="far", region=outer.below & inner.above, material=iron()),
+    ]
+    tally = yamc.Tally(
+        name="far",
+        scores=["heating"],
+        cells=cells[1],
+        particle="neutron",
+        energy_bins=[1e6, 2e7],
+    )
+
+    def model(windows=None):
+        return yamc.Model(
+            geometry=yamc.Geometry(cells),
+            source=yamc.NeutronSource(position=(0, 0, 0), energy=14.06e6),
+            tallies=[tally],
+            variance_reduction=windows,
+            verbose=[],
+        )
+
+    windows = model().generate_weight_windows(total_particles=100_000, seed=1)
+    for window in windows if isinstance(windows, list) else [windows]:
+        window.scatter_aim = False  # the GPU does not aim scatters
+    cpu, gpu = (
+        model(windows).simulate_transport(total_particles=60_000, seed=SEED, compute=c)["far"]
+        for c in ("cpu", "gpu")
+    )
+    (cpu_mean, cpu_sd), (gpu_mean, gpu_sd) = (
+        (float(np.sum(r.mean)), float(np.sum(r.standard_deviation))) for r in (cpu, gpu)
+    )
+    assert 0.0 < cpu_mean < 1e-2, f"the tally is not deep: {cpu_mean} eV"
+    assert gpu_mean > 0.0, "the GPU lost every deep score"
+    assert abs(gpu_mean - cpu_mean) < 4.0 * math.hypot(cpu_sd, gpu_sd), (
+        f"GPU {gpu_mean} +- {gpu_sd} against CPU {cpu_mean} +- {cpu_sd}"
+    )
+
+
 def test_window_runs_on_gpu():
     """compute='gpu' refuses windows checked on leaving a voxel, naming the
     setting to change, and plays them checked at collisions, alone or with
