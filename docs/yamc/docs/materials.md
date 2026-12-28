@@ -5,7 +5,13 @@
 
 ### Creating a material
 
-A material is defined by a composition dictionary and a density. The simplest form uses nuclide names as keys with atom fractions as values.
+A material is defined by a composition dictionary and a density. The simplest form uses an element symbol as the key, which is expanded to its natural isotopes.
+
+```python
+iron = yamc.Material(composition={"Fe": 1.0}, density=7.874)
+```
+
+To set the isotopes yourself, use nuclide names as keys with atom fractions as values.
 
 ```python
 iron = yamc.Material(
