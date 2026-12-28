@@ -284,6 +284,24 @@ breeder_zone = yamc.Material.mix_materials(
 print(f"{breeder_zone.density:.3f} {breeder_zone.density_units}")  # 1.973 g/cm3
 ```
 
+There is no void material to mix in. Leave the void out instead: volume
+fractions that sum to less than 1 make the rest of the mixture void, which
+lowers the density. A warning says so, in case a component was forgotten.
+
+```python
+# tungsten with 40% void
+tungsten = yamc.Material(composition={"W": 1.0}, density=19.3, name="tungsten")
+porous_tungsten = yamc.Material.mix_materials(
+    materials=[tungsten],
+    fractions=[0.6],
+    fraction_type="volume",
+    name="porous tungsten",
+)
+print(f"{porous_tungsten.density:.2f} {porous_tungsten.density_units}")  # 11.58 g/cm3
+```
+
+Atom and mass fractions have to sum to 1, since void has neither atoms nor mass.
+
 ### Material collections
 
 A material can also be taken directly from a curated collection instead of typing in its composition. ``yamc.materials.pnnl`` holds 410 materials from the [PNNL Compendium of Material Composition Data for Radiation Transport Modeling (PNNL-15870, Rev. 2)](https://www.pnnl.gov/main/publications/external/technical_reports/PNNL-15870Rev2.pdf): concretes, steels, tissues, air, soils, shielding, scintillators, fuels and more. The data is bundled in the wheel, so a lookup needs no network and cannot fail.
