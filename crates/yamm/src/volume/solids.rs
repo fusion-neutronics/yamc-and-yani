@@ -94,6 +94,7 @@ struct Mesh {
 
 /// A refinement of a [`Shared`] surface, with the input triangle each of its
 /// triangles is part of.
+#[derive(Clone, PartialEq)]
 struct Refined {
     vertices: Vec<[f64; 3]>,
     triangles: Vec<[usize; 3]>,
@@ -147,6 +148,9 @@ struct Shared<'a> {
     attempts: Vec<Option<Attempt>>,
     /// Why each solid was first refused.
     refused: Vec<Option<MesherError>>,
+    /// The last surface made to conform, with the one it was refined from and
+    /// the solids it conforms on: the next goes on from it if it can.
+    conformed: Option<(Refined, Vec<bool>, Refined)>,
 }
 
 impl<'a> Shared<'a> {
@@ -175,6 +179,7 @@ impl<'a> Shared<'a> {
             exact: vec![false; n],
             attempts: (0..n).map(|_| None).collect(),
             refused: vec![None; n],
+            conformed: None,
         }
     }
 
@@ -229,31 +234,38 @@ impl<'a> Shared<'a> {
 
     /// The surface refined to every solid's level, or `None` if it does not
     /// come to conform.
-    fn refine(&self) -> Option<Refined> {
-        let refined = self.split_long_edges();
-        if !self.level.contains(&Level::Conforming) {
-            return Some(refined);
+    fn refine(&mut self) -> Option<Refined> {
+        let base = self.split_long_edges();
+        let conform: Vec<bool> = self.level.iter().map(|&l| l == Level::Conforming).collect();
+        if !conform.contains(&true) {
+            return Some(base);
         }
-        let Refined {
-            vertices,
-            triangles,
-            parent,
-        } = refined;
-        let owned = self.owned(&parent);
-        let conforming: Vec<&[usize]> = owned
+        let from = match self.conformed.take() {
+            Some((b, on, last)) if b == base && on.iter().zip(&conform).all(|(a, b)| a <= b) => {
+                last
+            }
+            _ => base.clone(),
+        };
+        let owned = self.owned(&from.parent);
+        let solids: Vec<&[usize]> = owned
             .iter()
-            .zip(&self.level)
-            .filter(|(_, l)| **l == Level::Conforming)
-            .map(|(own, _)| own.as_slice())
+            .zip(&conform)
+            .filter_map(|(own, &c)| c.then_some(own.as_slice()))
             .collect();
-        let labels: Vec<usize> = parent.iter().map(|&p| self.labels[p]).collect();
-        let (vertices, triangles, pieces) =
-            conforming_surface::conforming_surface(&vertices, &triangles, &labels, &conforming)?;
-        Some(Refined {
+        let labels: Vec<usize> = from.parent.iter().map(|&p| self.labels[p]).collect();
+        let (vertices, triangles, pieces) = conforming_surface::conforming_surface(
+            &from.vertices,
+            &from.triangles,
+            &labels,
+            &solids,
+        )?;
+        let refined = Refined {
             vertices,
             triangles,
-            parent: pieces.into_iter().map(|p| parent[p]).collect(),
-        })
+            parent: pieces.into_iter().map(|p| from.parent[p]).collect(),
+        };
+        self.conformed = Some((base, conform, refined.clone()));
+        Some(refined)
     }
 
     /// Mesh every solid, refining the surface until they all can be. `None`
@@ -324,7 +336,8 @@ impl<'a> Shared<'a> {
             more |= !self.exact[s];
             self.exact[s] = true;
         }
-        if !more && !self.finer {
+        let conforming = |s: &usize| self.level[*s] == Level::Conforming;
+        if !more && !self.finer && !between.iter().flatten().any(conforming) {
             self.finer = true;
             for &t in &unmatched.iter().copied().collect::<HashSet<usize>>() {
                 self.split[t] = self.split[t].map(|share| share / 2.0);
