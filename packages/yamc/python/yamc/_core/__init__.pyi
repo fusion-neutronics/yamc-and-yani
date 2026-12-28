@@ -5772,7 +5772,6 @@ class Reaction:
         r"""
         Whether scattering is in center-of-mass frame (requires CM to LAB conversion).
         """
-    def __new__(cls, products: typing.Sequence[ReactionProduct], cross_section: typing.Sequence[builtins.float], threshold_idx: builtins.int, mt_number: builtins.int, q_value: builtins.float, energy_grid: typing.Sequence[builtins.float], scatter_in_cm: builtins.bool) -> Reaction: ...
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -9662,20 +9661,9 @@ class TransportResults:
         suggesting windows. An empty list for
         combined, reloaded or transmutation-step results.
         """
-    def combine(self, *others: typing.Any) -> TransportResults:
-        r"""
-        Pool this result with one or more other independent runs of the same
-        model into one combined result, statistically identical to a single
-        longer run. Equivalent to ``yamc.combine_results(self, *others)`` and
-        to ``self + other``; see ``combine_results`` for the validation rules.
-        
-        Args:
-            *others: further ``TransportResults`` from distinct-seed runs of
-                the same model.
-        """
     def __add__(self, other: TransportResults) -> TransportResults:
         r"""
-        ``results + other`` pools two independent runs (see ``combine``).
+        ``results + other`` pools two independent runs (see ``combine_results``).
         """
     def to_arrow(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None) -> typing.Optional[bytes]:
         r"""

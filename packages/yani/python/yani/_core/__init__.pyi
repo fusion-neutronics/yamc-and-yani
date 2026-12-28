@@ -3174,7 +3174,6 @@ class Reaction:
         r"""
         Whether scattering is in center-of-mass frame (requires CM to LAB conversion).
         """
-    def __new__(cls, products: typing.Sequence[ReactionProduct], cross_section: typing.Sequence[builtins.float], threshold_idx: builtins.int, mt_number: builtins.int, q_value: builtins.float, energy_grid: typing.Sequence[builtins.float], scatter_in_cm: builtins.bool) -> Reaction: ...
     def __repr__(self) -> builtins.str: ...
 
 @typing.final

@@ -19,6 +19,14 @@ def li6():
     return _reactions("Li6")
 
 
+def test_a_reaction_has_its_data(li6):
+    absorption = li6[105]  # (n,t)
+    assert absorption.mt_number == 105
+    assert absorption.q_value == pytest.approx(4.78e6, rel=0.01)
+    assert len(absorption.cross_section) == len(absorption.energy_grid) > 100
+    assert li6[2].scatter_in_cm
+
+
 def test_a_product_says_what_it_is(li6):
     elastic, capture = li6[2].products[0], li6[102].products[0]
     assert (elastic.particle, elastic.emission_mode) == ("neutron", "prompt")
