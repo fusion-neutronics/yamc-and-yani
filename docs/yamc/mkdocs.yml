@@ -110,7 +110,9 @@ plugins:
 # Keeps the inline plots intact in the PDF; see the module docstring.
 # run_online.py turns <!-- run-online: name --> into a button that opens
 # yamc-online on that example, and builds the Run in your browser page.
+# api_links.py links the API names in the prose to the API reference.
 hooks:
+  - ../shared/api_links.py
   - docs/pdf/exporter_hooks.py
   - docs/run_online.py
 

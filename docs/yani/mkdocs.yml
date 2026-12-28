@@ -85,6 +85,10 @@ plugins:
             - output: yani-documentation.pdf
               covers: none
 
+# Links the API names in the prose to the API reference.
+hooks:
+  - ../shared/api_links.py
+
 extra:
   generator: false
 
