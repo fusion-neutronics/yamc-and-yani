@@ -7,6 +7,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use std::collections::{BTreeMap, HashMap};
 use yamc_nuclide::config::ChainUse;
+use yani_transmute::uncertainty_report::InfoReport;
 use yani_transmute::{Estimate, LineEstimate, TransmutationResults};
 
 use crate::material::PyMaterial;
@@ -1720,7 +1721,10 @@ impl PyTransmutationResults {
         self.known_material(material_id)?;
         match self.inner.uncertainty_info.get(&material_id) {
             None => Ok(None),
-            Some(info) => Ok(Some(crate::data_uncertainty::info_to_dict(py, info)?)),
+            Some(info) => {
+                let report = crate::data_uncertainty::report_to_python(py, &InfoReport(info))?;
+                Ok(Some(report.cast_into()?))
+            }
         }
     }
 
@@ -3051,7 +3055,7 @@ fn duration(seconds: f64) -> String {
         .find(|(_, size)| seconds >= *size)
         .unwrap_or(("s", 1.0));
     let v = seconds / size;
-    let decimals = (3 - v.abs().log10().floor() as i32).clamp(0, 3) as usize;
+    let decimals = (3.0 - v.abs().log10().floor()).clamp(0.0, 3.0) as usize;
     let text = format!("{v:.decimals$}");
     let text = if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.')
@@ -3265,4 +3269,20 @@ fn set_routes(out: &Bound<'_, PyDict>, found: &yani_transmute::ProductionRoutes)
     out.set_item("produced", found.produced)?;
     out.set_item("explained", found.explained)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_duration_is_in_the_largest_unit_it_fills() {
+        for (seconds, text) in [
+            (0.0, "0 s"),
+            (0.5, "0.5 s"),
+            (90.0, "1.5 min"),
+            (30.0 * 86400.0, "30 d"),
+            (1e4 * 365.25 * 86400.0, "10000 y"),
+        ] {
+            assert_eq!(super::duration(seconds), text);
+        }
+    }
 }

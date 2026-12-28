@@ -659,9 +659,9 @@ impl PyModel {
         d.set_item("angular_covariance", &report.angular_covariance)?;
         d.set_item(
             "resonance_parameters",
-            yani_python::data_uncertainty::resonance_parameters_dict(
+            yani_python::data_uncertainty::report_to_python(
                 py,
-                &report.resonance_parameters,
+                &yani_transmute::uncertainty_report::ResonanceReport(&report.resonance_parameters),
             )?,
         )?;
         Ok(d)

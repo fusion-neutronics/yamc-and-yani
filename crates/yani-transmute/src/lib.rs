@@ -56,6 +56,7 @@ mod transmutation;
 mod transmutation_stepper;
 mod transmutation_tallies;
 pub mod uncertainty;
+pub mod uncertainty_report;
 pub mod xs_perturbation;
 
 /// The temperature label `material`'s cross sections are read at.
