@@ -480,6 +480,7 @@ The macroscopic cross section for a reaction can be retrieved by name or MT numb
 ```python
 # By reaction name
 energy, xs = mat.macroscopic_cross_section(reaction="(n,total)")
+energy, xs = mat.macroscopic_cross_section(reaction="(n,gamma)")
 
 # By MT number
 energy, xs = mat.macroscopic_cross_section(reaction=1)   # total
