@@ -190,7 +190,7 @@ fn a_foreign_temperature_query_leaves_a_loaded_material_alone() {
     );
     assert!(
         m.macroscopic_xs_neutron_total_by_nuclide.is_some(),
-        "per-nuclide totals must survive: sample_interacting_nuclide expects them"
+        "per-nuclide totals must survive: sample_interacting_nuclide_neutron expects them"
     );
     assert_eq!(m.temperature(), "294", "and the label must be unchanged");
 }
@@ -220,7 +220,7 @@ fn an_unlabelled_material_still_caches_what_transport_needs() {
 
     assert!(
         m.macroscopic_xs_neutron_total_by_nuclide.is_some(),
-        "sample_interacting_nuclide unwraps this and would panic"
+        "sample_interacting_nuclide_neutron unwraps this and would panic"
     );
     assert!(m.fast_xs.is_some(), "the transport hot path needs fast_xs");
     assert_eq!(

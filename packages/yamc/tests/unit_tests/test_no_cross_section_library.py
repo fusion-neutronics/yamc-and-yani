@@ -108,8 +108,8 @@ def test_simulate_transmutation_refuses():
         lambda m: m.mean_free_path_neutron(1e6),
         lambda m: m.calculate_microscopic_xs_neutron(),
         lambda m: m.unified_energy_grid_neutron(),
-        lambda m: m.sample_distance_to_collision(1e6, 1),
-        lambda m: m.sample_interacting_nuclide(1e6),
+        lambda m: m.sample_distance_to_collision_neutron(1e6, 1),
+        lambda m: m.sample_interacting_nuclide_neutron(1e6),
         lambda m: m.reaction_mts,
     ],
     ids=[
@@ -117,8 +117,8 @@ def test_simulate_transmutation_refuses():
         "mean_free_path_neutron",
         "calculate_microscopic_xs_neutron",
         "unified_energy_grid_neutron",
-        "sample_distance_to_collision",
-        "sample_interacting_nuclide",
+        "sample_distance_to_collision_neutron",
+        "sample_interacting_nuclide_neutron",
         "reaction_mts",
     ],
 )

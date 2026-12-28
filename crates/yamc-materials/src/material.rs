@@ -1057,7 +1057,7 @@ impl Material {
     /// Uses the total macroscopic cross section (MT=1).
     /// Returns None if the cross section is zero or not available.
     #[inline]
-    pub fn sample_distance_to_collision<R: rand::Rng + ?Sized>(
+    pub fn sample_distance_to_collision_neutron<R: rand::Rng + ?Sized>(
         &self,
         energy: f64,
         rng: &mut R,
@@ -1069,11 +1069,11 @@ impl Material {
         } else {
             // Fallback to slow O(log n) lookup
             let xs_vec = self.macroscopic_xs_neutron.get(&1).unwrap_or_else(|| {
-                panic!("sample_distance_to_collision: macroscopic_xs_neutron[1] missing. Did you call calculate_macroscopic_xs?");
+                panic!("sample_distance_to_collision_neutron: macroscopic_xs_neutron[1] missing. Did you call calculate_macroscopic_xs?");
             });
             if self.unified_energy_grid_neutron.is_empty() || xs_vec.is_empty() {
                 panic!(
-                    "sample_distance_to_collision: energy grid or cross section vector is empty. Did you call calculate_macroscopic_xs?"
+                    "sample_distance_to_collision_neutron: energy grid or cross section vector is empty. Did you call calculate_macroscopic_xs?"
                 );
             }
             crate::interpolate_linear(&self.unified_energy_grid_neutron, xs_vec, energy)
@@ -1081,7 +1081,7 @@ impl Material {
 
         if sigma_t <= 0.0 {
             panic!(
-                "sample_distance_to_collision: total cross section is zero or negative at energy {energy}. Check your nuclear data and energy grid."
+                "sample_distance_to_collision_neutron: total cross section is zero or negative at energy {energy}. Check your nuclear data and energy grid."
             );
         }
         let xi: f64 = rng.random_range(0.0..1.0);
@@ -1089,7 +1089,7 @@ impl Material {
     }
 
     /// Combined sampling of distance to collision AND interacting nuclide in one energy lookup.
-    /// More efficient than calling `sample_distance_to_collision` and
+    /// More efficient than calling `sample_distance_to_collision_neutron` and
     /// `sample_interacting_nuclide_data` separately because it reuses the O(1) energy grid index.
     ///
     /// Returns (distance, nuclide_name, nuclide_data, urr_random, nuclide_id) or None.
@@ -1112,7 +1112,7 @@ impl Material {
     ) -> Option<CollisionData<'_>> {
         let Some(ref fast_xs) = self.fast_xs else {
             // Slow fallback path: no per-nuclide macroscopic tables yet → no URR, no N1S id.
-            let distance = self.sample_distance_to_collision(energy, rng)?;
+            let distance = self.sample_distance_to_collision_neutron(energy, rng)?;
             let (name, nuclide) = self.sample_interacting_nuclide_data(energy, rng)?;
             return Some((distance, name, nuclide, None, None));
         };
@@ -2180,7 +2180,7 @@ impl Material {
     /// Sample which nuclide a neutron interacts with at a given energy, using per-nuclide macroscopic total xs
     /// Returns the nuclide name as a String, or None if not possible
     #[inline]
-    pub fn sample_interacting_nuclide<R: rand::Rng + ?Sized>(
+    pub fn sample_interacting_nuclide_neutron<R: rand::Rng + ?Sized>(
         &self,
         energy: f64,
         rng: &mut R,

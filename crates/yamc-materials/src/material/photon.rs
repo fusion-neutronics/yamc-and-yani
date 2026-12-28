@@ -184,6 +184,123 @@ impl Material {
         ));
     }
 
+    /// Each element's macroscopic total photon cross section (1/cm) at `energy`
+    /// (eV), coherent scattering included, in element name order: what photon
+    /// transport flies and collides by, for a query outside a run.
+    ///
+    /// Each element's data comes from the photon paths given to this material,
+    /// or else from the configured photon library, and is loaded on first use.
+    /// The neutron data is not needed, and the state transport prepares
+    /// ([`init_photon_data`](Self::init_photon_data)) is left alone.
+    ///
+    /// # Errors
+    /// An `energy` that is not positive or is outside an element's tabulated
+    /// range, an element with no photon source or whose data cannot be read,
+    /// a material with no density, or a total of zero.
+    fn photon_totals_by_element(&mut self, energy: f64) -> Result<Vec<(String, f64)>, String> {
+        use yamc_element::element::element_symbol_from_nuclide;
+        use yamc_element::photon::get_or_load_element;
+
+        if !(energy.is_finite() && energy > 0.0) {
+            return Err(format!(
+                "photon energy must be positive and finite, got {energy} eV"
+            ));
+        }
+        // Summed in nuclide name order, so the sums do not depend on the map's.
+        let nuclides: std::collections::BTreeMap<_, _> =
+            self.get_atoms_per_barn_cm()?.into_iter().collect();
+        let mut densities = std::collections::BTreeMap::<String, f64>::new();
+        for (nuclide, density) in nuclides {
+            *densities
+                .entry(element_symbol_from_nuclide(&nuclide))
+                .or_default() += density;
+        }
+        self.ensure_photon_data_paths();
+        let missing: Vec<&str> = densities
+            .keys()
+            .filter(|element| !self.photon_data_paths.contains_key(*element))
+            .map(String::as_str)
+            .collect();
+        if !missing.is_empty() {
+            return Err(
+                yamc_nuclide::config::Config::global().missing_photon_cross_sections(&missing)
+            );
+        }
+
+        let log_e = energy.ln();
+        let mut totals = Vec::with_capacity(densities.len());
+        for (element, density) in densities {
+            let data = get_or_load_element(&element, &self.photon_data_paths[&element])
+                .map_err(|e| e.to_string())?;
+            // The grid is ln(E). A value past its ends would be extrapolated.
+            let (low, high) = (data.energy[0], data.energy[data.energy.len() - 1]);
+            const ROUNDING: f64 = 1e-9;
+            if log_e < low - ROUNDING || log_e > high + ROUNDING {
+                return Err(format!(
+                    "photon energy {energy:e} eV is outside the {element} data, which runs from \
+                     {:.3e} to {:.3e} eV",
+                    low.exp(),
+                    high.exp()
+                ));
+            }
+            let total = density * data.calculate_xs_ln(energy, log_e).total;
+            totals.push((element, total));
+        }
+        if totals.iter().map(|(_, total)| total).sum::<f64>() > 0.0 {
+            Ok(totals)
+        } else {
+            Err("the material's total photon cross section is zero, so photons do not collide in it"
+                .to_string())
+        }
+    }
+
+    /// The photon mean free path in cm at `energy` (eV): one over the total
+    /// macroscopic photon cross section.
+    ///
+    /// Loads the elements' photon data on first use; neutron data is not
+    /// needed. Fails for an energy outside the data or an element with none.
+    pub fn mean_free_path_photon(&mut self, energy: f64) -> Result<f64, String> {
+        let totals = self.photon_totals_by_element(energy)?;
+        Ok(1.0 / totals.iter().map(|(_, total)| total).sum::<f64>())
+    }
+
+    /// Sample the distance in cm a photon of `energy` (eV) flies to its next
+    /// collision. Loads and fails as [`Self::mean_free_path_photon`] does.
+    pub fn sample_distance_to_collision_photon<R: rand::Rng + ?Sized>(
+        &mut self,
+        energy: f64,
+        rng: &mut R,
+    ) -> Result<f64, String> {
+        // 1 - xi is never zero, so the distance is finite.
+        let xi: f64 = rng.random_range(0.0..1.0);
+        Ok(-(1.0 - xi).ln() * self.mean_free_path_photon(energy)?)
+    }
+
+    /// Sample the symbol of the element a photon of `energy` (eV) collides
+    /// with, each weighted by its macroscopic total cross section. Loads and
+    /// fails as [`Self::mean_free_path_photon`] does.
+    ///
+    /// Transport uses [`Self::sample_element`], which reads the cross sections
+    /// the flight already evaluated.
+    pub fn sample_interacting_element_photon<R: rand::Rng + ?Sized>(
+        &mut self,
+        energy: f64,
+        rng: &mut R,
+    ) -> Result<String, String> {
+        let mut totals = self.photon_totals_by_element(energy)?;
+        let sum: f64 = totals.iter().map(|(_, total)| total).sum();
+        let cutoff = rng.random_range(0.0..sum);
+        let mut reached = 0.0;
+        let chosen = totals
+            .iter()
+            .position(|(_, total)| {
+                reached += total;
+                reached > cutoff
+            })
+            .unwrap_or(totals.len() - 1); // rounding in the running sum
+        Ok(totals.swap_remove(chosen).0)
+    }
+
     /// Compute macroscopic photon cross sections at the given energy.
     ///
     /// Sums `atom_density * micro_xs` over the material's elements, each

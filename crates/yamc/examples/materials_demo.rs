@@ -51,7 +51,7 @@ fn main() {
     let mut rng = StdRng::seed_from_u64(123456);
     let energy = 1.0e3; // 1 MeV
                         // Sample nuclide
-    let sampled_nuclide_name = lithium_mat.sample_interacting_nuclide(energy, &mut rng);
+    let sampled_nuclide_name = lithium_mat.sample_interacting_nuclide_neutron(energy, &mut rng);
     println!("Sampled nuclide: {sampled_nuclide_name}");
     if let Some(nuclide) = lithium_mat.nuclide_data.get(&sampled_nuclide_name) {
         println!("fissionable: {}", nuclide.fissionable);

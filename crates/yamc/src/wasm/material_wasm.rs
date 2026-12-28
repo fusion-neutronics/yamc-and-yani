@@ -239,12 +239,12 @@ impl WasmMaterial {
     }
 
     #[wasm_bindgen]
-    pub fn sample_distance_to_collision(&mut self, energy: f64) -> Option<f64> {
+    pub fn sample_distance_to_collision_neutron(&mut self, energy: f64) -> Option<f64> {
         self.ensure_built().ok()?;
         let mut rng = rand::rng();
         self.inner_ref()
             .ok()?
-            .sample_distance_to_collision(energy, &mut rng)
+            .sample_distance_to_collision_neutron(energy, &mut rng)
     }
 
     // Inherent rather than a Display impl, deliberately: this is what JS calls
@@ -260,8 +260,8 @@ impl WasmMaterial {
         }
     }
 
-    #[wasm_bindgen(js_name = sampleInteractingNuclide)]
-    pub fn sample_interacting_nuclide_wasm(
+    #[wasm_bindgen(js_name = sampleInteractingNuclideNeutron)]
+    pub fn sample_interacting_nuclide_neutron_wasm(
         &self,
         energy: f64,
         seed: Option<u64>,
@@ -273,6 +273,6 @@ impl WasmMaterial {
             Some(s) => StdRng::seed_from_u64(s),
             None => StdRng::seed_from_u64(12345),
         };
-        Ok(inner.sample_interacting_nuclide(energy, &mut rng))
+        Ok(inner.sample_interacting_nuclide_neutron(energy, &mut rng))
     }
 }

@@ -214,21 +214,20 @@ def build(spec, factor, windows=None, target_tally=True):
     return model, mesh, mask
 
 
-# Slab cases: (material, particle, source energy in eV, Sigma_t at the source
-# energy in 1/cm from the code's own ray trace). The slab thickness is set from
-# Sigma_t so every case has the same optical depth: the automatic rule then
-# picks the same N for all of them.
+# Slab cases: (material, particle, source energy in eV). The slab thickness is
+# set from the mean free path at the source energy so every case has the same
+# optical depth: the automatic rule then picks the same N for all of them.
 SLAB_CASES = [
-    ("concrete", "neutron", 14.06e6, 0.131656),
-    ("steel", "neutron", 14.06e6, 0.223086),
-    ("tungsten", "neutron", 14.06e6, 0.339153),
-    ("polyethylene", "neutron", 14.06e6, 0.107285),
-    ("lipb", "neutron", 14.06e6, 0.152409),
-    ("concrete", "neutron", 2.45e6, 0.173444),
-    ("steel", "neutron", 2.45e6, 0.385789),
-    ("concrete", "photon", 1.25e6, 0.133402),
-    ("lead", "photon", 1.25e6, 0.664453),
-    ("concrete", "photon", 6.0e6, 0.0618803),
+    ("concrete", "neutron", 14.06e6),
+    ("steel", "neutron", 14.06e6),
+    ("tungsten", "neutron", 14.06e6),
+    ("polyethylene", "neutron", 14.06e6),
+    ("lipb", "neutron", 14.06e6),
+    ("concrete", "neutron", 2.45e6),
+    ("steel", "neutron", 2.45e6),
+    ("concrete", "photon", 1.25e6),
+    ("lead", "photon", 1.25e6),
+    ("concrete", "photon", 6.0e6),
 ]
 SLAB_TAUS = [12, 24, 36]  # nominal optical depths (one mesh plate per mean free path)
 
@@ -237,12 +236,21 @@ def case_label(mat, particle, energy):
     return "%s-%s%g" % (mat, "n" if particle == "neutron" else "g", energy / 1e6)
 
 
+def mean_free_path(mat, particle, energy):
+    """Mean free path (cm) of a source particle in material `mat`."""
+    material = make_material(mat, 1.0)
+    if particle == "photon":
+        return material.mean_free_path_photon(energy)
+    return material.mean_free_path_neutron(energy)
+
+
 def all_specs():
     specs = []
-    for mat, particle, energy, sigma in SLAB_CASES:
+    for mat, particle, energy in SLAB_CASES:
         lab = case_label(mat, particle, energy)
+        mfp = mean_free_path(mat, particle, energy)
         for tau in SLAB_TAUS:
-            T = round(tau / sigma, 1)
+            T = round(tau * mfp, 1)
             specs.append(dict(name="slab-%s-t%d" % (lab, tau), kind="slab", mat=mat,
                               particle=particle, energy=energy, T=T, L=max(T, 100.0),
                               nz=tau, case=lab))

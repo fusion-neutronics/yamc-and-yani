@@ -194,3 +194,25 @@ fn test_init_photon_data_missing_path() {
         "Error should mention missing path, got: {err}"
     );
 }
+
+/// The mean free path is one over the total transport flies by, and asking
+/// for it leaves the state transport prepared alone.
+#[test]
+fn mean_free_path_photon_is_one_over_the_transport_total() {
+    let mut mat = make_fe_material();
+    mat.photon_data_paths
+        .insert("Fe".to_string(), "tests/Fe.arrow".to_string());
+    assert!(mat.mean_free_path_photon(1e6).unwrap() > 0.0);
+    assert!(mat.cached_elements.is_empty());
+
+    mat.init_photon_data(&mat.photon_data_paths.clone())
+        .unwrap();
+    for energy in [2e4, 1e5, 1e6, 1.4e7] {
+        let path = mat.mean_free_path_photon(energy).unwrap();
+        let total = mat.calculate_photon_xs(energy).total;
+        assert!(
+            (path * total - 1.0).abs() < 1e-12,
+            "{path} cm against a total of {total} 1/cm at {energy} eV"
+        );
+    }
+}

@@ -1,4 +1,4 @@
-# Weight windows: Co-60 gammas into 3 m of water, about 17 mean free paths.
+# Weight windows: Co-60 gammas into 3 m of water, about 19 mean free paths.
 # An analog run loses every photon long before the back; weight windows split
 # photons as they go deeper and roulette them on the way back, so the same
 # number of source photons resolves the flux right through. Photon transport

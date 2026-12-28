@@ -1,7 +1,7 @@
 """DeGVR weight windows for a photon source in a thick gamma shield.
 
 The point: a 2 MeV photon point source at the centre of a solid iron sphere
-(~13 mean free paths to the surface). Analog transport almost never reaches the
+(10 mean free paths to the surface). Analog transport almost never reaches the
 outer shell, so its deep-region flux map is essentially empty. A DeGVR photon
 weight window, generated from two cheap reduced-density passes, splits photons
 as they penetrate so the outer shell is resolved -- at the same particle count,
@@ -18,8 +18,8 @@ import yamc
 
 # --- knobs -----------------------------------------------------------------
 DATA_DIR = "tests"
-RADIUS = 30.0          # cm of iron (~10 mfp at 2 MeV)
-MESH_N = 20
+ENERGY = 2.0e6         # eV
+MEAN_FREE_PATHS = 10   # from the source to the surface
 GEN_PARTICLES = 200_000
 PROD_PARTICLES = 500_000
 SEED = 7
@@ -29,13 +29,20 @@ iron = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
 iron.read_nuclear_data({"Fe56": f"{DATA_DIR}/Fe56.arrow"},
                        photon_data={"Fe": f"{DATA_DIR}/Fe.arrow"})
 
+# Size the shield, and its mesh, by how far a source photon goes between
+# collisions: the flux falls about e-fold per mean free path, so voxels one
+# mean free path wide let the windows follow it.
+mean_free_path = iron.mean_free_path_photon(ENERGY)  # 2.99 cm
+RADIUS = MEAN_FREE_PATHS * mean_free_path
+MESH_N = 2 * MEAN_FREE_PATHS
+
 sphere = yamc.Sphere(radius=RADIUS, boundary="vacuum")
 geom = yamc.Geometry([yamc.Cell(name="iron", region=sphere.below, material=iron)])
 
 # 2 MeV photon point source at the centre
 src = yamc.PhotonSource(
     position=(0.0, 0.0, 0.0),
-    energy=yamc.sources.Discrete([2.0e6], [1.0]),
+    energy=yamc.sources.Discrete([ENERGY], [1.0]),
     direction=yamc.sources.Isotropic(),
 )
 

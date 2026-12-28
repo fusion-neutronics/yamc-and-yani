@@ -2231,7 +2231,7 @@ class Material:
         r"""
         Sorted list of all unique MT reaction numbers present.
         """
-    def sample_distance_to_collision(self, energy: builtins.float, seed: typing.Optional[builtins.int]) -> typing.Optional[builtins.float]:
+    def sample_distance_to_collision_neutron(self, energy: builtins.float, seed: typing.Optional[builtins.int] = None) -> typing.Optional[builtins.float]:
         r"""
         Sample a distance to the next neutron collision.
         
@@ -2245,6 +2245,24 @@ class Material:
         
         Returns:
             Optional[float]: Sampled distance in cm, or None if total XS unavailable.
+        """
+    def sample_distance_to_collision_photon(self, energy: builtins.float, seed: typing.Optional[builtins.int] = None) -> builtins.float:
+        r"""
+        Sample a distance to the next photon collision.
+        
+        Drawn from an exponential distribution whose mean is
+        ``mean_free_path_photon(energy)``. Loads the photon data if it is not
+        loaded yet; neutron data is not needed.
+        
+        Args:
+            energy (float): Photon energy in eV.
+            seed (Optional[int]): RNG seed; if omitted a fixed internal seed is used.
+        
+        Returns:
+            float: Sampled distance in cm.
+        
+        Raises:
+            ValueError: As for ``mean_free_path_photon``.
         """
     def __new__(cls, composition: dict[str | Nuclide, float | Enriched], density: builtins.float, *, density_units: builtins.str = 'g/cm3', name: typing.Optional[builtins.str] = None, id: typing.Optional[builtins.int] = None, fraction_type: builtins.str = 'atom', transmutable: builtins.bool = False, volume: typing.Optional[builtins.float] = None, temperature: typing.Optional[builtins.float] = None, s_alpha_beta: str | list[str] | dict[str, float] | None = None) -> Material:
         r"""
@@ -2820,9 +2838,29 @@ class Material:
         Raises:
             ValueError: If the loaded data has no total cross section.
         """
-    def sample_interacting_nuclide(self, energy: builtins.float, seed: typing.Optional[builtins.int] = None) -> builtins.str:
+    def mean_free_path_photon(self, energy: builtins.float) -> builtins.float:
         r"""
-        Sample which nuclide undergoes an interaction at a given energy.
+        Compute photon mean free path at a given energy.
+        
+        One over the total photon cross section, coherent scattering included,
+        that photon transport uses. Loads the photon data of the material's
+        elements if it is not loaded yet, from ``yamc.photon_cross_section_data``
+        or the ``photon_data`` given to ``read_nuclear_data``. Neutron data is
+        not needed.
+        
+        Args:
+            energy (float): Photon energy in eV.
+        
+        Returns:
+            float: Mean free path in cm.
+        
+        Raises:
+            ValueError: If the energy is not positive or is outside the data's
+                range, or no photon data is selected for an element.
+        """
+    def sample_interacting_nuclide_neutron(self, energy: builtins.float, seed: typing.Optional[builtins.int] = None) -> builtins.str:
+        r"""
+        Sample which nuclide a neutron interacts with at a given energy.
         
         Uses per-nuclide macroscopic total cross sections as weights.
         
@@ -2832,6 +2870,25 @@ class Material:
         
         Returns:
             str: Selected nuclide name.
+        """
+    def sample_interacting_element_photon(self, energy: builtins.float, seed: typing.Optional[builtins.int] = None) -> builtins.str:
+        r"""
+        Sample which element a photon interacts with at a given energy.
+        
+        Photons interact with an element's electrons and field, so their data
+        is per element, not per nuclide. Uses each element's macroscopic total
+        photon cross section as its weight. Loads the photon data if it is not
+        loaded yet; neutron data is not needed.
+        
+        Args:
+            energy (float): Photon energy in eV.
+            seed (Optional[int]): RNG seed; if omitted a fixed internal seed is used.
+        
+        Returns:
+            str: Selected element symbol.
+        
+        Raises:
+            ValueError: As for ``mean_free_path_photon``.
         """
     def macroscopic_cross_section(self, reaction: builtins.int | builtins.str, temperature: typing.Optional[builtins.str] = None) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
         r"""
