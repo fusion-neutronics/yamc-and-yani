@@ -35,8 +35,8 @@
 //! evaluation. The eight below the "A constructed element" divider hand
 //! `yamc_convert::photon::write_photon` an `IncidentPhoton` this file builds,
 //! because hydrogen is Z = 1 with one subshell and one Compton shell and so
-//! cannot discriminate the Z squared divide, the subshell row order, the two
-//! arguments of `compton_subshell_map`, `safe_log`'s floor or the relaxation
+//! cannot discriminate the Z squared divide, the subshell row order, the map
+//! of `compton_subshell_map`, `safe_log`'s floor or the relaxation
 //! cascade layout. Those eight are not evaluation parity and each says so in
 //! its own doc comment.
 
@@ -48,8 +48,7 @@ use std::sync::OnceLock;
 
 use endf::function::Tabulated1D;
 use endf::incident_photon::{
-    compton_subshell_map, AtomicRelaxation, Bremsstrahlung, ComptonProfiles, PhotonReaction,
-    Transitions, SUBSHELLS,
+    AtomicRelaxation, Bremsstrahlung, ComptonProfiles, PhotonReaction, Transitions, SUBSHELLS,
 };
 use endf::{IncidentPhoton, PhotonData};
 
@@ -131,7 +130,8 @@ fn convert(relaxation: bool, tabulations_on: bool) -> Converted {
         IncidentPhoton::from_endf(&photoatomic_material, relaxation.then_some(&relax_material))
             .expect("the photoatomic evaluation reads");
     if tabulations_on {
-        data.add_photon_data(tabulations());
+        data.add_photon_data(tabulations())
+            .expect("hydrogen has its K edge");
     }
 
     Converted {
@@ -757,12 +757,11 @@ fn subshell_rows_are_the_relaxation_shells_on_the_thresholded_grid() {
 /// DCS. `J_cdf_data` is the one column recomputed independently here.
 ///
 /// The CSR subshell map is WIRING ONLY on this element and cannot be anything
-/// else. Hydrogen has one Compton shell and one subshell, so both arguments of
-/// `compton_subshell_map` are `[1.0]`, exchanging them changes nothing, and
+/// else. Hydrogen has one Compton shell and one subshell, so
 /// `[0, 1] / [0] / [1.0]` is the only non-empty triple a one-shell element can
 /// produce, whatever the grouping algorithm. Same for the shell-major ravel of
 /// `J_data`: one row has one order. Both are discriminated by
-/// `constructed_compton_shells_map_onto_the_subshell_rows_by_occupancy`.
+/// `constructed_compton_shells_map_onto_the_subshell_rows_by_name`.
 #[test]
 fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
     let c = convert(true, true);
@@ -786,20 +785,19 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
     assert_eq!(num_electrons, vec![1.0]);
     assert_eq!(num_electrons.len(), profiles.j.len());
 
-    // 13.61 from the Biggs tabulation, against 13.6 from MF=28 and MF=23. The
-    // difference is what makes this a usable discriminator that the column
-    // came from the tabulation and not from subshells.binding_energy.
+    // The evaluation's own binding energy: Compton scattering and
+    // photoabsorption remove the same electron.
     let binding_energy = f64_list(&batch, "binding_energy", 0);
     assert_f64_slice_eq(
         "compton.binding_energy",
         &binding_energy,
         &profiles.binding_energy,
     );
-    assert_eq!(binding_energy, vec![13.61]);
-    assert_ne!(
+    assert_eq!(binding_energy, vec![13.6]);
+    assert_eq!(
         binding_energy[0],
         f64_at(&subshells, "binding_energy", 0),
-        "the Compton binding energy is not the relaxation one"
+        "the Compton binding energy is the relaxation one"
     );
 
     // Only the first shell's abscissa is written, so a ragged upstream would
@@ -893,9 +891,9 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
         );
     }
     // Checkable from the two written files alone: each group of subshell rows
-    // has to carry the Compton shell's own occupancy, to the tolerance
-    // compton_subshell_map itself enforces. One iteration here, comparing 1.0
-    // against 1.0; the multi-shell case is in the constructed test.
+    // has to carry the Compton shell's own occupancy, which holds for hydrogen
+    // and not for every element. One iteration here, comparing 1.0 against
+    // 1.0; the multi-shell case is in the constructed test.
     for shell in 0..num_electrons.len() {
         let (lo, hi) = (offsets[shell] as usize, offsets[shell + 1] as usize);
         if lo == hi {
@@ -921,10 +919,11 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
     }
 
     // The empty branch. Without the relaxation file every subshell occupancy
-    // is 0.0, the tolerance test fails on the first shell and the map is
-    // dropped whole.
+    // is 0.0, so there is no cascade to map onto, and the binding energy is
+    // the photoelectric edge.
     let bare = convert(false, true);
     let bare_compton = section(&bare.dir, "compton.arrow");
+    assert_eq!(f64_list(&bare_compton, "binding_energy", 0), vec![13.6]);
     assert_eq!(
         f64_at(&section(&bare.dir, "subshells.arrow"), "num_electrons", 0),
         0.0
@@ -1024,8 +1023,8 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
 /// Z = 1 with one subshell and one Compton shell. That leaves five writer
 /// branches undiscriminated however the four tests above are written: the
 /// `(z as f64).powi(2)` divide is a divide by one; the subshell row order is
-/// the order of a single row; both arguments of `compton_subshell_map` are the
-/// same `[1.0]`; `safe_log`'s floor is never reached because every K-shell
+/// the order of a single row; `compton_subshell_map` has one shell to map onto
+/// one row; `safe_log`'s floor is never reached because every K-shell
 /// value is positive; and NTR is zero, so the relaxation cascade table is
 /// never built. Each was measured to survive a source mutation with every
 /// vendored test still green.
@@ -1048,9 +1047,8 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
 ///   changes under a reversal.
 /// * The K-shell cross section is exactly zero at its own threshold, which is
 ///   the only way to reach `safe_log`'s floor.
-/// * Two Compton shells, occupancies 2 and 8, grouping onto the three subshell
-///   rows as {K} and {L1, L2}. The two arguments of `compton_subshell_map`
-///   then differ in length as well as in value.
+/// * Two Compton shells, occupancies 2 and 8, that cover the three subshell
+///   rows as {K} and {L1, L2}.
 /// * Two Compton profile rows with different ordinates, so the shell-major
 ///   ravel of `J_data` is observable.
 /// * MT 525 carries a cross section, which no vendored photoatomic file does.
@@ -1110,6 +1108,7 @@ fn constructed_element() -> IncidentPhoton {
     data.atomic_relaxation = Some(relaxation);
 
     data.compton_profiles = Some(ComptonProfiles {
+        subshells: vec![vec!["K"], vec!["L1", "L2"]],
         num_electrons: vec![2.0, 8.0],
         // Deliberately not the relaxation binding energies, so a column
         // sourced from the wrong place is visible.
@@ -1287,14 +1286,6 @@ fn constructed_mt_525_writes_no_heating_column() {
 /// channel, so on the vendored fixture the row order is the order of a single
 /// row and replacing the loop at `photon.rs:180` with
 /// `data.reactions.iter().rev()` leaves every other test in this file green.
-/// The order is load bearing twice over: `compton_subshell_map` walks the two
-/// occupancy lists in step, and the reader indexes `subshell_map_indices` into
-/// these rows.
-///
-/// The element is written without Compton profiles on purpose, so that a
-/// reversal is caught by the row assertions here rather than by
-/// `write_compton`'s guard, which is exercised separately in
-/// `constructed_out_of_order_subshell_rows_are_refused_by_write_compton`.
 #[test]
 fn constructed_subshell_rows_are_written_most_bound_first() {
     let mut data = constructed_element();
@@ -1467,15 +1458,13 @@ fn constructed_subshell_cascade_is_a_row_major_table_of_subshell_indices() {
 /// A failure means the Compton subshell map groups the wrong way round, or the
 /// profile rows were ravelled in the wrong order.
 ///
-/// CONSTRUCTED INPUT, not an evaluation. On hydrogen both arguments of
-/// `compton_subshell_map` (`photon.rs:284`) are `[1.0]`, so exchanging them
-/// changes nothing and the CSR triple can only be `[0, 1] / [0] / [1.0]`,
-/// which is the single answer a one-shell element can give. One Compton shell
+/// CONSTRUCTED INPUT, not an evaluation. On hydrogen the CSR triple can only be
+/// `[0, 1] / [0] / [1.0]`, which is the single answer a one-shell element can give. One Compton shell
 /// also makes every ravel order of `J_data` the same bytes. This element has
 /// two Compton shells over three subshell rows, with different occupancies and
 /// different profile ordinates.
 #[test]
-fn constructed_compton_shells_map_onto_the_subshell_rows_by_occupancy() {
+fn constructed_compton_shells_map_onto_the_subshell_rows_by_name() {
     let data = constructed_element();
     let (_scratch, dir) = write_constructed(&data);
     let batch = section(&dir, "compton.arrow");
@@ -1531,74 +1520,39 @@ fn constructed_compton_shells_map_onto_the_subshell_rows_by_occupancy() {
         3,
         "the indices above are rows of subshells.arrow"
     );
-
-    // The swap this element exists to catch, stated so the assertions above
-    // are demonstrably not the same under both argument orders. Feeding the
-    // subshell occupancies as the Compton ones yields one offset per subshell
-    // row and stops after the first group.
-    let (swapped, _, _) = compton_subshell_map(&[2.0, 2.0, 6.0], &[2.0, 8.0]);
-    assert_eq!(
-        swapped,
-        vec![0usize, 1, 1, 1],
-        "the two argument orders have to disagree for the CSR triple above to \
-         discriminate between them"
-    );
 }
 
-/// A failure means `write_compton` stopped refusing subshell rows it cannot
-/// map.
+/// A failure means the Compton subshell map went back to depending on the
+/// order of the subshell rows.
 ///
-/// CONSTRUCTED INPUT, and a deliberately malformed one. The guard at
-/// `photon.rs:268-278` is unreachable through any parser: `write_subshells`
-/// walks `data.reactions` in `BTreeMap` key order and names each row from
-/// `PhotonReaction::name`, which reads the reaction's own `mt`, and every
-/// constructor in `crates/endf` inserts a reaction under its own MT, so the
-/// designators come out in ascending `SUBSHELLS` order by construction. The
-/// only way to reach the guard is to insert a reaction under a key that is not
-/// its `mt`, which is what this does. Nothing here says a real evaluation can
-/// produce that state; it says the guard fires when it does.
-///
-/// The refusal happens after `element.arrow` and `subshells.arrow` are already
-/// on disk, so a caller that ignores the error is left with a partial tree.
+/// CONSTRUCTED INPUT, and one no parser produces: the rows come out in MT
+/// order, so the only way to reverse them is to insert a reaction under a key
+/// that is not its `mt`.
 #[test]
-fn constructed_out_of_order_subshell_rows_are_refused_by_write_compton() {
-    let mut data = IncidentPhoton::new(10);
-
-    let mut l2 = PhotonReaction::new(536);
-    l2.xs = Some(Tabulated1D::new(vec![5.0, 100.0], vec![9.0, 12.0]));
-    let mut k = PhotonReaction::new(534);
-    k.xs = Some(Tabulated1D::new(vec![50.0, 100.0], vec![1.0, 4.0]));
-    // Key 534 holds the reaction that names itself L2, key 535 the one that
-    // names itself K, so the rows come out L2 then K: least bound first.
+fn constructed_out_of_order_subshell_rows_are_still_mapped_by_name() {
+    let mut data = constructed_element();
+    let k = data.reactions.remove(&534).expect("the K shell");
+    let l2 = data.reactions.remove(&536).expect("the L2 shell");
     data.reactions.insert(534, l2);
-    data.reactions.insert(535, k);
-    data.compton_profiles = Some(ComptonProfiles {
-        num_electrons: vec![2.0, 8.0],
-        binding_energy: vec![51.0, 6.0],
-        j: vec![
-            Tabulated1D::new(vec![0.0, 1.0, 2.0], vec![0.9, 0.5, 0.1]),
-            Tabulated1D::new(vec![0.0, 1.0, 2.0], vec![0.8, 0.4, 0.2]),
-        ],
-    });
+    data.reactions.insert(536, k);
 
-    let scratch = scratch();
-    let dir = scratch.path().join("Ne.arrow");
-    std::fs::create_dir_all(&dir).expect("the output directory is created");
-    let err = yamc_convert::photon::write_photon(&data, &dir)
-        .expect_err("out-of-order subshell rows are refused")
-        .to_string();
-    assert!(
-        err.contains("not in most-bound-first order"),
-        "the refusal came from somewhere else: {err}"
+    let (_scratch, dir) = write_constructed(&data);
+    let subshells = section(&dir, "subshells.arrow");
+    let designators: Vec<String> = (0..3)
+        .map(|r| str_at(&subshells, "designator", r))
+        .collect();
+    assert_eq!(designators, ["L2", "L1", "K"]);
+
+    let batch = section(&dir, "compton.arrow");
+    assert_i32_slice_eq(
+        "subshell_map_indices",
+        &i32_list(&batch, "subshell_map_indices", 0),
+        &[2, 0, 1],
     );
-    assert!(
-        absent(&dir, "compton.arrow"),
-        "the refusal has to leave compton.arrow unwritten"
-    );
-    assert_eq!(
-        str_at(&section(&dir, "subshells.arrow"), "designator", 0),
-        "L2",
-        "the rows really were out of order, rather than the guard misfiring"
+    assert_f64_slice_eq(
+        "subshell_map_weights",
+        &f64_list(&batch, "subshell_map_weights", 0),
+        &[1.0, 0.75, 0.25],
     );
 }
 
@@ -1821,6 +1775,7 @@ fn constructed_element_columns_are_pairwise_distinct_so_no_permutation_is_invisi
 fn constructed_ragged_compton_profiles_are_written_on_the_first_shell_abscissa() {
     let mut data = constructed_element();
     data.compton_profiles = Some(ComptonProfiles {
+        subshells: vec![vec!["K"], vec!["L1", "L2"]],
         num_electrons: vec![2.0, 8.0],
         binding_energy: vec![51.0, 6.0],
         j: vec![

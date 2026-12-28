@@ -8,7 +8,7 @@ from.
 
 | file | contents | primary source |
 | --- | --- | --- |
-| `compton_profiles_biggs1975.txt` | Compton profiles J(pz) per subshell, subshell occupancies, binding energies (eV) | Biggs, Mendelsohn and Mann, *At. Data Nucl. Data Tables* **16** (1975) 201 |
+| `compton_profiles_biggs1975.txt` | Compton profiles J(pz) per subshell, subshell occupancies | Biggs, Mendelsohn and Mann, *At. Data Nucl. Data Tables* **16** (1975) 201 |
 | `density_effect_sternheimer1982.txt` | Mean excitation energy I, subshell occupancies, ionization energies (eV) | NIST ESTAR mean excitation energies; Sternheimer, Seltzer and Berger (1982) |
 | `bremsstrahlung_seltzer_berger1986.txt` | Scaled bremsstrahlung differential cross sections, 57 electron energies by 30 reduced photon energies, per element | Seltzer and Berger, *At. Data Nucl. Data Tables* **35** (1986) 345 |
 
@@ -19,34 +19,30 @@ Z = 1 to 100 throughout.
 Each file opens with a header naming its own source, so it does not need this
 README to explain itself.
 
-### Compton profiles: fetched, first-hand
+### Compton profiles: fetched
 
-`tools/fetch_photon_data.py` downloads the Geant4 G4EMLOW data set, verifies it
-against a pinned SHA-256, and reads `doppler/p-biggs.dat`,
-`doppler/profile-<Z>.dat` and `doppler/shell-doppler.dat`. That archive is the
-distribution of the Biggs tables, so the provenance is first-hand and anyone can
-rerun it:
+`tools/fetch_photon_data.py` downloads the DABAX file `ComptonProfiles.dat` from
+a tagged xraylib release, verifies it against a pinned SHA-256, and names each
+profile's subshell as ENDF does:
 
 ```sh
 python tools/fetch_photon_data.py            # download, verify, write
 python tools/fetch_photon_data.py --check    # compare, write nothing
 ```
 
-G4EMLOW **6.48** is pinned rather than the newest release. The `doppler`
-directory is byte-identical from 6.48 through 8.7, compared file by file, and
-6.48 and 9.0 produce identical output here, so the newer archives carry the same
-Compton data at 350 MB instead of 25 MB. The pin is recorded with its reason so
-it can be revisited if that stops being true. Newer is not the same as different.
+The file carries the total profile Biggs prints for each element, and the script
+checks that the subshells, weighted by their occupancies, sum to it at every
+momentum. That finds one misprint in the DABAX file, a missing exponent in the
+2p1/2 profile of europium, which the script corrects.
 
-A second, independent route exists as a check. `tools/convert_photon_data.py`
-rebuilds the same values from an HDF5 copy of the tables, and compares rather than writing a rival copy:
+The binding energies are not in this file. The converter takes them by subshell
+from the evaluation's atomic relaxation data (EADL), or from its photoelectric
+edges where a library has none, so an electron is bound the same whether Compton
+scattering or photoabsorption removes it. Biggs and EADL disagree on the ground
+state of cerium and iridium: the 5d electron and the 6s pair that only Biggs has
+take the energy of EADL's least bound electron.
 
-```sh
-python tools/convert_photon_data.py --from <directory holding the HDF5 files>
-```
-
-The two agree line for line. That agreement is what establishes the HDF5 held
-that Geant4 dataset and nothing else.
+The profiles come with no uncertainties.
 
 ### Density effect: vendored, no primary path
 
@@ -83,8 +79,7 @@ Adopting it would be a physics change and has not been done.
 HDF5 would put a C library in the dependencies of a crate that deliberately has
 none, and these are read at runtime, so compressing them would put a
 decompressor there instead. The conversion from HDF5 was checked value by value
-against the originals: 49,830 Compton profile, binding energy and density effect
-values, bit-identical.
+against the originals, bit-identical.
 
 ## Reading them
 

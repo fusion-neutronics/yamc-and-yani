@@ -143,7 +143,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
 
     // 3. Read compton.arrow, including the Compton-profile-shell -> relaxation-
     // subshell map. The association is computed at data-generation time by
-    // occupancy grouping (a Compton (n, l) shell maps to its constituent (n, l, j)
+    // subshell name (a Compton (n, l) shell maps to its constituent (n, l, j)
     // subshells, weighted by occupancy) and shipped in compton.arrow, so the load
     // path does not re-derive it from binding energies. Compton shells with no
     // clean counterpart (outer/valence) carry an empty target list and bank no
@@ -407,7 +407,7 @@ fn read_compton(
     let binding_energy = get_f64_list(&batch, "binding_energy", 0)?;
 
     // Compton-profile shell -> constituent relaxation subshells (CSR layout).
-    // Shipped by the data generator (occupancy grouping). Absent on pre-map data,
+    // Shipped by the data generator. Absent on pre-map data,
     // in which case the map is empty and no Compton fluorescence is banked (the
     // conservative behaviour).
     let map_offsets = get_i32_list(&batch, "subshell_map_offsets", 0).unwrap_or_default();
