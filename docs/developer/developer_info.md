@@ -143,7 +143,7 @@ This compiles the Rust extension through the maturin build backend (in release m
 Add the optional extras you need:
 ```bash
 pip install -e "packages/yamc[test]"  # what the test suite imports (pytest, pyarrow, h5py, xarray, pandas)
-pip install -e "packages/yamc[dev]"   # everything: test, plus maturin, cadquery, mypy, matplotlib, tqdm
+pip install -e "packages/yamc[dev]"   # everything: test, plus maturin, cadquery, mypy, matplotlib
 ```
 
 `test` and `dev` are for working on yamc, so the user documentation does not

@@ -37,7 +37,7 @@ xarray = ["xarray", "pandas>=2.2"]
 test = ["pytest", "pyarrow", "h5py", "xarray", "pandas>=2.2"]
 # dev: everything for a development checkout: the tests, the build, the CAD
 # tests, the type check of the stubs, and what the examples plot with.
-dev = ["yamc[test]", "maturin>=1.16", "cadquery>=2.8.0", "mypy", "matplotlib", "tqdm"]
+dev = ["yamc[test]", "maturin>=1.16", "cadquery>=2.8.0", "mypy", "matplotlib"]
 
 [project.urls]
 Homepage = "https://fusion-energy.github.io/yamc-and-yani/yamc/"

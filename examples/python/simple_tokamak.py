@@ -350,12 +350,10 @@ export_model.to_html(
 )
 print("Wrote simple_tokamak.html (online; fetches nuclear data on Simulate)")
 
-offline = export_model.to_html(
+export_model.to_html(
     "simple_tokamak_offline.html",
     embed_cross_sections=True,
     tally_plot_html=tally_overlay_html,
     initial_result_text=result_summary,
 )
-size_mb = offline.stat().st_size / 1e6
-print(f"Wrote simple_tokamak_offline.html "
-      f"(offline; nuclear data embedded, {size_mb:.0f} MB)")
+print("Wrote simple_tokamak_offline.html (offline; nuclear data embedded)")

@@ -97,7 +97,7 @@ stage_python() {
 
     step yamc tests; venv yamc 3.14 "$yamc[test]"
     pytest packages/yamc/tests/
-    for e in nuclide_example tbr usage_in_python usage_in_python_cube get_particle_tracks shutdown_dose_changing_machine; do
+    for e in nuclide_example tbr usage_in_python geometry_from_regions get_particle_tracks shutdown_dose_changing_machine; do
         python examples/python/$e.py
     done
     deactivate

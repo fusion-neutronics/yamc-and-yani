@@ -100,12 +100,9 @@ model.to_html(
 )
 print("Wrote sphere_li_photon_source.html (online)")
 
-offline = model.to_html(
+model.to_html(
     "sphere_li_photon_source_offline.html",
     embed_cross_sections=True,  # offline: embed Li neutron + photon data
     initial_result_text=result_text,
 )
-print(
-    f"Wrote sphere_li_photon_source_offline.html (offline, "
-    f"{offline.stat().st_size / 1e6:.1f} MB)"
-)
+print("Wrote sphere_li_photon_source_offline.html (offline)")

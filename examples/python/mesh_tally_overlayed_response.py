@@ -134,9 +134,9 @@ print("(Overlay should be non-zero in void; normal should be ~zero)")
 
 # Generate interactive HTML plots if mesh tally has data
 plot = tally_n_overlay.plot(geometry=geometry, basis="xz")
-plot.to_html("output/overlay_neutron_heating.html")
-print("\nPlot saved to output/overlay_neutron_heating.html")
+plot.to_html("overlay_neutron_heating.html")
+print("\nPlot saved to overlay_neutron_heating.html")
 
 plot = tally_p_overlay.plot(geometry=geometry, basis="xz")
-plot.to_html("output/overlay_photon_heating.html")
-print("Plot saved to output/overlay_photon_heating.html")
+plot.to_html("overlay_photon_heating.html")
+print("Plot saved to overlay_photon_heating.html")
