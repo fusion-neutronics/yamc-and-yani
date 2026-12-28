@@ -59,6 +59,12 @@ mat = yamc.Material(
     composition={"Li4SiO4": 0.6, "Be": 0.4},
     density=2.0,
 )
+
+# Metastable nuclides (Tc99_m1, not Tc99m)
+mat = yamc.Material(
+    composition={"Tc99_m1": 1.0},
+    density=11.5,
+)
 ```
 
 ### Density specification
