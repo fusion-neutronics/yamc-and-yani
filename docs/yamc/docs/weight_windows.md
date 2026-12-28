@@ -2131,11 +2131,13 @@ collisions, on entering a voxel, and between faces where blended windows fall
 steeply), with the same blended bounds (``interpolated``) and direction lobes:
 below the weight floor or at or below the window a particle plays roulette,
 and above it it splits into copies of the same state, each on its own
-random-number stream. A particle's copies all fly in its own thread, up to 16
-splits deep. A split nested deeper than that is not made and the particle goes
-on whole, as on the CPU once its split budget is spent. No weight is lost
-either way, so the tallies stay unbiased. A long history is paused and carried
-on in the next launch, which does not change its result.
+random-number stream. Splits nest up to 16 deep. A split nested deeper than
+that is not made and the particle goes on whole, as on the CPU once its split
+budget is spent. No weight is lost either way, so the tallies stay unbiased. A
+long history is paused and carried on in the next dispatch, and threads with
+nothing left to fly take over copies that wait in it. That adds its scores up in
+another order, so a tally can differ in its last digits between two runs with
+the same seed.
 
 What the kernel does not play is refused before the run, naming the setting
 to change: windows checked on leaving a voxel, or not at collisions (set

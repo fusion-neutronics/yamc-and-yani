@@ -13,7 +13,7 @@ use cubecl::prelude::*;
 // shared `unpack_tally_outputs` helper are in scope. The full
 // explicit list would be ~40 imports; the glob matches the close
 // coupling between the host driver and the kernel it launches.
-use super::kernel::{BANK_SLOTS_PER_STEP, PAUSE_F64S, PAUSE_U32S};
+use super::kernel::{BANK_SLOTS_PER_STEP, PAUSED_LAYOUT};
 use super::shared::validate_transport_inputs;
 use super::*;
 use crate::common::geometry::bvh_cell_finding::build_and_flatten_bvh;
@@ -753,10 +753,8 @@ pub fn run_multi_cell_transport(
     );
     let mut relay = crate::common::dispatch_slices::Relay::new(n);
     let threads = if resumable { relay.threads() } else { 0 };
-    let paused_f_len = (threads * PAUSE_F64S).max(1);
-    let paused_u_len = (threads * PAUSE_U32S).max(1);
-    let paused_f_h = client.empty(paused_f_len * std::mem::size_of::<f64>());
-    let paused_u_h = client.empty(paused_u_len * std::mem::size_of::<u32>());
+    let mut paused =
+        crate::common::dispatch_slices::PausedState::new(&client, &PAUSED_LAYOUT, threads);
     // What the bank held each time it was emptied, and which source each
     // record came from.
     let mut photon_bank = PhotonBankResult::default();
@@ -795,7 +793,7 @@ pub fn run_multi_cell_transport(
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WORKGROUP_SIZE),
             BufferArg::from_raw_parts(seeds_h.clone(), n),
-            BufferArg::from_raw_parts(range_h, range.len()),
+            BufferArg::from_raw_parts(range_h.clone(), range.len()),
             BufferArg::from_raw_parts(energies_h.clone(), n),
             BufferArg::from_raw_parts(positions_h.clone(), inputs.positions.len()),
             BufferArg::from_raw_parts(dirs_h.clone(), inputs.directions.len()),
@@ -1059,8 +1057,8 @@ pub fn run_multi_cell_transport(
             BufferArg::from_raw_parts(bank_source_idx_h.clone(), bank_capacity),
             BufferArg::from_raw_parts(lost_count_h.clone(), 1),
             BufferArg::from_raw_parts(lost_f64_h.clone(), lost_records_z.len()),
-            BufferArg::from_raw_parts(paused_f_h.clone(), paused_f_len),
-            BufferArg::from_raw_parts(paused_u_h.clone(), paused_u_len),
+            BufferArg::from_raw_parts(paused.f64s.clone(), (threads * PAUSED_LAYOUT.f64s).max(1),),
+            BufferArg::from_raw_parts(paused.u32s.clone(), (threads * PAUSED_LAYOUT.u32s).max(1),),
             max_steps,
             per_history,
             spill_cap as u32,
@@ -1073,11 +1071,9 @@ pub fn run_multi_cell_transport(
         let _ = pollster::block_on(client.sync());
         let elapsed = dispatched.elapsed();
         if resumable {
-            let status = client.read_one(out_alive_h.clone()).unwrap();
-            let status: &[u32] = bytemuck::cast_slice(&status);
-            relay.record(elapsed, |history| {
-                status[history] == crate::neutron::variance_reduction::HISTORY_PAUSED
-            });
+            let list = client.read_one(range_h).unwrap();
+            relay.record(elapsed, bytemuck::cast_slice(&list));
+            paused.share(&client, &PAUSED_LAYOUT, &mut relay);
             if drains {
                 let count = client.read_one(bank_count_h.clone()).unwrap();
                 let count = bytemuck::cast_slice::<u8, u64>(&count)[0] as usize;
