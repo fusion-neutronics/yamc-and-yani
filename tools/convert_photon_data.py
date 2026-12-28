@@ -1,44 +1,22 @@
 # SPDX-License-Identifier: MIT
-"""Convert the auxiliary photon data out of HDF5 into a plain text form.
+"""Convert the density effect data out of HDF5 into a plain text form.
 
-`compton_profiles.h5` and `density_effect.h5` are the only reason this package
-needs `h5py`, and HDF5 is the only reason the Rust crate could not read them --
-it keeps its dependencies minimal, and an HDF5 reader would mean a C library. The
-data itself is a few thousand floats; the container is the problem, not the
-contents.
+`endf` keeps its dependencies minimal, and an HDF5 reader would mean a C
+library, so `density_effect.h5` is rewritten as a whitespace-separated text
+file. It is left uncompressed: the converter reads it at *runtime*, and xz would
+mean a decompressor there.
 
-So both are rewritten as one whitespace-separated text file. It is left
-uncompressed, unlike the fixtures: the Rust crate reads this one at *runtime*,
-and xz would mean a decompressor in a crate that deliberately has no
-dependencies. Git packs it well enough. The format is deliberately dull,
-because two readers have to agree on it:
-
-    COMPTON
-    pz <count> <values...>
-    Z <z> <nss> <num_electrons...> <binding_energy...> <J row-major...>
-    ...
     DENSITY
     Z <z> <nss> <I> <num_electrons...> <ionization_energy...>
     ...
 
-`binding_energy` is written in eV, already multiplied by EV_PER_MEV, since both
-readers want it that way and doing it once removes a chance to disagree. `J` is
-row-major, `nss` rows of `len(pz)`.
-
 Floats are written with `repr`, the shortest string that round-trips, so the
 conversion is exact rather than nearly exact.
 
-    python tools/convert_photon_data.py
+    python tools/convert_photon_data.py --from DIR
 
-Writes one file per tabulation into `crates/yamc-convert/data`, each
-named for what it holds and where it came from, because the two HDF5 files hold
-unrelated measurements and only shared a container:
-
-    compton_profiles_biggs1975.txt
-    density_effect_sternheimer1982.txt
-
-The HDF5 files are not in this repository. Point `--from` at a directory
-holding both. See
+Writes `density_effect_sternheimer1982.txt` into `crates/yamc-convert/data`. The
+HDF5 file is not in this repository; `DIR` is the directory holding it. See
 `crates/yamc-convert/data/README.md`.
 """
 
@@ -54,9 +32,6 @@ DATA = ROOT / "crates" / "yamc-convert" / "data"
 
 #: The data covers Z = 1 to 100.
 MAX_Z = 100
-
-#: eV per MeV, matching `endf.data.EV_PER_MEV`.
-EV_PER_MEV = 1.0e6
 
 
 def floats(values) -> str:
@@ -84,34 +59,6 @@ DENSITY_HEADER = [
 ]
 
 
-def cross_check(target: Path, lines: list[str]) -> None:
-    """Compare the HDF5-derived Compton data with the shipped file.
-
-    Header lines are excluded: the two routes name different sources, which is
-    the whole point. Everything below the header must agree exactly.
-    """
-    if not target.is_file():
-        raise SystemExit(f"{display(target)}: missing, nothing to check against")
-    shipped = [
-        line for line in target.read_text().splitlines() if not line.startswith("#")
-    ]
-    derived = [line for line in lines if not line.startswith("#")]
-    if shipped == derived:
-        print(
-            f"{display(target)}: agrees with the HDF5 line for line "
-            f"({len(derived)} lines)",
-            file=sys.stderr,
-        )
-        return
-    first = next(
-        (i for i, (a, b) in enumerate(zip(shipped, derived)) if a != b), min(len(shipped), len(derived))
-    )
-    raise SystemExit(
-        f"{display(target)} disagrees with the HDF5 at data line {first}: "
-        "the Geant4 route and the vendored copy are no longer the same data"
-    )
-
-
 def write(target: Path, lines: list[str]) -> None:
     target.write_text("\n".join(lines) + "\n")
     print(
@@ -132,34 +79,10 @@ def main() -> None:
         type=Path,
         required=True,
         metavar="DIR",
-        help="directory holding compton_profiles.h5 and density_effect.h5",
+        help="directory holding density_effect.h5",
     )
     args = parser.parse_args()
 
-    out = []
-
-    with h5py.File(args.source / "compton_profiles.h5", "r") as f:
-        pz = f["pz"][()]
-        out.append("COMPTON")
-        out.append(f"pz {len(pz)} {floats(pz)}")
-        for z in range(1, MAX_Z + 1):
-            group = f[f"{z:03}"]
-            num_electrons = group["num_electrons"][()]
-            # Converted here so neither reader has to remember to.
-            binding = group["binding_energy"][()] * EV_PER_MEV
-            j = group["J"][()]
-            nss = len(num_electrons)
-            assert j.shape == (nss, len(pz)), f"Z={z}: unexpected J shape {j.shape}"
-            out.append(
-                f"Z {z} {nss} {floats(num_electrons)} {floats(binding)} "
-                f"{floats(j.reshape(-1))}"
-            )
-
-    # The Compton half is not written. tools/fetch_photon_data.py builds the
-    # shipped file from the Geant4 distribution, which is first-hand; this
-    # route exists to check it, and the two agreeing is what proves the HDF5
-    # held that dataset and nothing else.
-    cross_check(DATA / "compton_profiles_biggs1975.txt", out)
     out = []
 
     with h5py.File(args.source / "density_effect.h5", "r") as f:

@@ -173,7 +173,7 @@ fn write_element(data: &IncidentPhoton, grid: &[f64], dir: &Path) -> Result<(), 
 }
 
 /// One subshell's row, built while writing `subshells.arrow` and needed again
-/// by `compton.arrow` for the occupancy grouping.
+/// by `compton.arrow` for the map from its profiles.
 struct Subshell {
     designator: String,
     num_electrons: f64,
@@ -181,8 +181,7 @@ struct Subshell {
 
 /// Write `subshells.arrow`, returning the rows in the order written.
 ///
-/// Written in MT order, which is most-bound-first, because the Compton
-/// subshell map groups by occupancy down the same sequence.
+/// Written in MT order, which is most-bound-first.
 fn write_subshells(
     data: &IncidentPhoton,
     grid: &[f64],
@@ -282,28 +281,14 @@ fn write_compton(
         return Ok(());
     };
 
-    // The map groups Compton shells onto relaxation subshells by walking both
-    // occupancy lists in order, so the subshell rows have to BE in order.
-    // Checked rather than assumed: a reordering upstream would otherwise write
-    // a map that pairs the wrong shells, which loads and samples without
-    // complaint.
-    let positions: Vec<usize> = subshells
-        .iter()
-        .filter_map(|s| SUBSHELLS.iter().position(|&x| x == s.designator))
-        .collect();
-    if positions.windows(2).any(|w| w[0] > w[1]) {
-        return Err(
-            "the subshell rows are not in most-bound-first order, so the \
-                    Compton subshell map would pair the wrong shells"
-                .into(),
-        );
-    }
-
     let j: Vec<Vec<f64>> = profiles.j.iter().map(|t| t.y.clone()).collect();
     let pz = first.x.clone();
     let cdf = compton_profile_cdfs(&j, &pz);
-    let occupancies: Vec<f64> = subshells.iter().map(|s| s.num_electrons).collect();
-    let (offsets, indices, weights) = compton_subshell_map(&profiles.num_electrons, &occupancies);
+    let rows: Vec<(&str, f64)> = subshells
+        .iter()
+        .map(|s| (s.designator.as_str(), s.num_electrons))
+        .collect();
+    let (offsets, indices, weights) = compton_subshell_map(&profiles.subshells, &rows);
 
     let shape = |rows: &[Vec<f64>]| {
         vec![

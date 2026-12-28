@@ -265,6 +265,9 @@ pub struct Bremsstrahlung {
 /// The Compton profiles of an element, by shell.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ComptonProfiles {
+    /// The subshells each profile covers. Empty from an ACE table, which does
+    /// not name them.
+    pub subshells: Vec<Vec<&'static str>>,
     pub num_electrons: Vec<f64>,
     /// Binding energy in eV.
     pub binding_energy: Vec<f64>,
@@ -283,13 +286,21 @@ impl IncidentPhoton {
     ///
     /// Compton profiles already read from an ACE table are left alone, since
     /// those came from the file being read and are specific to it.
-    pub fn add_photon_data(&mut self, data: &crate::PhotonData) {
+    ///
+    /// The binding energies are the evaluation's own, so an electron is bound
+    /// the same whether Compton scattering or photoabsorption removes it.
+    pub fn add_photon_data(&mut self, data: &crate::PhotonData) -> Result<()> {
         if let Some(profile) = data.compton.get(&self.atomic_number)
             && self.compton_profiles.is_none()
         {
             self.compton_profiles = Some(ComptonProfiles {
+                subshells: profile.subshells.clone(),
                 num_electrons: profile.num_electrons.clone(),
-                binding_energy: profile.binding_energy.clone(),
+                binding_energy: profile
+                    .subshells
+                    .iter()
+                    .map(|names| self.binding_energy(names))
+                    .collect::<Result<_>>()?,
                 j: profile
                     .j
                     .iter()
@@ -306,6 +317,53 @@ impl IncidentPhoton {
                 photon_energy: data.photon_energy.clone(),
                 dcs: brem.dcs.clone(),
             });
+        }
+        Ok(())
+    }
+
+    /// The binding energy in eV of a profile that covers `names`: the mean
+    /// over its subshells, weighted by the electrons in each.
+    ///
+    /// The relaxation data gives it, or the photoelectric edges in a library
+    /// that has none. Two evaluations can put an atom's outermost electrons in
+    /// different subshells (Biggs has a 5d electron in Ce and two 6s in Ir,
+    /// where EADL has neither), so a valence subshell this one leaves empty
+    /// takes the energy of its least bound electron.
+    fn binding_energy(&self, names: &[&'static str]) -> Result<f64> {
+        let bound: BTreeMap<&str, (f64, f64)> = match &self.atomic_relaxation {
+            Some(ar) => ar
+                .binding_energy
+                .iter()
+                .map(|(&name, &e)| {
+                    (
+                        name,
+                        (e, ar.num_electrons.get(name).copied().unwrap_or(0.0)),
+                    )
+                })
+                .collect(),
+            None => self
+                .reactions
+                .values()
+                .filter_map(|rx| Some((rx.name()?, (*rx.xs.as_ref()?.x.first()?, 1.0))))
+                .filter(|(name, _)| SUBSHELLS.contains(name))
+                .collect(),
+        };
+        let found: Vec<(f64, f64)> = names.iter().filter_map(|n| bound.get(n).copied()).collect();
+        let electrons: f64 = found.iter().map(|&(_, n)| n).sum();
+        if electrons > 0.0 {
+            return Ok(found.iter().map(|&(e, n)| e * n).sum::<f64>() / electrons);
+        }
+        let outermost = bound.keys().map(|name| principal(name)).max();
+        let valence = |name: &&str| Some(principal(name) + orbital(name)) > outermost;
+        match bound.values().map(|&(e, _)| e).reduce(f64::min) {
+            Some(least) if names.iter().all(valence) => Ok(least),
+            _ => Err(Error::MalformedEndf {
+                what: format!(
+                    "{} has no binding energy for subshell {}",
+                    self.name(),
+                    names.join(",")
+                ),
+            }),
         }
     }
 
@@ -475,6 +533,7 @@ impl IncidentPhoton {
                 ));
             }
             data.compton_profiles = Some(ComptonProfiles {
+                subshells: Vec::new(),
                 num_electrons: slice(table.jxs[6], n_shell),
                 binding_energy: slice(table.jxs[7], n_shell)
                     .into_iter()
@@ -554,46 +613,39 @@ pub fn compton_profile_cdfs(j: &[Vec<f64>], pz: &[f64]) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// Which atomic-relaxation subshells each Compton-profile shell corresponds to.
+/// The principal quantum number of a subshell: 1 for `K`, 4 for `N7`.
+fn principal(name: &str) -> u8 {
+    name.as_bytes()[0] - b'J'
+}
+
+/// The orbital quantum number of a subshell: 0 for `K` and `L1`, 3 for `N7`.
+fn orbital(name: &str) -> u8 {
+    name[1..].parse().map_or(0, |i: u8| i / 2)
+}
+
+/// The rows of the subshell table each Compton profile's vacancy can be in.
 ///
-/// Returned in CSR form: Compton shell `c` maps to the subshells
-/// `indices[offsets[c]..offsets[c + 1]]`, weighted by occupancy so the weights
-/// of a group sum to one. An empty range means the shell has no clean
-/// counterpart, which happens for the outer shells where the two orderings
-/// diverge.
+/// Returned in CSR form: profile `c` covers the rows
+/// `indices[offsets[c]..offsets[c + 1]]`, with weights that share its vacancy
+/// between them by occupancy and sum to one. The range is empty for a subshell
+/// the table leaves without electrons.
 pub fn compton_subshell_map(
-    compton_num_electrons: &[f64],
-    subshell_num_electrons: &[f64],
+    profiles: &[Vec<&str>],
+    rows: &[(&str, f64)],
 ) -> (Vec<usize>, Vec<usize>, Vec<f64>) {
     let mut offsets = vec![0usize];
     let mut indices: Vec<usize> = Vec::new();
     let mut weights: Vec<f64> = Vec::new();
-    let mut cursor = 0usize;
-    let mut stopped = false;
-
-    for &c_occ in compton_num_electrons {
-        if !stopped && c_occ > 0.0 {
-            let mut acc = 0.0;
-            let mut group = Vec::new();
-            let mut j = cursor;
-            // Take consecutive subshells until their occupancy reaches this
-            // Compton shell's. The tolerance keeps the one that completes it.
-            while j < subshell_num_electrons.len() && acc < c_occ - 1e-6 {
-                acc += subshell_num_electrons[j];
-                group.push(j);
-                j += 1;
-            }
-            if !group.is_empty() && (acc - c_occ).abs() <= 1e-3 * 1.0f64.max(c_occ) {
-                for &k in &group {
-                    indices.push(k);
-                    weights.push(subshell_num_electrons[k] / c_occ);
-                }
-                cursor = j;
-            } else {
-                // The first mismatch means the two orderings have diverged, so
-                // this shell and every later one are dropped.
-                stopped = true;
-            }
+    for names in profiles {
+        let covered = || {
+            rows.iter()
+                .enumerate()
+                .filter(|(_, (name, n))| *n > 0.0 && names.contains(name))
+        };
+        let electrons: f64 = covered().map(|(_, (_, n))| n).sum();
+        for (i, (_, n)) in covered() {
+            indices.push(i);
+            weights.push(n / electrons);
         }
         offsets.push(indices.len());
     }
@@ -747,23 +799,60 @@ mod tests {
         );
     }
 
+    const NEON: [(&str, f64); 4] = [("K", 2.0), ("L1", 2.0), ("L2", 2.0), ("L3", 4.0)];
+
     #[test]
-    fn compton_shells_map_onto_the_subshells_that_fill_them() {
-        // Two Compton shells of 2 and 8 electrons against K, L1, L2, L3.
-        let (offsets, indices, weights) = compton_subshell_map(&[2.0, 8.0], &[2.0, 2.0, 2.0, 4.0]);
-        assert_eq!(offsets, [0, 1, 4]);
-        assert_eq!(indices, [0, 1, 2, 3]);
-        assert_eq!(weights, [1.0, 0.25, 0.25, 0.5]);
-        // The weights of each group sum to one.
-        assert_eq!(weights[1] + weights[2] + weights[3], 1.0);
+    fn compton_profiles_map_onto_the_subshells_they_name() {
+        // An unsplit 2p, and the profiles in another order than the rows.
+        let profiles = [vec!["L2", "L3"], vec!["K"], vec!["L1"]];
+        let (offsets, indices, weights) = compton_subshell_map(&profiles, &NEON);
+        assert_eq!(offsets, [0, 2, 3, 4]);
+        assert_eq!(indices, [2, 3, 0, 1]);
+        assert_eq!(weights, [2.0 / 6.0, 4.0 / 6.0, 1.0, 1.0]);
     }
 
     #[test]
-    fn a_mismatched_occupancy_stops_the_mapping() {
-        // The second Compton shell cannot be made from whole subshells, so it
-        // and everything after it is dropped.
-        let (offsets, indices, _) = compton_subshell_map(&[2.0, 7.0, 4.0], &[2.0, 2.0, 2.0, 4.0]);
-        assert_eq!(offsets, [0, 1, 1, 1]);
-        assert_eq!(indices, [0]);
+    fn a_subshell_without_electrons_leaves_the_others_mapped() {
+        let profiles = [vec!["K"], vec!["M1"], vec!["L3"]];
+        let (offsets, indices, _) = compton_subshell_map(&profiles, &NEON);
+        assert_eq!(offsets, [0, 1, 1, 2]);
+        assert_eq!(indices, [0, 3]);
+    }
+
+    fn bound(z: i64, shells: &[(&'static str, f64, f64)]) -> IncidentPhoton {
+        let mut data = IncidentPhoton::new(z);
+        data.atomic_relaxation = Some(AtomicRelaxation {
+            binding_energy: shells.iter().map(|s| (s.0, s.1)).collect(),
+            num_electrons: shells.iter().map(|s| (s.0, s.2)).collect(),
+            ..Default::default()
+        });
+        data
+    }
+
+    #[test]
+    fn a_profile_is_bound_as_its_subshells_are() {
+        let iron = bound(
+            26,
+            &[("K", 7117.0, 2.0), ("L2", 726.0, 2.0), ("L3", 713.0, 4.0)],
+        );
+        assert_eq!(iron.binding_energy(&["K"]).unwrap(), 7117.0);
+        let mean = (2.0 * 726.0 + 4.0 * 713.0) / 6.0;
+        assert_eq!(iron.binding_energy(&["L2", "L3"]).unwrap(), mean);
+    }
+
+    #[test]
+    fn only_a_valence_subshell_may_be_missing() {
+        // EADL's outer subshells of Ce and Ir.
+        let cerium = bound(
+            58,
+            &[("O1", 39.0, 2.0), ("O3", 22.0, 4.0), ("P1", 5.77, 2.0)],
+        );
+        assert_eq!(cerium.binding_energy(&["O4"]).unwrap(), 5.77);
+        let iridium = bound(77, &[("O3", 53.0, 4.0), ("O5", 9.6, 5.4)]);
+        assert_eq!(iridium.binding_energy(&["P1"]).unwrap(), 9.6);
+        for missing in ["K", "L3", "N1", "O2"] {
+            let error = cerium.binding_energy(&[missing]).unwrap_err().to_string();
+            assert!(error.contains(missing) && error.contains("Ce"), "{error}");
+        }
     }
 }

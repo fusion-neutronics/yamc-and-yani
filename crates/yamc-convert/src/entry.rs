@@ -514,7 +514,8 @@ pub fn bundled_tabulations() -> Result<&'static endf::PhotonData, String> {
 /// `relaxation` is the atomic relaxation sublibrary for the same element,
 /// which carries the binding energies, occupancies and the transition cascade.
 /// Without it `subshells.arrow` is still written, with zero binding energies
-/// and no transitions, which is a fluorescence-free atom rather than an error:
+/// and no transitions, and the Compton profiles are bound by the photoelectric
+/// edges, which is a fluorescence-free atom rather than an error:
 /// some libraries publish the two sublibraries separately and a caller may
 /// legitimately have only one.
 ///
@@ -563,7 +564,7 @@ pub fn convert_photon(
         let mut data =
             IncidentPhoton::from_endf(material, z.and_then(|z| relaxation_by_z.get(&z)).copied())?;
         if let Some(auxiliary) = &auxiliary {
-            data.add_photon_data(auxiliary);
+            data.add_photon_data(auxiliary)?;
         }
 
         let dir = output_dir.join(format!("{}.arrow", data.name()));

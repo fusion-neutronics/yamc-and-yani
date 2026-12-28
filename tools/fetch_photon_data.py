@@ -1,32 +1,29 @@
-"""Build the Compton profile tabulation from its primary source.
+"""Build the Compton profile tabulation from the DABAX copy of Biggs et al.
 
-The profiles are Biggs, Mendelsohn and Mann (1975). Geant4 distributes them in
-the G4EMLOW dataset, which is the closest thing to a machine-readable original
-that exists, so this fetches that dataset and parses it rather than converting
-somebody else's already-processed copy. That gives the file first-hand
-provenance and a path anyone can rerun.
+The profiles are Biggs, Mendelsohn and Mann (1975). The DABAX library holds
+them with the total profile the paper prints beside each element's subshells,
+and xraylib distributes that file. The totals are what checks the subshells:
+each is the occupancy-weighted sum of its row.
 
-Three files inside the dataset carry it:
+Writes `crates/yamc-convert/data/compton_profiles_biggs1975.txt`:
 
-    doppler/p-biggs.dat        the 31 projected momentum values, shared by all
-    doppler/profile-<z>.dat    J(pz), one row per subshell
-    doppler/shell-doppler.dat  per element, one "<electrons> <binding/MeV>"
-                               line per subshell, terminated by a -1 line
+    COMPTON
+    pz <count> <values...>
+    Z <z> <nss> <subshells...> <num_electrons...> <J row-major...>
 
-Writes `crates/yamc-convert/data/compton_profiles_biggs1975.txt` in
-the same format `tools/convert_photon_data.py` produces, so the two are
-interchangeable and either can check the other.
+A profile's subshells are named as ENDF names them, `K` or `N7`. Biggs does not
+split the spin-orbit pairs up to Z = 35, so a profile there can cover two,
+written `L2,L3`. There are no binding energies: they come by name from the
+evaluation being converted. The ones in the DABAX file are not Biggs's, and are
+zero for the outer shells.
 
-Binding energies are converted to eV on the way out, because both readers want
-them that way and doing it once removes a chance to disagree. Floats are written
-with `repr`, the shortest string that round-trips, so the parse is exact rather
-than nearly exact.
+Floats are written with `repr`, the shortest string that round-trips.
 
     python tools/fetch_photon_data.py                      # download and write
     python tools/fetch_photon_data.py --check              # compare, write nothing
-    python tools/fetch_photon_data.py --tarball G4EMLOW.6.48.tar.gz
+    python tools/fetch_photon_data.py --source ComptonProfiles.dat
 
-Standard library only, so it runs anywhere without a data-science stack.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -34,181 +31,146 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
-import tarfile
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / "crates" / "yamc-convert" / "data" / "compton_profiles_biggs1975.txt"
 
-#: Where the tabulation is written.
-DEFAULT_OUTPUT = ROOT / "crates" / "yamc-convert" / "data" / "compton_profiles_biggs1975.txt"
+URL = (
+    "https://raw.githubusercontent.com/tschoonj/xraylib/xraylib-4.1.5/"
+    "data/comptonprofiles/ComptonProfiles.dat"
+)
+SHA256 = "f4ae65a360bc89a95a9a58f626757de74ec29eb450825c1d0e45945d15abba2e"
 
-#: The G4EMLOW release the vendored data was built from. Pinned rather than
-#: floating: a later release would silently change every profile, and the point
-#: of this script is to say exactly which numbers are in the file.
-DEFAULT_VERSION = "6.48"
-
-#: geant4.cern.ch redirects here. Resolved once and hard-coded so a redirect
-#: chain that stops working is a clear failure rather than a mystery.
-BASE_URL = "https://cern.ch/geant4-data/datasets/"
-
-#: The archive this script was written against. Verified rather than recorded:
-#: building a data file from an archive nobody checked is how a silent change
-#: gets in.
-KNOWN_SHA256 = {
-    "6.48": "9815be88cbbcc4e8855b20244d586552a8b1819b8bf4e538c342b27c17dff1c7",
-    "9.0": "413fbfee2a5bfbe3ca70e5947bdb3c8dc95dc8e90eb6636be96588363820c31f",
-}
-
-#: The data covers Z = 1 to 100.
 MAX_Z = 100
-
-#: The profiles are tabulated against 31 momentum values.
 N_PZ = 31
 
-#: eV per MeV, matching `endf::data::EV_PER_MEV`.
-EV_PER_MEV = 1.0e6
+#: Values the DABAX file misprints, as (Z, subshell, pz): (printed, right).
+#: This one lost its exponent. The total it is part of is 0.057.
+MISPRINTS = {(63, "L2", 30.0): (4.61, 0.00461)}
+
+#: Subshells in the file's column order with the electrons each holds, for the
+#: elements whose spin-orbit pairs Biggs splits.
+CAPACITY = {
+    "K": 2,
+    "L1": 2, "L2": 2, "L3": 4,
+    "M1": 2, "M2": 2, "M3": 4, "M4": 4, "M5": 6,
+    "N1": 2, "N2": 2, "N3": 4, "N4": 4, "N5": 6, "N6": 6, "N7": 8,
+    "O1": 2, "O2": 2, "O3": 4, "O4": 4, "O5": 6, "O6": 6, "O7": 8,
+    "P1": 2, "P2": 2, "P3": 4, "P4": 4,
+    "Q1": 2,
+}  # fmt: skip
+
+#: The elements of Biggs's ground states that hold each subshell opened after
+#: krypton. The others are in every element from there on.
+HOLDS = {
+    "N4": range(39, 101),
+    "N5": range(42, 101),
+    "N6": range(58, 101),
+    "N7": range(63, 101),
+    "O1": [z for z in range(37, 101) if z != 46],
+    "O2": range(49, 101),
+    "O3": range(51, 101),
+    "O4": [57, 58, 64, *range(71, 101)],
+    "O5": range(75, 101),
+    "O6": range(91, 101),
+    "O7": range(95, 101),
+    "P1": range(55, 101),
+    "P2": range(81, 101),
+    "P3": range(83, 101),
+    "P4": [89, 90, 91, 92, 93, 96],
+    "Q1": range(87, 101),
+}
+
+#: The same for the elements with unsplit pairs, by the first that holds it.
+UNSPLIT = {
+    "K": (2, 1), "L1": (2, 3), "L2,L3": (6, 5), "M1": (2, 11),
+    "M2,M3": (6, 13), "M4,M5": (10, 21), "N1": (2, 19), "N2,N3": (6, 31),
+}  # fmt: skip
+
+
+def capacities(z: int) -> dict[str, int]:
+    """The subshells element `z` has profiles for, and the electrons each holds."""
+    if z <= 35:
+        return {name: n for name, (n, first) in UNSPLIT.items() if z >= first}
+    return {name: n for name, n in CAPACITY.items() if z in HOLDS.get(name, (z,))}
+
+
+def read(text: str) -> dict[int, tuple[list[float], list[list[float]]]]:
+    """Occupancies and rows `[pz, total, J...]` of each element."""
+    elements: dict[int, tuple[list[float], list[list[float]]]] = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if line.startswith("#S"):
+            occupancies, rows = elements[int(fields[1])] = ([], [])
+        elif line.startswith("#UOCCUP"):
+            occupancies += map(float, fields[1:])
+        elif fields and not line.startswith("#"):
+            rows.append([float(f) for f in fields])
+    return elements
+
+
+def element(z: int, occupancies: list[float], rows: list[list[float]]) -> str:
+    """The line of element `z`, its subshells named and its totals checked."""
+    shells = capacities(z)
+    names = list(shells)
+    if len(names) != len(occupancies) or any(
+        n > shells[name] for name, n in zip(names, occupancies)
+    ):
+        raise SystemExit(f"Z={z}: occupancies {occupancies} do not fit subshells {names}")
+    if sum(occupancies) != z:
+        raise SystemExit(f"Z={z}: {sum(occupancies)} electrons")
+    if len(rows) != N_PZ:
+        raise SystemExit(f"Z={z}: {len(rows)} momentum values, not {N_PZ}")
+
+    profiles = []
+    for pz, total, *values in rows:
+        for i, name in enumerate(names):
+            printed, right = MISPRINTS.get((z, name, pz), (None, None))
+            if values[i] == printed:
+                values[i] = right
+        # The totals are printed to two figures at high momentum.
+        summed = sum(n * j for n, j in zip(occupancies, values))
+        if abs(summed / total - 1.0) > 0.055:
+            raise SystemExit(f"Z={z} pz={pz}: subshells sum to {summed}, total is {total}")
+        profiles.append(values)
+    j = [v for shell in zip(*profiles) for v in shell]
+    return f"Z {z} {len(names)} {' '.join(names)} {floats(occupancies)} {floats(j)}"
 
 
 def floats(values) -> str:
     return " ".join(repr(float(v)) for v in values)
 
 
-def display(path: Path) -> str:
-    """`path` relative to the repository when it is inside it, else as given."""
-    try:
-        return str(path.relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
-
-def download(url: str, dest: Path) -> None:
-    print(f"downloading {url}", file=sys.stderr)
-    with urllib.request.urlopen(url) as response, dest.open("wb") as out:
-        while chunk := response.read(1 << 20):
-            out.write(chunk)
-
-
-def read_members(tarball: Path, version: str) -> dict[str, str]:
-    """The `doppler/` files, by base name, decoded as text.
-
-    Read straight out of the archive rather than extracting it: the dataset is
-    25 MB and only a few hundred kB of it is wanted.
-    """
-    prefix = f"G4EMLOW{version}/doppler/"
-    wanted = {"p-biggs.dat", "shell-doppler.dat"}
-    wanted |= {f"profile-{z}.dat" for z in range(1, MAX_Z + 1)}
-
-    found: dict[str, str] = {}
-    with tarfile.open(tarball, "r:gz") as tar:
-        for member in tar:
-            if not member.name.startswith(prefix):
-                continue
-            name = member.name[len(prefix) :]
-            if name not in wanted:
-                continue
-            handle = tar.extractfile(member)
-            if handle is None:
-                continue
-            found[name] = handle.read().decode()
-
-    missing = sorted(wanted - set(found))
-    if missing:
-        raise SystemExit(
-            f"{tarball}: {len(missing)} expected file(s) absent under {prefix}, "
-            f"first few: {missing[:5]}"
-        )
-    return found
-
-
-def shells(text: str) -> list[list[tuple[float, float]]]:
-    """Split `shell-doppler.dat` into one list of (electrons, binding) per element.
-
-    The file is a flat sequence of element blocks, each closed by a `-1` line,
-    with a final `-2` line ending the data. Nothing in it names the element, so
-    the blocks are in atomic number order by construction and the count is
-    checked below.
-    """
-    elements: list[list[tuple[float, float]]] = []
-    current: list[tuple[float, float]] = []
-    for line in text.splitlines():
-        fields = line.split()
-        if not fields:
-            continue
-        marker = float(fields[0])
-        if marker == -2.0:
-            break
-        if marker == -1.0:
-            elements.append(current)
-            current = []
-            continue
-        if len(fields) < 2:
-            raise SystemExit(f"shell-doppler.dat: malformed line {line!r}")
-        current.append((marker, float(fields[1])))
-    if current:
-        raise SystemExit("shell-doppler.dat: the last element block is unterminated")
-    return elements
-
-
-def header(version: str, digest: str) -> list[str]:
-    """Name the source in the file, so it does not need this script to explain it."""
-    return [
-        "# Compton profiles J(pz) per subshell, with subshell occupancies and",
-        "# binding energies in eV. Z = 1 to 100 on a 31-point momentum grid.",
+def build(source: bytes) -> str:
+    digest = hashlib.sha256(source).hexdigest()
+    if digest != SHA256:
+        raise SystemExit(f"the source has sha256 {digest}, expected {SHA256}")
+    elements = read(source.decode())
+    pz = [row[0] for row in elements[1][1]]
+    lines = [
+        "# Compton profiles J(pz) per subshell, with subshell occupancies.",
+        "# Z = 1 to 100 on a 31-point momentum grid.",
         "#",
         "# Biggs, Mendelsohn and Mann, At. Data Nucl. Data Tables 16 (1975) 201,",
-        "# as distributed in the Geant4 G4EMLOW data set under doppler/.",
+        "# from the DABAX file ComptonProfiles.dat distributed with xraylib.",
         "#",
-        f"# Built by tools/fetch_photon_data.py from G4EMLOW {version}",
-        f"# sha256 {digest}",
+        "# Built by tools/fetch_photon_data.py from",
+        f"# {URL}",
+        f"# sha256 {SHA256}",
+        "COMPTON",
+        f"pz {len(pz)} {floats(pz)}",
     ]
-
-
-def build(members: dict[str, str], version: str, digest: str) -> str:
-    pz = [float(t) for t in members["p-biggs.dat"].split()]
-    if len(pz) != N_PZ:
-        raise SystemExit(f"p-biggs.dat: expected {N_PZ} momentum values, got {len(pz)}")
-
-    per_element = shells(members["shell-doppler.dat"])
-    if len(per_element) != MAX_Z:
-        raise SystemExit(
-            f"shell-doppler.dat: expected {MAX_Z} element blocks, got {len(per_element)}"
-        )
-
-    out = header(version, digest)
-    out += ["COMPTON", f"pz {len(pz)} {floats(pz)}"]
-    for z in range(1, MAX_Z + 1):
-        subshells = per_element[z - 1]
-        nss = len(subshells)
-
-        j = [float(t) for t in members[f"profile-{z}.dat"].split()]
-        if len(j) != nss * N_PZ:
-            raise SystemExit(
-                f"profile-{z}.dat: {len(j)} values is not {nss} subshells "
-                f"by {N_PZ} momenta; shell-doppler.dat and the profiles disagree"
-            )
-
-        num_electrons = [n for n, _ in subshells]
-        # Converted here so neither reader has to remember to.
-        binding = [b * EV_PER_MEV for _, b in subshells]
-        out.append(f"Z {z} {nss} {floats(num_electrons)} {floats(binding)} {floats(j)}")
-
-    return "\n".join(out) + "\n"
+    lines += [element(z, *elements[z]) for z in range(1, MAX_Z + 1)]
+    return "\n".join(lines) + "\n"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument(
-        "--version", default=DEFAULT_VERSION, help=f"G4EMLOW release (default {DEFAULT_VERSION})"
-    )
-    parser.add_argument(
-        "--tarball",
-        type=Path,
-        help="use this local G4EMLOW archive instead of downloading one",
-    )
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--source", type=Path, help="use this local copy instead of downloading")
     parser.add_argument(
         "--check",
         action="store_true",
@@ -216,52 +178,17 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    tarball = args.tarball
-    downloaded = None
-    if tarball is None:
-        name = f"G4EMLOW.{args.version}.tar.gz"
-        downloaded = Path(name)
-        if not downloaded.is_file():
-            download(BASE_URL + name, downloaded)
-        tarball = downloaded
-
-    digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
-    expected = KNOWN_SHA256.get(args.version)
-    if expected is None:
-        print(
-            f"{tarball}: sha256 {digest} (no pin recorded for G4EMLOW "
-            f"{args.version}; add one to KNOWN_SHA256 if this becomes the default)",
-            file=sys.stderr,
-        )
-    elif digest != expected:
-        raise SystemExit(
-            f"{tarball} is not the archive this script was written against.\n"
-            f"  expected {expected}\n  got      {digest}\n"
-            "Refusing to build a data file from an unverified archive."
-        )
+    if args.source:
+        source = args.source.read_bytes()
     else:
-        print(f"{tarball}: sha256 {digest}, matches the pin", file=sys.stderr)
-
-    text = build(read_members(tarball, args.version), args.version, digest)
-
-    if args.check:
-        if not args.output.is_file():
-            raise SystemExit(f"{args.output}: missing, nothing to check against")
-        current = args.output.read_text()
-        if current == text:
-            print(f"{display(args.output)} matches G4EMLOW {args.version}", file=sys.stderr)
-            return
-        raise SystemExit(
-            f"{display(args.output)} differs from what G4EMLOW "
-            f"{args.version} produces"
-        )
-
-    args.output.write_text(text)
-    print(
-        f"{display(args.output)}: {args.output.stat().st_size / 1e3:.0f} kB "
-        f"from G4EMLOW {args.version}",
-        file=sys.stderr,
-    )
+        with urllib.request.urlopen(URL) as response:
+            source = response.read()
+    text = build(source)
+    if not args.check:
+        OUTPUT.write_text(text)
+    elif OUTPUT.read_text() != text:
+        raise SystemExit(f"{OUTPUT.name} differs from what the source produces")
+    print(f"{OUTPUT.name}: {len(text) / 1e3:.0f} kB", file=sys.stderr)
 
 
 if __name__ == "__main__":

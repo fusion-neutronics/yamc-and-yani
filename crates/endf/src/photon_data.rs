@@ -25,6 +25,7 @@ use std::path::Path;
 
 use crate::data::EV_PER_MEV;
 use crate::error::{Error, Result};
+use crate::incident_photon::SUBSHELLS;
 use crate::spline::CubicSpline;
 
 /// The highest atomic number the tabulations cover.
@@ -33,11 +34,12 @@ pub const MAX_Z: i64 = 100;
 /// Compton profiles for one element, per subshell.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ComptonProfile {
-    /// Electrons in each subshell.
+    /// The subshells each profile covers: one, or a spin-orbit pair the
+    /// source does not split.
+    pub subshells: Vec<Vec<&'static str>>,
+    /// Electrons in each profile.
     pub num_electrons: Vec<f64>,
-    /// Binding energy of each subshell, in eV.
-    pub binding_energy: Vec<f64>,
-    /// J(pz) for each subshell, on the shared [`PhotonData::pz`] grid.
+    /// J(pz) for each profile, on the shared [`PhotonData::pz`] grid.
     pub j: Vec<Vec<f64>>,
 }
 
@@ -108,6 +110,11 @@ fn bad(what: &'static str) -> Error {
     Error::Unsupported { what }
 }
 
+/// The entry of [`SUBSHELLS`] with this name.
+fn subshell(name: &str) -> Option<&'static str> {
+    SUBSHELLS.into_iter().skip(1).find(|&s| s == name)
+}
+
 /// Take `n` floats off the front of an iterator.
 fn take_floats<'a>(
     tokens: &mut impl Iterator<Item = &'a str>,
@@ -173,15 +180,20 @@ fn parse_aux_into(data: &mut PhotonData, text: &str) -> Result<()> {
 
         match section {
             "compton" => {
+                let subshells = tokens
+                    .by_ref()
+                    .take(nss)
+                    .map(|names| names.split(',').map(subshell).collect())
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| bad("a subshell name in the Compton profiles"))?;
                 let num_electrons = take_floats(&mut tokens, nss, "Compton num_electrons")?;
-                let binding_energy = take_floats(&mut tokens, nss, "Compton binding_energy")?;
                 let flat = take_floats(&mut tokens, nss * data.pz.len(), "Compton J")?;
                 let j = flat.chunks(data.pz.len()).map(<[f64]>::to_vec).collect();
                 data.compton.insert(
                     z,
                     ComptonProfile {
+                        subshells,
                         num_electrons,
-                        binding_energy,
                         j,
                     },
                 );
@@ -341,6 +353,62 @@ mod tests {
         }
     }
 
+    /// The electrons of each element are all there, in subshells that can hold
+    /// them, named once and most-bound-first within a shell.
+    #[test]
+    fn compton_occupancies_fill_their_subshells() {
+        // 2j + 1, by the digit of the name.
+        let holds = |name: &str| match &name[1..] {
+            "" | "1" | "2" => 2.0,
+            "3" | "4" => 4.0,
+            "5" | "6" => 6.0,
+            _ => 8.0,
+        };
+        for (z, profile) in &load().compton {
+            assert_eq!(
+                profile.num_electrons.iter().sum::<f64>(),
+                *z as f64,
+                "Z={z}"
+            );
+            for (names, &n) in profile.subshells.iter().zip(&profile.num_electrons) {
+                let capacity: f64 = names.iter().map(|name| holds(name)).sum();
+                assert!(n > 0.0 && n <= capacity, "Z={z} {names:?}: {n} electrons");
+            }
+            let order: Vec<_> = profile
+                .subshells
+                .iter()
+                .flatten()
+                .map(|name| SUBSHELLS.iter().position(|s| s == name))
+                .collect();
+            assert!(order.is_sorted_by(|a, b| a < b), "Z={z}");
+        }
+    }
+
+    /// Each profile is named for the subshell it belongs to. A subshell
+    /// contracts as Z grows, so its J(0) falls. The most it rises from one
+    /// element to the next is 12%, where the 3d shell takes a 4s electron (Cr,
+    /// Cu), and the most it falls is 39%, from He to Li. A 4f profile taken for
+    /// a 5s one is out by a factor of eight.
+    #[test]
+    fn a_subshell_keeps_its_profile_from_element_to_element() {
+        let data = load();
+        let mut last: BTreeMap<&[&str], f64> = BTreeMap::new();
+        for (z, profile) in &data.compton {
+            for (names, j) in profile.subshells.iter().zip(&profile.j) {
+                if let Some(before) = last.insert(names, j[0]) {
+                    let ratio = j[0] / before;
+                    assert!((0.6..1.12).contains(&ratio), "Z={z} {names:?}: {ratio}");
+                }
+            }
+        }
+        // Lead's 4f and 5s, which hold 14 and 2 electrons.
+        let lead = &data.compton[&82];
+        let of = |name| lead.subshells.iter().position(|s| s == &[name]).unwrap();
+        assert_eq!(lead.num_electrons[of("N7")], 8.0);
+        assert_eq!(lead.num_electrons[of("O1")], 2.0);
+        assert!(lead.j[of("O1")][0] > 4.0 * lead.j[of("N7")][0]);
+    }
+
     /// Attaching the data to an element fills in its photon tabulations.
     #[test]
     fn attaches_to_an_incident_photon() {
@@ -357,10 +425,12 @@ mod tests {
         assert!(photon.compton_profiles.is_none());
         assert!(photon.bremsstrahlung.is_none());
 
-        photon.add_photon_data(&data);
+        photon.add_photon_data(&data).unwrap();
 
         let profiles = photon.compton_profiles.as_ref().expect("hydrogen profiles");
         assert_eq!(profiles.num_electrons, [1.0]);
+        // The K edge of the photoelectric cross section.
+        assert_eq!(profiles.binding_energy, [13.6]);
         // J comes across as a Tabulated1D against pz, as it does in Python.
         assert_eq!(profiles.j.len(), 1);
         assert_eq!(profiles.j[0].x, data.pz);
@@ -384,7 +454,11 @@ mod tests {
         // Compton profiles come straight off the file.
         assert_eq!(data.pz[0], 0.0);
         assert_eq!(data.pz[30], 100.0);
-        assert_eq!(data.compton[&92].binding_energy[0], 116110.0);
+        let u = &data.compton[&92];
+        assert_eq!(
+            (u.subshells[0].as_slice(), u.j[0][0]),
+            (&["K"][..], 0.00743)
+        );
 
         // The resampled cross sections go through the spline.
         let u = &data.bremsstrahlung[&92];
