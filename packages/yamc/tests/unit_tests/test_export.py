@@ -137,9 +137,11 @@ def _cache_nuclide_ranged(cache_dir: Path, name: str, labels: set[str]) -> Path:
     those temperatures' batches, which `version.json` indexes, splices each
     into a stream after the schema message, and caches it under
     `temperatures/` beside a record of the labels it holds. The canonical
-    names stay absent. The other sections it fetches whole.
+    names stay absent. The other sections it fetches whole, and the covariance,
+    which only an uncertainty run reads, it does not fetch.
     """
     nuc_dir = _cache_nuclide(cache_dir, name)
+    (nuc_dir / "covariance.arrow").unlink(missing_ok=True)
     version = json.loads((nuc_dir / "version.json").read_text())
     indexes = {
         "reactions": [
