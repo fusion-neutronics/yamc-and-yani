@@ -1,30 +1,22 @@
-//! Pure-Rust core of the interactive mesh-tally viewer (`tally.plot()`).
-//!
-//! Sister module to [`crate::viewer_html`] -- different surface but same
-//! shape: builds a self-contained HTML doc with an inline JS viewer.
-//! Shares `escape_js`, `parse_hex_color`, and the surface table
-//! (`build_surface_table`) so tally-overlay outlines get the same
-//! hover-tooltip surface lookup as `model.plot()`.
-//!
-//! Pyo3 wrapper `PyInteractiveTallyPlot` stays in
-//! `yamc-python::interactive_tally_viewer` and calls into this module.
+//! The interactive mesh-tally viewer: a self-contained HTML page around
+//! tally_viewer.js, made by `tally.plot()` and the page `model.to_html()`
+//! writes.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
-use crate::mesh_engine::MeshEngine;
-use crate::viewer_html::{escape_js, parse_hex_color, PresampledGrid};
+use base64::Engine;
 
-/// Mesh-tally viewer JS body -- helpers + DOM bindings + init logic.
-/// Lives in `tally_viewer.js` so it can be edited as real JavaScript;
-/// inlined into the HTML built by [`build_interactive_tally_html`]
-/// after the per-tally data globals (SLICES, MESH_LL, INITIAL_*, …)
-/// are declared.
-///
-/// Mirror of [`crate::viewer_html::VIEWER_JS`] -- sister file, same
-/// pattern.
-pub const TALLY_VIEWER_JS: &str = include_str!("tally_viewer.js");
+use yamc_geo::{Basis, Resolution, SliceGrid};
 
-/// Metadata for the mesh tally embedded in the HTML.
+use crate::colors::parse_hex_color;
+use crate::geometry::{js_literal, PlotGeometry};
+use crate::viewer_html::{active, checked, hex, ContourParams, PresampledGrid, COMMON_JS};
+
+/// The viewer's model-independent JavaScript, inlined after the constants
+/// [`build_interactive_tally_html`] writes for the tally.
+const TALLY_VIEWER_JS: &str = include_str!("tally_viewer.js");
+
+/// The rectangular mesh of a tally.
 pub struct MeshMeta {
     pub lower_left: [f64; 3],
     pub upper_right: [f64; 3],
@@ -32,30 +24,53 @@ pub struct MeshMeta {
     pub width: [f64; 3],
 }
 
-/// A single embedded slice: (basis, bin_index, flat_f64_data).
-pub struct EmbeddedSlice {
-    pub basis: String,
-    pub bin_index: usize,
-    pub data: Vec<f64>,
+impl MeshMeta {
+    /// Where the middle of `slice`, a bin along the normal of `basis`, is on
+    /// that axis.
+    pub fn slice_position(&self, basis: Basis, slice: usize) -> f64 {
+        let [_, _, normal] = basis.axes();
+        self.lower_left[normal] + self.width[normal] * (slice as f64 + 0.5)
+    }
+
+    /// The whole of `slice` in about `pixels` pixels, as the page first shows
+    /// it.
+    pub fn slice_view(
+        &self,
+        basis: Basis,
+        slice: usize,
+        pixels: usize,
+    ) -> Result<SliceGrid, String> {
+        let [h, v, normal] = basis.axes();
+        let mut origin = [0, 1, 2].map(|k| 0.5 * (self.lower_left[k] + self.upper_right[k]));
+        origin[normal] = self.slice_position(basis, slice);
+        let width = [h, v].map(|k| self.upper_right[k] - self.lower_left[k]);
+        SliceGrid::new(basis, origin, width, Resolution::Total(pixels))
+    }
 }
 
-/// Parameters for the interactive tally HTML builder.
+/// One value of the tally, such as its mean, over the slices a page holds.
+pub struct ValueSlices {
+    pub name: String,
+    /// The bin of each slice along the normal of the plane, and its values.
+    pub slices: Vec<(usize, Vec<f64>)>,
+}
+
+/// What a page first shows and how it is drawn.
 pub struct InteractiveTallyParams {
-    pub initial_basis: String,
-    pub initial_slice_index: usize,
+    /// The plane the slices are parallel to.
+    pub basis: Basis,
+    /// Bin of the slice shown first.
+    pub slice: usize,
     pub colorscale: String,
     pub log_scale: bool,
     pub outline: Option<String>,
-    pub outline_color: String,
-    pub outline_thickness: usize,
+    pub contour: ContourParams,
     pub axis_units: String,
     pub outline_pixels: usize,
     pub title: String,
-    /// Whether `title` was made from the initial slice rather than given: the
-    /// viewer then keeps it in step with the slice shown.
+    /// Whether `title` was made from the slice rather than given: the viewer then
+    /// remakes it as the slice changes.
     pub title_auto: bool,
-    /// Whether the geometry has bodies, which the browser cannot sample.
-    pub has_bodies: bool,
     pub colorbar_title: String,
     /// Whether `colorbar_title` was made from the tally rather than given:
     /// an auto label shows the scaling factor beside the unit, so a scaled
@@ -64,166 +79,88 @@ pub struct InteractiveTallyParams {
     pub scaling_factor: f64,
     pub font_size: usize,
     pub show_colorbar: bool,
-    pub display_value: String,
 }
 
-/// Extra value slices for tooltip (e.g. standard_deviation, relative_error alongside the display value).
-pub struct ExtraValueSlices {
-    pub value_name: String,
-    pub slices: Vec<EmbeddedSlice>,
+/// The colour scales of the viewer, named as in tally_viewer.js `COLORSCALES`.
+const COLORSCALES: [&str; 18] = [
+    "Viridis",
+    "Cividis",
+    "Hot",
+    "Jet",
+    "Blues",
+    "Reds",
+    "Greens",
+    "Greys",
+    "YlGnBu",
+    "YlOrRd",
+    "Plasma",
+    "Inferno",
+    "Bluered",
+    "RdBu",
+    "Picnic",
+    "Rainbow",
+    "Portland",
+    "Blackbody",
+];
+
+/// The slices as `{"basis:bin": data}`, the data base64 of little-endian doubles.
+fn encode_slices(basis: Basis, value: &ValueSlices) -> BTreeMap<String, String> {
+    value
+        .slices
+        .iter()
+        .map(|(bin, data)| {
+            let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+            (
+                format!("{}:{bin}", basis.name()),
+                base64::engine::general_purpose::STANDARD.encode(bytes),
+            )
+        })
+        .collect()
 }
 
-/// Build a fully self-contained HTML string for the interactive tally viewer.
-// Arg count + `format!(..)` inside another `format!(..)` are both
-// intentional: changing them would mean splitting the giant HTML template
-// needlessly.
-#[allow(clippy::too_many_arguments, clippy::format_in_format_args)]
+/// `text` to stand in an HTML attribute or element.
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('"', "&quot;")
+}
+
+/// The interactive viewer of a mesh tally as an HTML page of its own.
+///
+/// The heatmap is of `shown`; the tooltip gives the values of `extra` beside
+/// it. `outline` is `geometry` sampled over the slice shown first
+/// ([`MeshMeta::slice_view`]), which the page shows until (or unless) the
+/// browser can sample it.
 pub fn build_interactive_tally_html(
-    geometry_json: Option<&str>,
-    geometry_kind: Option<&str>,
-    // Re-slices the outline of a mesh geometry.
-    mesh_engine: Option<&MeshEngine>,
+    geometry: Option<&PlotGeometry>,
     mesh: &MeshMeta,
-    slices: &[EmbeddedSlice],
-    extra_values: &[ExtraValueSlices],
+    shown: &ValueSlices,
+    extra: &[ValueSlices],
     params: &InteractiveTallyParams,
-    cell_names: &HashMap<i32, String>,
-    material_names: &HashMap<i32, String>,
-    presampled_outline: Option<&PresampledGrid>,
-    surface_table: Option<&[crate::surfaces::SurfaceTableEntry]>,
+    outline: Option<&PresampledGrid>,
 ) -> String {
-    use base64::Engine;
-
-    // Build name maps JSON
-    let cell_names_json = {
-        let entries: Vec<String> = cell_names
-            .iter()
-            .map(|(id, name)| format!("\"{}\":\"{}\"", id, escape_js(name)))
-            .collect();
-        format!("{{{}}}", entries.join(","))
-    };
-    let material_names_json = {
-        let entries: Vec<String> = material_names
-            .iter()
-            .map(|(id, name)| format!("\"{}\":\"{}\"", id, escape_js(name)))
-            .collect();
-        format!("{{{}}}", entries.join(","))
-    };
-
-    // Surface table for hover tooltips -- same shape build_interactive_html
-    // emits, JS reads via surfacesAtPoint(). Empty when no caller passed
-    // a table (e.g. tally without a geometry overlay).
-    let surface_table_json = match surface_table {
-        Some(entries) if !entries.is_empty() => {
-            let rows: Vec<String> = entries
-                .iter()
-                .map(|e| {
-                    let surf_json =
-                        serde_json::to_string(&*e.surface).unwrap_or_else(|_| "null".to_string());
-                    format!(
-                        "{{\"surface\":{},\"name\":\"{}\"}}",
-                        surf_json,
-                        escape_js(&e.display_name)
-                    )
-                })
-                .collect();
-            format!("[{}]", rows.join(","))
-        }
-        _ => "[]".to_string(),
-    };
-
-    // Encode slices as base64 f64 little-endian
-    let mut slices_json_entries = Vec::new();
-    let mut slice_indices_map: HashMap<String, Vec<usize>> = HashMap::new();
-    for s in slices {
-        let bytes: Vec<u8> = s.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        slices_json_entries.push(format!("\"{}:{}\":\"{}\"", s.basis, s.bin_index, b64));
-        slice_indices_map
-            .entry(s.basis.clone())
-            .or_default()
-            .push(s.bin_index);
-    }
-    let slices_json = format!("{{{}}}", slices_json_entries.join(","));
-
-    // Encode extra value slices: {"standard_deviation": {"xy:0": "b64...", ...}, ...}
-    let extra_slices_json = if extra_values.is_empty() {
-        "{}".to_string()
-    } else {
-        let entries: Vec<String> = extra_values
-            .iter()
-            .map(|ev| {
-                let inner: Vec<String> = ev
-                    .slices
-                    .iter()
-                    .map(|s| {
-                        let bytes: Vec<u8> = s.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                        format!("\"{}:{}\":\"{}\"", s.basis, s.bin_index, b64)
-                    })
-                    .collect();
-                format!("\"{}\":{{{}}}", ev.value_name, inner.join(","))
-            })
-            .collect();
-        format!("{{{}}}", entries.join(","))
-    };
-
-    // Build ordered indices per basis
-    let mut slice_indices_json_entries = Vec::new();
-    for basis in &["xy", "xz", "yz"] {
-        if let Some(indices) = slice_indices_map.get(*basis) {
-            let mut sorted = indices.clone();
-            sorted.sort();
-            let vals: Vec<String> = sorted.iter().map(|i| i.to_string()).collect();
-            slice_indices_json_entries.push(format!("\"{}\":[{}]", basis, vals.join(",")));
-        }
-    }
-    let slice_indices_json = format!("{{{}}}", slice_indices_json_entries.join(","));
-
-    // Slice dimensions per basis
+    let basis = params.basis.name();
+    let extra_slices: BTreeMap<&str, _> = extra
+        .iter()
+        .map(|value| (value.name.as_str(), encode_slices(params.basis, value)))
+        .collect();
+    let mut bins: Vec<usize> = shown.slices.iter().map(|(bin, _)| *bin).collect();
+    bins.sort_unstable();
     let [nx, ny, nz] = mesh.shape;
-    let slice_dims_json = format!(
-        "{{\"xy\":[{},{}],\"xz\":[{},{}],\"yz\":[{},{}]}}",
-        nx, ny, nx, nz, ny, nz
-    );
-
-    // Build WASM section for mesh geometries
-    let (geometry_section, wasm_section) = if let Some(geo_json) = geometry_json {
-        let kind = geometry_kind.unwrap_or("csg");
-        let geo_literal = geo_json.to_string();
-
-        let wasm_part = match mesh_engine {
-            Some(engine) if kind == "mesh" => engine.script(),
-            _ => String::new(),
-        };
-
-        (
-            format!(
-                "const GEOMETRY_JSON = {};\nconst GEOMETRY_KIND = \"{}\";",
-                geo_literal, kind
-            ),
-            wasm_part,
-        )
-    } else {
-        (
-            "const GEOMETRY_JSON = null;\nconst GEOMETRY_KIND = null;".to_string(),
-            String::new(),
-        )
-    };
-
-    // Encode presampled outline grid as base64 for instant first render
-    let presampled_section = if let Some(grid) = presampled_outline {
-        let bytes: Vec<u8> = grid.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        format!(
-            "const PRESAMPLED_OUTLINE_B64 = \"{}\";\nconst PRESAMPLED_OUTLINE_PH = {};\nconst PRESAMPLED_OUTLINE_PV = {};",
-            b64, grid.ph, grid.pv
-        )
-    } else {
-        "const PRESAMPLED_OUTLINE_B64 = null;\nconst PRESAMPLED_OUTLINE_PH = 0;\nconst PRESAMPLED_OUTLINE_PV = 0;".to_string()
-    };
-
-    let oc = parse_hex_color(&params.outline_color);
+    let slice_dims = BTreeMap::from([("xy", [nx, ny]), ("xz", [nx, nz]), ("yz", [ny, nz])]);
+    let colorscale_options: String = COLORSCALES
+        .iter()
+        .map(|name| {
+            let selected = if *name == params.colorscale {
+                " selected"
+            } else {
+                ""
+            };
+            format!("    <option value=\"{name}\"{selected}>{name}</option>\n")
+        })
+        .collect();
+    let [outline_r, outline_g, outline_b] = parse_hex_color(&params.contour.colors);
+    let initial_outline = params.outline.as_deref().unwrap_or("none");
 
     format!(
         r##"<!DOCTYPE html>
@@ -305,25 +242,7 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans
 
   <h3>Colorscale</h3>
   <select id="colorscale-select">
-    <option value="Viridis" {cs_viridis}>Viridis</option>
-    <option value="Cividis" {cs_cividis}>Cividis</option>
-    <option value="Hot" {cs_hot}>Hot</option>
-    <option value="Jet" {cs_jet}>Jet</option>
-    <option value="Blues" {cs_blues}>Blues</option>
-    <option value="Reds" {cs_reds}>Reds</option>
-    <option value="Greens" {cs_greens}>Greens</option>
-    <option value="Greys" {cs_greys}>Greys</option>
-    <option value="YlGnBu" {cs_ylgnbu}>YlGnBu</option>
-    <option value="YlOrRd" {cs_ylorrd}>YlOrRd</option>
-    <option value="Plasma" {cs_plasma}>Plasma</option>
-    <option value="Inferno" {cs_inferno}>Inferno</option>
-    <option value="Bluered" {cs_bluered}>Bluered</option>
-    <option value="RdBu" {cs_rdbu}>RdBu</option>
-    <option value="Picnic" {cs_picnic}>Picnic</option>
-    <option value="Rainbow" {cs_rainbow}>Rainbow</option>
-    <option value="Portland" {cs_portland}>Portland</option>
-    <option value="Blackbody" {cs_blackbody}>Blackbody</option>
-  </select>
+{colorscale_options}  </select>
   <label>Levels</label>
   <select id="levels-select">
     <option value="0" selected>Continuous</option>
@@ -366,7 +285,7 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans
   <input type="number" id="font-size" value="{font_size}" min="6" max="36" step="1">
 
   <h3>Colorbar Label</h3>
-  <input type="text" id="colorbar-label-input" value="{colorbar_title_escaped}" style="width:100%;padding:4px 6px;background:#0f3460;border:1px solid #1a1a4e;color:#e0e0e0;border-radius:3px;font-size:12px;">
+  <input type="text" id="colorbar-label-input" value="{colorbar_title_html}" style="width:100%;padding:4px 6px;background:#0f3460;border:1px solid #1a1a4e;color:#e0e0e0;border-radius:3px;font-size:12px;">
 
   <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:#aaa;cursor:pointer;">
     <input type="checkbox" id="show-colorbar" {show_colorbar_checked}> Show Colorbar
@@ -392,35 +311,31 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans
     <div id="colorbar-container">
       <canvas id="colorbar-canvas" width="16" height="256"></canvas>
       <div id="colorbar-ticks"></div>
-      <div id="colorbar-label">{colorbar_title_escaped}</div>
+      <div id="colorbar-label">{colorbar_title_html}</div>
     </div>
   </div>
 </div>
 
+<script id="common-js">
+{common_js}</script>
 <script>
 // ---- Embedded data ----
 {geometry_section}
 {presampled_section}
-const CELL_NAMES = {cell_names_json};
-const MATERIAL_NAMES = {material_names_json};
-// Surface name + identity table -- drives hover tooltips. Same shape
-// model.plot() embeds, same surfaceEval consumer below. Empty when
-// the tally was plotted without a geometry overlay.
-const SURFACE_TABLE = {surface_table_json};
 
-const MESH_LL = [{mesh_ll}];
-const MESH_UR = [{mesh_ur}];
-const MESH_DIM = [{mesh_dim}];
-const MESH_WIDTH = [{mesh_width}];
+const MESH_LL = {mesh_ll};
+const MESH_UR = {mesh_ur};
+const MESH_DIM = {mesh_dim};
+const MESH_WIDTH = {mesh_width};
 
 const SLICES = {slices_json};
 const EXTRA_SLICES = {extra_slices_json};
-const DISPLAY_VALUE = "{display_value}";
+const DISPLAY_VALUE = {display_value};
 const SLICE_INDICES = {slice_indices_json};
 const SLICE_DIMS = {slice_dims_json};
 const OUTLINE_PIXELS = {outline_pixels};
 const INITIAL_SLICE_BIN = {initial_slice_index};
-const NATIVE_BASIS = "{initial_basis}";
+const NATIVE_BASIS = "{basis}";
 const INITIAL_SCALING_FACTOR = {scaling_factor};
 const INITIAL_FONT_SIZE = {font_size};
 
@@ -445,25 +360,24 @@ const COLORSCALES = {{
   'Blackbody': [[0,[0,0,0]],[0.2,[230,0,0]],[0.4,[255,210,0]],[0.7,[255,255,255]],[1,[160,200,255]]]
 }};
 
-const TITLE = "{title_escaped}";
+const TITLE = {title};
 const TITLE_AUTO = {title_auto};
-const HAS_BODIES = {has_bodies};
 
 // ---- State ----
 let state = {{
-  basis: "{initial_basis}",
+  basis: "{basis}",
   sliceIdx: 0, // index into SLICE_INDICES[basis] array
-  logScale: {log_scale_js},
-  colorscale: "{initial_colorscale}",
+  logScale: {log_scale},
+  colorscale: {colorscale},
   outline: "{initial_outline}",
   outlineColor: [{outline_r},{outline_g},{outline_b}],
   outlineWidth: {outline_thickness_value},
   outlinePixels: OUTLINE_PIXELS,
   scalingFactor: INITIAL_SCALING_FACTOR,
   fontSize: INITIAL_FONT_SIZE,
-  colorbarLabel: "{colorbar_title_escaped}",
-  colorbarAuto: {colorbar_auto_js},
-  showColorbar: {show_colorbar_js},
+  colorbarLabel: {colorbar_title},
+  colorbarAuto: {colorbar_auto},
+  showColorbar: {show_colorbar},
   levels: 0,
   vmin: null,
   vmax: null,
@@ -478,208 +392,51 @@ let state = {{
   currentSliceMask: null,
 }};
 
-// Helpers + DOM + init logic live in tally_viewer.js (an editable
-// JS file) and are inlined here. They depend on the consts above
-// and, for a mesh geometry, on the engine that follows.
-{wasm_section}
 {tally_viewer_js_body}
 init();
 </script>
 </body>
 </html>"##,
-        // Template substitutions
-        initial_basis = params.initial_basis,
-        basis_xy_active = if params.initial_basis == "xy" {
-            r#"class="active""#
-        } else {
-            ""
-        },
-        basis_xz_active = if params.initial_basis == "xz" {
-            r#"class="active""#
-        } else {
-            ""
-        },
-        basis_yz_active = if params.initial_basis == "yz" {
-            r#"class="active""#
-        } else {
-            ""
-        },
-        log_checked = if params.log_scale { "checked" } else { "" },
-        linear_checked = if !params.log_scale { "checked" } else { "" },
-        initial_colorscale = params.colorscale,
-        cs_viridis = if params.colorscale == "Viridis" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_cividis = if params.colorscale == "Cividis" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_hot = if params.colorscale == "Hot" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_jet = if params.colorscale == "Jet" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_blues = if params.colorscale == "Blues" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_reds = if params.colorscale == "Reds" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_greens = if params.colorscale == "Greens" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_greys = if params.colorscale == "Greys" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_ylgnbu = if params.colorscale == "YlGnBu" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_ylorrd = if params.colorscale == "YlOrRd" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_plasma = if params.colorscale == "Plasma" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_inferno = if params.colorscale == "Inferno" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_bluered = if params.colorscale == "Bluered" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_rdbu = if params.colorscale == "RdBu" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_picnic = if params.colorscale == "Picnic" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_rainbow = if params.colorscale == "Rainbow" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_portland = if params.colorscale == "Portland" {
-            "selected"
-        } else {
-            ""
-        },
-        cs_blackbody = if params.colorscale == "Blackbody" {
-            "selected"
-        } else {
-            ""
-        },
-        outline_none_checked = if params.outline.is_none() {
-            "checked"
-        } else {
-            ""
-        },
-        outline_mat_checked = if params.outline.as_deref() == Some("material") {
-            "checked"
-        } else {
-            ""
-        },
-        outline_cell_checked = if params.outline.as_deref() == Some("cell") {
-            "checked"
-        } else {
-            ""
-        },
-        outline_color_value = params.outline_color,
-        outline_thickness_value = params.outline_thickness.max(1),
-        outline_r = oc[0],
-        outline_g = oc[1],
-        outline_b = oc[2],
-        axis_units = params.axis_units,
-        units_mm_checked = if params.axis_units == "mm" {
-            "checked"
-        } else {
-            ""
-        },
-        units_cm_checked = if params.axis_units == "cm" {
-            "checked"
-        } else {
-            ""
-        },
-        units_m_checked = if params.axis_units == "m" {
-            "checked"
-        } else {
-            ""
-        },
-        units_km_checked = if params.axis_units == "km" {
-            "checked"
-        } else {
-            ""
-        },
-        log_scale_js = if params.log_scale { "true" } else { "false" },
-        initial_outline = params.outline.as_deref().unwrap_or("none"),
-        geometry_section = geometry_section,
-        presampled_section = presampled_section,
-        wasm_section = wasm_section,
-        tally_viewer_js_body = TALLY_VIEWER_JS,
-        cell_names_json = cell_names_json,
-        material_names_json = material_names_json,
-        surface_table_json = surface_table_json,
-        mesh_ll = format!(
-            "{},{},{}",
-            mesh.lower_left[0], mesh.lower_left[1], mesh.lower_left[2]
-        ),
-        mesh_ur = format!(
-            "{},{},{}",
-            mesh.upper_right[0], mesh.upper_right[1], mesh.upper_right[2]
-        ),
-        mesh_dim = format!("{},{},{}", mesh.shape[0], mesh.shape[1], mesh.shape[2]),
-        mesh_width = format!("{},{},{}", mesh.width[0], mesh.width[1], mesh.width[2]),
-        slices_json = slices_json,
-        extra_slices_json = extra_slices_json,
-        display_value = escape_js(&params.display_value),
-        slice_indices_json = slice_indices_json,
-        slice_dims_json = slice_dims_json,
+        basis_xy_active = active(basis == "xy"),
+        basis_xz_active = active(basis == "xz"),
+        basis_yz_active = active(basis == "yz"),
+        log_checked = checked(params.log_scale),
+        linear_checked = checked(!params.log_scale),
+        outline_none_checked = checked(initial_outline == "none"),
+        outline_mat_checked = checked(initial_outline == "material"),
+        outline_cell_checked = checked(initial_outline == "cell"),
+        outline_color_value = hex(&params.contour.colors),
+        outline_thickness_value = params.contour.linewidths.max(1),
         outline_pixels = params.outline_pixels,
-        initial_slice_index = params.initial_slice_index,
+        axis_units = params.axis_units,
+        units_mm_checked = checked(params.axis_units == "mm"),
+        units_cm_checked = checked(params.axis_units == "cm"),
+        units_m_checked = checked(params.axis_units == "m"),
+        units_km_checked = checked(params.axis_units == "km"),
+        show_colorbar_checked = checked(params.show_colorbar),
+        colorbar_title_html = escape_html(&params.colorbar_title),
+        common_js = COMMON_JS,
+        geometry_section = PlotGeometry::script(geometry),
+        presampled_section = PresampledGrid::script(outline, "PRESAMPLED_OUTLINE"),
+        mesh_ll = js_literal(&mesh.lower_left),
+        mesh_ur = js_literal(&mesh.upper_right),
+        mesh_dim = js_literal(&mesh.shape),
+        mesh_width = js_literal(&mesh.width),
+        slices_json = js_literal(&encode_slices(params.basis, shown)),
+        extra_slices_json = js_literal(&extra_slices),
+        slice_indices_json = js_literal(&BTreeMap::from([(basis, bins)])),
+        slice_dims_json = js_literal(&slice_dims),
+        initial_slice_index = params.slice,
+        display_value = js_literal(&shown.name),
+        title = js_literal(&params.title),
+        title_auto = params.title_auto,
+        colorbar_title = js_literal(&params.colorbar_title),
+        colorbar_auto = params.colorbar_auto,
+        colorscale = js_literal(&params.colorscale),
+        log_scale = params.log_scale,
         scaling_factor = params.scaling_factor,
         font_size = params.font_size,
-        show_colorbar_checked = if params.show_colorbar { "checked" } else { "" },
-        show_colorbar_js = if params.show_colorbar {
-            "true"
-        } else {
-            "false"
-        },
-        title_escaped = escape_js(&params.title),
-        title_auto = params.title_auto,
-        has_bodies = params.has_bodies,
-        colorbar_title_escaped = escape_js(&params.colorbar_title),
-        colorbar_auto_js = if params.colorbar_auto {
-            "true"
-        } else {
-            "false"
-        },
+        show_colorbar = params.show_colorbar,
+        tally_viewer_js_body = TALLY_VIEWER_JS,
     )
 }

@@ -288,7 +288,7 @@ class BoundingBox:
         
         An unbounded region (a half-space, or a cell with no outer surface)
         produces infinite extents, which cannot be voxelized. Mirrors
-        [`yamc_geo::BoundingBox::is_finite`].
+        [`yamc::geo::BoundingBox::is_finite`].
         
         Returns:
             bool
@@ -453,7 +453,7 @@ class Cell:
         Returns:
             VolumeResult with volume, standard_deviation, num_hits, samples and stop_reason
         """
-    def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
+    def sample_slice(self, origin: typing.Optional[typing.Sequence[builtins.float]] = None, width: typing.Optional[typing.Sequence[builtins.float]] = None, resolution: typing.Optional[builtins.int | tuple[builtins.int, builtins.int]] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
         Generate 2D maps of cell ID and material ID for this cell.
         
@@ -467,7 +467,7 @@ class Cell:
             basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
         
         Returns:
-            A :class:`GeometrySliceData` -- also supports tuple unpacking.
+            GeometrySliceData
         """
     def voxelize(self, lower_left: typing.Sequence[builtins.float], spacing: typing.Sequence[builtins.float], shape: tuple[builtins.int, builtins.int, builtins.int]) -> builtins.list[builtins.int]:
         r"""
@@ -1718,7 +1718,7 @@ class Geometry:
         Raises:
             ValueError: If the bounding box is infinite and none is given.
         """
-    def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
+    def sample_slice(self, origin: typing.Optional[typing.Sequence[builtins.float]] = None, width: typing.Optional[typing.Sequence[builtins.float]] = None, resolution: typing.Optional[builtins.int | tuple[builtins.int, builtins.int]] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
         Generate 2D maps of cell IDs and material IDs for a slice through the geometry.
         
@@ -1734,8 +1734,7 @@ class Geometry:
         Returns:
             A :class:`GeometrySliceData` with ``cell_ids``, ``material_ids``,
             ``h_edges``, ``v_edges``, ``extent``, ``h_label``, ``v_label``, and
-            an ``edges()`` method.  Also supports tuple unpacking:
-            ``cell_ids, material_ids = geometry.sample_slice(...)``.
+            an ``edges()`` method.
         """
     def voxelize(self, lower_left: typing.Sequence[builtins.float], spacing: typing.Sequence[builtins.float], shape: tuple[builtins.int, builtins.int, builtins.int]) -> VoxelData:
         r"""
@@ -1759,11 +1758,9 @@ class Geometry:
 @typing.final
 class GeometrySliceData:
     r"""
-    Rich return type for `sample_slice()` on Geometry, Cell, and Model.
-    
-    Behaves like a ``(cell_ids, material_ids)`` tuple for backward compatibility
-    (supports tuple unpacking), while also exposing coordinate metadata and an
-    ``edges()`` method for matplotlib outline overlays.
+    What ``sample_slice()`` returns: the cell and material id at each pixel of a
+    slice, by rows from the bottom, with the pixel edges and axis labels a
+    matplotlib plot needs. An id of -1 stands for none.
     """
     @property
     def cell_ids(self) -> builtins.list[builtins.list[builtins.int]]: ...
@@ -1774,14 +1771,17 @@ class GeometrySliceData:
     @property
     def v_edges(self) -> builtins.list[builtins.float]: ...
     @property
-    def extent(self) -> tuple[builtins.float, builtins.float, builtins.float, builtins.float]: ...
+    def extent(self) -> tuple[builtins.float, builtins.float, builtins.float, builtins.float]:
+        r"""
+        ``(h_min, h_max, v_min, v_max)``
+        """
     @property
     def h_label(self) -> builtins.str: ...
     @property
     def v_label(self) -> builtins.str: ...
     def edges(self, color_by: builtins.str = 'material') -> builtins.list[builtins.list[builtins.bool]]:
         r"""
-        Compute edge-detection mask for cell or material boundaries.
+        Which pixels border one with another id.
         
         Args:
             color_by: ``"cell"`` or ``"material"``. Defaults to ``"material"``.
@@ -1789,12 +1789,6 @@ class GeometrySliceData:
         Returns:
             2D list of bools -- ``True`` at boundary pixels.
         """
-    def __len__(self) -> builtins.int:
-        r"""
-        Backward-compatible tuple unpacking: ``cell_ids, mat_ids = geom.sample_slice(...)``.
-        """
-    def __getitem__(self, idx: builtins.int) -> builtins.list[builtins.list[builtins.int]]: ...
-    def __iter__(self) -> typing.Any: ...
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -1832,7 +1826,7 @@ class InteractivePlot:
     supports saving to ``.html`` or ``.png``.
     
     In a Jupyter notebook the plot renders automatically via
-    ``_repr_html_()``.  Use :meth:`save` to write the result to disk.
+    ``_repr_html_()``.
     
     Examples:
         >>> plot = geometry.plot(basis="xy")
@@ -1887,10 +1881,9 @@ class InteractiveTallyPlot:
     Result object for interactive tally plots.
     
     Renders inline in Jupyter notebooks via ``_repr_html_()``.
-    Use :meth:`save` to write the result to disk.
     
     Examples:
-        >>> plot = tally.interactive_plot(geometry=geo, basis="xy")
+        >>> plot = tally.plot(geometry=geo, basis="xy")
         >>> plot.to_html("tally.html")   # interactive HTML
     """
     @property
@@ -3647,9 +3640,9 @@ class MeshSliceData:
     Rich return type for ``Tally.extract_mesh_slice()`` and
     ``TallyResult.extract_mesh_slice()``.
     
-    Behaves like a 2D list of floats for backward compatibility
-    (``np.array(tally.extract_mesh_slice(...))`` still works), while also
-    exposing coordinate metadata for matplotlib plotting.
+    Carries the voxel edges and axis labels a matplotlib plot needs beside the
+    ``values``, a 2D list of floats by rows from the bottom.
+    ``np.array(tally.extract_mesh_slice(...))`` gives them as an array.
     """
     @property
     def values(self) -> builtins.list[builtins.list[builtins.float]]: ...
@@ -3663,12 +3656,6 @@ class MeshSliceData:
     def h_label(self) -> builtins.str: ...
     @property
     def v_label(self) -> builtins.str: ...
-    def __len__(self) -> builtins.int:
-        r"""
-        Backward compatibility: ``np.array(tally.extract_mesh_slice(...))`` works.
-        """
-    def __getitem__(self, idx: builtins.int) -> builtins.list[builtins.float]: ...
-    def __iter__(self) -> typing.Any: ...
     def __array__(self, dtype: typing.Optional[typing.Any] = None, copy: typing.Optional[builtins.bool] = None) -> typing.Any:
         r"""
         Support ``np.array(mesh_slice_data)`` → 2D array of values.
@@ -4466,7 +4453,7 @@ class Model:
             material: A material used in this model.
             density: The new density, in ``material.density_units``.
         """
-    def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
+    def sample_slice(self, origin: typing.Optional[typing.Sequence[builtins.float]] = None, width: typing.Optional[typing.Sequence[builtins.float]] = None, resolution: typing.Optional[builtins.int | tuple[builtins.int, builtins.int]] = None, basis: builtins.str = 'xy') -> GeometrySliceData:
         r"""
         Generate 2D maps of cell IDs and material IDs for the model's geometry.
         
@@ -4477,7 +4464,7 @@ class Model:
             basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
         
         Returns:
-            A :class:`GeometrySliceData` -- also supports tuple unpacking.
+            GeometrySliceData
         """
     def simulate_transmutation(self, schedule: typing.Any, method: builtins.str = 'coupled', total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', data_uncertainty: typing.Optional[DataUncertainty] = None, product_threshold: builtins.float = 1e-12, processing: typing.Optional[Processing] = None, displacement_damage: builtins.bool = False, displacement_energies: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> ModelTransmutationResults:
         r"""
@@ -5920,7 +5907,7 @@ class Region:
         Returns:
             VolumeResult with volume, standard_deviation, num_hits, samples and stop_reason
         """
-    def sample_slice(self, origin: typing.Optional[typing.Any] = None, width: typing.Optional[typing.Any] = None, resolution: typing.Optional[typing.Any] = None, basis: builtins.str = 'xy') -> builtins.list[builtins.list[builtins.int]]:
+    def sample_slice(self, origin: typing.Optional[typing.Sequence[builtins.float]] = None, width: typing.Optional[typing.Sequence[builtins.float]] = None, resolution: typing.Optional[builtins.int | tuple[builtins.int, builtins.int]] = None, basis: builtins.str = 'xy') -> builtins.list[builtins.list[builtins.int]]:
         r"""
         Generate a 2D map showing which points are inside the region.
         
@@ -6950,9 +6937,8 @@ class Tally:
         
         Returns:
             A :class:`MeshSliceData` with ``values``, ``h_edges``, ``v_edges``,
-            ``extent``, ``h_label``, ``v_label``.
-            Also behaves like a 2D list for backward compatibility
-            (``np.array(tally.extract_mesh_slice(...))`` still works).
+            ``extent``, ``h_label``, ``v_label``. ``np.array`` of it is an array
+            of its ``values``.
         
         Raises:
             ValueError: If the tally has no mesh or parameters are invalid
@@ -6962,7 +6948,7 @@ class Tally:
     def __str__(self) -> builtins.str: ...
     def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
         r"""Write to a VTK-HDF file for ParaView."""
-    def interactive_plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot:
+    def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot:
         r"""Render an interactive mesh-tally plot. See the docs for keyword arguments."""
 
 @typing.final

@@ -6,14 +6,15 @@ use std::collections::HashMap;
 use crate::geometry::PyCell;
 use crate::material::PyMaterial;
 
+/// Read a `colors` dict: a colour by cell or material, or its id.
 pub fn parse_colors_ids_cells_materials(
     colors: Option<Bound<'_, PyDict>>,
-) -> PyResult<Option<HashMap<i32, String>>> {
+) -> PyResult<HashMap<i32, String>> {
+    let mut map = HashMap::new();
     let Some(colors_dict) = colors else {
-        return Ok(None);
+        return Ok(map);
     };
 
-    let mut map = HashMap::new();
     for (key, value) in colors_dict.iter() {
         let color: String = value.extract().map_err(|_| {
             PyTypeError::new_err(
@@ -38,5 +39,5 @@ pub fn parse_colors_ids_cells_materials(
 
         map.insert(id, color);
     }
-    Ok(Some(map))
+    Ok(map)
 }

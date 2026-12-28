@@ -896,6 +896,25 @@ impl Model {
         self.sample_source_with(&SourceSelector::new(&self.sources), rng)
     }
 
+    /// What a plot page samples source points from in the browser:
+    /// `{"sources": [{strength, spatial, energy}, ...]}`. `None` without a
+    /// source given as distributions.
+    pub fn source_distributions(&self) -> Option<serde_json::Value> {
+        let sources: Vec<_> = self
+            .sources
+            .iter()
+            .filter_map(|s| s.source())
+            .map(|s| {
+                serde_json::json!({
+                    "strength": s.strength,
+                    "spatial": s.space,
+                    "energy": s.energy,
+                })
+            })
+            .collect();
+        (!sources.is_empty()).then(|| serde_json::json!({ "sources": sources }))
+    }
+
     /// Sample a particle using a [`SourceSelector`] built beforehand from
     /// this model's sources.
     ///

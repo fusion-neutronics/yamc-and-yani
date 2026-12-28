@@ -310,92 +310,26 @@ mod tests {
     }
 
     #[test]
-    fn test_id_map_xy_basis() {
+    fn the_ids_at_a_point_are_the_cells_and_its_materials() {
         use std::collections::HashMap;
-        use yamc::geo::Surface;
-        use yamc::geo::{HalfspaceType, Region};
+        use yamc::geo::{HalfspaceType, Region, Surface};
         use yamc_materials::Material;
 
-        // Create a sphere at origin with radius 2
-        let sphere = Surface::sphere(0.0, 0.0, 0.0, 2.0, Some(1), None);
-        let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-        let mut mat_inner = Material::new(HashMap::new(), "atom", "sum", None).unwrap();
-        mat_inner.set_material_id(10);
-        let mat = Arc::new(mat_inner);
-        let cell = Cell::new(Some(5), region, Some("sphere".to_string()), Some(0));
+        let ball = |x: f64, id: u32, material: Option<u32>| {
+            let sphere = Surface::sphere(x, 0.0, 0.0, 2.0, None, None);
+            let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
+            Cell::new(Some(id), region, None, material)
+        };
+        let mut material = Material::new(HashMap::new(), "atom", "sum", None).unwrap();
+        material.set_material_id(10);
+        let geometry = Geometry::new(
+            vec![ball(0.0, 5, Some(0)), ball(10.0, 6, None)],
+            vec![Arc::new(material)],
+        )
+        .unwrap();
 
-        let geometry = Geometry::new(vec![cell], vec![mat]).expect("Failed to create geometry");
-
-        // Test xy basis at z=0 (through center of sphere)
-        // origin=(0,0,0), width=(6,6), pixels=(5,5)
-        let (cell_ids, material_ids) =
-            geometry.sample_slice((0.0, 0.0, 0.0), (6.0, 6.0), (5, 5), "xy");
-
-        // Check dimensions
-        assert_eq!(cell_ids.len(), 5);
-        assert_eq!(cell_ids[0].len(), 5);
-        assert_eq!(material_ids.len(), 5);
-        assert_eq!(material_ids[0].len(), 5);
-
-        // Center point should be inside the sphere
-        assert_eq!(cell_ids[2][2], 5);
-        assert_eq!(material_ids[2][2], 10);
-
-        // Corner points should be outside
-        assert_eq!(cell_ids[0][0], -1);
-        assert_eq!(material_ids[0][0], -1);
-        assert_eq!(cell_ids[4][4], -1);
-        assert_eq!(material_ids[4][4], -1);
-    }
-
-    #[test]
-    fn test_id_map_xz_basis() {
-        use yamc::geo::Surface;
-        use yamc::geo::{HalfspaceType, Region};
-
-        // Create a sphere at origin with radius 2
-        let sphere = Surface::sphere(0.0, 0.0, 0.0, 2.0, Some(1), None);
-        let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-        let cell = Cell::new(Some(7), region, Some("sphere".to_string()), None);
-
-        let geometry = Geometry::new(vec![cell], Vec::new()).expect("Failed to create geometry");
-
-        // Test xz basis at y=0
-        // origin=(0,0,0), width=(6,6), pixels=(5,5)
-        let (cell_ids, material_ids) =
-            geometry.sample_slice((0.0, 0.0, 0.0), (6.0, 6.0), (5, 5), "xz");
-
-        // Center point should be inside
-        assert_eq!(cell_ids[2][2], 7);
-        // No material, so material_id should be -1
-        assert_eq!(material_ids[2][2], -1);
-
-        // Corners should be outside
-        assert_eq!(cell_ids[0][0], -1);
-    }
-
-    #[test]
-    fn test_id_map_yz_basis() {
-        use yamc::geo::Surface;
-        use yamc::geo::{HalfspaceType, Region};
-
-        // Create a sphere at origin with radius 2
-        let sphere = Surface::sphere(0.0, 0.0, 0.0, 2.0, Some(1), None);
-        let region = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere)));
-        let cell = Cell::new(Some(3), region, Some("sphere".to_string()), None);
-
-        let geometry = Geometry::new(vec![cell], Vec::new()).expect("Failed to create geometry");
-
-        // Test yz basis at x=0
-        // origin=(0,0,0), width=(6,6), pixels=(5,5)
-        let (cell_ids, _material_ids) =
-            geometry.sample_slice((0.0, 0.0, 0.0), (6.0, 6.0), (5, 5), "yz");
-
-        // Center point should be inside
-        assert_eq!(cell_ids[2][2], 3);
-
-        // Corners should be outside
-        assert_eq!(cell_ids[0][0], -1);
-        assert_eq!(cell_ids[4][0], -1);
+        assert_eq!(geometry.ids_at((0.0, 0.0, 1.0)), [5, 10]);
+        assert_eq!(geometry.ids_at((10.0, 0.0, 1.0)), [6, -1], "a void cell");
+        assert_eq!(geometry.ids_at((5.0, 0.0, 0.0)), [-1, -1], "in no cell");
     }
 }

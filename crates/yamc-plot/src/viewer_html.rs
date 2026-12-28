@@ -1,75 +1,87 @@
-//! Pure-Rust core of the interactive geometry viewer.
+//! The interactive geometry viewer: a self-contained HTML page around viewer.js.
 //!
-//! Builds a self-contained HTML page with embedded WASM (CSG path) or
-//! base64-bundled WASM (mesh path) for interactive geometry visualization.
-//! Used by both:
-//!
-//! - `yamc-python::PyInteractivePlot` (Python `model.plot()`)
-//! - the browser-side editor, via `yamc::wasm::WasmSimulation`
-//!   (which exposes raw slice samples; the HTML/JS template here is
-//!   read at runtime and assembled in JS).
-//!
-//! See the docstring on [`build_interactive_html`] for the data
-//! contract the JS expects.
+//! Python's `geometry.plot()` and `model.plot()` make it, and so does the page
+//! `model.to_html()` writes, through `yamc::wasm::WasmSimulation`.
 
 use std::collections::HashMap;
 
-use crate::mesh_engine::MeshEngine;
+use yamc_geo::SliceGrid;
 
-/// 16-color discrete palette (same as plot_helper.rs)
-pub const DISCRETE_COLORS: &[&str] = &[
-    "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f",
-    "#bcbd22", "#17becf", "#aec7e8", "#ffbb78", "#98df8a", "#ff9896", "#c5b0d5", "#c49c94",
-];
+use crate::colors::{parse_hex_color, DISCRETE_COLORS, VOID_COLOR};
+use crate::geometry::{js_literal, PlotGeometry};
 
-/// Parameters for initial view
+/// The initial view of a page and how it is drawn, which the PNG shares.
 pub struct InteractiveViewParams {
-    pub origin: (f64, f64, f64),
-    pub width: (f64, f64),
-    pub total_pixels: usize,
-    pub basis: String,
+    pub view: SliceGrid,
+    /// `"cell"` or `"material"`.
     pub color_by: String,
+    /// `"cell"`, `"material"` or none.
     pub outline: Option<String>,
     pub axis_units: String,
     /// Full 3D bounding box widths [wx, wy, wz] in cm.
     pub bbox_widths: [f64; 3],
-    /// Outline colour as "#rrggbb" (from contour_kwargs["colors"]).
-    pub outline_color: String,
-    /// Outline thickness in pixels (from contour_kwargs["linewidths"]).
-    pub outline_thickness: usize,
-    /// Number of source particles to plot (model only, None = hidden).
-    pub n_samples: Option<usize>,
-    /// Tolerance for source particles on plot plane, in cm (model only).
-    pub plane_tolerance: f64,
-    /// Source point colour as "#rrggbb" (from source_kwargs["color"]).
-    pub source_color: String,
-    /// Source point size in pixels (from source_kwargs["size"]).
-    pub source_size: usize,
+    /// Colours given for cell or material ids, over the automatic ones.
+    pub colors: HashMap<i32, String>,
+    pub contour: ContourParams,
+    pub source: SourceParams,
 }
 
-/// Viewer JavaScript body -- model-independent rendering / interaction
-/// code. Lives in `viewer.js` so it can be edited as a real JS file;
-/// inlined into the HTML built by [`build_interactive_html`] after the
-/// per-model data globals (GEOMETRY_JSON, INITIAL, etc.) are declared.
-///
-/// Also exposed as `VIEWER_JS` so the browser-side editor can mount the
-/// same renderer (see `yamc::wasm::WasmSimulation`).
-pub const VIEWER_JS: &str = include_str!("viewer.js");
+/// JavaScript both viewers and their workers run, from a script element of its
+/// own ahead of the viewer's: see common.js.
+pub(crate) const COMMON_JS: &str = include_str!("common.js");
 
-/// Pre-sampled grid data for instant initial render.
-/// Interleaved [cell_id, material_id, ...] with rows top-to-bottom.
+/// The viewer's model-independent JavaScript, inlined after the constants
+/// [`build_interactive_html`] writes for the model.
+const VIEWER_JS: &str = include_str!("viewer.js");
+
+/// A sampled slice, its rows from the top.
 pub struct PresampledGrid {
-    /// Interleaved [cell_id, material_id, ...] -- length = ph * pv * 2.
-    pub data: Vec<i32>,
-    /// Horizontal pixel count.
-    pub ph: usize,
-    /// Vertical pixel count.
-    pub pv: usize,
+    /// The cell and material id at each pixel, -1 for none.
+    pub(crate) ids: Vec<[i32; 2]>,
+    /// Horizontal and vertical pixel counts.
+    pub(crate) pixels: [usize; 2],
 }
 
-/// Parsed contour kwargs (outline appearance).
+impl PresampledGrid {
+    /// Sample the cell and material ids `ids_at` gives over `view`.
+    pub fn sample(view: &SliceGrid, ids_at: impl Fn((f64, f64, f64)) -> [i32; 2] + Sync) -> Self {
+        let from_bottom = view.sample(ids_at);
+        PresampledGrid {
+            ids: from_bottom
+                .rchunks_exact(view.pixels[0])
+                .flatten()
+                .copied()
+                .collect(),
+            pixels: view.pixels,
+        }
+    }
+
+    /// `grid` as the JavaScript constants `{name}_B64` (little-endian 32-bit
+    /// integers), `{name}_PH` and `{name}_PV`, null and zeros if there is none.
+    pub(crate) fn script(grid: Option<&Self>, name: &str) -> String {
+        use base64::Engine;
+        let (b64, [ph, pv]) = match grid {
+            Some(grid) => {
+                let bytes: Vec<u8> = grid
+                    .ids
+                    .iter()
+                    .flatten()
+                    .flat_map(|id| id.to_le_bytes())
+                    .collect();
+                let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                (format!("\"{b64}\""), grid.pixels)
+            }
+            None => ("null".to_string(), [0, 0]),
+        };
+        format!("const {name}_B64 = {b64};\nconst {name}_PH = {ph};\nconst {name}_PV = {pv};")
+    }
+}
+
+/// How the outline is drawn.
 pub struct ContourParams {
+    /// A hex or CSS colour.
     pub colors: String,
+    /// In pixels.
     pub linewidths: usize,
 }
 
@@ -82,1132 +94,83 @@ impl Default for ContourParams {
     }
 }
 
-/// Parsed source kwargs (source point appearance).
+/// The source points shown over a slice.
 pub struct SourceParams {
+    /// How many to show; none are if `None`.
+    pub n_samples: Option<usize>,
+    /// How far from the slice plane a point may be to be shown, in cm.
+    pub plane_tolerance: f64,
+    /// A hex or CSS colour.
     pub color: String,
+    /// Radius in pixels.
     pub size: usize,
 }
 
 impl Default for SourceParams {
     fn default() -> Self {
         Self {
+            n_samples: None,
+            plane_tolerance: 1.0,
             color: "#ff0000".to_string(),
             size: 3,
         }
     }
 }
 
-/// Parse a color string to [r, g, b].
-/// Accepts "#rrggbb" hex codes and CSS named colors.
-pub fn parse_hex_color(color: &str) -> [u8; 3] {
-    let s = color.trim();
-    let hex = s.trim_start_matches('#');
-    if hex.len() >= 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(128);
-        let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(128);
-        let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(128);
-        return [r, g, b];
-    }
-    // CSS named colors (common subset)
-    match s.to_ascii_lowercase().as_str() {
-        "black" => [0, 0, 0],
-        "white" => [255, 255, 255],
-        "red" => [255, 0, 0],
-        "green" => [0, 128, 0],
-        "blue" => [0, 0, 255],
-        "yellow" => [255, 255, 0],
-        "cyan" | "aqua" => [0, 255, 255],
-        "magenta" | "fuchsia" => [255, 0, 255],
-        "orange" => [255, 165, 0],
-        "purple" => [128, 0, 128],
-        "brown" => [165, 42, 42],
-        "grey" | "gray" => [128, 128, 128],
-        "pink" => [255, 192, 203],
-        "lime" => [0, 255, 0],
-        "navy" => [0, 0, 128],
-        "teal" => [0, 128, 128],
-        "maroon" => [128, 0, 0],
-        "olive" => [128, 128, 0],
-        "silver" => [192, 192, 192],
-        "coral" => [255, 127, 80],
-        "salmon" => [250, 128, 114],
-        "gold" => [255, 215, 0],
-        "violet" => [238, 130, 238],
-        "indigo" => [75, 0, 130],
-        "tan" => [210, 180, 140],
-        "crimson" => [220, 20, 60],
-        "turquoise" => [64, 224, 208],
-        "khaki" => [240, 230, 140],
-        "tomato" => [255, 99, 71],
-        "orchid" => [218, 112, 214],
-        "sienna" => [160, 82, 45],
-        "plum" => [221, 160, 221],
-        "peru" => [205, 133, 63],
-        "chocolate" => [210, 105, 30],
-        "firebrick" => [178, 34, 34],
-        "steelblue" => [70, 130, 180],
-        "slategray" | "slategrey" => [112, 128, 144],
-        "darkgreen" => [0, 100, 0],
-        "darkblue" => [0, 0, 139],
-        "darkred" => [139, 0, 0],
-        "darkorange" => [255, 140, 0],
-        "lightblue" => [173, 216, 230],
-        "lightgreen" => [144, 238, 144],
-        "lightgray" | "lightgrey" => [211, 211, 211],
-        "darkgray" | "darkgrey" => [169, 169, 169],
-        _ => [128, 128, 128],
-    }
-}
-
-/// Colour of void (a cell with no material) when colouring by material, in
-/// the PNG and the interactive viewer alike.
-pub const VOID_COLOR: &str = "#e6e6e6";
-
-/// The colour a cell or material id gets when no custom colour is given.
-///
-/// It comes from the id alone, `DISCRETE_COLORS[(id - 1) mod 16]`, so a
-/// material or cell keeps its colour from one plot to the next, whatever
-/// else the slice shows and in which order it meets it. The interactive
-/// viewer (viewer.js `getColor`) uses the same rule. Void, material id -1
-/// when colouring by material, is [`VOID_COLOR`].
-pub fn auto_color(id: i32, color_by: &str) -> [u8; 3] {
-    if color_by != "cell" && id == -1 {
-        return parse_hex_color(VOID_COLOR);
-    }
-    let n = DISCRETE_COLORS.len() as i64;
-    parse_hex_color(DISCRETE_COLORS[(i64::from(id) - 1).rem_euclid(n) as usize])
-}
-
-/// The legend for a slice: one `(colour, label)` per cell or material the
-/// slice shows, in id order. Labels follow the interactive viewer's: the
-/// name from `names` (keyed by the ids `color_by` colours by), else
-/// `"Cell 3"` or `"Material 3"`, and `"Void"` for material id -1.
-pub fn legend_entries(
-    grid: &PresampledGrid,
-    color_by: &str,
-    colors: Option<&HashMap<i32, String>>,
-    names: &HashMap<i32, String>,
-) -> Vec<([u8; 3], String)> {
-    let by_cell = color_by == "cell";
-    let mut ids: Vec<i32> = grid
-        .data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .filter(|[cell, _]| *cell != -1)
-        .map(|&[cell, material]| if by_cell { cell } else { material })
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids.into_iter()
-        .map(|id| {
-            let color = colors
-                .and_then(|c| c.get(&id))
-                .map_or_else(|| auto_color(id, color_by), |c| parse_hex_color(c));
-            let label = if !by_cell && id == -1 {
-                "Void".to_string()
-            } else if let Some(name) = names.get(&id) {
-                name.clone()
-            } else if by_cell {
-                format!("Cell {id}")
-            } else {
-                format!("Material {id}")
-            };
-            (color, label)
-        })
-        .collect()
-}
-
-/// Render pre-sampled grid data to RGBA pixels using the same logic as the JS renderGrid.
-pub fn render_grid_rgba(
-    grid: &PresampledGrid,
-    color_by: &str,
-    outline: Option<&str>,
-    colors: Option<&HashMap<i32, String>>,
-    outline_color: &str,
-    outline_thickness: usize,
-) -> Vec<u8> {
-    let ph = grid.ph;
-    let pv = grid.pv;
-    let mut rgba = vec![255u8; ph * pv * 4]; // white opaque default
-
-    // Render pixels
-    for i in 0..pv {
-        for j in 0..ph {
-            let idx = (i * ph + j) * 2;
-            let cell_id = grid.data[idx];
-            let mat_id = grid.data[idx + 1];
-            let pix = (i * ph + j) * 4;
-
-            if cell_id == -1 {
-                // Background: transparent
-                rgba[pix + 3] = 0;
-                continue;
-            }
-
-            let display_id = if color_by == "cell" { cell_id } else { mat_id };
-            let rgb = if let Some(custom) = colors.and_then(|c| c.get(&display_id)) {
-                parse_hex_color(custom)
-            } else {
-                auto_color(display_id, color_by)
-            };
-
-            rgba[pix] = rgb[0];
-            rgba[pix + 1] = rgb[1];
-            rgba[pix + 2] = rgb[2];
-            rgba[pix + 3] = 255;
-        }
-    }
-
-    // Apply outline if requested
-    if let Some(outline_mode) = outline {
-        let outline_mode = if outline_mode == "none" {
-            return rgba;
-        } else {
-            outline_mode
-        };
-        let oc = parse_hex_color(outline_color);
-        let ot = outline_thickness.max(1);
-        // Build ID grid for boundary detection
-        let id_grid: Vec<i32> = (0..pv * ph)
-            .map(|k| {
-                let idx = k * 2;
-                if outline_mode == "cell" {
-                    grid.data[idx]
-                } else {
-                    grid.data[idx + 1]
-                }
-            })
-            .collect();
-
-        for i in 0..pv {
-            for j in 0..ph {
-                let id = id_grid[i * ph + j];
-                let mut is_boundary = false;
-                for d in 1..=ot {
-                    if j >= d && id_grid[i * ph + j - d] != id {
-                        is_boundary = true;
-                        break;
-                    }
-                    if j + d < ph && id_grid[i * ph + j + d] != id {
-                        is_boundary = true;
-                        break;
-                    }
-                    if i >= d && id_grid[(i - d) * ph + j] != id {
-                        is_boundary = true;
-                        break;
-                    }
-                    if i + d < pv && id_grid[(i + d) * ph + j] != id {
-                        is_boundary = true;
-                        break;
-                    }
-                }
-                if is_boundary {
-                    let pix = (i * ph + j) * 4;
-                    rgba[pix] = oc[0];
-                    rgba[pix + 1] = oc[1];
-                    rgba[pix + 2] = oc[2];
-                    rgba[pix + 3] = 255;
-                }
-            }
-        }
-    }
-
-    rgba
-}
-
-/// Source points to overlay on the PNG grid.
-pub struct SourceOverlay {
-    /// Source positions [[x, y, z], ...] -- pre-sampled.
-    pub points: Vec<[f64; 3]>,
-    /// Max number to plot.
-    pub n_samples: usize,
-    /// Tolerance distance from slice plane (cm).
-    pub plane_tolerance: f64,
-    /// Marker colour "#rrggbb".
-    pub color: String,
-    /// Marker radius in pixels.
-    pub size: usize,
-    /// Slice basis ("xy", "xz", "yz").
-    pub basis: String,
-    /// Plot origin (x, y, z) in cm.
-    pub origin: (f64, f64, f64),
-    /// Plot width (h, v) in cm.
-    pub width: (f64, f64),
-}
-
-/// Draw source point markers onto a grid RGBA buffer.
-pub fn draw_source_overlay(rgba: &mut [u8], ph: usize, pv: usize, src: &SourceOverlay) {
-    let c = parse_hex_color(&src.color);
-    let r = src.size.max(1) as f64;
-    let r2 = r * r;
-    let n = src.n_samples.min(src.points.len());
-
-    let (h_origin, v_origin, slice_coord) = match src.basis.as_str() {
-        "xz" => (src.origin.0, src.origin.2, src.origin.1),
-        "yz" => (src.origin.1, src.origin.2, src.origin.0),
-        _ => (src.origin.0, src.origin.1, src.origin.2),
-    };
-
-    for pt in src.points.iter().take(n) {
-        let (x, y, z) = (pt[0], pt[1], pt[2]);
-
-        // Check distance from slice plane
-        let dist = match src.basis.as_str() {
-            "xz" => (y - slice_coord).abs(),
-            "yz" => (x - slice_coord).abs(),
-            _ => (z - slice_coord).abs(),
-        };
-        if dist > src.plane_tolerance {
-            continue;
-        }
-
-        // Map to horizontal/vertical world coords
-        let (h, v) = match src.basis.as_str() {
-            "xz" => (x, z),
-            "yz" => (y, z),
-            _ => (x, y),
-        };
-
-        // Convert to pixel coords (same mapping as JS)
-        let frac_x = (h - h_origin + src.width.0 / 2.0) / src.width.0;
-        let frac_y = (v - v_origin + src.width.1 / 2.0) / src.width.1;
-        if !(0.0..=1.0).contains(&frac_x) || !(0.0..=1.0).contains(&frac_y) {
-            continue;
-        }
-
-        let px = frac_x * ph as f64;
-        let py = (1.0 - frac_y) * pv as f64;
-
-        // Stamp filled circle
-        let imin = ((py - r).floor() as isize).max(0) as usize;
-        let imax = ((py + r).ceil() as isize).min(pv as isize - 1) as usize;
-        let jmin = ((px - r).floor() as isize).max(0) as usize;
-        let jmax = ((px + r).ceil() as isize).min(ph as isize - 1) as usize;
-        for i in imin..=imax {
-            for j in jmin..=jmax {
-                let dx = j as f64 - px;
-                let dy = i as f64 - py;
-                if dx * dx + dy * dy <= r2 {
-                    let idx = (i * ph + j) * 4;
-                    rgba[idx] = c[0];
-                    rgba[idx + 1] = c[1];
-                    rgba[idx + 2] = c[2];
-                    rgba[idx + 3] = 255;
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Bitmap font for PNG axis labels (5x7 pixel glyphs)
-// Each glyph is 7 rows of 5 bits (MSB-first), stored as [u8; 7].
-// ---------------------------------------------------------------------------
-fn glyph(ch: char) -> [u8; 7] {
-    match ch {
-        '0' => [
-            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
-        ],
-        '1' => [
-            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-        ],
-        '2' => [
-            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
-        ],
-        '3' => [
-            0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110,
-        ],
-        '4' => [
-            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
-        ],
-        '5' => [
-            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
-        ],
-        '6' => [
-            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
-        ],
-        '7' => [
-            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
-        ],
-        '8' => [
-            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
-        ],
-        '9' => [
-            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
-        ],
-        '.' => [
-            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00100,
-        ],
-        '-' => [
-            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
-        ],
-        'e' => [
-            0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110,
-        ],
-        'x' => [
-            0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001,
-        ],
-        'y' => [
-            0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01000, 0b10000,
-        ],
-        'z' => [
-            0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111,
-        ],
-        'c' => [
-            0b00000, 0b00000, 0b01110, 0b10000, 0b10000, 0b10001, 0b01110,
-        ],
-        'm' => [
-            0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10001, 0b10001,
-        ],
-        'k' => [
-            0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010,
-        ],
-        ' ' => [
-            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000,
-        ],
-        '(' => [
-            0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010,
-        ],
-        ')' => [
-            0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
-        ],
-        // Everything else printable from the full ASCII table (the legend's
-        // names); a box for what that does not cover.
-        _ => crate::font5x7::glyph(ch).unwrap_or([
-            0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111,
-        ]),
-    }
-}
-
-const GLYPH_W: usize = 5;
-const GLYPH_H: usize = 7;
-const GLYPH_SPACING: usize = 1;
-
-/// Set a scaled block of pixels (scale x scale) at a given position.
-fn set_scaled_pixel(buf: &mut [u8], buf_w: usize, x: i32, y: i32, scale: usize, color: [u8; 4]) {
-    for dy in 0..scale as i32 {
-        for dx in 0..scale as i32 {
-            let px = x + dx;
-            let py = y + dy;
-            if px >= 0 && py >= 0 && (px as usize) < buf_w {
-                let idx = (py as usize * buf_w + px as usize) * 4;
-                if idx + 3 < buf.len() {
-                    buf[idx] = color[0];
-                    buf[idx + 1] = color[1];
-                    buf[idx + 2] = color[2];
-                    buf[idx + 3] = color[3];
-                }
-            }
-        }
-    }
-}
-
-/// Draw a text string onto an RGBA buffer at (x, y) with integer scale factor.
-fn draw_text(
-    buf: &mut [u8],
-    buf_w: usize,
-    x: i32,
-    y: i32,
-    text: &str,
-    color: [u8; 4],
-    scale: usize,
-) {
-    let sw = GLYPH_W * scale;
-    let sp = GLYPH_SPACING * scale;
-    let mut cx = x;
-    for ch in text.chars() {
-        let g = glyph(ch);
-        for (row, &bits) in g.iter().enumerate() {
-            for col in 0..GLYPH_W {
-                if bits & (1 << (GLYPH_W - 1 - col)) != 0 {
-                    set_scaled_pixel(
-                        buf,
-                        buf_w,
-                        cx + (col * scale) as i32,
-                        y + (row * scale) as i32,
-                        scale,
-                        color,
-                    );
-                }
-            }
-        }
-        cx += (sw + sp) as i32;
-    }
-}
-
-/// Measure text width in pixels at a given scale.
-fn text_width(text: &str, scale: usize) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let sw = GLYPH_W * scale;
-    let sp = GLYPH_SPACING * scale;
-    text.chars().count() * (sw + sp) - sp
-}
-
-/// Scaled glyph height.
-fn text_height(scale: usize) -> usize {
-    GLYPH_H * scale
-}
-
-/// Draw a text string centered horizontally at (cx, y).
-fn draw_text_centered(
-    buf: &mut [u8],
-    buf_w: usize,
-    cx: i32,
-    y: i32,
-    text: &str,
-    color: [u8; 4],
-    scale: usize,
-) {
-    let w = text_width(text, scale) as i32;
-    draw_text(buf, buf_w, cx - w / 2, y, text, color, scale);
-}
-
-/// Draw a text string rotated 90 degrees CCW, centered vertically at (x, cy).
-#[allow(clippy::too_many_arguments)]
-fn draw_text_vertical(
-    buf: &mut [u8],
-    buf_w: usize,
-    _buf_h: usize,
-    x: i32,
-    cy: i32,
-    text: &str,
-    color: [u8; 4],
-    scale: usize,
-) {
-    let sw = GLYPH_W * scale;
-    let sp = GLYPH_SPACING * scale;
-    let total_w = text_width(text, scale) as i32;
-    let start_y = cy + total_w / 2; // bottom of the vertical text
-    let mut char_x = 0i32;
-    for ch in text.chars() {
-        let g = glyph(ch);
-        for (row, &bits) in g.iter().enumerate() {
-            for col in 0..GLYPH_W {
-                if bits & (1 << (GLYPH_W - 1 - col)) != 0 {
-                    // Rotate 90° CCW: (col, row) → (row, total_w - col - char_x)
-                    set_scaled_pixel(
-                        buf,
-                        buf_w,
-                        x + (row * scale) as i32,
-                        start_y - char_x - ((col + 1) * scale) as i32 + 1,
-                        scale,
-                        color,
-                    );
-                }
-            }
-        }
-        char_x += (sw + sp) as i32;
-    }
-}
-
-/// Format a tick value nicely (no trailing zeros).
-fn format_tick(val: f64) -> String {
-    if val.abs() < 1e-10 {
-        return "0".to_string();
-    }
-    if val.abs() >= 1000.0 || (val.abs() < 0.01 && val.abs() > 0.0) {
-        format!("{:.1e}", val)
-    } else if (val - val.round()).abs() < 1e-10 {
-        format!("{}", val as i64)
-    } else {
-        let s = format!("{:.2}", val);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
-
-/// Compute nice tick positions for a range.
-fn nice_ticks(min_val: f64, max_val: f64, max_ticks: usize) -> Vec<f64> {
-    let range = max_val - min_val;
-    if range <= 0.0 {
-        return vec![min_val];
-    }
-    let rough_step = range / max_ticks as f64;
-    let mag = 10f64.powf(rough_step.log10().floor());
-    let residual = rough_step / mag;
-    let nice_step = if residual <= 1.5 {
-        mag
-    } else if residual <= 3.5 {
-        2.0 * mag
-    } else if residual <= 7.5 {
-        5.0 * mag
-    } else {
-        10.0 * mag
-    };
-    let start = (min_val / nice_step).ceil() * nice_step;
-    let mut ticks = Vec::new();
-    let mut v = start;
-    while v <= max_val + nice_step * 0.001 {
-        ticks.push(v);
-        v += nice_step;
-    }
-    ticks
-}
-
-/// The length units plot axes can be labelled in, with the factor from cm.
-pub const AXIS_UNITS: [(&str, f64); 4] = [("mm", 10.0), ("cm", 1.0), ("m", 0.01), ("km", 1e-5)];
-
-/// The factor from cm to `axis_units`, refusing a unit plots do not know
-/// rather than labelling cm values with it.
-pub fn axis_unit_scale(axis_units: &str) -> Result<f64, String> {
-    AXIS_UNITS
-        .iter()
-        .find(|(name, _)| *name == axis_units)
-        .map(|(_, scale)| *scale)
-        .ok_or_else(|| {
-            format!("axis_units must be one of 'mm', 'cm', 'm' or 'km', got {axis_units:?}")
-        })
-}
-
-/// Render a full PNG image: plot grid + border + tick marks + axis labels,
-/// and a legend to the right when `legend` (from [`legend_entries`]) is not
-/// empty.
-///
-/// `font_scale` is an integer multiplier on the 5x7 bitmap glyphs (1 = tiny, 2 = normal, 3 = large).
-#[allow(clippy::too_many_arguments)]
-pub fn render_png_rgba(
-    grid_rgba: &[u8],
-    ph: usize,
-    pv: usize,
-    origin: (f64, f64, f64),
-    width: (f64, f64),
-    basis: &str,
-    axis_units: &str,
-    font_scale: usize,
-    legend: &[([u8; 3], String)],
-) -> Result<(Vec<u8>, u32, u32), String> {
-    let uscale = axis_unit_scale(axis_units)?;
-    let fs = font_scale.max(1);
-    let th = text_height(fs); // scaled glyph height
-    let tick_len = 4 + fs; // tick mark length scales slightly
-    let gap = 2 + fs; // gap between elements
-
-    // Axis ranges in display units
-    let (h_label, v_label) = match basis {
-        "xz" => ("x", "z"),
-        "yz" => ("y", "z"),
-        _ => ("x", "y"),
-    };
-    let (h_origin, v_origin) = match basis {
-        "xz" => (origin.0, origin.2),
-        "yz" => (origin.1, origin.2),
-        _ => (origin.0, origin.1),
-    };
-    let h_min = (h_origin - width.0 / 2.0) * uscale;
-    let h_max = (h_origin + width.0 / 2.0) * uscale;
-    let v_min = (v_origin - width.1 / 2.0) * uscale;
-    let v_max = (v_origin + width.1 / 2.0) * uscale;
-
-    // Estimate widest vertical tick label for left margin
-    let v_ticks = nice_ticks(v_min, v_max, 6);
-    let max_vtick_w = v_ticks
-        .iter()
-        .map(|&v| text_width(&format_tick(v), fs))
-        .max()
-        .unwrap_or(0);
-
-    // Margins scaled to font size
-    let margin_left = max_vtick_w + tick_len + gap + th + gap * 2; // vtick labels + tick + gap + axis label + padding
-                                                                   // Legend: a swatch the height of the text and the label beside it, one
-                                                                   // row per entry from the top of the plot. Rows that do not fit beside
-                                                                   // the plot are summarised in a last "+N more" row.
-    let swatch = th;
-    let row_h = th + gap * 2;
-    let max_rows = (pv / row_h).max(1);
-    let (shown, hidden) = if legend.len() > max_rows {
-        (&legend[..max_rows - 1], legend.len() - (max_rows - 1))
-    } else {
-        (legend, 0)
-    };
-    let more = (hidden > 0).then(|| format!("+{hidden} more"));
-    let label_w = shown
-        .iter()
-        .map(|(_, label)| text_width(label, fs))
-        .chain(more.iter().map(|m| text_width(m, fs)))
-        .max()
-        .unwrap_or(0);
-    let legend_w = if legend.is_empty() {
-        0
-    } else {
-        gap * 4 + swatch + gap * 2 + label_w
-    };
-    let margin_right = gap * 3 + legend_w;
-    let margin_top = gap * 3;
-    let margin_bottom = tick_len + gap + th + gap + th + gap; // tick + gap + tick labels + gap + axis label + padding
-
-    let total_w = margin_left + ph + margin_right;
-    let total_h = margin_top + pv + margin_bottom;
-
-    let black = [0u8, 0, 0, 255];
-    let grey = [153u8, 153, 153, 255];
-
-    // Always transparent background (buffer is zero-initialized = fully transparent)
-    let mut buf = vec![0u8; total_w * total_h * 4];
-
-    // Copy plot grid
-    for row in 0..pv {
-        for col in 0..ph {
-            let src = (row * ph + col) * 4;
-            let dst_x = margin_left + col;
-            let dst_y = margin_top + row;
-            let dst = (dst_y * total_w + dst_x) * 4;
-            buf[dst] = grid_rgba[src];
-            buf[dst + 1] = grid_rgba[src + 1];
-            buf[dst + 2] = grid_rgba[src + 2];
-            buf[dst + 3] = grid_rgba[src + 3];
-        }
-    }
-
-    // Draw border around plot area
-    let plot_left = margin_left;
-    let plot_right = margin_left + ph - 1;
-    let plot_top = margin_top;
-    let plot_bottom = margin_top + pv - 1;
-
-    let set_px = |buf: &mut Vec<u8>, x: usize, y: usize, c: [u8; 4]| {
-        let idx = (y * total_w + x) * 4;
-        buf[idx] = c[0];
-        buf[idx + 1] = c[1];
-        buf[idx + 2] = c[2];
-        buf[idx + 3] = c[3];
-    };
-    for x in plot_left..=plot_right {
-        set_px(&mut buf, x, plot_top, grey);
-        set_px(&mut buf, x, plot_bottom, grey);
-    }
-    for y in plot_top..=plot_bottom {
-        set_px(&mut buf, plot_left, y, grey);
-        set_px(&mut buf, plot_right, y, grey);
-    }
-
-    // Horizontal ticks (bottom edge)
-    let h_ticks = nice_ticks(h_min, h_max, 6);
-    for &tv in &h_ticks {
-        let frac = (tv - h_min) / (h_max - h_min);
-        let px = plot_left + (frac * (ph - 1) as f64) as usize;
-        if px >= plot_left && px <= plot_right {
-            for dy in 0..tick_len {
-                set_px(&mut buf, px, plot_bottom + 1 + dy, black);
-            }
-            let label = format_tick(tv);
-            draw_text_centered(
-                &mut buf,
-                total_w,
-                px as i32,
-                (plot_bottom + tick_len + gap) as i32,
-                &label,
-                black,
-                fs,
-            );
-        }
-    }
-
-    // Vertical ticks (left edge) -- v_max at top, v_min at bottom
-    for &tv in &v_ticks {
-        let frac = (tv - v_min) / (v_max - v_min);
-        let py = plot_bottom - (frac * (pv - 1) as f64) as usize;
-        if py >= plot_top && py <= plot_bottom {
-            for dx in 0..tick_len {
-                if plot_left > dx {
-                    set_px(&mut buf, plot_left - 1 - dx, py, black);
-                }
-            }
-            let label = format_tick(tv);
-            let tw = text_width(&label, fs);
-            draw_text(
-                &mut buf,
-                total_w,
-                (plot_left as i32) - (tick_len as i32) - (gap as i32) - (tw as i32),
-                py as i32 - (th as i32) / 2,
-                &label,
-                black,
-                fs,
-            );
-        }
-    }
-
-    // Axis labels
-    let h_axis_label = format!("{} ({})", h_label, axis_units);
-    draw_text_centered(
-        &mut buf,
-        total_w,
-        (plot_left + ph / 2) as i32,
-        (plot_bottom + tick_len + gap + th + gap) as i32,
-        &h_axis_label,
-        black,
-        fs,
-    );
-
-    let v_axis_label = format!("{} ({})", v_label, axis_units);
-    draw_text_vertical(
-        &mut buf,
-        total_w,
-        total_h,
-        gap as i32,
-        (plot_top + pv / 2) as i32,
-        &v_axis_label,
-        black,
-        fs,
-    );
-
-    // Legend
-    let legend_left = plot_right + 1 + gap * 4;
-    for (row, (rgb, label)) in shown.iter().enumerate() {
-        let y0 = plot_top + row * row_h + gap;
-        for y in y0..y0 + swatch {
-            for x in legend_left..legend_left + swatch {
-                let edge = y == y0
-                    || y == y0 + swatch - 1
-                    || x == legend_left
-                    || x == legend_left + swatch - 1;
-                let c = if edge {
-                    grey
-                } else {
-                    [rgb[0], rgb[1], rgb[2], 255]
-                };
-                set_px(&mut buf, x, y, c);
-            }
-        }
-        draw_text(
-            &mut buf,
-            total_w,
-            (legend_left + swatch + gap * 2) as i32,
-            y0 as i32,
-            label,
-            black,
-            fs,
-        );
-    }
-    if let Some(more) = &more {
-        let y0 = plot_top + shown.len() * row_h + gap;
-        draw_text(
-            &mut buf,
-            total_w,
-            legend_left as i32,
-            y0 as i32,
-            more,
-            black,
-            fs,
-        );
-    }
-
-    Ok((buf, total_w as u32, total_h as u32))
-}
-
-/// Inlined as a JS template literal in the HTML; used by `JsCsgPlotter` to
-/// spawn a Worker pool. Self-contained: duplicates the region/surface eval
-/// functions so the worker needs no imports.
-const CSG_WORKER_SOURCE: &str = r#"
-let cells = null;
-function regionContains(region, x, y, z) { return evalExpr(region.expr, x, y, z); }
-// true, false or null (unknown: a surface surfaceEval cannot evaluate decides
-// it). null is falsy, so a cell is never filled where it cannot be placed.
-function evalExpr(expr, x, y, z) {
-  if (expr.Halfspace) {
-    const hs = expr.Halfspace;
-    const f = surfaceEval(hs.Above || hs.Below, x, y, z);
-    if (Number.isNaN(f)) return null;
-    return hs.Above ? f > 0 : f < 0;
-  }
-  if (expr.Intersection) {
-    const a = evalExpr(expr.Intersection[0], x, y, z);
-    if (a === false) return false;
-    const b = evalExpr(expr.Intersection[1], x, y, z);
-    if (b === false) return false;
-    return a === null || b === null ? null : true;
-  }
-  if (expr.Union) {
-    const a = evalExpr(expr.Union[0], x, y, z);
-    if (a === true) return true;
-    const b = evalExpr(expr.Union[1], x, y, z);
-    if (b === true) return true;
-    return a === null || b === null ? null : false;
-  }
-  if (expr.Complement) {
-    const a = evalExpr(expr.Complement, x, y, z);
-    return a === null ? null : !a;
-  }
-  return false;
-}
-// viewer.js's surfaceEval and torusEval, without the hover distance.
-function surfaceEval(surface, x, y, z) {
-  const k = surface.kind;
-  if (k.Plane) return k.Plane.a * x + k.Plane.b * y + k.Plane.c * z - k.Plane.d;
-  if (k.Sphere) {
-    const dx = x - k.Sphere.x0, dy = y - k.Sphere.y0, dz = z - k.Sphere.z0;
-    return Math.sqrt(dx*dx + dy*dy + dz*dz) - k.Sphere.radius;
-  }
-  if (k.Cylinder) {
-    const ax = k.Cylinder.axis, or = k.Cylinder.origin;
-    const vx = x-or[0], vy = y-or[1], vz = z-or[2];
-    const dot = vx*ax[0] + vy*ax[1] + vz*ax[2];
-    const dx = vx - dot*ax[0], dy = vy - dot*ax[1], dz = vz - dot*ax[2];
-    return Math.sqrt(dx*dx + dy*dy + dz*dz) - k.Cylinder.radius;
-  }
-  if (k.ZTorus) {
-    const t = k.ZTorus;
-    return torusEval(x - t.x0, y - t.y0, z - t.z0, t);
-  }
-  if (k.XTorus) {
-    const t = k.XTorus;
-    return torusEval(y - t.y0, z - t.z0, x - t.x0, t);
-  }
-  if (k.YTorus) {
-    const t = k.YTorus;
-    return torusEval(x - t.x0, z - t.z0, y - t.y0, t);
-  }
-  if (k.Quadric) {
-    const q = k.Quadric;
-    return q.a * x * x + q.b * y * y + q.c * z * z + q.d * x * y + q.e * y * z + q.f * x * z
-      + q.g * x + q.h * y + q.j * z + q.k;
-  }
-  if (k.Cone) {
-    const cone = k.Cone, ap = cone.apex, ax = cone.axis;
-    const vx = x - ap[0], vy = y - ap[1], vz = z - ap[2];
-    const s = vx*ax[0] + vy*ax[1] + vz*ax[2];
-    const px = vx - s * ax[0], py = vy - s * ax[1], pz = vz - s * ax[2];
-    // w = s on both nappes, |s| or -|s| on the one a one-sheet cone keeps.
-    const w = cone.sheet === "Positive" ? Math.abs(s) : cone.sheet === "Negative" ? -Math.abs(s) : s;
-    return (px*px + py*py + pz*pz) - cone.tan2_theta * s * w;
-  }
-  return NaN; // a kind this cannot evaluate (e.g. Flux)
-}
-function torusEval(t1, t2, ax, t) {
-  const rho = Math.sqrt(t1 * t1 + t2 * t2);
-  const dr = rho - t.a;
-  return dr * dr / (t.c * t.c) + ax * ax / (t.b * t.b) - 1.0;
-}
-self.onmessage = function(ev) {
-  const m = ev.data;
-  if (m.type === 'init') { cells = m.cells; return; }
-  if (m.type === 'sample') {
-    const basis = m.basis, ox = m.ox, oy = m.oy, oz = m.oz;
-    const wh = m.wh, wv = m.wv, ph = m.ph, pv = m.pv;
-    const rowStart = m.rowStart, rowEnd = m.rowEnd;
-    const halfH = wh / 2, halfV = wv / 2;
-    const slab = new Int32Array((rowEnd - rowStart) * ph * 2);
-    for (let i = rowStart; i < rowEnd; i++) {
-      const v = pv > 1 ? halfV - wv * i / (pv - 1) : 0;
-      for (let j = 0; j < ph; j++) {
-        const h = ph > 1 ? -halfH + wh * j / (ph - 1) : 0;
-        let px, py, pz;
-        switch(basis) {
-          case 'xy': px = ox+h; py = oy+v; pz = oz; break;
-          case 'xz': px = ox+h; py = oy; pz = oz+v; break;
-          case 'yz': px = ox; py = oy+h; pz = oz+v; break;
-          default: px = ox+h; py = oy+v; pz = oz;
-        }
-        const idx = ((i - rowStart) * ph + j) * 2;
-        let found = false;
-        for (const cell of cells) {
-          if (regionContains(cell.region, px, py, pz)) {
-            slab[idx] = cell.cell_id;
-            slab[idx+1] = cell.material_id;
-            found = true;
-            break;
-          }
-        }
-        if (!found) { slab[idx] = -1; slab[idx+1] = -1; }
-      }
-    }
-    self.postMessage({rid: m.rid, rowStart, slab}, [slab.buffer]);
-  }
-};
-"#;
-
 /// Inlined in the HTML; mirrors the Rust samplers in `distribution_spatial`,
 /// `distribution_energy`, and `source.rs` so users can change the `n_samples`
 /// input box and get more points without re-running Python. Drift risk:
 /// adding a new spatial distribution (e.g. `BoxSource`) or energy
 /// distribution (e.g. `Muir`) in Rust requires a matching JS branch here.
-const SOURCE_SAMPLER_SOURCE: &str = r#"
-function _sampleDiscrete(d, r) {
-  const n = d.energies.length;
-  if (n === 1) return d.energies[0];
-  const u = r();
-  const bin = Math.min(Math.floor(u * n), n - 1);
-  return r() < d.prob_scaled[bin] ? d.energies[bin] : d.energies[d.alias[bin]];
-}
-function _sampleUniform(u, r) { return u.a + r() * (u.b - u.a); }
-function _sampleNormal(nrm, r) {
-  while (true) {
-    const x = 2 * r() - 1;
-    const y = 2 * r() - 1;
-    const r2 = x * x + y * y;
-    if (r2 > 0 && r2 < 1) {
-      const z = Math.sqrt(-2 * Math.log(r2) / r2);
-      return nrm.mean_val + nrm.standard_deviation * z * x;
+const SOURCE_SAMPLER_JS: &str = include_str!("source_sampler.js");
+
+/// `checked` if `on`, the attribute of a radio button or checkbox.
+pub(crate) fn checked(on: bool) -> &'static str {
+    if on {
+        "checked"
+    } else {
+        ""
     }
-  }
 }
-function _sampleUnivariate(u, r) {
-  if (u.Discrete) return _sampleDiscrete(u.Discrete, r);
-  if (u.Uniform) return _sampleUniform(u.Uniform, r);
-  if (u.Normal) return _sampleNormal(u.Normal, r);
-  return 0;
-}
-function _samplePosition(s, r) {
-  if (s.Point) return s.Point.xyz;
-  if (s.CylindricalRing) {
-    const c = s.CylindricalRing;
-    const rad = _sampleUnivariate(c.r, r);
-    const phi = _sampleUnivariate(c.phi, r);
-    const zv = _sampleUnivariate(c.z, r);
-    return [c.origin[0] + rad * Math.cos(phi), c.origin[1] + rad * Math.sin(phi), c.origin[2] + zv];
-  }
-  if (s.Mesh) return _sampleMesh(s.Mesh, r);
-  return [0, 0, 0];
-}
-function _sampleMesh(m, r) {
-  const cum = m.cumulative, t = r() * cum[cum.length - 1];
-  let lo = 0, hi = cum.length - 1;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] <= t) lo = mid + 1; else hi = mid; }
-  const e = m.elements, i = m.bins[lo];
-  if (e.Rectangular) {
-    const { lower_left: ll, width: w, shape: n } = e.Rectangular;
-    const idx = [i % n[0], Math.floor(i / n[0]) % n[1], Math.floor(i / (n[0] * n[1]))];
-    return [0, 1, 2].map((k) => ll[k] + w[k] * (idx[k] + r()));
-  }
-  if (e.Cylindrical) {
-    const { origin: o, r: rg, phi: pg, z: zg } = e.Cylindrical;
-    const nr = rg.length - 1, np = pg.length - 1;
-    const ir = i % nr, ip = Math.floor(i / nr) % np, iz = Math.floor(i / (nr * np));
-    const rad = Math.sqrt(rg[ir] ** 2 + (rg[ir + 1] ** 2 - rg[ir] ** 2) * r());
-    const phi = pg[ip] + (pg[ip + 1] - pg[ip]) * r();
-    return [o[0] + rad * Math.cos(phi), o[1] + rad * Math.sin(phi), o[2] + zg[iz] + (zg[iz + 1] - zg[iz]) * r()];
-  }
-  const v = e.Tetrahedra[lo];
-  const u = [r(), r(), r()].sort((a, b) => a - b);
-  const b = [u[0], u[1] - u[0], u[2] - u[1], 1 - u[2]];
-  return [0, 1, 2].map((k) => b.reduce((acc, bj, j) => acc + bj * v[j][k], 0));
-}
-function _pickSource(sources, r) {
-  if (sources.length === 1) return sources[0];
-  let total = 0;
-  for (const s of sources) total += s.strength;
-  let t = r() * total;
-  let cum = 0;
-  for (const s of sources) {
-    cum += s.strength;
-    if (t <= cum) return s;
-  }
-  return sources[sources.length - 1];
-}
-function sampleSourcePoints(dist, n) {
-  if (!dist || !dist.sources || dist.sources.length === 0) return [];
-  const r = Math.random;
-  const out = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const src = _pickSource(dist.sources, r);
-    const pos = _samplePosition(src.spatial, r);
-    const en = _sampleUnivariate(src.energy, r);
-    out[i] = [pos[0], pos[1], pos[2], en];
-  }
-  return out;
-}
-"#;
 
-/// Build a fully self-contained HTML string for the interactive viewer.
+/// `class="active"` if `on`, that of the slice plane button in use.
+pub(crate) fn active(on: bool) -> &'static str {
+    if on {
+        r#"class="active""#
+    } else {
+        ""
+    }
+}
+
+/// `color` as "#rrggbb", the one form a colour input takes.
+pub(crate) fn hex(color: &str) -> String {
+    let [r, g, b] = parse_hex_color(color);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// The interactive viewer of `geometry` as an HTML page of its own.
 ///
-/// # Arguments
-/// * `geometry_json` -- serialized CsgGeometry or GeoMesh
-/// * `geometry_kind` -- `"csg"` or `"mesh"`
-/// * `mesh_engine` -- the engine a mesh geometry is re-sliced with; without it
-///   the page keeps its pre-rendered image and says so
-/// * `params` -- initial view parameters
-/// * `cell_names` -- map of cell_id -> name
-/// * `material_names` -- map of material_id -> name
-/// * `colors` -- optional map of ID -> color string
-#[allow(clippy::too_many_arguments)]
+/// `rendered` is `params.view` sampled in Rust; the page carries it where the
+/// browser cannot draw that view itself. `sources` is what the browser samples
+/// source points from: `{"sources": [{strength, spatial, energy}, ...]}`.
 pub fn build_interactive_html(
-    geometry_json: &str,
-    geometry_kind: &str,
-    mesh_engine: Option<&MeshEngine>,
+    geometry: &PlotGeometry,
     params: &InteractiveViewParams,
-    cell_names: &HashMap<i32, String>,
-    material_names: &HashMap<i32, String>,
-    colors: Option<&HashMap<i32, String>>,
-    source_dist_json: Option<&str>,
-    presampled: Option<&PresampledGrid>,
-    // `true` when the geometry has bodies placed in cells. The browser
-    // sampler works from `geometry_json`, whose bodies carry only an identity
-    // fingerprint, so it cannot see a body: it would draw the bare CSG frame
-    // and hide exactly the geometry the particles see. For such a model the
-    // server-side `presampled` raster (which does resolve bodies) is
-    // authoritative and live re-sampling is disabled.
-    has_bodies: bool,
-    surface_table: Option<&[crate::surfaces::SurfaceTableEntry]>,
+    sources: Option<&serde_json::Value>,
+    rendered: &PresampledGrid,
 ) -> String {
-    // Build color map JSON
-    let color_map_json = if let Some(cm) = colors {
-        let entries: Vec<String> = cm
-            .iter()
-            .map(|(id, color)| format!("\"{}\":\"{}\"", id, color))
-            .collect();
-        format!("{{{}}}", entries.join(","))
-    } else {
-        "{}".to_string()
-    };
-
-    // Build name maps JSON
-    let cell_names_json = {
-        let entries: Vec<String> = cell_names
-            .iter()
-            .map(|(id, name)| format!("\"{}\":\"{}\"", id, escape_js(name)))
-            .collect();
-        format!("{{{}}}", entries.join(","))
-    };
-    let material_names_json = {
-        let entries: Vec<String> = material_names
-            .iter()
-            .map(|(id, name)| format!("\"{}\":\"{}\"", id, escape_js(name)))
-            .collect();
-        format!("{{{}}}", entries.join(","))
-    };
-
-    // The engine that re-slices a mesh (empty for CSG, which JavaScript samples).
-    let mesh_wasm_section = match mesh_engine {
-        Some(engine) if geometry_kind == "mesh" => engine.script(),
-        _ => String::new(),
-    };
-
-    // Build pre-sampled grid data (base64-encoded little-endian i32 pairs)
-    let presampled_section = if let Some(grid) = presampled {
-        use base64::Engine;
-        let bytes: Vec<u8> = grid.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        format!(
-            "const PRESAMPLED_B64 = \"{}\";\nconst PRESAMPLED_PH = {};\nconst PRESAMPLED_PV = {};",
-            b64, grid.ph, grid.pv
-        )
-    } else {
-        "const PRESAMPLED_B64 = null;".to_string()
-    };
-
-    // Surface name + identity table -- drives hover tooltips. Each entry
-    // carries the full Surface JSON (so viewer.js can evaluate `|f|` at
-    // the hover point via its existing `surfaceEval`) plus a display
-    // name (already disambiguated by build_surface_table).
-    let surface_table_json = match surface_table {
-        Some(entries) if !entries.is_empty() => {
-            let rows: Vec<String> = entries
-                .iter()
-                .map(|e| {
-                    let surf_json =
-                        serde_json::to_string(&*e.surface).unwrap_or_else(|_| "null".to_string());
-                    format!(
-                        "{{\"surface\":{},\"name\":\"{}\"}}",
-                        surf_json,
-                        escape_js(&e.display_name)
-                    )
-                })
-                .collect();
-            format!("[{}]", rows.join(","))
-        }
-        _ => "[]".to_string(),
-    };
+    let view = &params.view;
+    let basis = view.basis.name();
+    let outline = params.outline.as_deref().unwrap_or("none");
+    let show_source = params.source.n_samples.is_some();
+    let [outline_color_r, outline_color_g, outline_color_b] =
+        parse_hex_color(&params.contour.colors);
+    // An unbounded geometry has no widths to scale by; the view's will do.
+    let view_width = view.width[0].max(view.width[1]);
+    let [bbox_wx, bbox_wy, bbox_wz] =
+        params
+            .bbox_widths
+            .map(|w| if w.is_finite() { w } else { view_width });
 
     // Build the HTML
     format!(
@@ -1341,17 +304,15 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans
   <div id="legend"></div>
 </div>
 
+<script id="common-js">
+{common_js}</script>
 <script>
-// Embedded data
-const GEOMETRY_JSON = {geometry_json_literal};
-const GEOMETRY_KIND = "{geometry_kind}";
-// Bodies placed in cells: the browser sampler cannot resolve them, so the
-// server-rendered raster below is the only correct view and
-// re-sampling is refused rather than silently drawing the bare CSG frame.
-const HAS_BODIES = {has_bodies};
+// Embedded data. HAS_BODIES: bodies placed in cells, which the browser sampler
+// cannot resolve, so the pre-rendered grid is the only correct view and
+// re-sampling is refused rather than silently drawing the cells without them.
+{geometry_section}
+{presampled_section}
 const CUSTOM_COLORS = {color_map_json};
-const CELL_NAMES = {cell_names_json};
-const MATERIAL_NAMES = {material_names_json};
 const DISCRETE_COLORS = {discrete_colors_json};
 const VOID_COLOR = "{void_color}";
 // Source distribution: JS samples from this on page load and on every
@@ -1369,12 +330,6 @@ function ensureSourceSamples(n) {{
   sourcePointsN = n;
 }}
 const BBOX_WIDTHS = [{bbox_wx}, {bbox_wy}, {bbox_wz}];
-// Per-surface metadata for hover tooltips: each entry is the full
-// Surface JSON (so viewer.js can call surfaceEval on it) plus a display
-// name disambiguated by yamc_plot::build_surface_table. Empty list when
-// no surfaces are found / no caller passed a table.
-const SURFACE_TABLE = {surface_table_json};
-{presampled_section}
 
 const INITIAL = {{
   basis: "{basis}",
@@ -1388,211 +343,49 @@ const INITIAL = {{
   units: "{axis_units}"
 }};
 
-// The viewer JS body lives in viewer.js (an editable JS file) and
-// is inlined here. It depends on the consts declared above, and on the mesh
-// engine, which it looks for as it loads.
-{mesh_wasm_section}
-const CSG_WORKER_SOURCE = `{csg_worker_source}`;
 {viewer_js_body}
 
 init();
 </script>
 </body>
 </html>"##,
-        // Template substitutions
-        basis = params.basis,
-        basis_xy_active = if params.basis == "xy" {
-            r#"class="active""#
-        } else {
-            ""
-        },
-        basis_xz_active = if params.basis == "xz" {
-            r#"class="active""#
-        } else {
-            ""
-        },
-        basis_yz_active = if params.basis == "yz" {
-            r#"class="active""#
-        } else {
-            ""
-        },
-        origin_x = params.origin.0,
-        origin_y = params.origin.1,
-        origin_z = params.origin.2,
-        width_h = params.width.0,
-        width_v = params.width.1,
-        total_pixels = params.total_pixels,
+        basis_xy_active = active(basis == "xy"),
+        basis_xz_active = active(basis == "xz"),
+        basis_yz_active = active(basis == "yz"),
+        origin_x = view.origin[0],
+        origin_y = view.origin[1],
+        origin_z = view.origin[2],
+        width_h = view.width[0],
+        width_v = view.width[1],
+        total_pixels = view.pixels[0] * view.pixels[1],
         color_by = params.color_by,
-        color_by_mat_checked = if params.color_by == "material" {
-            "checked"
-        } else {
-            ""
-        },
-        color_by_cell_checked = if params.color_by == "cell" {
-            "checked"
-        } else {
-            ""
-        },
-        outline = params.outline.as_deref().unwrap_or("none"),
-        outline_none_checked = if params.outline.is_none() {
-            "checked"
-        } else {
-            ""
-        },
-        outline_mat_checked = if params.outline.as_deref() == Some("material") {
-            "checked"
-        } else {
-            ""
-        },
-        outline_cell_checked = if params.outline.as_deref() == Some("cell") {
-            "checked"
-        } else {
-            ""
-        },
+        color_by_mat_checked = checked(params.color_by == "material"),
+        color_by_cell_checked = checked(params.color_by == "cell"),
+        outline_none_checked = checked(outline == "none"),
+        outline_mat_checked = checked(outline == "material"),
+        outline_cell_checked = checked(outline == "cell"),
+        outline_color_value = hex(&params.contour.colors),
+        outline_thickness_value = params.contour.linewidths.max(1),
         axis_units = params.axis_units,
-        units_mm_checked = if params.axis_units == "mm" {
-            "checked"
-        } else {
-            ""
-        },
-        units_cm_checked = if params.axis_units == "cm" {
-            "checked"
-        } else {
-            ""
-        },
-        units_m_checked = if params.axis_units == "m" {
-            "checked"
-        } else {
-            ""
-        },
-        units_km_checked = if params.axis_units == "km" {
-            "checked"
-        } else {
-            ""
-        },
-        geometry_json_literal = geometry_json,
-        geometry_kind = geometry_kind,
-        mesh_wasm_section = mesh_wasm_section,
-        presampled_section = presampled_section,
-        has_bodies = if has_bodies { "true" } else { "false" },
-        csg_worker_source = CSG_WORKER_SOURCE,
-        viewer_js_body = VIEWER_JS,
-        color_map_json = color_map_json,
-        cell_names_json = cell_names_json,
-        material_names_json = material_names_json,
-        discrete_colors_json =
-            serde_json::to_string(DISCRETE_COLORS).unwrap_or_else(|_| "[]".to_string()),
+        units_mm_checked = checked(params.axis_units == "mm"),
+        units_cm_checked = checked(params.axis_units == "cm"),
+        units_m_checked = checked(params.axis_units == "m"),
+        units_km_checked = checked(params.axis_units == "km"),
+        source_section_display = if sources.is_some() { "block" } else { "none" },
+        source_options_display = if show_source { "block" } else { "none" },
+        source_show_checked = checked(show_source),
+        source_color_value = hex(&params.source.color),
+        source_size_value = params.source.size,
+        n_samples_value = params.source.n_samples.unwrap_or(1000),
+        plane_tolerance_value = params.source.plane_tolerance,
+        common_js = COMMON_JS,
+        geometry_section = PlotGeometry::script(Some(geometry)),
+        presampled_section = PresampledGrid::script(geometry.embedded(rendered), "PRESAMPLED"),
+        color_map_json = js_literal(&params.colors),
+        discrete_colors_json = js_literal(DISCRETE_COLORS),
         void_color = VOID_COLOR,
-        source_dist_literal = source_dist_json.unwrap_or("null"),
-        source_sampler_source = SOURCE_SAMPLER_SOURCE,
-        source_section_display = if source_dist_json.is_some() {
-            "block"
-        } else {
-            "none"
-        },
-        surface_table_json = surface_table_json,
-        bbox_wx = params.bbox_widths[0],
-        bbox_wy = params.bbox_widths[1],
-        bbox_wz = params.bbox_widths[2],
-        outline_color_value = params.outline_color,
-        outline_color_r = parse_hex_color(&params.outline_color)[0],
-        outline_color_g = parse_hex_color(&params.outline_color)[1],
-        outline_color_b = parse_hex_color(&params.outline_color)[2],
-        outline_thickness_value = params.outline_thickness.max(1),
-        source_show_checked = if params.n_samples.is_some() {
-            "checked"
-        } else {
-            ""
-        },
-        source_options_display = if params.n_samples.is_some() {
-            "block"
-        } else {
-            "none"
-        },
-        n_samples_value = params.n_samples.unwrap_or(1000),
-        plane_tolerance_value = params.plane_tolerance,
-        source_color_value = params.source_color,
-        source_size_value = params.source_size,
+        source_dist_literal = js_literal(&sources),
+        source_sampler_source = SOURCE_SAMPLER_JS,
+        viewer_js_body = VIEWER_JS,
     )
-}
-
-pub fn escape_js(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-
-#[cfg(test)]
-mod plot_colour_tests {
-    use super::*;
-
-    /// A 4 x 1 slice: cell 7 (material 2), cell 3 (void), outside, cell 9
-    /// (material 2).
-    fn grid() -> PresampledGrid {
-        PresampledGrid {
-            data: vec![7, 2, 3, -1, -1, -1, 9, 2],
-            ph: 4,
-            pv: 1,
-        }
-    }
-
-    #[test]
-    fn colours_come_from_the_id_not_the_order_met() {
-        assert_eq!(
-            auto_color(1, "material"),
-            parse_hex_color(DISCRETE_COLORS[0])
-        );
-        assert_eq!(auto_color(17, "material"), auto_color(1, "material"));
-        assert_eq!(auto_color(2, "cell"), parse_hex_color(DISCRETE_COLORS[1]));
-        assert_eq!(auto_color(-1, "material"), parse_hex_color(VOID_COLOR));
-        // The same material renders the same colour whatever the slice
-        // shows and in which order.
-        let forward = render_grid_rgba(&grid(), "material", None, None, "#000000", 1);
-        let mut reversed = grid();
-        reversed.data = vec![9, 2, -1, -1, 3, -1, 7, 2];
-        let backward = render_grid_rgba(&reversed, "material", None, None, "#000000", 1);
-        assert_eq!(forward[0..4], backward[12..16]);
-        assert_eq!(&forward[0..3], &auto_color(2, "material"));
-        assert_eq!(&forward[4..7], &parse_hex_color(VOID_COLOR));
-        assert_eq!(forward[11], 0, "outside the geometry is transparent");
-    }
-
-    #[test]
-    fn the_legend_lists_what_the_slice_shows_in_id_order() {
-        let names = HashMap::from([(2, "steel".to_string())]);
-        let by_material = legend_entries(&grid(), "material", None, &names);
-        let labels: Vec<_> = by_material.iter().map(|(_, l)| l.as_str()).collect();
-        assert_eq!(labels, ["Void", "steel"]);
-        assert_eq!(by_material[1].0, auto_color(2, "material"));
-
-        let cell_names = HashMap::from([(9, "pipe".to_string())]);
-        let custom = HashMap::from([(3, "#ff0000".to_string())]);
-        let by_cell = legend_entries(&grid(), "cell", Some(&custom), &cell_names);
-        let labels: Vec<_> = by_cell.iter().map(|(_, l)| l.as_str()).collect();
-        assert_eq!(labels, ["Cell 3", "Cell 7", "pipe"]);
-        assert_eq!(by_cell[0].0, [255, 0, 0]);
-    }
-
-    #[test]
-    fn a_legend_widens_the_png_and_names_fit() {
-        let rgba = render_grid_rgba(&grid(), "material", None, None, "#000000", 1);
-        let plain =
-            render_png_rgba(&rgba, 4, 1, (0.0, 0.0, 0.0), (4.0, 1.0), "xy", "cm", 2, &[]).unwrap();
-        let legend = legend_entries(&grid(), "material", None, &HashMap::new());
-        let with = render_png_rgba(
-            &rgba,
-            4,
-            1,
-            (0.0, 0.0, 0.0),
-            (4.0, 1.0),
-            "xy",
-            "cm",
-            2,
-            &legend,
-        )
-        .unwrap();
-        assert!(with.1 > plain.1 + text_width("Material 2", 2) as u32);
-        assert_eq!(with.2, plain.2);
-    }
 }

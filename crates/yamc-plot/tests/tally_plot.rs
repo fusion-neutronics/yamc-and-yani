@@ -7,7 +7,10 @@ use yamc_geo::cell::GeoCell;
 use yamc_geo::geometry::CsgGeometry;
 use yamc_geo::region::{HalfspaceType, Region, RegionExpr};
 use yamc_geo::surface::{BoundaryType, Surface, SurfaceKind};
-use yamc_plot::{ContourParams, PlotGeometry, SliceBins, TallyPlot, TallyPlotOptions};
+use yamc_geo::Basis;
+use yamc_plot::{
+    ContourParams, PlotGeometry, PresampledGrid, SliceBins, TallyPlot, TallyPlotOptions,
+};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::{MeshFilter, RegularRectangularMesh, Tally};
 
@@ -26,7 +29,7 @@ fn tally() -> Tally {
 
 fn options() -> TallyPlotOptions {
     TallyPlotOptions {
-        basis: "xy".into(),
+        basis: Basis::Xy,
         slice_coord: None,
         slices: SliceBins::Initial,
         score_index: 0,
@@ -47,13 +50,11 @@ fn options() -> TallyPlotOptions {
 }
 
 fn page(options: TallyPlotOptions) -> String {
-    TallyPlot::new(&tally(), None, options)
-        .unwrap()
-        .html(None, None)
+    TallyPlot::new(&tally(), options).unwrap().html(None, None)
 }
 
 fn refusal(options: TallyPlotOptions) -> String {
-    TallyPlot::new(&tally(), None, options)
+    TallyPlot::new(&tally(), options)
         .err()
         .expect("the options were accepted")
 }
@@ -108,7 +109,6 @@ fn slices_that_cannot_be_drawn_are_refused() {
     }
     assert_eq!(with(|o| o.values.clear()), "value list must not be empty");
     assert!(with(|o| o.outline = Some("surface".into())).contains("outline must be"));
-    assert!(with(|o| o.basis = "zx".into()).contains("basis must be"));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn a_relative_error_is_never_scaled() {
 }
 
 /// A sphere of radius 3 about the mesh centre, cell 7 of material 5.
-fn sphere(has_bodies: bool) -> PlotGeometry {
+fn sphere() -> PlotGeometry {
     let surface = Arc::new(Surface {
         surface_id: None,
         kind: SurfaceKind::Sphere {
@@ -207,30 +207,32 @@ fn sphere(has_bodies: bool) -> PlotGeometry {
             },
         }],
     };
-    let inside = |(x, y, z): (f64, f64, f64)| {
-        let r2 = (x - 4.0).powi(2) + (y - 4.0).powi(2) + (z - 4.0).powi(2);
-        if r2 < 9.0 {
-            (7, 5)
-        } else {
-            (-1, -1)
-        }
-    };
-    PlotGeometry::csg(&csg, has_bodies, Some(Box::new(inside)))
+    PlotGeometry::csg(&csg, false)
+}
+
+/// The ids `sphere` has at a point.
+fn sphere_ids((x, y, z): (f64, f64, f64)) -> [i32; 2] {
+    let r2 = (x - 4.0).powi(2) + (y - 4.0).powi(2) + (z - 4.0).powi(2);
+    if r2 < 9.0 {
+        [7, 5]
+    } else {
+        [-1, -1]
+    }
 }
 
 #[test]
 fn a_geometry_brings_its_names_and_the_outline_of_the_first_slice() {
     use base64::Engine;
-    let geometry = sphere(false);
+    let geometry = sphere();
     let html = |slice_coord, outline: Option<&str>| {
         let o = TallyPlotOptions {
             slice_coord: Some(slice_coord),
             outline: outline.map(str::to_string),
             ..options()
         };
-        TallyPlot::new(&tally(), Some(&geometry), o)
-            .unwrap()
-            .html(Some(&geometry), None)
+        let plot = TallyPlot::new(&tally(), o).unwrap();
+        let sampled = PresampledGrid::sample(plot.view(), sphere_ids);
+        plot.html(Some(&geometry), Some(&sampled))
     };
     let first = html(4.0, Some("cell"));
     assert_eq!(constant(&first, "CELL_NAMES"), "{\"7\":\"ball\"}");
@@ -259,26 +261,6 @@ fn a_geometry_brings_its_names_and_the_outline_of_the_first_slice() {
     assert_eq!(constant(&html(4.0, None), "PRESAMPLED_OUTLINE_B64"), "null");
 }
 
-/// The browser has only a body's fingerprint, so it must keep the outline yamc
-/// sampled instead of drawing the cells without the body.
-#[test]
-fn the_page_of_a_geometry_with_bodies_does_not_resample_the_outline() {
-    for has_bodies in [false, true] {
-        let geometry = sphere(has_bodies);
-        let plot = TallyPlot::new(&tally(), Some(&geometry), options()).unwrap();
-        let html = plot.html(Some(&geometry), None);
-        let start = html.find("const RESAMPLE_NOTICE =").unwrap();
-        let notice = &html[start..];
-        let notice = &notice[..notice.find(": '';").unwrap() + ": '';".len()];
-        let shown = node(&format!(
-            "const HAS_BODIES = {}, UNSAMPLED_KINDS = [], GEOMETRY_KIND = 'csg', \
-             PRESAMPLED_OUTLINE_B64 = 'x';\n{notice}\nconsole.log(JSON.stringify(RESAMPLE_NOTICE));",
-            constant(&html, "HAS_BODIES")
-        ));
-        assert_eq!(shown.as_str().unwrap().contains("has bodies"), has_bodies);
-    }
-}
-
 #[test]
 fn a_large_page_is_warned_about() {
     let plot = |n: usize| {
@@ -289,7 +271,7 @@ fn a_large_page_is_warned_about() {
             slices: SliceBins::All,
             ..options()
         };
-        TallyPlot::new(&tally, None, o).unwrap().size_warning()
+        TallyPlot::new(&tally, o).unwrap().size_warning()
     };
     assert_eq!(plot(100), None);
     assert!(plot(1000).unwrap().starts_with("Embedding 2 slices"));

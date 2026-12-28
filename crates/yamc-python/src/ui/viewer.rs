@@ -1,38 +1,21 @@
-//! Python-facing wrapper for the shared interactive viewer.
-//!
-//! The pure-Rust core (templating, slice rasterizer, PNG renderer, all
-//! the JS string literals) lives in the `yamc-plot` crate so the
-//! browser-side editor can reuse the same code without pulling pyo3.
-//! This module keeps only the things that talk to Python:
-//!
-//! - `parse_contour_kwargs` / `parse_source_kwargs` -- extract a
-//!   `Bound<PyDict>` into the pure-Rust [`ContourParams`] / [`SourceParams`].
-//! - `PyInteractivePlot` -- the `_repr_html_` / `save()` pyclass.
-//!
-//! Everything else is re-exported from `yamc_plot` so callers inside
-//! `yamc-python` (e.g. `interactive_tally_viewer.rs`) keep working
-//! through `use crate::ui::{escape_js, ...}`.
+//! The plots `plot()` returns, around the pages and images `yamc-plot` makes.
 
-use std::collections::HashMap;
-
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyDictMethods};
+use pyo3::types::PyDict;
+use yamc::geo::BoundingBox;
+use yamc::geometry::backend::GeometryKind;
+use yamc::geometry::conversion::geometry_to_csg;
+use yamc_plot::{ContourParams, InteractiveViewParams, PlotGeometry, PresampledGrid, SourceParams};
 use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
-pub use yamc_plot::{
-    build_interactive_html, draw_source_overlay, escape_js, parse_hex_color, render_grid_rgba,
-    ContourParams, InteractiveViewParams, PresampledGrid, SourceOverlay, SourceParams,
-    DISCRETE_COLORS,
-};
-
-// Local helper since `render_png_rgba` is pub but our pyo3 wrapper benefits
-// from the same module path. Re-export so the existing call sites compile.
-pub use yamc_plot::viewer_html::render_png_rgba;
+use crate::slice::ResolutionArg;
 
 /// The engine a mesh plot is re-sliced with, read from `yamc/_wasm/` in the
 /// installed package. `None` where the files are absent: a source checkout that
 /// has not built them, or the Pyodide wheel, which leaves them out.
-pub fn mesh_engine(py: Python<'_>) -> PyResult<Option<yamc_plot::MeshEngine>> {
+#[cfg(feature = "mesh")]
+fn mesh_engine(py: Python<'_>) -> PyResult<Option<yamc_plot::MeshEngine>> {
     let package: String = py.import("yamc")?.getattr("__file__")?.extract()?;
     let dir = std::path::Path::new(&package).with_file_name("_wasm");
     let (wasm, glue) = (dir.join("yamt_bg.wasm"), dir.join("yamt.js"));
@@ -45,43 +28,117 @@ pub fn mesh_engine(py: Python<'_>) -> PyResult<Option<yamc_plot::MeshEngine>> {
     }))
 }
 
-/// Extract contour_kwargs from a Python dict.
-pub fn parse_contour_kwargs(
-    kwargs: Option<&pyo3::prelude::Bound<'_, pyo3::types::PyDict>>,
-) -> pyo3::PyResult<ContourParams> {
+/// A CSG geometry as a plot page holds it.
+pub fn csg_plot_geometry(geometry: &yamc::geometry::Geometry) -> PlotGeometry {
+    PlotGeometry::csg(&geometry_to_csg(geometry), geometry.has_bodies())
+}
+
+/// A mesh geometry as a plot page holds it.
+#[cfg(feature = "mesh")]
+pub fn mesh_plot_geometry(
+    py: Python<'_>,
+    geometry: &yamc::geometry::mesh::MeshGeometry,
+) -> PyResult<PlotGeometry> {
+    let mesh = yamc::geometry::conversion::mesh_geometry_to_geo_mesh(geometry);
+    Ok(PlotGeometry::mesh(&mesh, mesh_engine(py)?))
+}
+
+/// A geometry as a plot page holds it.
+#[cfg_attr(
+    not(feature = "mesh"),
+    allow(unused_variables, clippy::unnecessary_wraps)
+)]
+pub fn plot_geometry(py: Python<'_>, geometry: &GeometryKind) -> PyResult<PlotGeometry> {
+    match geometry {
+        GeometryKind::Csg(g) => Ok(csg_plot_geometry(g)),
+        #[cfg(feature = "mesh")]
+        GeometryKind::Mesh(g) => mesh_plot_geometry(py, g),
+    }
+}
+
+/// Refuse a key of the dict `name` that is not one of `keys`.
+fn check_keys(kwargs: &Bound<'_, PyDict>, name: &str, keys: [&str; 2]) -> PyResult<()> {
+    for key in kwargs.keys() {
+        if !keys.contains(&key.extract::<String>()?.as_str()) {
+            return Err(PyValueError::new_err(format!(
+                "{name} takes the keys {keys:?}, not {}",
+                key.repr()?
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Read a `contour_kwargs` dict.
+pub fn parse_contour_kwargs(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<ContourParams> {
     let mut p = ContourParams::default();
     if let Some(d) = kwargs {
+        check_keys(d, "contour_kwargs", ["colors", "linewidths"])?;
         if let Some(v) = d.get_item("colors")? {
-            p.colors = v.extract::<String>()?;
+            p.colors = v.extract()?;
         }
         if let Some(v) = d.get_item("linewidths")? {
-            p.linewidths = v.extract::<usize>()?;
+            p.linewidths = v.extract()?;
         }
     }
     Ok(p)
 }
 
-/// Extract source_kwargs from a Python dict.
-pub fn parse_source_kwargs(
-    kwargs: Option<&pyo3::prelude::Bound<'_, pyo3::types::PyDict>>,
-) -> pyo3::PyResult<SourceParams> {
+/// Read a `source_kwargs` dict.
+pub fn parse_source_kwargs(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<SourceParams> {
     let mut p = SourceParams::default();
     if let Some(d) = kwargs {
+        check_keys(d, "source_kwargs", ["color", "size"])?;
         if let Some(v) = d.get_item("color")? {
-            p.color = v.extract::<String>()?;
+            p.color = v.extract()?;
         }
         if let Some(v) = d.get_item("size")? {
-            p.size = v.extract::<usize>()?;
+            p.size = v.extract()?;
         }
     }
     Ok(p)
+}
+
+/// The arguments every geometry `plot()` takes, checked. No source points.
+#[allow(clippy::too_many_arguments)]
+pub fn view_params(
+    bbox: &BoundingBox,
+    origin: Option<[f64; 3]>,
+    width: Option<[f64; 2]>,
+    resolution: Option<ResolutionArg>,
+    basis: &str,
+    color_by: &str,
+    outline: Option<&str>,
+    axis_units: &str,
+    colors: Option<Bound<'_, PyDict>>,
+    contour_kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<InteractiveViewParams> {
+    yamc_plot::axis_unit_scale(axis_units).map_err(PyValueError::new_err)?;
+    crate::slice::check_plot_colors(color_by, outline)?;
+    Ok(InteractiveViewParams {
+        view: crate::slice::slice_grid(
+            origin,
+            width,
+            resolution,
+            basis,
+            bbox,
+            crate::slice::PLOT_PIXELS,
+        )?,
+        color_by: color_by.to_string(),
+        outline: outline.map(String::from),
+        axis_units: axis_units.to_string(),
+        bbox_widths: bbox.width(),
+        colors: super::parse_colors_ids_cells_materials(colors)?,
+        contour: parse_contour_kwargs(contour_kwargs)?,
+        source: SourceParams::default(),
+    })
 }
 
 /// Result of ``.plot()`` -- renders inline in Jupyter and
 /// supports saving to ``.html`` or ``.png``.
 ///
 /// In a Jupyter notebook the plot renders automatically via
-/// ``_repr_html_()``.  Use :meth:`save` to write the result to disk.
+/// ``_repr_html_()``.
 ///
 /// Examples:
 ///     >>> plot = geometry.plot(basis="xy")
@@ -95,9 +152,8 @@ pub struct PyInteractivePlot {
     png_rgba: Vec<u8>,
     png_w: u32,
     png_h: u32,
-    /// Plot grid dimensions (without margins).
-    ph: usize,
-    pv: usize,
+    /// Horizontal and vertical pixel counts of the slice, without margins.
+    pixels: [usize; 2],
 }
 
 #[gen_stub_pymethods]
@@ -140,8 +196,8 @@ impl PyInteractivePlot {
     fn __repr__(&self) -> String {
         format!(
             "InteractivePlot({}x{} px, {} bytes HTML)",
-            self.ph,
-            self.pv,
+            self.pixels[0],
+            self.pixels[1],
             self.html.len()
         )
     }
@@ -200,60 +256,27 @@ impl PyInteractivePlot {
 }
 
 impl PyInteractivePlot {
-    #[allow(clippy::too_many_arguments)]
+    /// Plot `geometry`, whose cell and material ids `ids_at` gives, as a page
+    /// and as an image. `sources` is what the page samples source points from,
+    /// `source_points` those of the image.
     pub fn new(
-        html: String,
-        presampled: &PresampledGrid,
-        color_by: &str,
-        outline: Option<&str>,
-        colors: Option<&HashMap<i32, String>>,
-        origin: (f64, f64, f64),
-        width: (f64, f64),
-        basis: &str,
-        axis_units: &str,
+        geometry: &PlotGeometry,
+        params: &InteractiveViewParams,
+        ids_at: impl Fn((f64, f64, f64)) -> [i32; 2] + Sync,
+        sources: Option<&serde_json::Value>,
+        source_points: &[[f64; 3]],
         font_size: usize,
-        outline_color: &str,
-        outline_thickness: usize,
-        source: Option<&SourceOverlay>,
-        cell_names: &HashMap<i32, String>,
-        material_names: &HashMap<i32, String>,
     ) -> PyResult<Self> {
-        let names = if color_by == "cell" {
-            cell_names
-        } else {
-            material_names
-        };
-        let legend = yamc_plot::viewer_html::legend_entries(presampled, color_by, colors, names);
-        let mut grid_rgba = render_grid_rgba(
-            presampled,
-            color_by,
-            outline,
-            colors,
-            outline_color,
-            outline_thickness,
-        );
-        if let Some(src) = source {
-            draw_source_overlay(&mut grid_rgba, presampled.ph, presampled.pv, src);
-        }
-        let (png_rgba, png_w, png_h) = render_png_rgba(
-            &grid_rgba,
-            presampled.ph,
-            presampled.pv,
-            origin,
-            width,
-            basis,
-            axis_units,
-            font_size,
-            &legend,
-        )
-        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let grid = PresampledGrid::sample(&params.view, ids_at);
+        let (png_rgba, png_w, png_h) =
+            yamc_plot::render_png(geometry, params, &grid, source_points, font_size)
+                .map_err(PyValueError::new_err)?;
         Ok(PyInteractivePlot {
-            html,
+            html: yamc_plot::build_interactive_html(geometry, params, sources, &grid),
             png_rgba,
             png_w,
             png_h,
-            ph: presampled.ph,
-            pv: presampled.pv,
+            pixels: params.view.pixels,
         })
     }
 }

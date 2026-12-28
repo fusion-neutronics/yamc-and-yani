@@ -14,12 +14,12 @@
 //   DISPLAY_VALUE, TITLE, TITLE_AUTO, HAS_BODIES,
 //   let state = { … };
 //
+// common.js comes first, in a script element of its own.
+//
 // And after this file: any conditional `{wasm_section}` (mesh path),
 // then `init();`.
 
 // State-dependent helpers -- must follow the Rust-emitted `let state = {...}`.
-function unitScale(u) { return {"mm":10,"cm":1,"m":0.01,"km":0.00001}[u]||1; }
-
 function initView(basis) {
   const axes = basisAxes(basis);
   state.originH = (MESH_LL[axes[0]] + MESH_UR[axes[0]]) / 2;
@@ -29,18 +29,7 @@ function initView(basis) {
 }
 
 // ---- Helpers ----
-function basisAxes(basis) {
-  // Returns [hAxisIndex, vAxisIndex, fixedAxisIndex]
-  if (basis === 'xy') return [0, 1, 2];
-  if (basis === 'xz') return [0, 2, 1];
-  return [1, 2, 0]; // yz
-}
-
-function basisLabels(basis) {
-  if (basis === 'xy') return ['X', 'Y', 'Z'];
-  if (basis === 'xz') return ['X', 'Z', 'Y'];
-  return ['Y', 'Z', 'X'];
-}
+function basisLabels(basis) { return basisAxes(basis).map((axis) => 'XYZ'[axis]); }
 
 // ---- DOM refs ----
 const canvas = document.getElementById('plot-canvas');
@@ -156,16 +145,6 @@ let currentLUT = buildLUT(state.colorscale, state.levels);
 
 // ---- Heatmap rendering ----
 function renderHeatmap(sliceData, nH, nV, mask) {
-  // Compute view-to-mesh mapping
-  const axes = basisAxes(state.basis);
-  const meshMinH = MESH_LL[axes[0]], meshMaxH = MESH_UR[axes[0]];
-  const meshMinV = MESH_LL[axes[1]], meshMaxV = MESH_UR[axes[1]];
-
-  const viewMinH = state.originH - state.widthH / 2;
-  const viewMaxH = state.originH + state.widthH / 2;
-  const viewMinV = state.originV - state.widthV / 2;
-  const viewMaxV = state.originV + state.widthV / 2;
-
   // Canvas pixel dimensions (match the heatmap at 1:1 for crisp rendering,
   // up to a max to avoid huge canvas)
   const aspect = state.widthH / state.widthV;
@@ -182,9 +161,6 @@ function renderHeatmap(sliceData, nH, nV, mask) {
   if (cH < 2) cH = 2;
   canvas.width = cW;
   canvas.height = cH;
-
-  const img = ctx.createImageData(cW, cH);
-  const d = img.data;
 
   // Compute data range (skip zeros/NaN/masked), apply scaling factor
   const sf = displayScale();
@@ -205,57 +181,42 @@ function renderHeatmap(sliceData, nH, nV, mask) {
   state.dataMin = dMin;
   state.dataMax = dMax;
 
-  const useLog = state.logScale && dMin > 0;
-  const logMin = useLog ? Math.log10(dMin) : dMin;
-  const logMax = useLog ? Math.log10(dMax) : dMax;
-  const range = logMax - logMin || 1;
+  ctx.putImageData(heatmapImage(sliceData, nH, nV, mask, cW, cH), 0, 0);
+}
 
-  const meshWidthH = MESH_WIDTH[axes[0]];
-  const meshWidthV = MESH_WIDTH[axes[1]];
-
+// The slice as an image of cW by cH pixels of the current view, coloured over
+// the range state.dataMin to state.dataMax.
+function heatmapImage(sliceData, nH, nV, mask, cW, cH) {
+  const [aH, aV] = basisAxes(state.basis);
+  const sf = displayScale();
+  const useLog = state.logScale && state.dataMin > 0;
+  const lo = useLog ? Math.log10(state.dataMin) : state.dataMin;
+  const hi = useLog ? Math.log10(state.dataMax) : state.dataMax;
+  const range = hi - lo || 1;
+  const img = new ImageData(cW, cH);
+  const d = img.data;
   for (let row = 0; row < cH; row++) {
-    // row 0 = top = highest V
-    const worldV = viewMaxV - (row + 0.5) / cH * (viewMaxV - viewMinV);
-    const meshV = (worldV - meshMinV) / meshWidthV;
-    const iv = Math.floor(meshV);
-
+    const worldV = state.originV + (0.5 - (row + 0.5) / cH) * state.widthV; // row 0 = top
+    const iv = Math.floor((worldV - MESH_LL[aV]) / MESH_WIDTH[aV]);
+    if (iv < 0 || iv >= nV) continue; // outside the mesh: transparent
     for (let col = 0; col < cW; col++) {
-      const worldH = viewMinH + (col + 0.5) / cW * (viewMaxH - viewMinH);
-      const meshH = (worldH - meshMinH) / meshWidthH;
-      const ih = Math.floor(meshH);
-
-      const px = (row * cW + col) * 4;
-
-      if (iv < 0 || iv >= nV || ih < 0 || ih >= nH) {
-        // Outside mesh -- transparent
-        d[px] = 0; d[px+1] = 0; d[px+2] = 0; d[px+3] = 0;
-        continue;
+      const worldH = state.originH + ((col + 0.5) / cW - 0.5) * state.widthH;
+      const ih = Math.floor((worldH - MESH_LL[aH]) / MESH_WIDTH[aH]);
+      if (ih < 0 || ih >= nH) continue;
+      const k = iv * nH + ih, px = (row * cW + col) * 4;
+      const val = sliceData[k] * sf;
+      let rgb = [200, 200, 200]; // no score, or none a log scale can show
+      if (mask && !mask[k]) {
+        rgb = [208, 208, 208]; // no data (a gap across the embedded slices)
+      } else if (val > 0 && isFinite(val)) {
+        const norm = ((useLog ? Math.log10(val) : val) - lo) / range;
+        const ci = 3 * Math.max(0, Math.min(255, Math.round(norm * 255)));
+        rgb = [currentLUT[ci], currentLUT[ci+1], currentLUT[ci+2]];
       }
-
-      if (mask && !mask[iv * nH + ih]) {
-        // No data (cross-basis gap) -- light gray
-        d[px] = 208; d[px+1] = 208; d[px+2] = 208; d[px+3] = 255;
-        continue;
-      }
-
-      const val = sliceData[iv * nH + ih] * sf;
-      if (val <= 0 || !isFinite(val)) {
-        d[px] = 200; d[px+1] = 200; d[px+2] = 200; d[px+3] = 255;
-        continue;
-      }
-
-      const norm = useLog
-        ? (Math.log10(val) - logMin) / range
-        : (val - logMin) / range;
-      const ci = Math.max(0, Math.min(255, Math.round(norm * 255)));
-      d[px] = currentLUT[ci*3];
-      d[px+1] = currentLUT[ci*3+1];
-      d[px+2] = currentLUT[ci*3+2];
-      d[px+3] = 255;
+      d[px] = rgb[0]; d[px+1] = rgb[1]; d[px+2] = rgb[2]; d[px+3] = 255;
     }
   }
-
-  ctx.putImageData(img, 0, 0);
+  return img;
 }
 
 // ---- Outline rendering ----
@@ -264,92 +225,40 @@ function renderHeatmap(sliceData, nH, nV, mask) {
 let outlinePlotter = null;
 const olCanvas = document.getElementById('outline-overlay');
 const olCtx = olCanvas.getContext('2d');
-// Cached outline sample data for tooltip lookup [cell_id, material_id, ...]
-let cachedOutlineData = null;
-let cachedOutlinePH = 0, cachedOutlinePV = 0;
+// The geometry sampled for the outline, [cell_id, material_id] pairs of ph x pv
+// pixels: what the outline and the tooltip's cell are read from. null when
+// there is none for the current view.
+let geometryGrid = null;
 
+// Sample the geometry over the current view. Without a plotter only the
+// pre-rendered grid is there, and only at the view it was rendered for.
+function sampleGeometry() {
+  if (!outlinePlotter) {
+    return presampledOutline && atPresampledView() ? presampledOutline : null;
+  }
+  const [ph, pv] = computePixelDims(state.outlinePixels, state.widthH, state.widthV);
+  const [aH, aV, aN] = basisAxes(state.basis);
+  const o = [0, 0, 0];
+  o[aH] = state.originH;
+  o[aV] = state.originV;
+  o[aN] = MESH_LL[aN] + MESH_WIDTH[aN] * (state.sliceIdx + 0.5);
+  return { data: outlinePlotter.sampleGrid(state.basis, ...o, state.widthH, state.widthV, ph, pv), ph, pv };
+}
+
+// Draw the outline at sample resolution: CSS (fitCanvas) scales it to match the
+// heatmap, so it has no gaps however many pixels it has.
 function renderOutline() {
-  if (!outlinePlotter || state.outline === 'none') {
-    olCanvas.width = 0; olCanvas.height = 0;
-    // No plotter: only the pre-rendered outline can be shown, and only at the
-    // view it was rendered for (it also feeds the tooltip's cell lookup).
-    if (!outlinePlotter) {
-      cachedOutlineData = null;
-      if (atPresampledView()) renderPresampledGrid();
-    }
-    return;
-  }
-
-  // Compute sample dimensions from outlinePixels, preserving aspect ratio
-  const aspect = state.widthH / state.widthV;
-  const totalPx = state.outlinePixels;
-  const opV = Math.max(1, Math.round(Math.sqrt(totalPx / aspect)));
-  const opH = Math.max(1, Math.round(totalPx / opV));
-
-  // Determine the current fixed-axis coordinate from slice
-  const axes = basisAxes(state.basis);
-  const fixedIdx = axes[2];
-  const binIdx = state.sliceIdx;
-  const fixedCoord = MESH_LL[fixedIdx] + MESH_WIDTH[fixedIdx] * (binIdx + 0.5);
-
-  let ox, oy, oz;
-  if (state.basis === 'xy') { ox = state.originH; oy = state.originV; oz = fixedCoord; }
-  else if (state.basis === 'xz') { ox = state.originH; oy = fixedCoord; oz = state.originV; }
-  else { ox = fixedCoord; oy = state.originH; oz = state.originV; }
-
-  let data;
-  try {
-    data = outlinePlotter.sampleGrid(state.basis, ox, oy, oz, state.widthH, state.widthV, opH, opV);
-  } catch(e) {
-    console.error('Outline sampling error:', e);
-    return;
-  }
-
-  // Cache for tooltip lookup
-  cachedOutlineData = data;
-  cachedOutlinePH = opH;
-  cachedOutlinePV = opV;
-
-  // Build ID map at sample resolution
-  const outlineMode = state.outline;
-  const outlineIds = new Int32Array(opH * opV);
-  for (let i = 0; i < opV; i++) {
-    for (let j = 0; j < opH; j++) {
-      const idx = (i * opH + j) * 2;
-      outlineIds[i * opH + j] = outlineMode === 'cell' ? data[idx] : data[idx + 1];
-    }
-  }
-
-  // Render edges at sample resolution (1:1 with canvas pixels, like geometry viewer)
-  olCanvas.width = opH;
-  olCanvas.height = opV;
-  const img = olCtx.createImageData(opH, opV);
-  const d = img.data;
-  const ow = state.outlineWidth;
-  const oc = state.outlineColor;
-
-  for (let i = 0; i < opV; i++) {
-    for (let j = 0; j < opH; j++) {
-      const myId = outlineIds[i * opH + j];
-      if (myId === -1) continue;
-
-      let isEdge = false;
-      for (let dd = 1; dd <= ow && !isEdge; dd++) {
-        if (j >= dd && outlineIds[i * opH + j - dd] !== myId) isEdge = true;
-        if (!isEdge && j + dd < opH && outlineIds[i * opH + j + dd] !== myId) isEdge = true;
-        if (!isEdge && i >= dd && outlineIds[(i - dd) * opH + j] !== myId) isEdge = true;
-        if (!isEdge && i + dd < opV && outlineIds[(i + dd) * opH + j] !== myId) isEdge = true;
-      }
-
-      if (isEdge) {
-        const px = (i * opH + j) * 4;
-        d[px] = oc[0]; d[px+1] = oc[1]; d[px+2] = oc[2]; d[px+3] = 255;
-      }
-    }
-  }
-
+  olCanvas.width = 0; olCanvas.height = 0;
+  geometryGrid = state.outline === 'none' ? null : sampleGeometry();
+  if (!geometryGrid) return;
+  const { data, ph, pv } = geometryGrid;
+  olCanvas.width = ph;
+  olCanvas.height = pv;
+  const img = olCtx.createImageData(ph, pv);
+  outlineMask(data, ph, pv, state.outline, state.outlineWidth).forEach((edge, k) => {
+    if (edge) img.data.set([...state.outlineColor, 255], 4 * k);
+  });
   olCtx.putImageData(img, 0, 0);
-  // CSS positions and scales the overlay to match the heatmap (set in fitCanvas)
 }
 
 // ---- Colorbar ----
@@ -558,31 +467,6 @@ function updateAxisLabels() {
   }
 }
 
-function niceTicks(lo, hi, maxTicks) {
-  if (maxTicks < 2) maxTicks = 2;
-  const range = hi - lo;
-  if (range <= 0) return [lo];
-  const rough = range / maxTicks;
-  const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
-  let step;
-  const r = rough / pow10;
-  if (r < 1.5) step = pow10;
-  else if (r < 3.5) step = 2 * pow10;
-  else if (r < 7.5) step = 5 * pow10;
-  else step = 10 * pow10;
-  const start = Math.ceil(lo / step) * step;
-  const ticks = [];
-  for (let v = start; v <= hi + step * 0.001; v += step) ticks.push(v);
-  return ticks;
-}
-
-function formatTick(v) {
-  if (Math.abs(v) < 1e-10) return '0';
-  const av = Math.abs(v);
-  if (av >= 1000 || av < 0.01) return v.toExponential(1);
-  return parseFloat(v.toPrecision(6)).toString();
-}
-
 // ---- Slice navigation ----
 function updateSlider() {
   const slider = document.getElementById('slice-slider');
@@ -749,15 +633,13 @@ canvas.addEventListener('mousemove', e => {
 
   // Look up cell/material from cached outline data
   let geoStr = '';
-  if (cachedOutlineData && cachedOutlinePH > 0) {
-    const gFracX = (worldH - (state.originH - state.widthH / 2)) / state.widthH;
-    const gFracY = (worldV - (state.originV - state.widthV / 2)) / state.widthV;
-    const gj = Math.floor(gFracX * cachedOutlinePH);
-    const gi = Math.floor((1 - gFracY) * cachedOutlinePV);
-    if (gi >= 0 && gi < cachedOutlinePV && gj >= 0 && gj < cachedOutlinePH) {
-      const gIdx = (gi * cachedOutlinePH + gj) * 2;
-      const cellId = cachedOutlineData[gIdx];
-      const matId = cachedOutlineData[gIdx + 1];
+  if (geometryGrid) {
+    const { data, ph, pv } = geometryGrid;
+    const gj = Math.floor(((worldH - state.originH) / state.widthH + 0.5) * ph);
+    const gi = Math.floor((0.5 - (worldV - state.originV) / state.widthV) * pv);
+    if (gi >= 0 && gi < pv && gj >= 0 && gj < ph) {
+      const cellId = data[(gi * ph + gj) * 2];
+      const matId = data[(gi * ph + gj) * 2 + 1];
       if (cellId >= 0) {
         const cellName = CELL_NAMES[cellId];
         geoStr += '<br>Cell: ' + cellId + (cellName ? ' (' + cellName + ')' : '');
@@ -944,10 +826,6 @@ document.getElementById('reset-btn').addEventListener('click', () => {
     b.classList.toggle('active', b.dataset.val === state.basis);
   });
   renderFrame();
-  if (presampledOutlineData) {
-    renderPresampledGrid();
-    fitCanvas();
-  }
 });
 
 // Copy Python code
@@ -956,7 +834,8 @@ document.getElementById('copy-btn').addEventListener('click', () => {
   const nativeIndices = SLICE_INDICES[NATIVE_BASIS] || [];
   const sliceList = nativeIndices.join(', ');
   const lines = [
-    'plot = tally.interactive_plot(',
+    'plot = tally.plot(',
+    ...(GEOMETRY_JSON ? ['    geometry=geometry,'] : []),
     '    basis="' + NATIVE_BASIS + '",',
     '    slices=[' + sliceList + '],',
     '    log_scale=' + (s.logScale ? 'True' : 'False') + ',',
@@ -964,6 +843,7 @@ document.getElementById('copy-btn').addEventListener('click', () => {
     '    outline=' + (s.outline === 'none' ? 'None' : '"' + s.outline + '"') + ',',
     '    axis_units="' + s.units + '",',
     '    show_colorbar=' + (s.showColorbar ? 'True' : 'False') + ',',
+    '    scaling_factor=' + s.scalingFactor + ',',
     ')',
   ];
   navigator.clipboard.writeText(lines.join('\n')).then(() => {
@@ -996,103 +876,9 @@ document.getElementById('download-btn').addEventListener('click', () => {
   const plotCanvas = document.createElement('canvas');
   plotCanvas.width = plotW; plotCanvas.height = plotH;
   const pc = plotCanvas.getContext('2d');
-  const axes = basisAxes(state.basis);
-  const meshMinH = MESH_LL[axes[0]], meshMaxH = MESH_UR[axes[0]];
-  const meshMinV = MESH_LL[axes[1]], meshMaxV = MESH_UR[axes[1]];
-  const viewMinH2 = state.originH - state.widthH / 2;
-  const viewMaxH2 = state.originH + state.widthH / 2;
-  const viewMinV2 = state.originV - state.widthV / 2;
-  const viewMaxV2 = state.originV + state.widthV / 2;
-  const dims = SLICE_DIMS[state.basis];
-  const nH = dims[0], nV = dims[1];
-  const sf = displayScale();
-  const pxUseLog = state.logScale && state.dataMin > 0;
-  const pxLogMin = pxUseLog ? Math.log10(state.dataMin) : state.dataMin;
-  const pxLogMax = pxUseLog ? Math.log10(state.dataMax) : state.dataMax;
-  const pxRange = pxLogMax - pxLogMin || 1;
-  const pxMeshWidthH = MESH_WIDTH[axes[0]];
-  const pxMeshWidthV = MESH_WIDTH[axes[1]];
-  const pxImg = pc.createImageData(plotW, plotH);
-  const pxD = pxImg.data;
-  const sliceData = state.currentSliceData;
-  const sliceMask = state.currentSliceMask;
-  for (let row = 0; row < plotH; row++) {
-    const worldV = viewMaxV2 - (row + 0.5) / plotH * (viewMaxV2 - viewMinV2);
-    const iv = Math.floor((worldV - meshMinV) / pxMeshWidthV);
-    for (let col = 0; col < plotW; col++) {
-      const worldH = viewMinH2 + (col + 0.5) / plotW * (viewMaxH2 - viewMinH2);
-      const ih = Math.floor((worldH - meshMinH) / pxMeshWidthH);
-      const px = (row * plotW + col) * 4;
-      if (iv < 0 || iv >= nV || ih < 0 || ih >= nH) {
-        pxD[px] = 0; pxD[px+1] = 0; pxD[px+2] = 0; pxD[px+3] = 0; continue;
-      }
-      if (sliceMask && !sliceMask[iv * nH + ih]) {
-        pxD[px] = 208; pxD[px+1] = 208; pxD[px+2] = 208; pxD[px+3] = 255; continue;
-      }
-      const val = sliceData[iv * nH + ih] * sf;
-      if (val <= 0 || !isFinite(val)) {
-        pxD[px] = 200; pxD[px+1] = 200; pxD[px+2] = 200; pxD[px+3] = 255; continue;
-      }
-      const norm = pxUseLog ? (Math.log10(val) - pxLogMin) / pxRange : (val - pxLogMin) / pxRange;
-      const ci = Math.max(0, Math.min(255, Math.round(norm * 255)));
-      pxD[px] = currentLUT[ci*3]; pxD[px+1] = currentLUT[ci*3+1]; pxD[px+2] = currentLUT[ci*3+2]; pxD[px+3] = 255;
-    }
-  }
-  pc.putImageData(pxImg, 0, 0);
-
-  // Composite geometry outline at high resolution
-  if (outlinePlotter && state.outline !== 'none') {
-    const olAspect = plotW / plotH;
-    const olTotalPx = state.outlinePixels;
-    const olOpV = Math.max(1, Math.round(Math.sqrt(olTotalPx / olAspect)));
-    const olOpH = Math.max(1, Math.round(olTotalPx / olOpV));
-    const olAxes = basisAxes(state.basis);
-    const olFixedIdx = olAxes[2];
-    const olBinIdx = state.sliceIdx;
-    const olFixedCoord = MESH_LL[olFixedIdx] + MESH_WIDTH[olFixedIdx] * (olBinIdx + 0.5);
-    let olOx, olOy, olOz;
-    if (state.basis === 'xy') { olOx = state.originH; olOy = state.originV; olOz = olFixedCoord; }
-    else if (state.basis === 'xz') { olOx = state.originH; olOy = olFixedCoord; olOz = state.originV; }
-    else { olOx = olFixedCoord; olOy = state.originH; olOz = state.originV; }
-    try {
-      const olData = outlinePlotter.sampleGrid(state.basis, olOx, olOy, olOz, state.widthH, state.widthV, olOpH, olOpV);
-      const olMode = state.outline;
-      const olIds = new Int32Array(olOpH * olOpV);
-      for (let i = 0; i < olOpV; i++) {
-        for (let j = 0; j < olOpH; j++) {
-          const idx2 = (i * olOpH + j) * 2;
-          olIds[i * olOpH + j] = olMode === 'cell' ? olData[idx2] : olData[idx2 + 1];
-        }
-      }
-      // Render edges at sample resolution (1:1), then scale to plot canvas
-      const olW = state.outlineWidth;
-      const olC = state.outlineColor;
-      const olImg = new ImageData(olOpH, olOpV);
-      const olD = olImg.data;
-      for (let i = 0; i < olOpV; i++) {
-        for (let j = 0; j < olOpH; j++) {
-          const myId = olIds[i * olOpH + j];
-          if (myId === -1) continue;
-          let isEdge = false;
-          for (let dd = 1; dd <= olW && !isEdge; dd++) {
-            if (j >= dd && olIds[i * olOpH + j - dd] !== myId) isEdge = true;
-            if (!isEdge && j + dd < olOpH && olIds[i * olOpH + j + dd] !== myId) isEdge = true;
-            if (!isEdge && i >= dd && olIds[(i - dd) * olOpH + j] !== myId) isEdge = true;
-            if (!isEdge && i + dd < olOpV && olIds[(i + dd) * olOpH + j] !== myId) isEdge = true;
-          }
-          if (isEdge) {
-            const olPx = (i * olOpH + j) * 4;
-            olD[olPx] = olC[0]; olD[olPx+1] = olC[1]; olD[olPx+2] = olC[2]; olD[olPx+3] = 255;
-          }
-        }
-      }
-      const olTempCanvas = document.createElement('canvas');
-      olTempCanvas.width = olOpH; olTempCanvas.height = olOpV;
-      const olTempCtx = olTempCanvas.getContext('2d');
-      olTempCtx.putImageData(olImg, 0, 0);
-      pc.drawImage(olTempCanvas, 0, 0, plotW, plotH);
-    } catch(e) { console.error('PNG outline error:', e); }
-  }
+  const [nH, nV] = SLICE_DIMS[state.basis];
+  pc.putImageData(heatmapImage(state.currentSliceData, nH, nV, state.currentSliceMask, plotW, plotH), 0, 0);
+  if (olCanvas.width > 0) pc.drawImage(olCanvas, 0, 0, plotW, plotH);
 
   const offscreen = document.createElement('canvas');
   offscreen.width = totalW; offscreen.height = totalH;
@@ -1174,152 +960,12 @@ document.getElementById('download-btn').addEventListener('click', () => {
 // ---- Resize ----
 window.addEventListener('resize', () => { fitCanvas(); updateAxisLabels(); renderColorbar(); });
 
-// ---- CSG plotter (same as geometry viewer) ----
-class JsCsgPlotter {
-  constructor(geo) { this.cells = geo.cells; }
-  sampleGrid(basis, ox, oy, oz, wh, wv, ph, pv) {
-    const data = new Int32Array(ph * pv * 2);
-    const halfH = wh / 2, halfV = wv / 2;
-    for (let i = 0; i < pv; i++) {
-      const v = pv > 1 ? halfV - wv * i / (pv - 1) : 0;
-      for (let j = 0; j < ph; j++) {
-        const h = ph > 1 ? -halfH + wh * j / (ph - 1) : 0;
-        let px, py, pz;
-        switch(basis) {
-          case 'xy': px=ox+h; py=oy+v; pz=oz; break;
-          case 'xz': px=ox+h; py=oy; pz=oz+v; break;
-          case 'yz': px=ox; py=oy+h; pz=oz+v; break;
-          default: px=ox+h; py=oy+v; pz=oz;
-        }
-        const idx = (i * ph + j) * 2;
-        let found = false;
-        for (const cell of this.cells) {
-          if (regionContains(cell.region, px, py, pz)) {
-            data[idx] = cell.cell_id;
-            data[idx+1] = cell.material_id;
-            found = true;
-            break;
-          }
-        }
-        if (!found) { data[idx] = -1; data[idx+1] = -1; }
-      }
-    }
-    return data;
-  }
-}
-
-function regionContains(region, x, y, z) { return evalExpr(region.expr, x, y, z); }
-
-// true, false or null (unknown: a surface surfaceEval cannot evaluate decides
-// it). null is falsy, so a cell is never drawn where it cannot be placed.
-function evalExpr(expr, x, y, z) {
-  if (expr.Halfspace) {
-    const hs = expr.Halfspace;
-    const f = surfaceEval(hs.Above || hs.Below, x, y, z);
-    if (Number.isNaN(f)) return null;
-    return hs.Above ? f > 0 : f < 0;
-  }
-  if (expr.Intersection) {
-    const a = evalExpr(expr.Intersection[0], x, y, z);
-    if (a === false) return false;
-    const b = evalExpr(expr.Intersection[1], x, y, z);
-    if (b === false) return false;
-    return a === null || b === null ? null : true;
-  }
-  if (expr.Union) {
-    const a = evalExpr(expr.Union[0], x, y, z);
-    if (a === true) return true;
-    const b = evalExpr(expr.Union[1], x, y, z);
-    if (b === true) return true;
-    return a === null || b === null ? null : false;
-  }
-  if (expr.Complement) {
-    const a = evalExpr(expr.Complement, x, y, z);
-    return a === null ? null : !a;
-  }
-  return false;
-}
-
-function surfacesAtPoint(x, y, z, tol) {
-  // Same JS-side surface lookup the geometry viewer's tooltip uses.
-  // Iterates SURFACE_TABLE; for typical N ≤ 100 surfaces this is
-  // sub-microsecond per mousemove.
-  const hits = [];
-  for (let i = 0; i < SURFACE_TABLE.length; i++) {
-    const entry = SURFACE_TABLE[i];
-    const f = surfaceEval(entry.surface, x, y, z, true);
-    if (!Number.isNaN(f) && Math.abs(f) <= tol) {
-      hits.push(entry.name);
-    }
-  }
-  return hits;
-}
-
-// viewer.js's surfaceEval, torusEval and distanceEstimate: Rust's value (so
-// its sign), with `distance` set (hover) about the distance to the surface,
-// or NaN for a kind this cannot evaluate (e.g. Flux).
-function surfaceEval(surface, x, y, z, distance) {
-  const k = surface.kind;
-  if (k.Plane) return k.Plane.a*x + k.Plane.b*y + k.Plane.c*z - k.Plane.d;
-  if (k.Sphere) { const dx=x-k.Sphere.x0,dy=y-k.Sphere.y0,dz=z-k.Sphere.z0; return Math.sqrt(dx*dx+dy*dy+dz*dz)-k.Sphere.radius; }
-  if (k.Cylinder) { const ax=k.Cylinder.axis,or=k.Cylinder.origin; const vx=x-or[0],vy=y-or[1],vz=z-or[2]; const dot=vx*ax[0]+vy*ax[1]+vz*ax[2]; const dx=vx-dot*ax[0],dy=vy-dot*ax[1],dz=vz-dot*ax[2]; return Math.sqrt(dx*dx+dy*dy+dz*dz)-k.Cylinder.radius; }
-  if (k.ZTorus) { const t=k.ZTorus; return torusEval(x-t.x0, y-t.y0, z-t.z0, t, distance); }
-  if (k.XTorus) { const t=k.XTorus; return torusEval(y-t.y0, z-t.z0, x-t.x0, t, distance); }
-  if (k.YTorus) { const t=k.YTorus; return torusEval(x-t.x0, z-t.z0, y-t.y0, t, distance); }
-  if (k.Quadric) {
-    const q=k.Quadric;
-    const f=q.a*x*x + q.b*y*y + q.c*z*z + q.d*x*y + q.e*y*z + q.f*x*z + q.g*x + q.h*y + q.j*z + q.k;
-    if (!distance) return f;
-    const gx=2*q.a*x + q.d*y + q.f*z + q.g, gy=2*q.b*y + q.d*x + q.e*z + q.h, gz=2*q.c*z + q.e*y + q.f*x + q.j;
-    return distanceEstimate(f, Math.sqrt(gx*gx+gy*gy+gz*gz));
-  }
-  if (k.Cone) {
-    const cone=k.Cone, ap=cone.apex, ax=cone.axis;
-    const vx=x-ap[0],vy=y-ap[1],vz=z-ap[2]; const s=vx*ax[0]+vy*ax[1]+vz*ax[2];
-    const px=vx-s*ax[0],py=vy-s*ax[1],pz=vz-s*ax[2];
-    // w = s on both nappes, |s| or -|s| on the one a one-sheet cone keeps.
-    const w=cone.sheet==="Positive" ? Math.abs(s) : cone.sheet==="Negative" ? -Math.abs(s) : s;
-    const f=(px*px+py*py+pz*pz) - cone.tan2_theta*s*w;
-    if (!distance) return f;
-    const m=cone.tan2_theta*w; const gx=px-m*ax[0],gy=py-m*ax[1],gz=pz-m*ax[2];
-    return distanceEstimate(f, 2*Math.sqrt(gx*gx+gy*gy+gz*gz));
-  }
-  return NaN;
-}
-
-function torusEval(t1, t2, ax, t, distance) {
-  const rho=Math.sqrt(t1*t1+t2*t2); const dr=rho-t.a;
-  const f=dr*dr/(t.c*t.c) + ax*ax/(t.b*t.b) - 1.0;
-  if (!distance) return f;
-  const gr=dr/(t.c*t.c), ga=ax/(t.b*t.b);
-  return distanceEstimate(f, 2*Math.sqrt(gr*gr+ga*ga));
-}
-
-function distanceEstimate(f, g) { const d=f/g; return d*f > 0 ? d : f; }
-
-// Kinds (as named in the geometry JSON) of the surfaces in `cells` that
-// `surfaceEval` cannot evaluate, i.e. returns NaN for.
-function unsampledSurfaceKinds(cells) {
-  const kinds = new Set();
-  const visit = (expr) => {
-    if (expr.Halfspace) {
-      const s = expr.Halfspace.Above || expr.Halfspace.Below;
-      if (Number.isNaN(surfaceEval(s, 0, 0, 0))) kinds.add(Object.keys(s.kind)[0]);
-    }
-    const pair = expr.Intersection || expr.Union;
-    if (pair) { visit(pair[0]); visit(pair[1]); }
-    if (expr.Complement) visit(expr.Complement);
-  };
-  for (const cell of cells) visit(cell.region.expr);
-  return [...kinds];
-}
-
-// The browser cannot re-sample outlines of a CSG geometry with bodies or such a
-// surface kind: no outline plotter is made, only the pre-rendered outline is shown (at
+// The browser cannot re-sample outlines of a CSG geometry with such a surface
+// kind: no outline plotter is made, only the pre-rendered outline is shown (at
 // the view it was rendered for) and this says why ('' otherwise).
 const UNSAMPLED_KINDS = GEOMETRY_KIND === 'csg' ? unsampledSurfaceKinds(GEOMETRY_JSON.cells) : [];
 const RESAMPLE_NOTICE = HAS_BODIES
-  ? 'This geometry has bodies, which the browser view cannot re-sample; ' +
+  ? 'This geometry has bodies placed in cells, which the browser cannot re-sample; ' +
     (PRESAMPLED_OUTLINE_B64 ? 'showing the pre-rendered outline only.' : 'geometry outlines are not drawn.')
   : UNSAMPLED_KINDS.length > 0
   ? 'This geometry has surface kinds the browser view cannot re-sample (' +
@@ -1330,59 +976,11 @@ const RESAMPLE_NOTICE = HAS_BODIES
     (PRESAMPLED_OUTLINE_B64 ? 'showing the pre-rendered outline only.' : 'geometry outlines are not drawn.')
   : '';
 
-
 // ---- Init ----
-// ---- Init ----
-// Decode presampled outline for instant first render
-let presampledOutlineData = null;
-if (PRESAMPLED_OUTLINE_B64) {
-  const raw = atob(PRESAMPLED_OUTLINE_B64);
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  presampledOutlineData = new Int32Array(bytes.buffer);
-}
-
-function renderPresampledGrid() {
-  if (!presampledOutlineData || state.outline === 'none') return;
-  const opH = PRESAMPLED_OUTLINE_PH;
-  const opV = PRESAMPLED_OUTLINE_PV;
-  // Cache for tooltip lookup
-  cachedOutlineData = presampledOutlineData;
-  cachedOutlinePH = opH;
-  cachedOutlinePV = opV;
-  const outlineMode = state.outline;
-  const outlineIds = new Int32Array(opH * opV);
-  for (let i = 0; i < opV; i++) {
-    for (let j = 0; j < opH; j++) {
-      const idx = (i * opH + j) * 2;
-      outlineIds[i * opH + j] = outlineMode === 'cell' ? presampledOutlineData[idx] : presampledOutlineData[idx + 1];
-    }
-  }
-  olCanvas.width = opH;
-  olCanvas.height = opV;
-  const img = olCtx.createImageData(opH, opV);
-  const d = img.data;
-  const ow = state.outlineWidth;
-  const oc = state.outlineColor;
-  for (let i = 0; i < opV; i++) {
-    for (let j = 0; j < opH; j++) {
-      const myId = outlineIds[i * opH + j];
-      if (myId === -1) continue;
-      let isEdge = false;
-      for (let dd = 1; dd <= ow && !isEdge; dd++) {
-        if (j >= dd && outlineIds[i * opH + j - dd] !== myId) isEdge = true;
-        if (!isEdge && j + dd < opH && outlineIds[i * opH + j + dd] !== myId) isEdge = true;
-        if (!isEdge && i >= dd && outlineIds[(i - dd) * opH + j] !== myId) isEdge = true;
-        if (!isEdge && i + dd < opV && outlineIds[(i + dd) * opH + j] !== myId) isEdge = true;
-      }
-      if (isEdge) {
-        const px = (i * opH + j) * 4;
-        d[px] = oc[0]; d[px+1] = oc[1]; d[px+2] = oc[2]; d[px+3] = 255;
-      }
-    }
-  }
-  olCtx.putImageData(img, 0, 0);
-}
+// The outline yamc rendered for the initial view, shown at once, or null.
+const presampledOutline = PRESAMPLED_OUTLINE_B64 && {
+  data: decodeInt32(PRESAMPLED_OUTLINE_B64), ph: PRESAMPLED_OUTLINE_PH, pv: PRESAMPLED_OUTLINE_PV,
+};
 
 // Whether the view is the one the pre-rendered outline was sampled for: the
 // initial basis and slice at the full mesh extent `initView` sets.
@@ -1403,18 +1001,16 @@ async function init() {
 
   // Render initial frame with presampled outline (instant)
   renderFrame();
-  if (presampledOutlineData) {
-    renderPresampledGrid();
-    fitCanvas();
-  }
 
   // Load outline plotter if geometry provided (for subsequent slices)
   if (GEOMETRY_JSON) {
     if (GEOMETRY_KIND === 'csg') {
       // No plotter when outlines cannot be re-sampled (RESAMPLE_NOTICE).
       if (!RESAMPLE_NOTICE) {
-        outlinePlotter = new JsCsgPlotter(GEOMETRY_JSON);
-        if (!presampledOutlineData) renderFrame(); // only re-render if no presampled
+        outlinePlotter = {
+          sampleGrid: (...view) => sampleCsgRows(GEOMETRY_JSON.cells, ...view, 0, view[7]),
+        };
+        if (!presampledOutline) renderFrame();
       }
     } else if (GEOMETRY_KIND === 'mesh' && typeof YAMT_WASM_BASE64 !== 'undefined') {
       statusEl.textContent = 'Loading WASM...';
@@ -1423,13 +1019,9 @@ async function init() {
         const wasmModule = await WebAssembly.compile(wasmBytes);
         yamtWasmInitSync(wasmModule);
         const geoJson = JSON.stringify(GEOMETRY_JSON);
-        const wasmPlotter = new YamtWasmMeshPlotter(geoJson);
-        outlinePlotter = {
-          sampleGrid(basis, ox, oy, oz, wh, wv, ph, pv) {
-            return wasmPlotter.sampleGrid(basis, ox, oy, oz, wh, wv, ph, pv);
-          }
-        };
-        if (!presampledOutlineData) renderFrame();
+        outlinePlotter = new YamtWasmMeshPlotter(geoJson);
+        statusEl.textContent = '';
+        if (!presampledOutline) renderFrame();
       } catch(e) {
         console.error('WASM load error:', e);
         statusEl.textContent = 'WASM failed: ' + e;

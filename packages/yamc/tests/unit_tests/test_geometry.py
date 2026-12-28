@@ -1,5 +1,7 @@
-import yamc
+import numpy as np
 import pytest
+import yamc
+
 
 def test_geometry_find_cell():
     surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
@@ -320,165 +322,59 @@ def test_explicit_id_repeating_an_automatic_one_is_rejected():
         yamc.Geometry(cells)
 
 
-def test_sample_slice_xy_basis():
-    """Test sample_slice function with xy basis."""
-    # Create a sphere at origin with radius 2
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    mat = yamc.Material(composition={"H": 1.0}, density=1.0, id=10)
-    cell = yamc.Cell(id=5, region=region, material=mat)
-    geometry = yamc.Geometry([cell])
-
-    # Test xy basis at z=0 (through center of sphere)
-    # origin=(0,0,0), width=(6,6), resolution=(5,5)
-    cell_ids, material_ids = geometry.sample_slice(
-        origin=(0.0, 0.0, 0.0),
-        width=(6.0, 6.0),
-        resolution=(5, 5),
-        basis="xy")
-
-    # Check dimensions
-    assert len(cell_ids) == 5
-    assert len(cell_ids[0]) == 5
-    assert len(material_ids) == 5
-    assert len(material_ids[0]) == 5
-
-    # Center point should be inside the sphere
-    assert cell_ids[2][2] == 5
-    assert material_ids[2][2] == 10
-
-    # Corner points should be outside
-    assert cell_ids[0][0] == -1
-    assert material_ids[0][0] == -1
-    assert cell_ids[4][4] == -1
-    assert material_ids[4][4] == -1
+def _ball(material=True):
+    """A cell with id 5, a ball of radius 2, of material 10 or void."""
+    sphere = yamc.Sphere(radius=2, boundary="vacuum")
+    material = yamc.Material(composition={"H": 1.0}, density=1.0, id=10) if material else None
+    return yamc.Cell(id=5, region=sphere.below, material=material)
 
 
-def test_sample_slice_xz_basis():
-    """Test sample_slice function with xz basis."""
-    # Create a sphere at origin with radius 2
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    cell = yamc.Cell(id=7, region=region)  # No material (void)
-    geometry = yamc.Geometry([cell])
-
-    # Test xz basis at y=0
-    # origin=(0,0,0), width=(6,6), resolution=(5,5)
-    cell_ids, material_ids = geometry.sample_slice(
-        origin=(0.0, 0.0, 0.0),
-        width=(6.0, 6.0),
-        resolution=(5, 5),
-        basis="xz")
-
-    # Center point should be inside
-    assert cell_ids[2][2] == 7
-    # No material, so material_id should be -1
-    assert material_ids[2][2] == -1
-
-    # Corners should be outside
-    assert cell_ids[0][0] == -1
+def _box(cells=1):
+    """A 10 cm cube, cut across x into `cells` equal cells 1, 2, ..."""
+    x = [yamc.Plane(axis="x", offset=10 * i / cells) for i in range(cells + 1)]
+    sides = [yamc.Plane(axis=axis, offset=o) for axis in "yz" for o in (0, 10)]
+    square = sides[0].above & sides[1].below & sides[2].above & sides[3].below
+    return yamc.Geometry(
+        [yamc.Cell(id=i + 1, region=x[i].above & x[i + 1].below & square) for i in range(cells)]
+    )
 
 
-def test_sample_slice_yz_basis():
-    """Test sample_slice function with yz basis."""
-    # Create a sphere at origin with radius 2
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    cell = yamc.Cell(id=3, region=region)
-    geometry = yamc.Geometry([cell])
-
-    # Test yz basis at x=0
-    # origin=(0,0,0), width=(6,6), resolution=(5,5)
-    cell_ids, material_ids = geometry.sample_slice(
-        origin=(0.0, 0.0, 0.0),
-        width=(6.0, 6.0),
-        resolution=(5, 5),
-        basis="yz")
-
-    # Center point should be inside
-    assert cell_ids[2][2] == 3
-
-    # Corners should be outside
-    assert cell_ids[0][0] == -1
-    assert cell_ids[4][0] == -1
+@pytest.mark.parametrize("basis", ["xy", "xz", "yz"])
+@pytest.mark.parametrize("make", [lambda c: c, lambda c: yamc.Geometry([c]),
+                                  lambda c: yamc.Model(yamc.Geometry([c]), source=yamc.NeutronSource())])
+def test_sample_slice(make, basis):
+    view = dict(width=(6.0, 6.0), resolution=(5, 5), basis=basis)
+    s = make(_ball()).sample_slice(**view)
+    assert np.shape(s.cell_ids) == np.shape(s.material_ids) == (5, 5)
+    assert (s.cell_ids[2][2], s.material_ids[2][2]) == (5, 10)
+    assert (s.cell_ids[0][0], s.material_ids[0][0]) == (-1, -1)
+    void = make(_ball(material=False)).sample_slice(**view)
+    assert (void.cell_ids[2][2], void.material_ids[2][2]) == (5, -1)
 
 
 def test_sample_slice_defaults():
-    """Test sample_slice function with default parameters."""
-    # Create a sphere at origin with radius 2
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    mat = yamc.Material(composition={"H": 1.0}, density=1.0, id=10)
-    cell = yamc.Cell(id=5, region=region, material=mat)
-    geometry = yamc.Geometry([cell])
-
-    # Test with all defaults - should use bbox center, bbox width, 40000 pixels
-    cell_ids, material_ids = geometry.sample_slice()
-
-    # With 40000 pixels and 4x4 bbox, expect ~200x200
-    assert len(cell_ids) == 200
-    assert len(cell_ids[0]) == 200
-
-    # Center should be inside
-    assert cell_ids[100][100] == 5
-    assert material_ids[100][100] == 10
+    s = yamc.Geometry([_ball()]).sample_slice()
+    assert np.shape(s.cell_ids) == (200, 200)
+    assert np.shape(yamc.Geometry([_ball()]).sample_slice(resolution=100).cell_ids) == (10, 10)
 
 
-def test_sample_slice_pixels_int():
-    """Test sample_slice with pixels as a single int."""
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    cell = yamc.Cell(id=1, region=region)
-    geometry = yamc.Geometry([cell])
-
-    # Test with resolution=100 (total pixels)
-    cell_ids, _ = geometry.sample_slice(resolution=100)
-
-    # With 100 total pixels and 4x4 bbox (aspect=1), expect ~10x10
-    assert len(cell_ids) == 10
-    assert len(cell_ids[0]) == 10
+def test_a_slice_of_a_box_has_no_frame_around_it():
+    """Pixels are sampled at their centres, so a view of just the box is all box."""
+    assert (np.array(_box().sample_slice().cell_ids) == 1).all()
 
 
-def test_sample_slice_multiple_cells():
-    """Test sample_slice function with multiple cells."""
-    # Create two adjacent cells using planes
-    xplane_0 = yamc.Plane(axis="x", offset=0, surface_id=1)
-    xplane_1 = yamc.Plane(axis="x", offset=5, surface_id=2)
-    xplane_2 = yamc.Plane(axis="x", offset=10, surface_id=3)
-    yplane_0 = yamc.Plane(axis="y", offset=0, surface_id=4)
-    yplane_1 = yamc.Plane(axis="y", offset=10, surface_id=5)
-    zplane_0 = yamc.Plane(axis="z", offset=0, surface_id=6)
-    zplane_1 = yamc.Plane(axis="z", offset=10, surface_id=7)
+def test_a_pixel_shows_what_is_at_its_centre():
+    s = _box(cells=5).sample_slice(resolution=(20, 4))
+    centres = (np.array(s.h_edges[:-1]) + s.h_edges[1:]) / 2
+    assert (np.array(s.cell_ids) == 1 + centres // 2).all()
 
-    # Left cell: x from 0 to 5
-    region1 = xplane_0.above & xplane_1.below & yplane_0.above & yplane_1.below & zplane_0.above & zplane_1.below
-    mat1 = yamc.Material(composition={"H": 1.0}, density=1.0, id=1)
-    cell1 = yamc.Cell(id=1, region=region1, material=mat1)
 
-    # Right cell: x from 5 to 10
-    region2 = xplane_1.above & xplane_2.below & yplane_0.above & yplane_1.below & zplane_0.above & zplane_1.below
-    mat2 = yamc.Material(composition={"O": 1.0}, density=1.0, id=2)
-    cell2 = yamc.Cell(id=2, region=region2, material=mat2)
-
-    geometry = yamc.Geometry([cell1, cell2])
-
-    # Sample using origin/width API
-    # origin=(5,5,5), width=(10,10), resolution=(11,11)
-    cell_ids, material_ids = geometry.sample_slice(
-        origin=(5.0, 5.0, 5.0),
-        width=(10.0, 10.0),
-        resolution=(11, 11),
-        basis="xy")
-
-    # Points in left cell (x < 5) should have id=1, id=1
-    # x=1 is at index 1 (from 0 to 10 with 11 samples)
-    assert cell_ids[5][1] == 1  # x=1, y=5
-    assert material_ids[5][1] == 1
-
-    # Points in right cell (x > 5) should have id=2, id=2
-    # x=6 is at index 6
-    assert cell_ids[5][6] == 2  # x=6, y=5
-    assert material_ids[5][6] == 2
+@pytest.mark.parametrize(
+    "bad", [{"basis": "zx"}, {"width": (0, 1)}, {"resolution": 0}, {"resolution": (5, 0)}, {"origin": (0, 0)}]
+)
+def test_a_slice_of_nothing_is_refused(bad):
+    with pytest.raises(ValueError):
+        _box().sample_slice(**bad)
 
 
 def test_region_sample_slice():
@@ -520,77 +416,6 @@ def test_region_sample_slice_defaults():
 
     # Center should be inside
     assert ids[100][100] == 1
-
-
-def test_cell_sample_slice():
-    """Test sample_slice on Cell."""
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    mat = yamc.Material(composition={"H": 1.0}, density=1.0, id=10)
-    cell = yamc.Cell(id=5, region=region, material=mat)
-
-    # Test with explicit parameters
-    cell_ids, material_ids = cell.sample_slice(
-        origin=(0.0, 0.0, 0.0),
-        width=(6.0, 6.0),
-        resolution=(5, 5),
-        basis="xy")
-
-    # Check dimensions
-    assert len(cell_ids) == 5
-    assert len(cell_ids[0]) == 5
-
-    # Center should have id=5 and id=10
-    assert cell_ids[2][2] == 5
-    assert material_ids[2][2] == 10
-
-    # Corners should be outside (-1)
-    assert cell_ids[0][0] == -1
-    assert material_ids[0][0] == -1
-
-
-def test_cell_sample_slice_no_material():
-    """Test Cell.sample_slice with no material (void cell)."""
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    cell = yamc.Cell(id=7, region=region)  # No material
-
-    cell_ids, material_ids = cell.sample_slice(resolution=25)
-
-    # Center should have id=7 but id=-1
-    mid = len(cell_ids) // 2
-    assert cell_ids[mid][mid] == 7
-    assert material_ids[mid][mid] == -1
-
-
-def test_model_sample_slice():
-    """Test sample_slice on Model."""
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1)
-    region = surf.below
-    mat = yamc.Material(composition={"H": 1.0}, density=1.0, id=10)
-    cell = yamc.Cell(id=5, region=region, material=mat)
-    geometry = yamc.Geometry([cell])
-
-    source = yamc.NeutronSource()
-    model = yamc.Model(geometry, source=source)
-
-    # Test with explicit parameters
-    cell_ids, material_ids = model.sample_slice(
-        origin=(0.0, 0.0, 0.0),
-        width=(6.0, 6.0),
-        resolution=(5, 5),
-        basis="xy")
-
-    # Check dimensions
-    assert len(cell_ids) == 5
-    assert len(cell_ids[0]) == 5
-
-    # Center should have id=5 and id=10
-    assert cell_ids[2][2] == 5
-    assert material_ids[2][2] == 10
-
-    # Corners should be outside (-1)
-    assert cell_ids[0][0] == -1
 
 
 # ── GeometrySliceData rich return tests ──────────────────────────────────
@@ -651,14 +476,3 @@ def test_geometry_slice_data_edges():
     assert n_mat > 0
     assert n_cell > 0
 
-
-def test_geometry_slice_data_tuple_compat():
-    """The slice unpacks as a (cell_ids, material_ids) tuple."""
-    surf = yamc.Sphere(x0=0, y0=0, z0=0, radius=2, surface_id=1, boundary="vacuum")
-    mat = yamc.Material(composition={"H": 1.0}, density=1.0, id=1)
-    cell = yamc.Cell(id=1, region=surf.below, material=mat)
-    geometry = yamc.Geometry([cell])
-
-    cell_ids, material_ids = geometry.sample_slice(resolution=25, basis="xy")
-    assert isinstance(cell_ids, list)
-    assert isinstance(material_ids, list)

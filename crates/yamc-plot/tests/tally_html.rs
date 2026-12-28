@@ -1,164 +1,91 @@
-//! Tests for `yamc_plot::build_interactive_tally_html` -- focused on the
-//! surface table plumbing, plus a couple of structural sanity checks so no
-//! field is silently dropped.
+//! What `yamc_plot::build_interactive_tally_html` writes into a page.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use yamc_geo::cell::GeoCell;
 use yamc_geo::geometry::CsgGeometry;
-use yamc_geo::region::{HalfspaceType, Region, RegionExpr};
+use yamc_geo::region::{HalfspaceType, RegionExpr};
 use yamc_geo::surface::{BoundaryType, Surface, SurfaceKind};
-use yamc_plot::{
-    build_interactive_tally_html, build_surface_table, EmbeddedSlice, InteractiveTallyParams,
-    MeshMeta,
-};
+use yamc_plot::PlotGeometry;
 
-fn sphere(name: &str, radius: f64) -> Arc<Surface> {
-    Arc::new(Surface {
-        surface_id: None,
-        kind: SurfaceKind::Sphere {
-            x0: 0.0,
-            y0: 0.0,
-            z0: 0.0,
-            radius,
-        },
-        boundary: BoundaryType::Transmission,
-        name: Some(name.to_string()),
-    })
-}
+use crate::support::{geometry, js_const, node, tally_page, tally_params};
 
-fn make_csg() -> CsgGeometry {
-    let inner = sphere("inner", 3.0);
-    let outer = sphere("outer", 10.0);
-    CsgGeometry {
-        cells: vec![
-            GeoCell {
-                cell_id: 1,
-                material_id: -1,
-                name: Some("core".into()),
-                material_name: None,
-                region: Region {
-                    expr: RegionExpr::Halfspace(HalfspaceType::Below(inner.clone())),
-                },
+fn ball_in_shell() -> CsgGeometry {
+    let sphere = |name: &str, radius: f64| {
+        Arc::new(Surface {
+            surface_id: None,
+            kind: SurfaceKind::Sphere {
+                x0: 0.0,
+                y0: 0.0,
+                z0: 0.0,
+                radius,
             },
-            GeoCell {
-                cell_id: 2,
-                material_id: -1,
-                name: Some("shell".into()),
-                material_name: None,
-                region: Region {
-                    expr: RegionExpr::Intersection(
-                        Box::new(RegionExpr::Halfspace(HalfspaceType::Below(outer))),
-                        Box::new(RegionExpr::Halfspace(HalfspaceType::Above(inner))),
-                    ),
-                },
-            },
-        ],
-    }
-}
-
-fn make_params() -> InteractiveTallyParams {
-    InteractiveTallyParams {
-        initial_basis: "xy".into(),
-        initial_slice_index: 0,
-        colorscale: "Viridis".into(),
-        log_scale: true,
-        outline: Some("material".into()),
-        outline_color: "#000000".into(),
-        outline_thickness: 1,
-        axis_units: "cm".into(),
-        outline_pixels: 40_000,
-        title: "test".into(),
-        title_auto: false,
-        has_bodies: false,
-        colorbar_title: "flux".into(),
-        colorbar_auto: false,
-        scaling_factor: 1.0,
-        font_size: 18,
-        show_colorbar: true,
-        display_value: "mean".into(),
-    }
-}
-
-fn make_mesh() -> MeshMeta {
-    MeshMeta {
-        lower_left: [-10.0, -10.0, -10.0],
-        upper_right: [10.0, 10.0, 10.0],
-        shape: [10, 10, 10],
-        width: [20.0, 20.0, 20.0],
-    }
-}
-
-fn make_slice() -> EmbeddedSlice {
-    let data = vec![0.0_f64; 10 * 10];
-    EmbeddedSlice {
-        basis: "xy".into(),
-        bin_index: 5,
-        data,
-    }
+            boundary: BoundaryType::Transmission,
+            name: Some(name.to_string()),
+        })
+    };
+    let (inner, outer) = (sphere("inner", 3.0), sphere("outer", 10.0));
+    geometry(vec![
+        RegionExpr::Halfspace(HalfspaceType::Below(inner.clone())),
+        RegionExpr::Intersection(
+            Box::new(RegionExpr::Halfspace(HalfspaceType::Below(outer))),
+            Box::new(RegionExpr::Halfspace(HalfspaceType::Above(inner))),
+        ),
+    ])
 }
 
 #[test]
-fn surface_table_arg_emits_the_js_constant() {
-    let csg = make_csg();
-    let table = build_surface_table(&csg);
-    assert_eq!(table.len(), 2);
-
-    let mesh = make_mesh();
-    let slices = vec![make_slice()];
-    let html = build_interactive_tally_html(
-        Some("{\"cells\":[]}"),
-        Some("csg"),
-        None,
-        &mesh,
-        &slices,
-        &[],
-        &make_params(),
-        &HashMap::new(),
-        &HashMap::new(),
-        None,
-        Some(&table),
-    );
-
-    // The JS const must be present and parse as a non-empty array.
-    assert!(
-        html.contains("const SURFACE_TABLE = ["),
-        "SURFACE_TABLE missing"
-    );
-    // Both surface names round-trip.
-    assert!(html.contains("\"name\":\"inner\""));
-    assert!(html.contains("\"name\":\"outer\""));
-    // The JS-side lookup function must be present.
-    assert!(
-        html.contains("function surfacesAtPoint"),
-        "surfacesAtPoint missing"
-    );
+fn a_page_with_a_geometry_names_its_surfaces() {
+    let mut csg = ball_in_shell();
+    csg.cells[0].name = Some("core".into());
+    let html = tally_page(Some(&PlotGeometry::csg(&csg, false)), &tally_params());
+    let surfaces = js_const(&html, "SURFACE_TABLE");
+    let names: Vec<_> = surfaces
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["name"])
+        .collect();
+    assert_eq!(names, ["inner", "outer"]);
+    assert_eq!(js_const(&html, "CELL_NAMES")["1"], "core");
+    assert_eq!(js_const(&html, "GEOMETRY_KIND"), "csg");
     // Tooltip uses position:fixed so the legend / colorbar don't clip it.
-    assert!(
-        html.contains("position: fixed"),
-        "tooltip not position:fixed"
-    );
+    assert!(html.contains("position: fixed"));
 }
 
 #[test]
-fn surface_table_none_emits_empty_array() {
-    let mesh = make_mesh();
-    let slices = vec![make_slice()];
-    let html = build_interactive_tally_html(
-        None,
-        None,
-        None,
-        &mesh,
-        &slices,
-        &[],
-        &make_params(),
-        &HashMap::new(),
-        &HashMap::new(),
-        None,
-        None,
-    );
-    assert!(html.contains("const SURFACE_TABLE = []"));
+fn a_page_without_a_geometry_has_none() {
+    let html = tally_page(None, &tally_params());
+    assert!(js_const(&html, "GEOMETRY_JSON").is_null());
+    assert_eq!(js_const(&html, "SURFACE_TABLE"), serde_json::json!([]));
+}
+
+/// The browser cannot place the bodies in a cell, so it must not draw the
+/// outline of the cells alone when another slice is shown.
+#[test]
+fn a_page_of_a_geometry_with_bodies_does_not_resample_it() {
+    let page = |has_bodies| {
+        let geometry = PlotGeometry::csg(&ball_in_shell(), has_bodies);
+        js_const(&tally_page(Some(&geometry), &tally_params()), "HAS_BODIES")
+    };
+    assert_eq!(page(true), true);
+    assert_eq!(page(false), false);
+    let viewer = include_str!("../src/tally_viewer.js");
+    assert!(viewer.contains("const RESAMPLE_NOTICE = HAS_BODIES"));
+}
+
+/// A title is text, whatever is in it: not the end of the script or of the
+/// attribute it stands in.
+#[test]
+fn a_title_cannot_break_out_of_the_page() {
+    let mut params = tally_params();
+    params.title = "a \"b\" \\ </script><b>".into();
+    params.colorbar_title = "\"><script>alert(1)</script>".into();
+    let html = tally_page(None, &params);
+    assert!(!html.contains("alert(1)</script>"));
+    assert!(html.contains("value=\"&quot;>&lt;script>alert(1)&lt;/script>\""));
+    assert_eq!(js_const(&html, "TITLE"), params.title.as_str());
+    let start = html.rfind("<script>").unwrap() + "<script>".len();
+    node(&["--check"], &html[start..html.rfind("</script>").unwrap()]);
 }
 
 #[test]
@@ -174,23 +101,9 @@ fn axis_units_are_checked_against_one_table() {
 
 #[test]
 fn an_auto_colorbar_label_follows_the_scaling_factor() {
-    let mesh = make_mesh();
-    let slices = vec![make_slice()];
-    let mut params = make_params();
+    let mut params = tally_params();
     params.colorbar_auto = true;
-    let html = build_interactive_tally_html(
-        None,
-        None,
-        None,
-        &mesh,
-        &slices,
-        &[],
-        &params,
-        &HashMap::new(),
-        &HashMap::new(),
-        None,
-        None,
-    );
+    let html = tally_page(None, &params);
     assert!(html.contains("colorbarAuto: true"));
     assert!(html.contains("function colorbarText()"));
 }

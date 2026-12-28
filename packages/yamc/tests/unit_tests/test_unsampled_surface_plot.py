@@ -1,9 +1,8 @@
 """Plots of a geometry with a surface kind the browser view cannot evaluate.
 
 The interactive HTML re-samples CSG geometry in JavaScript, whose
-``surfaceEval`` knows planes, spheres, cylinders and z-tori only. For any other
-kind (a flux surface here) the HTML must carry the raster yamc rendered, which
-the viewer then keeps instead of re-sampling.
+``surfaceEval`` knows no flux or implicit surface. For those the HTML must carry
+the raster yamc rendered, which the viewer then keeps instead of re-sampling.
 """
 
 import base64

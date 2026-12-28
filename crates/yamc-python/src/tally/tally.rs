@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use std::sync::Arc;
 use yamc_particle::particle::ParticleType;
-use yamc_plot::{PlotGeometry, SliceBins, TallyPlot, TallyPlotOptions};
+use yamc_plot::{PlotGeometry, PresampledGrid, SliceBins, TallyPlot, TallyPlotOptions};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{
     DoseCoefficients, EnergyBins, EnergyFunction, Response, Score, Tally, TallyInputs,
@@ -968,9 +968,8 @@ impl PyTally {
     ///
     /// Returns:
     ///     A :class:`MeshSliceData` with ``values``, ``h_edges``, ``v_edges``,
-    ///     ``extent``, ``h_label``, ``v_label``.
-    ///     Also behaves like a 2D list for backward compatibility
-    ///     (``np.array(tally.extract_mesh_slice(...))`` still works).
+    ///     ``extent``, ``h_label``, ``v_label``. ``np.array`` of it is an array
+    ///     of its ``values``.
     ///
     /// Raises:
     ///     ValueError: If the tally has no mesh or parameters are invalid
@@ -991,7 +990,7 @@ impl PyTally {
         super::mesh_slice::mesh_slice_data(&self.inner, values, basis)
     }
 
-    /// Create an interactive WASM-based mesh tally viewer.
+    /// Create an interactive mesh tally viewer.
     ///
     /// Returns an :class:`InteractiveTallyPlot` that renders inline in Jupyter
     /// and can be saved as a self-contained HTML file.
@@ -999,10 +998,10 @@ impl PyTally {
     /// Args:
     ///     geometry: Optional Geometry or MeshGeometry for outline overlay.
     ///     basis: Initial slice plane ("xy", "xz", or "yz").
-    ///     slice_coord: Initial slice coordinate (default: mesh center). The
-    ///         plot opens at the embedded slice nearest to it.
+    ///     slice_coord: Initial slice coordinate (default: mesh center).
     ///     slices: Which slices to embed. ``None`` = just the initial slice,
-    ///         a list of ints = specific bin indices, ``"all"`` = every bin.
+    ///         a list of ints = specific bin indices, ``"all"`` = every bin. The
+    ///         one nearest ``slice_coord`` is shown first.
     ///     score_index: Which score to display.
     ///     energy_index: Energy bin (``None`` = sum over energy).
     ///     value: "mean", "standard_deviation", or "relative_error".
@@ -1015,7 +1014,7 @@ impl PyTally {
     ///     title: Plot title (auto-generated if None).
     ///     colorbar_title: Colorbar label (auto-generated if None).
     ///     scaling_factor: Multiply all tally values by this factor (default 1.0).
-    ///     font_size: Base font size in pixels for labels and ticks (default 12).
+    ///     font_size: Base font size in pixels for labels and ticks (default 18).
     ///
     /// Returns:
     ///     InteractiveTallyPlot
@@ -1045,62 +1044,49 @@ impl PyTally {
     ) -> PyResult<crate::ui::PyInteractiveTallyPlot> {
         let slices = match slices {
             None => SliceBins::Initial,
-            Some(s) => match (s.extract::<String>(), s.extract::<Vec<usize>>()) {
-                (Ok(all), _) if all == "all" => SliceBins::All,
-                (Err(_), Ok(bins)) => SliceBins::Bins(bins),
-                _ => {
-                    return Err(PyValueError::new_err(
-                        "slices must be None, 'all', or a list of ints",
-                    ))
-                }
-            },
+            Some(s) if s.extract::<&str>().is_ok_and(|s| s == "all") => SliceBins::All,
+            Some(s) => SliceBins::Bins(s.extract().map_err(|_| {
+                PyValueError::new_err("slices must be None, 'all', or a list of ints")
+            })?),
         };
         let values = match value {
             None => vec!["mean".to_string()],
-            Some(v) => match v.extract::<String>() {
-                Ok(one) => vec![one],
-                Err(_) => v.extract::<Vec<String>>().map_err(|_| {
-                    PyValueError::new_err(
-                        "value must be a string or list of strings ('mean', 'standard_deviation', 'relative_error')",
-                    )
-                })?,
-            },
+            Some(v) => yani_python::args::one_or_many(v)?
+                .iter()
+                .map(|v| v.extract())
+                .collect::<PyResult<_>>()
+                .map_err(|_| PyValueError::new_err("value must be a string or list of strings ('mean', 'standard_deviation', 'relative_error')"))?,
         };
-        let geometry = geometry.map(plot_geometry).transpose()?;
-        let plot = TallyPlot::new(
-            &self.inner,
-            geometry.as_ref(),
-            TallyPlotOptions {
-                basis: basis.to_string(),
-                slice_coord,
-                slices,
-                score_index,
-                energy_index,
-                values,
-                colorscale: colorscale.to_string(),
-                log_scale,
-                outline: outline.map(str::to_string),
-                contour: crate::ui::parse_contour_kwargs(contour_kwargs)?,
-                resolution: resolution.unwrap_or(crate::id_map_helper::PLOT_PIXELS),
-                axis_units: axis_units.to_string(),
-                title: title.map(str::to_string),
-                colorbar_title: colorbar_title.map(str::to_string),
-                scaling_factor,
-                font_size,
-                show_colorbar,
-            },
-        )
-        .map_err(super::mesh_error)?;
+        let options = TallyPlotOptions {
+            basis: basis.parse().map_err(PyValueError::new_err)?,
+            slice_coord,
+            slices,
+            score_index,
+            energy_index,
+            values,
+            colorscale: colorscale.to_string(),
+            log_scale,
+            outline: outline.map(String::from),
+            contour: crate::ui::parse_contour_kwargs(contour_kwargs)?,
+            resolution: resolution.unwrap_or(crate::slice::PLOT_PIXELS),
+            axis_units: axis_units.to_string(),
+            title: title.map(String::from),
+            colorbar_title: colorbar_title.map(String::from),
+            scaling_factor,
+            font_size,
+            show_colorbar,
+        };
+        let plot = TallyPlot::new(&self.inner, options).map_err(super::mesh_error)?;
         if let Some(warning) = plot.size_warning() {
             py.import("warnings")?.call_method1("warn", (warning,))?;
         }
-        let mesh_engine = match &geometry {
-            Some(g) if g.kind == "mesh" => crate::ui::mesh_engine(py)?,
-            _ => None,
-        };
-        Ok(crate::ui::PyInteractiveTallyPlot::new(
-            plot.html(geometry.as_ref(), mesh_engine.as_ref()),
-        ))
+        // The slice first shown is outlined here, so the page has it at once.
+        let (geometry, outline) = geometry
+            .map(|g| plot_geometry_and_grid(py, g, plot.view()))
+            .transpose()?
+            .unzip();
+        let html = plot.html(geometry.as_ref(), outline.as_ref());
+        Ok(crate::ui::PyInteractiveTallyPlot::new(html))
     }
 
     #[gen_stub(skip)]
@@ -1170,6 +1156,29 @@ pub fn register_tally_classes(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<
     Ok(())
 }
 
+/// `geometry`, a `Geometry` or `MeshGeometry`, as a plot page holds it, and
+/// sampled over `view`.
+fn plot_geometry_and_grid(
+    py: Python<'_>,
+    geometry: &Bound<'_, PyAny>,
+    view: &yamc::geo::SliceGrid,
+) -> PyResult<(PlotGeometry, PresampledGrid)> {
+    if let Ok(g) = geometry.extract::<PyRef<'_, PyGeometry>>() {
+        let g = &g.inner;
+        let grid = PresampledGrid::sample(view, |point| g.ids_at(point));
+        return Ok((crate::ui::csg_plot_geometry(g), grid));
+    }
+    #[cfg(feature = "mesh")]
+    if let Ok(g) = geometry.extract::<PyRef<'_, PyMeshGeometry>>() {
+        let g = &g.inner;
+        let grid = PresampledGrid::sample(view, |point| g.ids_at(point));
+        return Ok((crate::ui::mesh_plot_geometry(py, g)?, grid));
+    }
+    Err(PyTypeError::new_err(
+        "geometry must be a Geometry or MeshGeometry instance",
+    ))
+}
+
 /// The filter an unstructured `mesh=` makes: an `UnstructuredMesh` or a
 /// `MeshGeometry`'s own tets, whole or one region of it.
 #[cfg(feature = "mesh")]
@@ -1233,32 +1242,4 @@ fn resolve_volume_name(mesh: &yamt::MeshGeometry, name: &str) -> PyResult<u32> {
         "No volume with material name \"{name}\". Known names: [{}]",
         known.join(", ")
     )))
-}
-
-/// What a tally plot draws of a `Geometry` or `MeshGeometry`.
-fn plot_geometry(geometry: &Bound<'_, PyAny>) -> PyResult<PlotGeometry> {
-    use crate::id_map_helper::cell_to_ids;
-    if let Ok(g) = geometry.extract::<PyRef<'_, PyGeometry>>() {
-        let inner = g.inner.clone();
-        return Ok(PlotGeometry::csg(
-            &yamc::geometry::conversion::geometry_to_csg(&inner),
-            inner.has_bodies(),
-            Some(Box::new(move |point| {
-                inner
-                    .find_cell(point)
-                    .map_or((-1, -1), |c| cell_to_ids(c, &inner.materials))
-            })),
-        ));
-    }
-    #[cfg(feature = "mesh")]
-    if let Ok(m) = geometry.extract::<PyRef<'_, PyMeshGeometry>>() {
-        let cells = m.inner.cells.iter();
-        return Ok(PlotGeometry::mesh(
-            &yamc::geometry::conversion::mesh_geometry_to_geo_mesh(&m.inner),
-            cells.map(|c| (c.cell_id.map_or(-1, |id| id as i32), c.name.as_deref())),
-        ));
-    }
-    Err(PyTypeError::new_err(
-        "geometry must be a Geometry or MeshGeometry instance",
-    ))
 }

@@ -1,6 +1,4 @@
-//! Python-facing wrapper for the interactive mesh-tally viewer.
-//!
-//! `yamc_plot::TallyPlot` makes the page.
+//! The plot `tally.plot()` returns, around the page `yamc-plot` makes.
 
 use pyo3::prelude::*;
 use pyo3::types::PyDictMethods;
@@ -9,10 +7,9 @@ use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 /// Result object for interactive tally plots.
 ///
 /// Renders inline in Jupyter notebooks via ``_repr_html_()``.
-/// Use :meth:`save` to write the result to disk.
 ///
 /// Examples:
-///     >>> plot = tally.interactive_plot(geometry=geo, basis="xy")
+///     >>> plot = tally.plot(geometry=geo, basis="xy")
 ///     >>> plot.to_html("tally.html")   # interactive HTML
 #[gen_stub_pyclass]
 #[pyclass(name = "InteractiveTallyPlot", module = "yamc._core", unsendable)]

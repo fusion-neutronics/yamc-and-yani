@@ -1702,33 +1702,26 @@ impl PyModel {
     ///     basis: The plane to slice - "xy", "xz", or "yz". Defaults to "xy".
     ///
     /// Returns:
-    ///     A :class:`GeometrySliceData` -- also supports tuple unpacking.
+    ///     GeometrySliceData
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy"))]
     pub fn sample_slice(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
-        py: pyo3::Python<'_>,
-    ) -> pyo3::PyResult<crate::id_map_helper::PyGeometrySliceData> {
-        use crate::id_map_helper::{cell_to_ids, compute_sample_slice};
-
-        let geometry = &self.inner.geometry;
-        compute_sample_slice(
+    ) -> pyo3::PyResult<crate::slice::PyGeometrySliceData> {
+        let grid = crate::slice::slice_grid(
             origin,
             width,
             resolution,
             basis,
-            &geometry.bounding_box(),
-            py,
-            |point| {
-                geometry
-                    .find_cell(point)
-                    .map(|c| cell_to_ids(c, geometry.materials()))
-                    .unwrap_or((-1, -1))
-            },
-        )
+            &self.inner.geometry.bounding_box(),
+            crate::slice::SLICE_PIXELS,
+        )?;
+        Ok(crate::slice::PyGeometrySliceData::sample(&grid, |point| {
+            self.inner.geometry.ids_at(point)
+        }))
     }
 
     /// Generate an interactive 2D geometry viewer as a self-contained HTML page.
@@ -1760,7 +1753,7 @@ impl PyModel {
     ///         ``linewidths`` (int, default 1).
     ///     source_kwargs: Source point appearance options. Supported keys:
     ///         ``color`` (hex string, default "#ff0000"),
-    ///         ``size`` (int resolution, default 3).
+    ///         ``size`` (int radius in pixels, default 3).
     ///
     /// Returns:
     ///     InteractivePlot: Result object that renders in Jupyter and supports
@@ -1769,9 +1762,9 @@ impl PyModel {
     #[pyo3(signature = (origin=None, width=None, resolution=None, basis="xy", color_by="cell", outline="cell", axis_units="cm", colors=None, font_size=2, n_samples=None, plane_tolerance=1.0, contour_kwargs=None, source_kwargs=None))]
     pub fn plot(
         &self,
-        origin: Option<pyo3::Py<pyo3::PyAny>>,
-        width: Option<pyo3::Py<pyo3::PyAny>>,
-        resolution: Option<pyo3::Py<pyo3::PyAny>>,
+        origin: Option<[f64; 3]>,
+        width: Option<[f64; 2]>,
+        resolution: Option<crate::slice::ResolutionArg>,
         basis: &str,
         color_by: &str,
         outline: Option<&str>,
@@ -1784,223 +1777,36 @@ impl PyModel {
         source_kwargs: Option<Bound<'_, PyDict>>,
         py: pyo3::Python<'_>,
     ) -> pyo3::PyResult<crate::ui::PyInteractivePlot> {
-        yamc_plot::axis_unit_scale(axis_units).map_err(pyo3::exceptions::PyValueError::new_err)?;
-        crate::id_map_helper::check_plot_colors(color_by, outline)?;
-        use crate::id_map_helper::parse_sample_slice_params;
-        use crate::ui::parse_colors_ids_cells_materials;
-        use crate::ui::{
-            build_interactive_html, parse_contour_kwargs, parse_source_kwargs,
-            InteractiveViewParams, PyInteractivePlot,
-        };
-
-        let color_map = parse_colors_ids_cells_materials(colors)?;
-        let contour = parse_contour_kwargs(contour_kwargs.as_ref())?;
-        let source = parse_source_kwargs(source_kwargs.as_ref())?;
         let bbox = self.inner.geometry.bounding_box();
-        let params = parse_sample_slice_params(
+        let mut params = crate::ui::view_params(
+            &bbox,
             origin,
             width,
             resolution,
             basis,
-            &bbox,
-            crate::id_map_helper::PLOT_PIXELS,
-            py,
-        )?;
-
-        // Convert geometry depending on backend
-        let (geometry_json, geometry_kind, cell_names, material_names) = match &self.inner.geometry
-        {
-            yamc::geometry::backend::GeometryKind::Csg(g) => {
-                let csg = yamc::geometry::conversion::geometry_to_csg(g);
-                let json = serde_json::to_string(&csg)
-                    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-                let mut cn = std::collections::HashMap::new();
-                let mut mn = std::collections::HashMap::new();
-                for cell in &csg.cells {
-                    if let Some(ref name) = cell.name {
-                        cn.insert(cell.cell_id, name.clone());
-                    }
-                    if cell.material_id != -1
-                        && let Some(ref name) = cell.material_name
-                    {
-                        mn.insert(cell.material_id, name.clone());
-                    }
-                }
-                (json, "csg", cn, mn)
-            }
-            #[cfg(feature = "mesh")]
-            yamc::geometry::backend::GeometryKind::Mesh(m) => {
-                let geo_mesh = yamc::geometry::conversion::mesh_geometry_to_geo_mesh(m);
-                let json = serde_json::to_string(&geo_mesh)
-                    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-                let mut cn = std::collections::HashMap::new();
-                let mut mn = std::collections::HashMap::new();
-                for vol in &geo_mesh.volumes {
-                    cn.insert(vol.cell_id, format!("Volume {}", vol.cell_id));
-                    if vol.material_id != -1
-                        && let Some(ref name) = vol.material_name
-                    {
-                        mn.insert(vol.material_id, name.clone());
-                    }
-                }
-                (json, "mesh", cn, mn)
-            }
-        };
-
-        let view_params = InteractiveViewParams {
-            origin: params.origin,
-            width: params.width,
-            total_pixels: params.pixels.0 * params.pixels.1,
-            basis: params.basis.clone(),
-            color_by: color_by.to_string(),
-            outline: outline.map(|s| s.to_string()),
-            axis_units: axis_units.to_string(),
-            bbox_widths: bbox.width(),
-            outline_color: contour.colors.clone(),
-            outline_thickness: contour.linewidths,
-            n_samples,
-            plane_tolerance,
-            source_color: source.color.clone(),
-            source_size: source.size,
-        };
-
-        // Sample exactly `n_samples` source positions in Rust for the PNG
-        // overlay. The HTML doesn't use these -- it receives the source
-        // distribution as JSON and runs a JS sampler, so users can re-run at
-        // any count without re-running Python.
-        let source_positions: Vec<[f64; 3]> = if let Some(ns) = n_samples {
-            let mut rng = rand::rng();
-            let selector = yamc_source::source::SourceSelector::new(&self.inner.sources);
-            (0..ns)
-                .map(|_| {
-                    let p = self.inner.sample_source_with(&selector, &mut rng);
-                    [p.position[0], p.position[1], p.position[2]]
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        // Distribution JSON for HTML -- JS samples from this on load and on
-        // input-box change. Shape: {"sources": [{strength, spatial, energy}, ...]}.
-        // Particle type (neutron/photon) is elided since plotting only cares
-        // about positions.
-        let source_dist_json = {
-            let sources: Vec<serde_json::Value> = self
-                .inner
-                .sources
-                .iter()
-                .filter_map(|ps| ps.source())
-                .map(|src| {
-                    serde_json::json!({
-                        "strength": src.strength,
-                        "spatial": &src.space,
-                        "energy": &src.energy,
-                    })
-                })
-                .collect();
-            serde_json::to_string(&serde_json::json!({ "sources": sources }))
-                .unwrap_or_else(|_| "null".to_string())
-        };
-
-        // Pre-sample the initial view with native Rust
-        let presampled = {
-            use crate::id_map_helper::{cell_to_ids, generate_presampled_grid};
-            let geometry = &self.inner.geometry;
-            generate_presampled_grid(&params, |point| {
-                geometry
-                    .find_cell(point)
-                    .map(|c| cell_to_ids(c, geometry.materials()))
-                    .unwrap_or((-1, -1))
-            })
-        };
-
-        // A geometry with bodies must ship its raster too: the browser
-        // sampler reads `geometry_json`, where a body is only an identity
-        // fingerprint, so it would draw the bare CSG frame and hide the body
-        // the particles actually see. `presampled` resolves bodies (it goes
-        // through `Geometry::find_cell`), so it is the authoritative view and
-        // `viewer.js` refuses to re-sample when `HAS_BODIES` is set.
-        let has_bodies = match &self.inner.geometry {
-            yamc::geometry::backend::GeometryKind::Csg(g) => g.has_bodies(),
-            #[cfg(feature = "mesh")]
-            yamc::geometry::backend::GeometryKind::Mesh(_) => false,
-        };
-        // So does a surface kind the browser cannot evaluate (e.g. a flux
-        // surface): `viewer.js` keeps the raster rather than re-sample.
-        let browser_can_sample = match &self.inner.geometry {
-            yamc::geometry::backend::GeometryKind::Csg(g) => {
-                yamc_plot::browser_can_sample(&yamc::geometry::conversion::geometry_to_csg(g))
-            }
-            #[cfg(feature = "mesh")]
-            yamc::geometry::backend::GeometryKind::Mesh(_) => true,
-        };
-        // Otherwise embed the pre-sample only for mesh geometries -- mesh still
-        // hides WASM compile + first-sample latency behind the pre-sample. For
-        // plain CSG the browser sampler is fast enough to render directly and the
-        // ~3-4 MB base64 grid was pure file-size bloat.
-        let presampled_for_html = if geometry_kind == "mesh" || has_bodies || !browser_can_sample {
-            Some(&presampled)
-        } else {
-            None
-        };
-        // Surface name + identity table for hover tooltips. CSG-only;
-        // mesh geometries don't have a CsgGeometry to walk.
-        let surface_table = match &self.inner.geometry {
-            yamc::geometry::backend::GeometryKind::Csg(g) => {
-                let csg = yamc::geometry::conversion::geometry_to_csg(g);
-                Some(yamc_plot::build_surface_table(&csg))
-            }
-            #[cfg(feature = "mesh")]
-            yamc::geometry::backend::GeometryKind::Mesh(_) => None,
-        };
-        let mesh_engine = if geometry_kind == "mesh" {
-            crate::ui::mesh_engine(py)?
-        } else {
-            None
-        };
-        let html = build_interactive_html(
-            &geometry_json,
-            geometry_kind,
-            mesh_engine.as_ref(),
-            &view_params,
-            &cell_names,
-            &material_names,
-            color_map.as_ref(),
-            Some(&source_dist_json),
-            presampled_for_html,
-            has_bodies,
-            surface_table.as_deref(),
-        );
-
-        // Build source overlay for PNG if n_samples is set
-        let source_overlay = n_samples.map(|ns| crate::ui::SourceOverlay {
-            points: source_positions,
-            n_samples: ns,
-            plane_tolerance,
-            color: source.color.clone(),
-            size: source.size,
-            basis: basis.to_string(),
-            origin: params.origin,
-            width: params.width,
-        });
-
-        PyInteractivePlot::new(
-            html,
-            &presampled,
             color_by,
             outline,
-            color_map.as_ref(),
-            params.origin,
-            params.width,
-            basis,
             axis_units,
+            colors,
+            contour_kwargs.as_ref(),
+        )?;
+        params.source = crate::ui::parse_source_kwargs(source_kwargs.as_ref())?;
+        params.source.n_samples = n_samples;
+        params.source.plane_tolerance = plane_tolerance;
+        // The page samples its own source points, so that their number can be
+        // changed in it; these are for the PNG.
+        let mut rng = rand::rng();
+        let selector = yamc_source::source::SourceSelector::new(&self.inner.sources);
+        let source_points: Vec<[f64; 3]> = (0..n_samples.unwrap_or(0))
+            .map(|_| self.inner.sample_source_with(&selector, &mut rng).position)
+            .collect();
+        crate::ui::PyInteractivePlot::new(
+            &crate::ui::plot_geometry(py, &self.inner.geometry)?,
+            &params,
+            |point| self.inner.geometry.ids_at(point),
+            self.inner.source_distributions().as_ref(),
+            &source_points,
             font_size,
-            &contour.colors,
-            contour.linewidths,
-            source_overlay.as_ref(),
-            &cell_names,
-            &material_names,
         )
     }
 

@@ -252,8 +252,8 @@ path = "tests/wasm_ranged_store.rs"
 required-features = ["wasm"]
 
 [[test]]
-name = "wasm_sample_slice"
-path = "tests/wasm_sample_slice.rs"
+name = "wasm_plots"
+path = "tests/wasm_plots.rs"
 required-features = ["wasm"]
 
 [[test]]
