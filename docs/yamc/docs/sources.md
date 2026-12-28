@@ -72,6 +72,7 @@ or when each half needs a different treatment.
 split = yamc.Plane(axis="x", offset=15)  # a surface two cells share
 
 first = model.simulate_transport(1_000_000, record_surfaces=split)
+assert first.surface_source is not None  # None only without record_surfaces
 first.surface_source.to_arrow("split.arrow")
 
 second = yamc.Model(

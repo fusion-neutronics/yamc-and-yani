@@ -112,8 +112,9 @@ def _merit(result, name):
 
 
 def test_windows_can_be_generated_from_a_surface_source():
-    """Over four generation seeds the gain in collisions was 1.7 to 3.7, and
-    3.7 with this one."""
+    """One generation's windows vary with its seed and with the thread count,
+    and now and then are poor, so the gain is the mean over three. In 14 trials
+    on 4 and 10 threads that mean was 2.0 to 4.2."""
     model, split = _slab(5, 35)
     source = (
         model().simulate_transport(200_000, seed=2, record_surfaces=split).surface_source
@@ -126,14 +127,17 @@ def test_windows_can_be_generated_from_a_surface_source():
         yamc.WeightWindowBounds(mesh=everywhere, lower_bounds=[1e-30], upper_bounds=[1e30], particle=p)
         for p in ("neutron", "photon")
     ]
-    windows = model(source).generate_weight_windows(total_particles=20_000, seed=1)
-    plain, windowed = (
-        model(source, w).simulate_transport(seed=s, weight_window_maps=True)
-        for w, s in ((idle, 3), (windows, 4))
-    )
+    plain = model(source, idle).simulate_transport(seed=3, weight_window_maps=True)
+    windowed = [
+        model(source, model(source).generate_weight_windows(total_particles=20_000, seed=s))
+        .simulate_transport(seed=4, weight_window_maps=True)
+        for s in (1, 2, 3)
+    ]
     name = "detector photon"
-    assert abs(_apart(plain, windowed)[name]) < 4
-    assert _merit(windowed, name) > 1.2 * _merit(plain, name)
+    for result in windowed:
+        assert abs(_apart(plain, result)[name]) < 4
+    gain = sum(_merit(result, name) for result in windowed) / 3 / _merit(plain, name)
+    assert gain > 1.2
 
 
 def test_errors_hold_the_first_runs_noise():
