@@ -904,7 +904,7 @@ fn breakup_mt_xs_subtracted_from_absorption_derivation() {
 ///  1. Each row equals `density * (sigma_elastic + capture_coef / sqrt(E))`,
 ///     i.e. `density * total_micro_xs` -- exactly what the CPU stores in
 ///     `Material::macroscopic_xs_neutron_total_by_nuclide` and walks in
-///     `sample_interacting_nuclide`.
+///     `sample_interacting_nuclide_neutron`.
 ///  2. Summed over nuclides the rows reproduce the aggregate macroscopic
 ///     total assembled by `extract_material_xs` (elastic + absorption here;
 ///     the synthetic nuclides carry no inelastic), so the per-nuclide split

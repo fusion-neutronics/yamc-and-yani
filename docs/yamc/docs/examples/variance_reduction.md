@@ -353,7 +353,8 @@ photon_flux = yamc.Tally(scores=["flux"], mesh=flask_mesh, particle="photon", na
 flask = yamc.Model(geometry=flask_geometry, source=co60, tallies=[photon_flux])
 ```
 
-The flask wall is 22 mean free paths thick for these photons. The windows are
+The flask wall is 15 mean free paths thick for these photons, from
+``mean_free_path_photon`` of its steel and lead. The windows are
 for photons, so the generator is told so, and the whole generation is capped at
 30 minutes. This one keeps the default energy groups:
 

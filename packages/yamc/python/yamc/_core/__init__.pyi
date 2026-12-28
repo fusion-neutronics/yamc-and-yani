@@ -2231,7 +2231,7 @@ class Material:
         r"""
         Sorted list of all unique MT reaction numbers present.
         """
-    def sample_distance_to_collision(self, energy: builtins.float, seed: typing.Optional[builtins.int]) -> typing.Optional[builtins.float]:
+    def sample_distance_to_collision_neutron(self, energy: builtins.float, seed: typing.Optional[builtins.int]) -> typing.Optional[builtins.float]:
         r"""
         Sample a distance to the next neutron collision.
         
@@ -2820,7 +2820,7 @@ class Material:
         Raises:
             ValueError: If the loaded data has no total cross section.
         """
-    def sample_interacting_nuclide(self, energy: builtins.float, seed: typing.Optional[builtins.int] = None) -> builtins.str:
+    def sample_interacting_nuclide_neutron(self, energy: builtins.float, seed: typing.Optional[builtins.int] = None) -> builtins.str:
         r"""
         Sample which nuclide undergoes an interaction at a given energy.
         

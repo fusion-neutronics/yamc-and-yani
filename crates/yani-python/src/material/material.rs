@@ -292,7 +292,8 @@ impl PyMaterial {
     ///
     /// Returns:
     ///     Optional[float]: Sampled distance in cm, or None if total XS unavailable.
-    fn sample_distance_to_collision(
+    #[pyo3(signature = (energy, seed=None))]
+    fn sample_distance_to_collision_neutron(
         &mut self,
         energy: f64,
         seed: Option<u64>,
@@ -305,7 +306,42 @@ impl PyMaterial {
             None => StdRng::seed_from_u64(12345),
         };
         self.internal.calculate_macroscopic_xs(&vec![1], false);
-        Ok(self.internal.sample_distance_to_collision(energy, &mut rng))
+        Ok(self
+            .internal
+            .sample_distance_to_collision_neutron(energy, &mut rng))
+    }
+
+    #[cfg(feature = "transport")]
+    /// Sample a distance to the next photon collision.
+    ///
+    /// Drawn from an exponential distribution whose mean is
+    /// ``mean_free_path_photon(energy)``. Loads the photon data if it is not
+    /// loaded yet; neutron data is not needed.
+    ///
+    /// Args:
+    ///     energy (float): Photon energy in eV.
+    ///     seed (Optional[int]): RNG seed; if omitted a fixed internal seed is used.
+    ///
+    /// Returns:
+    ///     float: Sampled distance in cm.
+    ///
+    /// Raises:
+    ///     ValueError: As for ``mean_free_path_photon``.
+    #[pyo3(signature = (energy, seed=None))]
+    fn sample_distance_to_collision_photon(
+        &mut self,
+        py: Python<'_>,
+        energy: f64,
+        seed: Option<u64>,
+    ) -> PyResult<f64> {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let mut rng = StdRng::seed_from_u64(seed.unwrap_or(12345));
+        crate::warnings::warned(py, || {
+            self.internal
+                .sample_distance_to_collision_photon(energy, &mut rng)
+                .map_err(PyValueError::new_err)
+        })
     }
 
     /// Create a new material with a declarative composition and density.
@@ -1549,6 +1585,32 @@ impl PyMaterial {
         })
     }
 
+    #[cfg(feature = "transport")]
+    /// Compute photon mean free path at a given energy.
+    ///
+    /// One over the total photon cross section, coherent scattering included,
+    /// that photon transport uses. Loads the photon data of the material's
+    /// elements if it is not loaded yet, from ``yamc.photon_cross_section_data``
+    /// or the ``photon_data`` given to ``read_nuclear_data``. Neutron data is
+    /// not needed.
+    ///
+    /// Args:
+    ///     energy (float): Photon energy in eV.
+    ///
+    /// Returns:
+    ///     float: Mean free path in cm.
+    ///
+    /// Raises:
+    ///     ValueError: If the energy is not positive or is outside the data's
+    ///         range, or no photon data is selected for an element.
+    fn mean_free_path_photon(&mut self, py: Python<'_>, energy: f64) -> PyResult<f64> {
+        crate::warnings::warned(py, || {
+            self.internal
+                .mean_free_path_photon(energy)
+                .map_err(PyValueError::new_err)
+        })
+    }
+
     /// Sorted list of all unique MT reaction numbers present.
     #[getter]
     fn reaction_mts(&mut self) -> PyResult<Vec<i32>> {
@@ -1558,7 +1620,7 @@ impl PyMaterial {
     }
 
     #[cfg(feature = "transport")]
-    /// Sample which nuclide undergoes an interaction at a given energy.
+    /// Sample which nuclide a neutron interacts with at a given energy.
     ///
     /// Uses per-nuclide macroscopic total cross sections as weights.
     ///
@@ -1569,7 +1631,11 @@ impl PyMaterial {
     /// Returns:
     ///     str: Selected nuclide name.
     #[pyo3(signature = (energy, seed=None))]
-    fn sample_interacting_nuclide(&mut self, energy: f64, seed: Option<u64>) -> PyResult<String> {
+    fn sample_interacting_nuclide_neutron(
+        &mut self,
+        energy: f64,
+        seed: Option<u64>,
+    ) -> PyResult<String> {
         use rand::rngs::StdRng;
         use rand::SeedableRng;
         self.load_neutron_data()?;
@@ -1578,7 +1644,43 @@ impl PyMaterial {
             None => StdRng::seed_from_u64(12345),
         };
         self.internal.calculate_macroscopic_xs(&vec![1], true);
-        Ok(self.internal.sample_interacting_nuclide(energy, &mut rng))
+        Ok(self
+            .internal
+            .sample_interacting_nuclide_neutron(energy, &mut rng))
+    }
+
+    #[cfg(feature = "transport")]
+    /// Sample which element a photon interacts with at a given energy.
+    ///
+    /// Photons interact with an element's electrons and field, so their data
+    /// is per element, not per nuclide. Uses each element's macroscopic total
+    /// photon cross section as its weight. Loads the photon data if it is not
+    /// loaded yet; neutron data is not needed.
+    ///
+    /// Args:
+    ///     energy (float): Photon energy in eV.
+    ///     seed (Optional[int]): RNG seed; if omitted a fixed internal seed is used.
+    ///
+    /// Returns:
+    ///     str: Selected element symbol.
+    ///
+    /// Raises:
+    ///     ValueError: As for ``mean_free_path_photon``.
+    #[pyo3(signature = (energy, seed=None))]
+    fn sample_interacting_element_photon(
+        &mut self,
+        py: Python<'_>,
+        energy: f64,
+        seed: Option<u64>,
+    ) -> PyResult<String> {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let mut rng = StdRng::seed_from_u64(seed.unwrap_or(12345));
+        crate::warnings::warned(py, || {
+            self.internal
+                .sample_interacting_element_photon(energy, &mut rng)
+                .map_err(PyValueError::new_err)
+        })
     }
 
     /// Calculate macroscopic cross section for a specific reaction.

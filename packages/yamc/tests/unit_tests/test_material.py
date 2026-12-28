@@ -923,7 +923,7 @@ def test_sample_distance_to_collision_statistical():
     energy = 14e6
     samples = []
     for seed in range(1000):
-        d = mat.sample_distance_to_collision(energy, seed=seed)
+        d = mat.sample_distance_to_collision_neutron(energy, seed=seed)
         assert d is not None
         assert d >= 0.0
         samples.append(d)
@@ -941,7 +941,7 @@ def test_sample_interacting_nuclide_li6_li7():
     n_samples = 10000
     counts = {"Li6": 0, "Li7": 0}
     for seed in range(n_samples):
-        nuclide = mat.sample_interacting_nuclide(energy, seed=seed)
+        nuclide = mat.sample_interacting_nuclide_neutron(energy, seed=seed)
         counts[nuclide] = counts.get(nuclide, 0) + 1
     frac_li6 = counts["Li6"] / n_samples
     frac_li7 = counts["Li7"] / n_samples

@@ -250,9 +250,12 @@ OMITTED_METHODS: dict[str, dict[str, set[str]]] = {
     "yani": {
         "Material": {
             "mean_free_path_neutron",
+            "mean_free_path_photon",
             "_nuclide_ptr_addr",
-            "sample_distance_to_collision",
-            "sample_interacting_nuclide",
+            "sample_distance_to_collision_neutron",
+            "sample_distance_to_collision_photon",
+            "sample_interacting_element_photon",
+            "sample_interacting_nuclide_neutron",
             "unified_energy_grid_neutron",
         },
         "NeutronSource": {"sample", "sample_n"},

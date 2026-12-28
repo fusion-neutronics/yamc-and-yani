@@ -101,7 +101,7 @@ mod tests {
         // Sample 200 times and check the average is close to expected mean
         let mut samples = Vec::with_capacity(200);
         for _ in 0..200 {
-            let distance = material.sample_distance_to_collision(energy, &mut rng);
+            let distance = material.sample_distance_to_collision_neutron(energy, &mut rng);
             assert!(distance.is_some());
             samples.push(distance.unwrap());
         }
@@ -1177,8 +1177,10 @@ mod tests {
         for seed in 0..n_samples {
             let mut rng = StdRng::seed_from_u64(seed as u64);
             let dist = mat
-                .sample_distance_to_collision(14_000_000.0, &mut rng)
-                .unwrap_or_else(|| panic!("sample_distance_to_collision returned None at 14 MeV!"));
+                .sample_distance_to_collision_neutron(14_000_000.0, &mut rng)
+                .unwrap_or_else(|| {
+                    panic!("sample_distance_to_collision_neutron returned None at 14 MeV!")
+                });
             sum += dist;
         }
         let avg = sum / n_samples as f64;
@@ -1232,7 +1234,7 @@ mod tests {
         let mut counts = HashMap::new();
         for seed in 0..n_samples {
             let mut rng = StdRng::seed_from_u64(seed as u64);
-            let nuclide = material.sample_interacting_nuclide(energy, &mut rng);
+            let nuclide = material.sample_interacting_nuclide_neutron(energy, &mut rng);
             *counts.entry(nuclide).or_insert(0) += 1;
         }
 

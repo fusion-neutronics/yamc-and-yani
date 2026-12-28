@@ -1225,7 +1225,7 @@ pub fn extract_material_xs(
 /// The per-nuclide values are identical to the CPU material's
 /// `macroscopic_xs_neutron_total_by_nuclide` (both are `density *
 /// total_micro_xs` on the same grid), so the device selector reproduces
-/// `Material::sample_interacting_nuclide`.
+/// `Material::sample_interacting_nuclide_neutron`.
 #[derive(Debug, Clone)]
 pub struct PerNuclideMacroXs {
     /// Number of nuclides in the material (rows in `macro_total_xs`).

@@ -88,8 +88,8 @@ def test_a_transfer_takes_one_component():
 def test_sampling_a_material_builds_what_it_needs():
     yamc.neutron_cross_section_data = {"Fe56": "tests/Fe56.arrow"}
     iron = yamc.Material(composition={"Fe56": 1.0}, density=7.874, temperature=294)
-    assert iron.sample_distance_to_collision(1e6, seed=1) > 0
-    assert iron.sample_interacting_nuclide(1e6, seed=1) == "Fe56"
+    assert iron.sample_distance_to_collision_neutron(1e6, seed=1) > 0
+    assert iron.sample_interacting_nuclide_neutron(1e6, seed=1) == "Fe56"
 
 
 def test_the_data_queries_give_energies_first():

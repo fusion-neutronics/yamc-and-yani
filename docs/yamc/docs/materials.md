@@ -511,16 +511,21 @@ fig.savefig("temperature.png", dpi=100)
 
 ### Mean free path
 
-The neutron mean free path at a given energy (in eV) is returned in cm.
+The mean free path of a neutron or a photon at a given energy (in eV) is
+returned in cm.
 
 <!-- doctest: skip -->
 ```python
 mfp = mat.mean_free_path_neutron(14e6)  # 14 MeV
+mfp = mat.mean_free_path_photon(1e6)    # 1 MeV
 ```
 
-It is one over the total macroscopic cross section, how far a neutron goes on
+It is one over the total macroscopic cross section, how far the particle goes on
 average before its next collision, and it sizes everything from a blanket's
-thickness to a mesh's voxels. For the shields and the lithium lead above:
+thickness to a mesh's voxels. The neutron one reads
+``yamc.neutron_cross_section_data`` and the photon one
+``yamc.photon_cross_section_data``, each without needing the other. For
+neutrons in the shields and the lithium lead above:
 
 ```python
 import numpy as np
@@ -539,6 +544,32 @@ fig.savefig("mean_free_path.png", dpi=100)
 
 ![Neutron mean free path in concrete, polyethylene, tungsten and lithium lead](materials/mean_free_path.png)
 
+A shield that stops neutrons need not stop photons. The same materials for the
+1.25 MeV average of the Co-60 lines:
+
+```python
+yamc.photon_cross_section_data = "endf-b8.1"
+
+for name, material in {**shields, "lithium lead": breeders["lithium lead"]}.items():
+    print(f"{name}: {material.mean_free_path_photon(1.25e6):.1f} cm at 1.25 MeV")
+```
+
+```text
+concrete: 7.6 cm at 1.25 MeV
+polyethylene: 16.6 cm at 1.25 MeV
+tungsten: 0.9 cm at 1.25 MeV
+lithium lead: 1.8 cm at 1.25 MeV
+```
+
+Uncollided particles fall by a factor of e per mean free path, so ``n`` of them
+leave ``exp(-n)`` of a beam: a factor of a million takes 13.8, which is 12.9 cm
+of tungsten here. That leaves out the scattered photons, so a real shield needs
+more, and a transport run says how much.
+
+It sizes a mesh too: voxels about one mean free path wide are fine enough to
+follow the flux through a shield. When a run makes photons from neutrons, use
+the neutron mean free path, since the photons are made where the neutrons go.
+
 ### Sampling
 
 Monte Carlo transport works by sampling random distances and interactions. These methods expose that process for inspection or educational use.
@@ -546,11 +577,17 @@ Monte Carlo transport works by sampling random distances and interactions. These
 <!-- doctest: skip -->
 ```python
 # Sample a distance to the next collision (cm)
-distance = mat.sample_distance_to_collision(energy=14e6, seed=42)
+distance = mat.sample_distance_to_collision_neutron(energy=14e6, seed=42)
+distance = mat.sample_distance_to_collision_photon(energy=1e6, seed=42)
 
-# Sample which nuclide interacts
-nuclide_name = mat.sample_interacting_nuclide(energy=14e6, seed=42)
+# Sample what the particle interacts with
+nuclide_name = mat.sample_interacting_nuclide_neutron(energy=14e6, seed=42)
+element_symbol = mat.sample_interacting_element_photon(energy=1e6, seed=42)
 ```
+
+A neutron interacts with a nucleus, so it samples a nuclide. A photon interacts
+with an element's electrons and field, which are the same for all its isotopes,
+so it samples an element.
 
 ### Transmutation
 

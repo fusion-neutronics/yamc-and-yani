@@ -168,7 +168,7 @@ impl Material {
         // the caller has just named one. Adopt it, so the derived caches are
         // stored rather than thrown away: without this a default-constructed
         // Material queried at an explicit temperature caches nothing, and
-        // `sample_interacting_nuclide` then panics on its own `expect`.
+        // `sample_interacting_nuclide_neutron` then panics on its own `expect`.
         if self.temperature.is_empty() {
             self.assign_temperature(temperature);
         }
@@ -758,7 +758,7 @@ impl Material {
 
         // Calculate macroscopic cross sections for this MT.
         // Always pass by_nuclide=true so per-nuclide data is available for
-        // downstream methods like sample_interacting_nuclide.
+        // downstream methods like sample_interacting_nuclide_neutron.
         // by_nuclide requires MT=1 (total) in the filter, so always include it.
         let mut mt_filter = vec![mt];
         if mt != 1 {

@@ -67,9 +67,12 @@ SOURCES_TRANSPORT_ONLY = [
 # Methods yani-python compiles out without its `transport` feature.
 METHODS_TRANSPORT_ONLY = [
     ("Material", "mean_free_path_neutron"),
+    ("Material", "mean_free_path_photon"),
     ("Material", "_nuclide_ptr_addr"),
-    ("Material", "sample_distance_to_collision"),
-    ("Material", "sample_interacting_nuclide"),
+    ("Material", "sample_distance_to_collision_neutron"),
+    ("Material", "sample_distance_to_collision_photon"),
+    ("Material", "sample_interacting_element_photon"),
+    ("Material", "sample_interacting_nuclide_neutron"),
     ("Material", "unified_energy_grid_neutron"),
     ("NeutronSource", "sample"),
     ("NeutronSource", "sample_n"),

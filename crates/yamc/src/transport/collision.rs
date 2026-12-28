@@ -70,7 +70,7 @@ impl<T: Tracker> Walk<'_, T> {
     ) {
         let Some((_, name, nuclide, _, id)) = collision_data else {
             // Use slower method to get nuclide name for error message
-            let name = material.sample_interacting_nuclide(self.particle.energy, self.rng);
+            let name = material.sample_interacting_nuclide_neutron(self.particle.energy, self.rng);
             panic!("Nuclide {name} not found in material data");
         };
         let struck = Struck {
