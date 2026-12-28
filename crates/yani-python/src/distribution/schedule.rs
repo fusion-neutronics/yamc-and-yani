@@ -29,7 +29,9 @@ use super::source::PyNeutronSource;
 #[cfg(feature = "transport")]
 use yamc_nuclide::config::ChainUse;
 #[cfg(feature = "transport")]
-use yani_transmute::uncertainty::SpreadAccumulator;
+use yani_transmute::n1s_dose::{time_corrected_dose, CampaignTally};
+#[cfg(feature = "transport")]
+use yani_transmute::n1s_uncertainty::TcfEnsemble;
 
 /// Extract a duration -- either a plain number of seconds or a `(value, unit)`
 /// tuple -- from a Python object and convert it to seconds via the core unit
@@ -1101,271 +1103,57 @@ impl PyPulseSchedule {
         let cumulative = self.schedule.cumulative_times();
         let times: Vec<f64> = tcf_indices.iter().map(|&t| cumulative[t - 1]).collect();
 
-        let n_steps = tcf_indices.len();
-        let mut total_mean: Vec<Vec<f64>> = Vec::new();
-        let mut total_var: Vec<Vec<f64>> = Vec::new();
-        let mut by_nuclide: BTreeMap<String, Vec<Vec<f64>>> = BTreeMap::new();
-        // Each campaign's tally and rate history, for the replicas below.
-        type Campaign = (Vec<String>, usize, Vec<f64>, Vec<f64>, Vec<f64>);
-        let mut campaigns: Vec<Campaign> = Vec::new();
-
-        for (src_idx, (src_obj, _)) in distinct.iter().enumerate() {
-            let tr = &per_source[src_idx];
-            let (nuclides, n_scores, mean, standard_deviation) = extract_tally(tr)?;
-
-            // This source's rate history: its own steps carry their rate, every
-            // other step (cooldowns and other campaigns) contributes 0.
-            let src_bound = src_obj.bind(py);
-            let core_steps = self.schedule.steps();
-            let source_rates: Vec<f64> = self
-                .sources
-                .iter()
-                .enumerate()
-                .map(|(i, s)| match s {
-                    Some(o) if o.bind(py).is(src_bound) => core_steps[i].rate,
-                    _ => 0.0,
-                })
-                .collect();
-
-            let tcf =
-                yani_decay::time_correction_factors(&nuclides, &timesteps, &source_rates, &chain)
-                    .map_err(PyValueError::new_err)?;
-            if data_uncertainty.is_some() {
-                campaigns.push((
-                    nuclides.clone(),
-                    n_scores,
-                    mean.clone(),
-                    standard_deviation.clone(),
-                    source_rates.clone(),
-                ));
-            }
-
-            let (summed_means, summed_stds) = yani_decay::apply_time_correction(
-                &mean,
-                &standard_deviation,
-                &nuclides,
-                n_scores,
-                &tcf,
-                &tcf_indices,
-                true,
-            )
-            .map_err(PyValueError::new_err)?;
-
-            let (per_nuc_means, _) = yani_decay::apply_time_correction(
-                &mean,
-                &standard_deviation,
-                &nuclides,
-                n_scores,
-                &tcf,
-                &tcf_indices,
-                false,
-            )
-            .map_err(PyValueError::new_err)?;
-
-            // Accumulate the summed-over-nuclide dose (means add, variances add).
-            if total_mean.is_empty() {
-                total_mean = summed_means;
-                total_var = summed_stds
-                    .iter()
-                    .map(|row| row.iter().map(|&v| v * v).collect())
-                    .collect();
-            } else {
-                for (r, row) in summed_means.iter().enumerate() {
-                    if row.len() != total_mean[r].len() {
-                        return Err(PyValueError::new_err(
-                            "per-source tally results have mismatched bin counts; \
-                             all runs must use the same tally shape and parent_nuclides",
-                        ));
-                    }
-                    for (k, &v) in row.iter().enumerate() {
-                        total_mean[r][k] += v;
-                    }
-                }
-                for (r, row) in summed_stds.iter().enumerate() {
-                    for (k, &v) in row.iter().enumerate() {
-                        total_var[r][k] += v * v;
-                    }
-                }
-            }
-
-            // Per-nuclide breakdown (mean only): slice parent -> (score*em).
-            // Skipped when there are no parent nuclides (empty-filter zero
-            // result): there is nothing to break down, and it avoids dividing
-            // the row length by zero parents.
-            let n_parent = nuclides.len();
-            for (r, row) in per_nuc_means.iter().enumerate().filter(|_| n_parent > 0) {
-                let stride = row.len() / n_parent;
-                for (p, name) in nuclides.iter().enumerate() {
-                    let slice = &row[p * stride..(p + 1) * stride];
-                    let entry = by_nuclide
-                        .entry(name.clone())
-                        .or_insert_with(|| vec![vec![0.0; stride]; n_steps]);
-                    for (k, &v) in slice.iter().enumerate() {
-                        entry[r][k] += v;
-                    }
-                }
-            }
-        }
-
-        let total_std: Vec<Vec<f64>> = total_var
+        let steps = self.schedule.steps();
+        let campaigns = distinct
             .iter()
-            .map(|row| row.iter().map(|&v| v.sqrt()).collect())
-            .collect();
-
-        // The time correction's nuclear-data uncertainty: each replica's TCFs
-        // applied to the same tallies, and the spread taken per bin.
-        let mut data_standard_deviation = None;
-        let mut data_standard_deviation_standard_error = None;
-        let mut data_standard_deviation_correlated = None;
-        let mut total_standard_deviation = None;
-        let mut total_standard_deviation_correlated = None;
-        let mut data_uncertainty_info = None;
-        if let Some(request) = data_uncertainty {
-            let emitters = campaigns.first().map(|c| c.0.clone()).unwrap_or_default();
-            let rates: Vec<Vec<f64>> = campaigns.iter().map(|c| c.4.clone()).collect();
-            let ensemble = yani_transmute::n1s_uncertainty::time_correction_factor_ensemble(
-                &emitters,
-                &timesteps,
-                &rates,
-                &chain,
-                &request.inner,
-            )
-            .map_err(PyValueError::new_err)?;
-            // Running moments per (row, bin): replicas never held all at once.
-            // Each bin's sigma and the standard error of that sigma.
-            type Spread = (Vec<Vec<f64>>, Vec<Vec<f64>>);
-            let spread =
-                |replicas: &[yani_transmute::n1s_uncertainty::ReplicaTcfs]| -> PyResult<Spread> {
-                    let mut acc: Vec<Vec<SpreadAccumulator>> = total_mean
-                        .iter()
-                        .map(|r| vec![SpreadAccumulator::default(); r.len()])
-                        .collect();
-                    for tcfs in replicas {
-                        let mut rows: Vec<Vec<f64>> =
-                            total_mean.iter().map(|r| vec![0.0; r.len()]).collect();
-                        for ((nuclides, n_scores, mean, standard_deviation, _), tcf) in
-                            campaigns.iter().zip(tcfs)
-                        {
-                            let (corrected, _) = yani_decay::apply_time_correction(
-                                mean,
-                                standard_deviation,
-                                nuclides,
-                                *n_scores,
-                                tcf,
-                                &tcf_indices,
-                                true,
-                            )
-                            .map_err(PyValueError::new_err)?;
-                            for (row, c) in rows.iter_mut().zip(corrected) {
-                                for (v, x) in row.iter_mut().zip(c) {
-                                    *v += x;
-                                }
-                            }
-                        }
-                        for (a, row) in acc.iter_mut().zip(rows) {
-                            for (a, x) in a.iter_mut().zip(row) {
-                                a.update(x);
-                            }
-                        }
-                    }
-                    let sigma = acc
-                        .iter()
-                        .map(|row| {
-                            row.iter()
-                                .map(SpreadAccumulator::standard_deviation)
-                                .collect()
-                        })
-                        .collect();
-                    let se = acc
-                        .iter()
-                        .map(|row| {
-                            row.iter()
-                                .map(|a| a.standard_deviation_standard_error().unwrap_or(f64::NAN))
-                                .collect()
-                        })
-                        .collect();
-                    Ok((sigma, se))
-                };
-            let with_transport = |data: &[Vec<f64>]| -> Vec<Vec<f64>> {
-                data.iter()
-                    .zip(&total_std)
-                    .map(|(d, s)| {
-                        d.iter()
-                            .zip(s)
-                            .map(|(d, s)| (d * d + s * s).sqrt())
-                            .collect()
+            .zip(&per_source)
+            .map(|((source, _), tally)| {
+                let source = source.bind(py);
+                // The source's own steps carry their rate, and every other
+                // step (cooldowns and other campaigns) contributes none.
+                let source_rates = self
+                    .sources
+                    .iter()
+                    .zip(steps)
+                    .map(|(s, step)| match s {
+                        Some(s) if s.bind(py).is(source) => step.rate,
+                        _ => 0.0,
                     })
-                    .collect()
-            };
-            let (data, data_se) = spread(&ensemble.replicas)?;
-            let data_correlated = if ensemble.replicas_correlated == ensemble.replicas {
-                data.clone()
-            } else {
-                spread(&ensemble.replicas_correlated)?.0
-            };
-            let total = with_transport(&data);
-            let total_correlated = with_transport(&data_correlated);
-            let info = PyDict::new(py);
-            info.set_item(
-                "half_lives_perturbed",
-                ensemble
-                    .half_lives_perturbed
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )?;
-            info.set_item(
-                "no_half_life_uncertainty",
-                ensemble
-                    .no_half_life_uncertainty
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )?;
-            info.set_item(
-                "half_life_uncertainty_not_carried",
-                ensemble
-                    .half_life_uncertainty_not_carried
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )?;
-            info.set_item(
-                "decay_photon_normalisations_perturbed",
-                ensemble
-                    .decay_photon_normalisations_perturbed
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )?;
-            info.set_item(
-                "decay_photon_spectra_folded",
-                ensemble.decay_photon_spectra_folded.clone(),
-            )?;
-            info.set_item("samples", ensemble.replicas.len())?;
-            info.set_item("converged", ensemble.converged)?;
-            info.set_item("convergence", ensemble.convergence)?;
-            info.set_item("hit_cap", ensemble.hit_cap)?;
-            info.set_item("stopped_early", ensemble.stopped_early)?;
-            info.set_item(
-                "unconverged",
-                crate::data_uncertainty::unconverged_to_list(py, &ensemble.unconverged)?,
-            )?;
-            info.set_item("sources", ensemble.sources.clone())?;
-            info.set_item("not_perturbed", ensemble.not_perturbed.clone())?;
-            data_standard_deviation = Some(shape_rows(py, data, single)?);
-            data_standard_deviation_standard_error = Some(shape_rows(py, data_se, single)?);
-            data_standard_deviation_correlated = Some(shape_rows(py, data_correlated, single)?);
-            total_standard_deviation = Some(shape_rows(py, total, single)?);
-            total_standard_deviation_correlated = Some(shape_rows(py, total_correlated, single)?);
-            data_uncertainty_info = Some(info.into_any().unbind());
-        }
+                    .collect();
+                campaign_tally(tally, source_rates)
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let dose = time_corrected_dose(
+            &campaigns,
+            &timesteps,
+            &tcf_indices,
+            &chain,
+            data_uncertainty.as_ref().map(|request| &request.inner),
+        )
+        .map_err(PyValueError::new_err)?;
+
+        let rows = |rows| shape_rows(py, rows, single).map(Some);
+        let (data, info) = match dose.data {
+            Some(d) => (
+                [
+                    rows(d.standard_deviation)?,
+                    rows(d.standard_error)?,
+                    rows(d.standard_deviation_correlated)?,
+                    rows(d.total)?,
+                    rows(d.total_correlated)?,
+                ],
+                Some(ensemble_dict(py, &d.ensemble)?.into_any().unbind()),
+            ),
+            None => Default::default(),
+        };
+        let [data_standard_deviation, data_standard_deviation_standard_error, data_standard_deviation_correlated, total_standard_deviation, total_standard_deviation_correlated] =
+            data;
 
         // Shape the output: drop the step dimension for a single int selection.
         let (nuclides, by_nuclide) =
-            nuclide_array(py, by_nuclide, &row_shape(&total_mean, single))?;
-        let mean_obj = shape_rows(py, total_mean, single)?;
-        let std_obj = shape_rows(py, total_std, single)?;
+            nuclide_array(py, dose.by_nuclide, &row_shape(&dose.mean, single))?;
+        let mean_obj = shape_rows(py, dose.mean, single)?;
+        let std_obj = shape_rows(py, dose.standard_deviation, single)?;
         let times_obj: Py<PyAny> = if single {
             times[0].into_pyobject(py)?.into_any().unbind()
         } else {
@@ -1383,7 +1171,7 @@ impl PyPulseSchedule {
             data_standard_deviation_correlated,
             total_standard_deviation,
             total_standard_deviation_correlated,
-            data_uncertainty_info,
+            data_uncertainty_info: info,
             activation_standard_deviation: None,
             units,
             volumes,
@@ -1672,9 +1460,9 @@ fn dose_units(tr: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, Option<Vec<f64>>)
 }
 
 #[cfg(feature = "transport")]
-/// Pull (parent_nuclides, n_scores, mean, standard_deviation) off a tally result via its
+/// A campaign's tally with the rates it ran at, read off a tally result by its
 /// public attributes (so this stays decoupled from the core Tally internals).
-fn extract_tally(tr: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, usize, Vec<f64>, Vec<f64>)> {
+fn campaign_tally(tr: &Bound<'_, PyAny>, source_rates: Vec<f64>) -> PyResult<CampaignTally> {
     let tally = tr.getattr("tally")?;
     let nuclides: Vec<String> = tally
         .getattr("parent_nuclides")?
@@ -1686,9 +1474,49 @@ fn extract_tally(tr: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, usize, Vec<f64
             )
         })?;
     let scores: Vec<String> = tally.getattr("scores")?.extract()?;
-    let mean: Vec<f64> = tr.getattr("mean")?.extract()?;
-    let standard_deviation: Vec<f64> = tr.getattr("standard_deviation")?.extract()?;
-    Ok((nuclides, scores.len(), mean, standard_deviation))
+    Ok(CampaignTally {
+        nuclides,
+        n_scores: scores.len(),
+        mean: tr.getattr("mean")?.extract()?,
+        standard_deviation: tr.getattr("standard_deviation")?.extract()?,
+        source_rates,
+    })
+}
+
+#[cfg(feature = "transport")]
+/// What a dose's nuclear-data uncertainty drew and held, as a dict.
+fn ensemble_dict<'py>(py: Python<'py>, e: &TcfEnsemble) -> PyResult<Bound<'py, PyDict>> {
+    let info = PyDict::new(py);
+    for (key, nuclides) in [
+        ("half_lives_perturbed", &e.half_lives_perturbed),
+        ("no_half_life_uncertainty", &e.no_half_life_uncertainty),
+        (
+            "half_life_uncertainty_not_carried",
+            &e.half_life_uncertainty_not_carried,
+        ),
+        (
+            "decay_photon_normalisations_perturbed",
+            &e.decay_photon_normalisations_perturbed,
+        ),
+    ] {
+        info.set_item(key, nuclides.iter().collect::<Vec<_>>())?;
+    }
+    info.set_item(
+        "decay_photon_spectra_folded",
+        e.decay_photon_spectra_folded.clone(),
+    )?;
+    info.set_item("samples", e.replicas.len())?;
+    info.set_item("converged", e.converged)?;
+    info.set_item("convergence", e.convergence)?;
+    info.set_item("hit_cap", e.hit_cap)?;
+    info.set_item("stopped_early", e.stopped_early)?;
+    info.set_item(
+        "unconverged",
+        crate::data_uncertainty::unconverged_to_list(py, &e.unconverged)?,
+    )?;
+    info.set_item("sources", &e.sources)?;
+    info.set_item("not_perturbed", &e.not_perturbed)?;
+    Ok(info)
 }
 
 #[cfg(feature = "transport")]

@@ -34,6 +34,7 @@ mod joint_fit;
 mod material_transmute;
 pub mod missing_splits;
 pub mod multigroup;
+pub mod n1s_dose;
 pub mod n1s_uncertainty;
 pub mod nearest_correlation;
 pub mod processing;
