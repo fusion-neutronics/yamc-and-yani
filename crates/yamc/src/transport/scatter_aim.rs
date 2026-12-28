@@ -713,6 +713,20 @@ trait Ray {
     fn cut(&mut self, _cell: usize, _s: f64, _d: f64) {}
 }
 
+impl<S: Fn(usize, f64) -> f64> Ray for &mut BackwardRay<'_, S> {
+    fn reach(&self, cell: usize, s: f64) -> f64 {
+        (**self).reach(cell, s)
+    }
+
+    fn stretch(&mut self, cell: usize, s: f64, d: f64) -> bool {
+        (**self).stretch(cell, s, d)
+    }
+
+    fn cut(&mut self, cell: usize, s: f64, d: f64) {
+        (**self).cut(cell, s, d);
+    }
+}
+
 impl<F: FnMut(usize, f64, f64) -> bool> Ray for F {
     fn stretch(&mut self, cell: usize, s: f64, d: f64) -> bool {
         self(cell, s, d)
@@ -869,6 +883,123 @@ impl<S: Fn(usize, f64) -> f64> Ray for SightRay<'_, S> {
             }
         }
         go
+    }
+}
+
+/// A ray of [`ScatterAimSetup::see_from`] followed backward: out from the
+/// point it aims at in the target's box, heading for the voxel. The optical
+/// depth between two points is the same either way, so it finds what a
+/// [`SightRay`] would. Which is cheaper depends on where the voxel is. In a
+/// shield a ray followed from the voxel stops almost at once. In a cell
+/// bounded by free-form surfaces it searches them for a crossing first, and
+/// most rays from there see nothing because of a shield near the target,
+/// where one followed backward stops before it meets those surfaces. On the
+/// full-density tokamak (`tools/vr_suite`), following the rays of such cells
+/// backward cut the setup's CPU time for photons from 478 s to about 173 s;
+/// following every ray so made the neutrons' ten times longer.
+struct BackwardRay<'a, S: Fn(usize, f64) -> f64> {
+    /// Total cross section in a cell at an energy.
+    sigma: S,
+    /// The target's cell, for a cell target.
+    target_cell: Option<usize>,
+    /// How far back the ray leaves the target's box, and how far back the
+    /// point in the voxel is (no nearer).
+    skip: f64,
+    far: f64,
+    /// Per group: the energy judged at, the streaming importance to reach,
+    /// the target's scale.
+    energy: &'a [f64],
+    need: &'a [f64],
+    scale: &'a [f64],
+    /// Per group: whether the target can still be in sight, the optical
+    /// depth between the box and here, and the expected uncollided length in
+    /// the target of a particle entering the box where the ray leaves it (so
+    /// far, inside the box).
+    act: &'a mut [bool],
+    tau: &'a mut [f64],
+    len: &'a mut [f64],
+    /// Whether the ray got back to the voxel's point.
+    arrived: bool,
+}
+
+impl<S: Fn(usize, f64) -> f64> BackwardRay<'_, S> {
+    /// Puts a stretch of length `l` in `cell`, inside the box, before what
+    /// `len` holds: a particle crosses it first.
+    fn precede(&mut self, cell: usize, l: f64) {
+        for g in 0..self.act.len() {
+            if !self.act[g] {
+                continue;
+            }
+            let sigma = (self.sigma)(cell, self.energy[g]);
+            let kept = (-sigma * l).exp();
+            let through = if self.target_cell.is_some_and(|c| c != cell) {
+                0.0
+            } else if sigma * l > 1e-9 {
+                (1.0 - kept) / sigma
+            } else {
+                l
+            };
+            self.len[g] = through + kept * self.len[g];
+        }
+    }
+
+    /// The optical depth past the box at which group `g` no longer sees the
+    /// target.
+    fn limit(&self, g: usize) -> f64 {
+        (self.len[g] * self.scale[g] / self.need[g])
+            .ln()
+            .min(TRACE_TAU)
+    }
+
+    /// Per group, whether the target is in sight, once the walk is over.
+    fn sees(&self, g: usize) -> bool {
+        self.arrived && self.act[g]
+    }
+}
+
+impl<S: Fn(usize, f64) -> f64> Ray for BackwardRay<'_, S> {
+    /// Never past the voxel's point; past the box, no further than where the
+    /// stretch's own cross section rules every group out.
+    fn reach(&self, cell: usize, s: f64) -> f64 {
+        let left = self.far - s;
+        if s < self.skip {
+            return left;
+        }
+        let mut reach = 0.0_f64;
+        for g in (0..self.act.len()).filter(|&g| self.act[g]) {
+            let sigma = (self.sigma)(cell, self.energy[g]);
+            if sigma <= 0.0 {
+                return left;
+            }
+            reach = reach.max((self.limit(g) - self.tau[g]) / sigma);
+        }
+        // Rounding in the optical depths summed along the stretch.
+        (reach * (1.0 + 1e-9) + 1e-9).min(left)
+    }
+
+    fn stretch(&mut self, cell: usize, s: f64, d: f64) -> bool {
+        let end = (s + d).min(self.far);
+        let inside = end.min(self.skip) - s;
+        if inside > 0.0 {
+            self.precede(cell, inside);
+        }
+        if end < self.skip {
+            return true;
+        }
+        let past = (end - s.max(self.skip)).max(0.0);
+        for g in 0..self.act.len() {
+            if self.act[g] {
+                self.tau[g] += (self.sigma)(cell, self.energy[g]) * past;
+                // Written so that a length of zero rules the group out.
+                self.act[g] = self.tau[g] <= self.limit(g);
+            }
+        }
+        self.arrived = end >= self.far - 1e-9;
+        !self.arrived && self.act.contains(&true)
+    }
+
+    fn cut(&mut self, cell: usize, s: f64, d: f64) {
+        self.stretch(cell, s, d);
     }
 }
 
@@ -1850,7 +1981,9 @@ impl ScatterAimSetup {
     /// rays: from [`SIGHT_POINTS`] points in it, each toward
     /// [`SIGHT_TARGET_POINTS`] points in the targets' boxes, drawn from
     /// the voxel alone. One geometry walk per ray for all the groups still
-    /// open, each with its own optical depth.
+    /// open, each with its own optical depth: from the voxel, or backward
+    /// from the target where the point lies in a cell with free-form
+    /// surfaces (see [`BackwardRay`]).
     #[allow(clippy::too_many_arguments)]
     fn see_from(
         &self,
@@ -1880,8 +2013,12 @@ impl ScatterAimSetup {
         let mut act = vec![false; groups];
         let mut tau = vec![0.0f64; groups];
         let mut len = vec![0.0f64; groups];
+        let mut beyond: Vec<(usize, f64)> = Vec::new();
         'search: for _ in 0..SIGHT_POINTS {
             let p = [0, 1, 2].map(|a| ll[a] + (idx[a] as f64 + next()) * w[a]);
+            let backward = geometry
+                .find_cell_index_in((p[0], p[1], p[2]), 0)
+                .is_some_and(|c| geometry.cells()[c].has_free_form);
             for k in 0..SIGHT_TARGET_POINTS {
                 if !open.contains(&true) {
                     break 'search;
@@ -1912,6 +2049,58 @@ impl ScatterAimSetup {
                     len[g] = 0.0;
                 }
                 if !any {
+                    continue;
+                }
+                if backward {
+                    // Backward from the point aimed at: first what lies beyond
+                    // it in the box, which the particle crosses last.
+                    beyond.clear();
+                    let rest = leave - n;
+                    if rest > 0.0 {
+                        walk(
+                            geometry,
+                            0,
+                            q,
+                            dir,
+                            Some(&mut neighbours),
+                            |cell: usize, s: f64, d: f64| {
+                                beyond.push((cell, d.min(rest - s)));
+                                s + d < rest
+                            },
+                        );
+                    }
+                    let mut ray = BackwardRay {
+                        sigma: |cell, energy| self.sigma_at(cell, energy),
+                        target_cell: target.cell,
+                        skip: n - enter,
+                        far: n,
+                        energy,
+                        need,
+                        scale,
+                        act: &mut act,
+                        tau: &mut tau,
+                        len: &mut len,
+                        arrived: false,
+                    };
+                    for &(cell, l) in beyond.iter().rev() {
+                        if l > 0.0 {
+                            ray.precede(cell, l);
+                        }
+                    }
+                    walk(
+                        geometry,
+                        0,
+                        q,
+                        dir.map(|x| -x),
+                        Some(&mut neighbours),
+                        &mut ray,
+                    );
+                    for g in 0..groups {
+                        if ray.sees(g) {
+                            seen[g] = true;
+                            open[g] = false;
+                        }
+                    }
                     continue;
                 }
                 let traced = act.clone();
@@ -2659,6 +2848,129 @@ mod tests {
             }
         }
         assert!(cut > 1_000 && close > 20, "{cut} cut short, {close} close");
+    }
+
+    /// A sight ray followed backward from the target finds what the ray
+    /// itself, followed from the voxel, would carry: through random stretches
+    /// of void and absorbing material before, in and past a target, a box or
+    /// a cell, with up to three groups needing streaming importances over many
+    /// decades, each group sees the target exactly when its expected
+    /// uncollided length there times its scale is what it needs, however
+    /// early the ray stopped.
+    #[test]
+    fn a_sight_ray_followed_backward_sees_what_the_ray_would() {
+        use rand::SeedableRng;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(17);
+        let (mut early, mut in_sight, mut inside_box) = (0, 0, 0);
+        for _ in 0..20_000 {
+            let groups = rng.random_range(1..=3);
+            // The voxel's point is at 0; the ray aims at `n`, in the box.
+            let enter = if rng.random_bool(0.1) {
+                0.0
+            } else {
+                rng.random_range(0.0..40.0)
+            };
+            let leave = enter + rng.random_range(0.1..20.0);
+            let n = rng.random_range(enter..leave);
+            let energy: Vec<f64> = (0..groups).map(|g| g as f64).collect();
+            let scale: Vec<f64> = (0..groups)
+                .map(|_| 10f64.powf(rng.random_range(-1.0..6.0)))
+                .collect();
+            let need: Vec<f64> = (0..groups)
+                .map(|g| (leave - enter) * scale[g] * 10f64.powf(rng.random_range(-9.0..0.0)))
+                .collect();
+            // Stretch k is cell k, its cross section per group, from
+            // `edge[k]` to `edge[k + 1]`.
+            let table: Vec<Vec<f64>> = (0..80)
+                .map(|_| {
+                    (0..groups)
+                        .map(|_| {
+                            if rng.random_bool(0.5) {
+                                0.0
+                            } else {
+                                10f64.powf(rng.random_range(-3.0..0.5))
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut edge = vec![0.0];
+            while *edge.last().unwrap() < leave {
+                edge.push(edge.last().unwrap() + rng.random_range(0.8..3.0));
+            }
+            let at = |x: f64| edge.iter().rposition(|&e| e <= x).unwrap();
+            // A box target, or the cell the ray aims at.
+            let target_cell = rng.random_bool(0.5).then(|| at(n));
+
+            let (mut act, mut tau, mut len) =
+                (vec![true; groups], vec![0.0; groups], vec![0.0; groups]);
+            let mut ray = BackwardRay {
+                sigma: |cell: usize, energy: f64| table[cell][energy as usize],
+                target_cell,
+                skip: n - enter,
+                far: n,
+                energy: &energy,
+                need: &need,
+                scale: &scale,
+                act: &mut act,
+                tau: &mut tau,
+                len: &mut len,
+                arrived: false,
+            };
+            for k in (at(n)..edge.len() - 1).rev() {
+                let l = edge[k + 1].min(leave) - edge[k].max(n);
+                if l > 0.0 {
+                    ray.precede(k, l);
+                }
+            }
+            // Walk as `walk` does: a boundary at or past the reach stops it.
+            let mut s = 0.0;
+            for k in (0..=at(n)).rev() {
+                let d = n - s - edge[k];
+                let reach = ray.reach(k, s);
+                if d >= reach {
+                    ray.cut(k, s, reach);
+                    break;
+                }
+                if !ray.stretch(k, s, d) {
+                    break;
+                }
+                s += d;
+            }
+            early += usize::from(!ray.arrived);
+            inside_box += usize::from(enter == 0.0 && ray.arrived);
+
+            for g in 0..groups {
+                // Forward from the voxel's point.
+                let (mut depth, mut before_box, mut length) = (0.0_f64, 0.0_f64, 0.0_f64);
+                for k in 0..edge.len() - 1 {
+                    let sigma = table[k][g];
+                    let (a, b) = (edge[k].max(enter), edge[k + 1].min(leave));
+                    if b > a && target_cell.is_none_or(|c| c == k) {
+                        let l = b - a;
+                        let through = if sigma * l > 1e-9 {
+                            (1.0 - (-sigma * l).exp()) / sigma
+                        } else {
+                            l
+                        };
+                        length += (-(depth + sigma * (a - edge[k]))).exp() * through;
+                    }
+                    before_box += sigma * (edge[k + 1].min(enter) - edge[k]).max(0.0);
+                    depth += sigma * (edge[k + 1] - edge[k]);
+                }
+                let ratio = length * scale[g] / need[g];
+                if (ratio - 1.0).abs() < 1e-6 || (before_box - TRACE_TAU).abs() < 1e-6 {
+                    continue;
+                }
+                let truth = ratio > 1.0 && before_box < TRACE_TAU;
+                assert_eq!(ray.sees(g), truth, "group {g}: {ratio} of its need");
+                in_sight += usize::from(truth);
+            }
+        }
+        assert!(
+            early > 1_000 && in_sight > 1_000 && inside_box > 100,
+            "{early} stopped early, {in_sight} in sight, {inside_box} from inside the box"
+        );
     }
 
     /// The voxels around one are itself and those a step away along each
