@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use std::sync::Arc;
 use yamc_particle::particle::ParticleType;
+use yamc_plot::{PlotGeometry, SliceBins, TallyPlot, TallyPlotOptions};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{
     DoseCoefficients, EnergyBins, EnergyFunction, Response, Score, Tally, TallyInputs,
@@ -998,7 +999,8 @@ impl PyTally {
     /// Args:
     ///     geometry: Optional Geometry or MeshGeometry for outline overlay.
     ///     basis: Initial slice plane ("xy", "xz", or "yz").
-    ///     slice_coord: Initial slice coordinate (default: mesh center).
+    ///     slice_coord: Initial slice coordinate (default: mesh center). The
+    ///         plot opens at the embedded slice nearest to it.
     ///     slices: Which slices to embed. ``None`` = just the initial slice,
     ///         a list of ints = specific bin indices, ``"all"`` = every bin.
     ///     score_index: Which score to display.
@@ -1041,369 +1043,64 @@ impl PyTally {
         font_size: usize,
         show_colorbar: bool,
     ) -> PyResult<crate::ui::PyInteractiveTallyPlot> {
-        use crate::ui::parse_contour_kwargs;
-        use crate::ui::{
-            build_interactive_tally_html, EmbeddedSlice, InteractiveTallyParams, MeshMeta,
-            PyInteractiveTallyPlot,
-        };
-
-        // Validate basis
-        if !["xy", "xz", "yz"].contains(&basis) {
-            return Err(PyValueError::new_err("basis must be 'xy', 'xz', or 'yz'"));
-        }
-        let length_scale = yamc_plot::axis_unit_scale(axis_units).map_err(PyValueError::new_err)?;
-
-        // Get mesh info
-        let mesh_filter = self.inner.get_mesh_filter().ok_or_else(|| {
-            PyValueError::new_err("tally has no mesh (pass mesh= to the Tally constructor)")
-        })?;
-        let mesh = mesh_filter.rectangular_mesh().ok_or_else(|| {
-            PyValueError::new_err("mesh slice plotting requires a rectangular mesh")
-        })?;
-        let ll = mesh.lower_left();
-        let ur = mesh.upper_right();
-        let dim = mesh.shape();
-        let width = mesh.width();
-
-        let (_, _, fixed_axis, _, _, _) = crate::id_map_helper::basis_axes(basis).unwrap();
-        let fixed_dim = dim[fixed_axis];
-
-        // Determine which slice bin indices to embed
-        let slice_indices: Vec<usize> = if let Some(s) = slices {
-            if let Ok(s_str) = s.extract::<String>() {
-                if s_str == "all" {
-                    (0..fixed_dim).collect()
-                } else {
+        let slices = match slices {
+            None => SliceBins::Initial,
+            Some(s) => match (s.extract::<String>(), s.extract::<Vec<usize>>()) {
+                (Ok(all), _) if all == "all" => SliceBins::All,
+                (Err(_), Ok(bins)) => SliceBins::Bins(bins),
+                _ => {
                     return Err(PyValueError::new_err(
                         "slices must be None, 'all', or a list of ints",
-                    ));
+                    ))
                 }
-            } else if let Ok(s_list) = s.extract::<Vec<usize>>() {
-                s_list
-            } else {
-                return Err(PyValueError::new_err(
-                    "slices must be None, 'all', or a list of ints",
-                ));
-            }
-        } else {
-            // Default: single center slice
-            let coord = slice_coord.unwrap_or((ll[fixed_axis] + ur[fixed_axis]) / 2.0);
-            let idx = ((coord - ll[fixed_axis]) / width[fixed_axis]).floor() as usize;
-            vec![idx.min(fixed_dim - 1)]
+            },
         };
-
-        // Parse value: str, list of str, or None (default: "mean")
-        let values: Vec<String> = if let Some(val) = value {
-            if let Ok(s) = val.extract::<String>() {
-                vec![s]
-            } else if let Ok(list) = val.extract::<Vec<String>>() {
-                if list.is_empty() {
-                    return Err(PyValueError::new_err("value list must not be empty"));
-                }
-                list
-            } else {
-                return Err(PyValueError::new_err(
-                    "value must be a string or list of strings ('mean', 'standard_deviation', 'relative_error')",
-                ));
-            }
-        } else {
-            vec!["mean".to_string()]
+        let values = match value {
+            None => vec!["mean".to_string()],
+            Some(v) => match v.extract::<String>() {
+                Ok(one) => vec![one],
+                Err(_) => v.extract::<Vec<String>>().map_err(|_| {
+                    PyValueError::new_err(
+                        "value must be a string or list of strings ('mean', 'standard_deviation', 'relative_error')",
+                    )
+                })?,
+            },
         };
-        let display_value = &values[0];
-
-        // Extract slices for the display value (heatmap)
-        let raw_slices = self
-            .inner
-            .extract_mesh_slices(
-                basis,
-                &slice_indices,
+        let geometry = geometry.map(plot_geometry).transpose()?;
+        let plot = TallyPlot::new(
+            &self.inner,
+            geometry.as_ref(),
+            TallyPlotOptions {
+                basis: basis.to_string(),
+                slice_coord,
+                slices,
                 score_index,
                 energy_index,
-                display_value,
-            )
-            .map_err(super::mesh_error)?;
-
-        // Extract slices for extra values (tooltip only)
-        let mut extra_value_slices: Vec<(String, Vec<(usize, Vec<f64>)>)> = Vec::new();
-        for v in &values[1..] {
-            let extra = self
-                .inner
-                .extract_mesh_slices(basis, &slice_indices, score_index, energy_index, v)
-                .map_err(super::mesh_error)?;
-            extra_value_slices.push((v.clone(), extra));
+                values,
+                colorscale: colorscale.to_string(),
+                log_scale,
+                outline: outline.map(str::to_string),
+                contour: crate::ui::parse_contour_kwargs(contour_kwargs)?,
+                resolution: resolution.unwrap_or(crate::id_map_helper::PLOT_PIXELS),
+                axis_units: axis_units.to_string(),
+                title: title.map(str::to_string),
+                colorbar_title: colorbar_title.map(str::to_string),
+                scaling_factor,
+                font_size,
+                show_colorbar,
+            },
+        )
+        .map_err(super::mesh_error)?;
+        if let Some(warning) = plot.size_warning() {
+            py.import("warnings")?.call_method1("warn", (warning,))?;
         }
-
-        // Size warning
-        let extra_bytes: usize = extra_value_slices
-            .iter()
-            .flat_map(|(_, slices)| slices.iter().map(|(_, d)| d.len() * 8))
-            .sum();
-        let total_bytes: usize =
-            raw_slices.iter().map(|(_, d)| d.len() * 8).sum::<usize>() + extra_bytes;
-        let total_mb = total_bytes as f64 / (1024.0 * 1024.0);
-        // base64 is ~4/3 of raw + HTML overhead
-        let est_html_mb = total_mb * 1.4 + 0.5;
-        if est_html_mb > 16.0 {
-            pyo3::Python::attach(|py| {
-                let warnings = py.import("warnings").ok();
-                if let Some(w) = warnings {
-                    let _ = w.call_method1(
-                        "warn",
-                        (format!(
-                            "Embedding {} slices will produce ~{:.0} MB HTML. Consider reducing slices.",
-                            slice_indices.len(),
-                            est_html_mb
-                        ),),
-                    );
-                }
-            });
-        }
-
-        let embedded_slices: Vec<EmbeddedSlice> = raw_slices
-            .into_iter()
-            .map(|(bin_idx, data)| EmbeddedSlice {
-                basis: basis.to_string(),
-                bin_index: bin_idx,
-                data,
-            })
-            .collect();
-
-        // Build extra value slices for tooltip
-        let extra_values: Vec<crate::ui::ExtraValueSlices> = extra_value_slices
-            .into_iter()
-            .map(|(vname, raw)| crate::ui::ExtraValueSlices {
-                value_name: vname,
-                slices: raw
-                    .into_iter()
-                    .map(|(bin_idx, data)| EmbeddedSlice {
-                        basis: basis.to_string(),
-                        bin_index: bin_idx,
-                        data,
-                    })
-                    .collect(),
-            })
-            .collect();
-
-        let initial_slice_index = slice_indices[0].min(fixed_dim - 1);
-
-        // Parse contour kwargs
-        let contour = parse_contour_kwargs(contour_kwargs)?;
-
-        // Build geometry JSON if provided. The optional surface_table
-        // carries names for the surface-hover tooltip; only populated for
-        // CSG geometries (mesh has no CSG surfaces to walk).
-        let (geometry_json, geometry_kind, cell_names, material_names, surface_table) = {
-            let csg_geom: Option<pyo3::PyRef<'_, PyGeometry>> =
-                geometry.and_then(|g| g.extract().ok());
-            #[cfg(feature = "mesh")]
-            let mesh_geom: Option<pyo3::PyRef<'_, PyMeshGeometry>> = if csg_geom.is_none() {
-                geometry.and_then(|g| g.extract().ok())
-            } else {
-                None
-            };
-            #[cfg(not(feature = "mesh"))]
-            let mesh_geom: Option<()> = None;
-
-            if geometry.is_some() && csg_geom.is_none() && mesh_geom.is_none() {
-                return Err(PyTypeError::new_err(
-                    "geometry must be a Geometry or MeshGeometry instance",
-                ));
-            }
-
-            if let Some(ref g) = csg_geom {
-                use yamc::geometry::conversion::geometry_to_csg;
-                let csg = geometry_to_csg(&g.inner);
-                let json = serde_json::to_string(&csg)
-                    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-                // Collect names
-                let mut cn = std::collections::HashMap::new();
-                let mut mn = std::collections::HashMap::new();
-                for cell in &g.inner.cells {
-                    let cid = cell.cell_id.map(|id| id as i32).unwrap_or(-1);
-                    if let Some(name) = &cell.name {
-                        cn.entry(cid).or_insert_with(|| name.clone());
-                    }
-                    if let Some(mat) = cell
-                        .material_idx
-                        .and_then(|i| g.inner.materials.get(i as usize))
-                    {
-                        let mid = mat.get_material_id().map(|id| id as i32).unwrap_or(-1);
-                        if let Some(name) = mat.get_name() {
-                            mn.entry(mid).or_insert_with(|| name.to_string());
-                        }
-                    }
-                }
-                let surface_table = yamc_plot::build_surface_table(&csg);
-                (Some(json), Some("csg"), cn, mn, Some(surface_table))
-            } else if let Some(ref _m) = mesh_geom {
-                #[cfg(feature = "mesh")]
-                {
-                    use yamc::geometry::conversion::mesh_geometry_to_geo_mesh;
-                    let geo_mesh = mesh_geometry_to_geo_mesh(&_m.inner);
-                    let json = serde_json::to_string(&geo_mesh)
-                        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-                    let mut cn = std::collections::HashMap::new();
-                    let mut mn = std::collections::HashMap::new();
-                    for cell in &_m.inner.cells {
-                        let cid = cell.cell_id.map(|id| id as i32).unwrap_or(-1);
-                        if let Some(name) = &cell.name {
-                            cn.entry(cid).or_insert_with(|| name.clone());
-                        }
-                        if let Some(mat) = cell
-                            .material_idx
-                            .and_then(|i| _m.inner.materials.get(i as usize))
-                        {
-                            let mid = mat.get_material_id().map(|id| id as i32).unwrap_or(-1);
-                            if let Some(name) = mat.get_name() {
-                                mn.entry(mid).or_insert_with(|| name.to_string());
-                            }
-                        }
-                    }
-                    // Mesh has no CSG surfaces -- no surface_table.
-                    (Some(json), Some("mesh"), cn, mn, None)
-                }
-                #[cfg(not(feature = "mesh"))]
-                {
-                    (
-                        None,
-                        None,
-                        std::collections::HashMap::new(),
-                        std::collections::HashMap::new(),
-                        None,
-                    )
-                }
-            } else {
-                (
-                    None,
-                    None,
-                    std::collections::HashMap::new(),
-                    std::collections::HashMap::new(),
-                    None,
-                )
-            }
+        let mesh_engine = match &geometry {
+            Some(g) if g.kind == "mesh" => crate::ui::mesh_engine(py)?,
+            _ => None,
         };
-
-        // Build title
-        let fixed_label = match basis {
-            "xy" => "z",
-            "xz" => "y",
-            "yz" => "x",
-            _ => "?",
-        };
-        let slice_pos = slice_coord.unwrap_or((ll[fixed_axis] + ur[fixed_axis]) / 2.0);
-        let auto_title = format!(
-            "Tally {} ({} plane at {} = {:.4} {})",
-            display_value,
-            basis.to_uppercase(),
-            fixed_label,
-            slice_pos * length_scale,
-            axis_units
-        );
-        let title = title.unwrap_or(&auto_title).to_string();
-
-        let units = self.inner.derive_units();
-        let score_unit = units
-            .get(score_index)
-            .cloned()
-            .unwrap_or_else(|| "per source-particle".to_string());
-        let auto_cb_title = format!(
-            "{} [{}]",
-            self.inner
-                .name
-                .clone()
-                .unwrap_or_else(|| "Tally".to_string()),
-            score_unit
-        );
-        let colorbar_auto = colorbar_title.is_none();
-        let colorbar_title = colorbar_title.unwrap_or(&auto_cb_title).to_string();
-
-        let mesh_meta = MeshMeta {
-            lower_left: ll,
-            upper_right: ur,
-            shape: dim,
-            width,
-        };
-
-        // Precompute outline grid for the initial slice (instant first render)
-        let presampled_outline = if outline.is_some() {
-            use crate::id_map_helper::{cell_to_ids, generate_presampled_grid, IdMapParams};
-            let csg_geom: Option<pyo3::PyRef<'_, PyGeometry>> =
-                geometry.and_then(|g| g.extract().ok());
-            if let Some(ref g) = csg_geom {
-                let op = resolution.unwrap_or(400000);
-                let (h_idx, v_idx, _, _, _, _) = crate::id_map_helper::basis_axes(basis).unwrap();
-                let mesh_w_h = ur[h_idx] - ll[h_idx];
-                let mesh_w_v = ur[v_idx] - ll[v_idx];
-                let aspect = mesh_w_h / mesh_w_v;
-                let pv = (((op as f64) / aspect).sqrt().round() as usize).max(1);
-                let ph = (((op as f64) / (pv as f64)).round() as usize).max(1);
-                let center_h = (ll[h_idx] + ur[h_idx]) / 2.0;
-                let center_v = (ll[v_idx] + ur[v_idx]) / 2.0;
-                let fixed_coord =
-                    ll[fixed_axis] + width[fixed_axis] * (initial_slice_index as f64 + 0.5);
-                let origin = match basis {
-                    "xy" => (center_h, center_v, fixed_coord),
-                    "xz" => (center_h, fixed_coord, center_v),
-                    _ => (fixed_coord, center_h, center_v),
-                };
-                let params = IdMapParams {
-                    origin,
-                    width: (mesh_w_h, mesh_w_v),
-                    pixels: (ph, pv),
-                    basis: basis.to_string(),
-                };
-                let geom = &g.inner;
-                Some(generate_presampled_grid(&params, |point| {
-                    geom.find_cell(point)
-                        .map(|c| cell_to_ids(c, &geom.materials))
-                        .unwrap_or((-1, -1))
-                }))
-            } else {
-                None // Mesh geometry -- WASM handles it
-            }
-        } else {
-            None
-        };
-
-        let tally_params = InteractiveTallyParams {
-            initial_basis: basis.to_string(),
-            initial_slice_index,
-            colorscale: colorscale.to_string(),
-            log_scale,
-            outline: outline.map(|s| s.to_string()),
-            outline_color: contour.colors.clone(),
-            outline_thickness: contour.linewidths,
-            axis_units: axis_units.to_string(),
-            outline_pixels: resolution.unwrap_or(400000),
-            title,
-            colorbar_title,
-            colorbar_auto,
-            scaling_factor,
-            font_size,
-            show_colorbar,
-            display_value: display_value.clone(),
-        };
-
-        let mesh_engine = if geometry_kind == Some("mesh") {
-            crate::ui::mesh_engine(py)?
-        } else {
-            None
-        };
-        let html = build_interactive_tally_html(
-            geometry_json.as_deref(),
-            geometry_kind,
-            mesh_engine.as_ref(),
-            &mesh_meta,
-            &embedded_slices,
-            &extra_values,
-            &tally_params,
-            &cell_names,
-            &material_names,
-            presampled_outline.as_ref(),
-            surface_table.as_deref(),
-        );
-
-        Ok(PyInteractiveTallyPlot::new(html))
+        Ok(crate::ui::PyInteractiveTallyPlot::new(
+            plot.html(geometry.as_ref(), mesh_engine.as_ref()),
+        ))
     }
 
     #[gen_stub(skip)]
@@ -1536,4 +1233,32 @@ fn resolve_volume_name(mesh: &yamt::MeshGeometry, name: &str) -> PyResult<u32> {
         "No volume with material name \"{name}\". Known names: [{}]",
         known.join(", ")
     )))
+}
+
+/// What a tally plot draws of a `Geometry` or `MeshGeometry`.
+fn plot_geometry(geometry: &Bound<'_, PyAny>) -> PyResult<PlotGeometry> {
+    use crate::id_map_helper::cell_to_ids;
+    if let Ok(g) = geometry.extract::<PyRef<'_, PyGeometry>>() {
+        let inner = g.inner.clone();
+        return Ok(PlotGeometry::csg(
+            &yamc::geometry::conversion::geometry_to_csg(&inner),
+            inner.has_bodies(),
+            Some(Box::new(move |point| {
+                inner
+                    .find_cell(point)
+                    .map_or((-1, -1), |c| cell_to_ids(c, &inner.materials))
+            })),
+        ));
+    }
+    #[cfg(feature = "mesh")]
+    if let Ok(m) = geometry.extract::<PyRef<'_, PyMeshGeometry>>() {
+        let cells = m.inner.cells.iter();
+        return Ok(PlotGeometry::mesh(
+            &yamc::geometry::conversion::mesh_geometry_to_geo_mesh(&m.inner),
+            cells.map(|c| (c.cell_id.map_or(-1, |id| id as i32), c.name.as_deref())),
+        ));
+    }
+    Err(PyTypeError::new_err(
+        "geometry must be a Geometry or MeshGeometry instance",
+    ))
 }

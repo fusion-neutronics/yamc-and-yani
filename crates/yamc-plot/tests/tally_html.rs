@@ -70,6 +70,8 @@ fn make_params() -> InteractiveTallyParams {
         axis_units: "cm".into(),
         outline_pixels: 40_000,
         title: "test".into(),
+        title_auto: false,
+        has_bodies: false,
         colorbar_title: "flux".into(),
         colorbar_auto: false,
         scaling_factor: 1.0,

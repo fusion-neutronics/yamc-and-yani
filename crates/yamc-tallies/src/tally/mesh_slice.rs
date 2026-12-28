@@ -129,30 +129,8 @@ impl Tally {
             .rectangular_mesh()
             .ok_or("extract_mesh_slice requires a rectangular mesh")?;
 
-        let ll = mesh.lower_left();
-        let ur = mesh.upper_right();
-        let dim = mesh.shape();
-        let width = mesh.width();
-
-        // Determine fixed axis and (h_size, v_size) for this basis.
-        let (fixed_axis, h_size, _v_size) = Self::slice_geometry(basis, dim)?;
-
-        // Determine which bin along the fixed axis the coordinate falls in.
-        let fixed_dim = dim[fixed_axis];
-        let fixed_ll = ll[fixed_axis];
-        let fixed_ur = ur[fixed_axis];
-        let fixed_width = width[fixed_axis];
-
-        let coord = slice_coord.unwrap_or((fixed_ll + fixed_ur) / 2.0);
-
-        if coord < fixed_ll || coord >= fixed_ur {
-            return Err(format!(
-                "slice_coord {coord:.4} is outside mesh bounds [{fixed_ll:.4}, {fixed_ur:.4})"
-            ));
-        }
-
-        let fixed_index = ((coord - fixed_ll) / fixed_width).floor() as usize;
-        let fixed_index = fixed_index.min(fixed_dim - 1);
+        let (_, h_size, _) = Self::slice_geometry(basis, mesh.shape())?;
+        let fixed_index = Self::slice_bin(mesh, basis, slice_coord)?;
 
         // Reuse the multi-slice extractor (single slice) and reshape the
         // flat row-major buffer into the `Vec<Vec<f64>>` grid this
@@ -176,6 +154,26 @@ impl Tally {
             .collect::<Vec<_>>();
 
         Ok(values_2d)
+    }
+
+    /// The mesh bin along the axis `basis` holds fixed that `slice_coord` (the
+    /// mesh centre when `None`) falls in.
+    pub fn slice_bin(
+        mesh: &crate::RegularRectangularMesh,
+        basis: &str,
+        slice_coord: Option<f64>,
+    ) -> Result<usize, String> {
+        let dim = mesh.shape();
+        let (axis, _, _) = Self::slice_geometry(basis, dim)?;
+        let (lower, upper) = (mesh.lower_left()[axis], mesh.upper_right()[axis]);
+        let coord = slice_coord.unwrap_or((lower + upper) / 2.0);
+        if !(lower..upper).contains(&coord) {
+            return Err(format!(
+                "slice_coord {coord:.4} is outside mesh bounds [{lower:.4}, {upper:.4})"
+            ));
+        }
+        let bin = ((coord - lower) / mesh.width()[axis]).floor() as usize;
+        Ok(bin.min(dim[axis] - 1))
     }
 
     /// Resolve the slice geometry for a basis plane: the fixed axis index

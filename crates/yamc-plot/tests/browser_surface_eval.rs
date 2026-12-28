@@ -334,6 +334,8 @@ fn tally_params() -> InteractiveTallyParams {
         axis_units: "cm".into(),
         outline_pixels: 40_000,
         title: "test".into(),
+        title_auto: false,
+        has_bodies: false,
         colorbar_title: "flux".into(),
         colorbar_auto: false,
         scaling_factor: 1.0,
@@ -418,7 +420,7 @@ fn js_function<'a>(js: &'a str, name: &str) -> &'a str {
 
 /// `roots` and every top-level function of `js` they call, transitively, as
 /// JS that defines them.
-fn js_with(js: &str, roots: &[&str]) -> String {
+pub fn js_with(js: &str, roots: &[&str]) -> String {
     let names: Vec<&str> = js
         .match_indices("\nfunction ")
         .map(|(at, _)| {
@@ -446,7 +448,7 @@ fn js_with(js: &str, roots: &[&str]) -> String {
 }
 
 /// Runs `script` under Node and parses the JSON it prints.
-fn node(script: &str) -> Value {
+pub fn node(script: &str) -> Value {
     let mut child = Command::new("node")
         .arg("-")
         .stdin(Stdio::piped())

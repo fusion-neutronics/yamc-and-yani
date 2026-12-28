@@ -11,7 +11,7 @@
 //   PRESAMPLED_OUTLINE_B64 (+ _PH/_PV when non-null),
 //   OUTLINE_PIXELS, INITIAL_SLICE_BIN, NATIVE_BASIS,
 //   INITIAL_SCALING_FACTOR, INITIAL_FONT_SIZE, COLORSCALES,
-//   DISPLAY_VALUE, TITLE,
+//   DISPLAY_VALUE, TITLE, TITLE_AUTO, HAS_BODIES,
 //   let state = { … };
 //
 // And after this file: any conditional `{wasm_section}` (mesh path),
@@ -187,7 +187,7 @@ function renderHeatmap(sliceData, nH, nV, mask) {
   const d = img.data;
 
   // Compute data range (skip zeros/NaN/masked), apply scaling factor
-  const sf = state.scalingFactor;
+  const sf = displayScale();
   let dMin = Infinity, dMax = -Infinity;
   for (let k = 0; k < sliceData.length; k++) {
     if (mask && !mask[k]) continue;
@@ -728,7 +728,7 @@ canvas.addEventListener('mousemove', e => {
     if (state.currentSliceMask && !state.currentSliceMask[idx]) {
       valStr = '<br>value: no data';
     } else {
-      const val = state.currentSliceData[idx] * state.scalingFactor;
+      const val = state.currentSliceData[idx] * displayScale();
       valStr = '<br>' + DISPLAY_VALUE + ': ' + val.toExponential(4);
       // Show extra values (standard_deviation, relative_error, etc.)
       const sliceKey = state.basis === NATIVE_BASIS
@@ -843,11 +843,25 @@ document.getElementById('vmax-input').addEventListener('change', () => {
   renderFrame();
 });
 
+// What the displayed values are multiplied by: a relative error has no scale.
+function displayScale() {
+  return DISPLAY_VALUE === 'relative_error' ? 1 : state.scalingFactor;
+}
+
+// The title of the slice shown, unless the user gave one.
+function titleText() {
+  if (!TITLE_AUTO) return TITLE;
+  const axis = basisAxes(state.basis)[2];
+  const coord = MESH_LL[axis] + MESH_WIDTH[axis] * (state.sliceIdx + 0.5);
+  return `Tally ${DISPLAY_VALUE} (${state.basis.toUpperCase()} plane at ` +
+    `${basisLabels(state.basis)[2].toLowerCase()} = ${(coord * unitScale(state.units)).toFixed(4)} ${state.units})`;
+}
+
 // The colorbar label as shown: an auto label (made from the tally's unit)
 // carries the scaling factor, so scaled values never sit under the unscaled
 // unit alone. A label the user typed is shown as typed.
 function colorbarText() {
-  const sf = state.scalingFactor;
+  const sf = displayScale();
   return state.colorbarAuto && sf !== 1 ? `${state.colorbarLabel} × ${sf}` : state.colorbarLabel;
 }
 
@@ -991,7 +1005,7 @@ document.getElementById('download-btn').addEventListener('click', () => {
   const viewMaxV2 = state.originV + state.widthV / 2;
   const dims = SLICE_DIMS[state.basis];
   const nH = dims[0], nV = dims[1];
-  const sf = state.scalingFactor;
+  const sf = displayScale();
   const pxUseLog = state.logScale && state.dataMin > 0;
   const pxLogMin = pxUseLog ? Math.log10(state.dataMin) : state.dataMin;
   const pxLogMax = pxUseLog ? Math.log10(state.dataMax) : state.dataMax;
@@ -1094,7 +1108,7 @@ document.getElementById('download-btn').addEventListener('click', () => {
 
   // Title
   oc.fillStyle = '#222'; oc.font = (fs + 2) + 'px sans-serif'; oc.textAlign = 'center';
-  oc.fillText(TITLE, padL + plotW/2, 18);
+  oc.fillText(titleText(), padL + plotW/2, 18);
 
   // Ticks
   oc.fillStyle = '#222'; oc.strokeStyle = '#666'; oc.lineWidth = 1;
@@ -1300,11 +1314,14 @@ function unsampledSurfaceKinds(cells) {
   return [...kinds];
 }
 
-// The browser cannot re-sample outlines of a CSG geometry with such a surface
-// kind: no outline plotter is made, only the pre-rendered outline is shown (at
+// The browser cannot re-sample outlines of a CSG geometry with bodies or such a
+// surface kind: no outline plotter is made, only the pre-rendered outline is shown (at
 // the view it was rendered for) and this says why ('' otherwise).
 const UNSAMPLED_KINDS = GEOMETRY_KIND === 'csg' ? unsampledSurfaceKinds(GEOMETRY_JSON.cells) : [];
-const RESAMPLE_NOTICE = UNSAMPLED_KINDS.length > 0
+const RESAMPLE_NOTICE = HAS_BODIES
+  ? 'This geometry has bodies, which the browser view cannot re-sample; ' +
+    (PRESAMPLED_OUTLINE_B64 ? 'showing the pre-rendered outline only.' : 'geometry outlines are not drawn.')
+  : UNSAMPLED_KINDS.length > 0
   ? 'This geometry has surface kinds the browser view cannot re-sample (' +
     UNSAMPLED_KINDS.join(', ') + '); ' +
     (PRESAMPLED_OUTLINE_B64 ? 'showing the pre-rendered outline only.' : 'geometry outlines are not drawn.')

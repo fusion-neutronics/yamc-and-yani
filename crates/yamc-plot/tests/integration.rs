@@ -19,6 +19,8 @@ mod mesh_engine;
 mod surface_table;
 #[path = "tally_html.rs"]
 mod tally_html;
+#[path = "tally_plot.rs"]
+mod tally_plot;
 #[path = "unsampled_surfaces.rs"]
 mod unsampled_surfaces;
 

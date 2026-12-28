@@ -14,6 +14,7 @@ base64 = "0.22"
 # Surface-table builder needs the geometry / surface primitives; the
 # walker dedupes via Arc::ptr_eq across the region tree.
 yamc-geo = { path = "../yamc-geo" }
+yamc-tallies = { path = "../yamc-tallies" }
 
 [lib]
 crate-type = ["rlib"]

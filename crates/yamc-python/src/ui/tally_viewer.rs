@@ -1,20 +1,6 @@
 //! Python-facing wrapper for the interactive mesh-tally viewer.
 //!
-//! The pure-Rust core (templating, the ~1k-line JS body, all the
-//! tally-specific structs) moved to `yamc_plot::tally_html` in the
-//! share-tally-viewer refactor so the geometry viewer and the tally
-//! viewer can share infrastructure (escape_js, parse_hex_color, and
-//! eventually surface-hover tooltips).
-//!
-//! This file now keeps only what talks to Python:
-//! - `PyInteractiveTallyPlot` (the `_repr_html_` / `save()` pyclass)
-//!
-//! Re-exports the moved items so existing callers inside yamc-python
-//! (`tally.rs`, etc.) can keep importing through this module.
-
-pub use yamc_plot::{
-    build_interactive_tally_html, EmbeddedSlice, ExtraValueSlices, InteractiveTallyParams, MeshMeta,
-};
+//! `yamc_plot::TallyPlot` makes the page.
 
 use pyo3::prelude::*;
 use pyo3::types::PyDictMethods;

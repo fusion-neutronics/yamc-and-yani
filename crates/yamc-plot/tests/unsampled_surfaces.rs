@@ -199,6 +199,8 @@ fn tally_viewer_answers_nan_and_does_not_resample_outlines() {
         axis_units: "cm".into(),
         outline_pixels: 40_000,
         title: "test".into(),
+        title_auto: false,
+        has_bodies: false,
         colorbar_title: "flux".into(),
         colorbar_auto: false,
         scaling_factor: 1.0,

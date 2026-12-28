@@ -51,6 +51,11 @@ pub struct InteractiveTallyParams {
     pub axis_units: String,
     pub outline_pixels: usize,
     pub title: String,
+    /// Whether `title` was made from the initial slice rather than given: the
+    /// viewer then keeps it in step with the slice shown.
+    pub title_auto: bool,
+    /// Whether the geometry has bodies, which the browser cannot sample.
+    pub has_bodies: bool,
     pub colorbar_title: String,
     /// Whether `colorbar_title` was made from the tally rather than given:
     /// an auto label shows the scaling factor beside the unit, so a scaled
@@ -441,6 +446,8 @@ const COLORSCALES = {{
 }};
 
 const TITLE = "{title_escaped}";
+const TITLE_AUTO = {title_auto};
+const HAS_BODIES = {has_bodies};
 
 // ---- State ----
 let state = {{
@@ -666,6 +673,8 @@ init();
             "false"
         },
         title_escaped = escape_js(&params.title),
+        title_auto = params.title_auto,
+        has_bodies = params.has_bodies,
         colorbar_title_escaped = escape_js(&params.colorbar_title),
         colorbar_auto_js = if params.colorbar_auto {
             "true"

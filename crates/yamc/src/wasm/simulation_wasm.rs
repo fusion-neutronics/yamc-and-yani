@@ -513,163 +513,41 @@ impl WasmSimulation {
             .tallies
             .get(p.tally_index)
             .ok_or_else(|| format!("tally_index {} out of range", p.tally_index))?;
-        let mesh_filter = tally
-            .get_mesh_filter()
-            .ok_or_else(|| format!("tally {} has no MeshFilter", p.tally_index))?;
-        let mesh = match mesh_filter.kind() {
-            yamc_tallies::MeshKind::Rectangular(m) => m,
-            yamc_tallies::MeshKind::Cylindrical(_) => {
-                return Err(format!(
-                    "tally {} uses a cylindrical mesh, which tallyPlotHtml does not support",
-                    p.tally_index
-                ));
-            }
-        };
-        let ll = mesh.lower_left();
-        let ur = mesh.upper_right();
-        let dim = mesh.shape();
-        let width = mesh.width();
-
-        let fixed_axis = match basis.as_str() {
-            "xy" => 2,
-            "xz" => 1,
-            "yz" => 0,
-            other => return Err(format!("invalid basis '{other}'")),
-        };
-        let fixed_dim = dim[fixed_axis];
-        // Embed every slice along the perpendicular axis -- same default
-        // Python's tally.plot(slices="all") uses.
-        let slice_indices: Vec<usize> = (0..fixed_dim).collect();
-
-        let mean_slices = tally
-            .extract_mesh_slices(&basis, &slice_indices, p.score_index, None, "mean")
-            .map_err(|e| format!("extract_mesh_slices(mean): {e}"))?;
-        let std_slices = tally
-            .extract_mesh_slices(
-                &basis,
-                &slice_indices,
-                p.score_index,
+        let geometry = match &model.geometry {
+            // No model with bodies loads here (they do not round-trip from
+            // JSON), and the page samples the outline itself.
+            GeometryKind::Csg(g) => yamc_plot::PlotGeometry::csg(
+                &crate::geometry::conversion::geometry_to_csg(g),
+                false,
                 None,
-                "standard_deviation",
-            )
-            .map_err(|e| format!("extract_mesh_slices(std): {e}"))?;
-        let rel_slices = tally
-            .extract_mesh_slices(
-                &basis,
-                &slice_indices,
-                p.score_index,
-                None,
-                "relative_error",
-            )
-            .map_err(|e| format!("extract_mesh_slices(rel): {e}"))?;
-
-        let embedded_slices: Vec<yamc_plot::EmbeddedSlice> = mean_slices
-            .into_iter()
-            .map(|(bin_index, data)| yamc_plot::EmbeddedSlice {
-                basis: basis.clone(),
-                bin_index,
-                data,
-            })
-            .collect();
-        let extra_values = vec![
-            yamc_plot::ExtraValueSlices {
-                value_name: "standard_deviation".into(),
-                slices: std_slices
-                    .into_iter()
-                    .map(|(b, d)| yamc_plot::EmbeddedSlice {
-                        basis: basis.clone(),
-                        bin_index: b,
-                        data: d,
-                    })
-                    .collect(),
-            },
-            yamc_plot::ExtraValueSlices {
-                value_name: "relative_error".into(),
-                slices: rel_slices
-                    .into_iter()
-                    .map(|(b, d)| yamc_plot::EmbeddedSlice {
-                        basis: basis.clone(),
-                        bin_index: b,
-                        data: d,
-                    })
-                    .collect(),
-            },
-        ];
-
-        let mesh_meta = yamc_plot::MeshMeta {
-            lower_left: ll,
-            upper_right: ur,
-            shape: dim,
-            width,
-        };
-
-        // Geometry overlay -- same plumbing plotHtml uses.
-        let (geometry_json, cell_names, material_names, surface_table) = match &model.geometry {
-            GeometryKind::Csg(g) => {
-                let csg = crate::geometry::conversion::geometry_to_csg(g);
-                let mut cn = std::collections::HashMap::new();
-                let mut mn = std::collections::HashMap::new();
-                for cell in &csg.cells {
-                    if let Some(ref n) = cell.name {
-                        cn.insert(cell.cell_id, n.clone());
-                    }
-                    if cell.material_id != -1
-                        && let Some(ref name) = cell.material_name
-                    {
-                        mn.insert(cell.material_id, name.clone());
-                    }
-                }
-                let table = yamc_plot::build_surface_table(&csg);
-                (
-                    Some(serde_json::to_string(&csg).unwrap_or_default()),
-                    cn,
-                    mn,
-                    Some(table),
-                )
-            }
+            ),
             #[cfg(feature = "mesh")]
             GeometryKind::Mesh(_) => {
                 return Err("mesh-geometry tally overlay not supported in wasm yet".into());
             }
         };
-
-        let initial_slice_index = slice_indices[0].min(fixed_dim - 1);
-        let tally_params = yamc_plot::InteractiveTallyParams {
-            initial_basis: basis.clone(),
-            initial_slice_index,
+        let options = yamc_plot::TallyPlotOptions {
+            basis,
+            slice_coord: None,
+            slices: yamc_plot::SliceBins::All,
+            score_index: p.score_index,
+            energy_index: None,
+            values: ["mean", "standard_deviation", "relative_error"]
+                .map(String::from)
+                .to_vec(),
             colorscale: "Viridis".into(),
             log_scale: true,
-            outline: if outline == "none" {
-                None
-            } else {
-                Some(outline)
-            },
-            outline_color: "#000000".into(),
-            outline_thickness: 1,
+            outline: (outline != "none").then_some(outline),
+            contour: Default::default(),
+            resolution: 40_000,
             axis_units: "cm".into(),
-            outline_pixels: 40_000,
-            title: tally.name.clone().unwrap_or_else(|| "tally".to_string()),
-            colorbar_title: "value".into(),
-            colorbar_auto: false,
+            title: Some(tally.name.clone().unwrap_or_else(|| "tally".to_string())),
+            colorbar_title: Some("value".into()),
             scaling_factor: 1.0,
             font_size: 18,
             show_colorbar: true,
-            display_value: "mean".into(),
         };
-
-        Ok(yamc_plot::build_interactive_tally_html(
-            geometry_json.as_deref(),
-            Some("csg"),
-            None,
-            &mesh_meta,
-            &embedded_slices,
-            &extra_values,
-            &tally_params,
-            &cell_names,
-            &material_names,
-            None,
-            surface_table.as_deref(),
-        ))
+        Ok(yamc_plot::TallyPlot::new(tally, Some(&geometry), options)?.html(Some(&geometry), None))
     }
 
     /// Sample `n` source-particle positions using the loaded model's source
