@@ -2142,8 +2142,8 @@ the same seed.
 What the kernel does not play is refused before the run, naming the setting
 to change: windows checked on leaving a voxel, or not at collisions (set
 ``windows.checks = ["collision", "entry"]``), and ``weight_window_maps=True``.
-Neutron and photon windows run with any source, with secondary photons and
-with fission. Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
+Neutron and photon windows run with any source, with secondary photons, with
+the decay photons of ``use_decay_photons=True`` and with fission. Scatters go unaimed on the GPU whatever ``scatter_aim`` says, as under
 delta tracking. Schedule windows run on the CPU only, and so does
 generating windows.
 
