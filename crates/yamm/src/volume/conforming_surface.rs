@@ -54,35 +54,96 @@ fn triangles_by_edge(tris: &[[usize; 3]]) -> BTreeMap<Edge, Vec<usize>> {
     sharing
 }
 
-/// Whether an edge, given the triangles on it, lies inside a flat facet rather
-/// than on a crease.
-fn in_a_facet(verts: &[[f64; 3]], tris: &[[usize; 3]], on: &[usize]) -> bool {
-    matches!(*on, [i, j] if coplanar(verts, tris[i], tris[j]))
+/// Whether an edge, given the triangles on it, lies inside a flat facet of one
+/// surface rather than on a crease or between two surfaces.
+fn in_a_facet(verts: &[[f64; 3]], tris: &[[usize; 3]], labels: &[usize], on: &[usize]) -> bool {
+    matches!(*on, [i, j] if labels[i] == labels[j] && coplanar(verts, tris[i], tris[j]))
 }
 
-/// `triangles` refined so that the Delaunay mesh of the vertices has every one
-/// as a face, the input vertices keeping their indices. `None` if that takes
-/// too many, as where the surface crosses itself.
+/// The triangles bounding one solid, over just the vertices they use, and
+/// their labels.
+struct Local {
+    used: Vec<usize>,
+    verts: Vec<[f64; 3]>,
+    tris: Vec<[usize; 3]>,
+    labels: Vec<usize>,
+}
+
+impl Local {
+    fn new(verts: &[[f64; 3]], tris: &[[usize; 3]], labels: &[usize], own: &[usize]) -> Self {
+        let (used, local) = super::solids::localise(tris, own);
+        Self {
+            verts: used.iter().map(|&v| verts[v]).collect(),
+            tris: local,
+            labels: own.iter().map(|&t| labels[t]).collect(),
+            used,
+        }
+    }
+
+    fn edges_to_split(&self) -> Vec<Edge> {
+        edges_to_split(&self.verts, &self.tris, &self.labels)
+            .into_iter()
+            .map(|(a, b)| (self.used[a], self.used[b]))
+            .collect()
+    }
+}
+
+/// `triangles` refined so that, for each of `solids` (the triangles bounding
+/// it), the Delaunay mesh of its own vertices has every one of its triangles
+/// as a face. Solids that share triangles share their refinement. The input
+/// vertices keep their indices, and `labels` gives each triangle's surface.
+/// Returns `(vertices, triangles, parent)`, or `None` if that takes too many
+/// triangles, as where a surface crosses itself.
 pub(super) fn conforming_surface(
     vertices: &[[f64; 3]],
     triangles: &[[usize; 3]],
-) -> Option<(Vec<[f64; 3]>, Vec<[usize; 3]>)> {
-    let one_group = vec![0; triangles.len()];
+    labels: &[usize],
+    solids: &[&[usize]],
+) -> Option<(Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>)> {
     let no_limit = vec![f64::INFINITY; triangles.len()];
     let mut verts = vertices.to_vec();
     let mut tris = triangles.to_vec();
     let mut parent: Vec<usize> = (0..tris.len()).collect();
-    let sharp = sharp_corners(vertices, triangles);
+    // Which solids each input triangle bounds, and the count of those that
+    // bound one, which the limits are for.
+    let mut bounds: Vec<Vec<usize>> = vec![Vec::new(); triangles.len()];
+    for (s, own) in solids.iter().enumerate() {
+        for &t in *own {
+            bounds[t].push(s);
+        }
+    }
+    let bounding = |parent: &[usize]| parent.iter().filter(|&&p| !bounds[p].is_empty()).count();
+    let started = bounding(&parent);
+    let mut locals: Vec<Local> = solids
+        .iter()
+        .map(|own| Local::new(vertices, triangles, labels, own))
+        .collect();
+    let mut sharp = vec![false; vertices.len()];
+    for l in &locals {
+        for (v, s) in sharp_corners(&l.verts, &l.tris, &l.labels)
+            .into_iter()
+            .enumerate()
+        {
+            sharp[l.used[v]] |= s;
+        }
+    }
+    let mut to_check: Vec<bool> = vec![true; solids.len()];
     let mut sizes = Vec::new();
     for round in 0..MAX_ROUNDS {
-        let split = edges_to_split(&verts, &tris);
+        let mut split: Vec<Edge> = locals
+            .par_iter()
+            .zip(&to_check)
+            .filter(|(_, check)| **check)
+            .flat_map_iter(|(l, _)| l.edges_to_split())
+            .collect();
+        split.sort_unstable();
+        split.dedup();
         if split.is_empty() {
             crate::progress!(
-                "    [vol] surface conforms after {round} rounds of splitting: {} -> {} triangles",
-                triangles.len(),
-                tris.len()
+                "    [vol] surface conforms after {round} rounds of splitting: {started} -> {} triangles",
+                bounding(&parent)
             );
-            return Some((verts, tris));
+            return Some((verts, tris, parent));
         }
         let mut midpoint: HashMap<Edge, usize> = HashMap::default();
         for (a, b) in split {
@@ -96,34 +157,39 @@ pub(super) fn conforming_surface(
             pieces_parent.extend(std::iter::repeat_n(p, n));
         }
         (tris, parent) = (pieces, pieces_parent);
-        sizes.push(tris.len());
-        if tris.len() > FREE_TRIANGLES + MAX_GROWTH * triangles.len()
-            || round >= SETTLED && tris.len() > 2 * sizes[round - WINDOW]
+        sizes.push(bounding(&parent));
+        if sizes[round] > FREE_TRIANGLES + MAX_GROWTH * started
+            || round >= SETTLED && sizes[round] > 2 * sizes[round - WINDOW]
         {
             break;
         }
-        delaunay_flip_coplanar(
-            &verts,
-            &mut tris,
-            &mut parent,
-            &one_group,
-            triangles,
-            &no_limit,
-        );
+        delaunay_flip_coplanar(&verts, &mut tris, &mut parent, labels, triangles, &no_limit);
+        let mut own: Vec<Vec<usize>> = vec![Vec::new(); solids.len()];
+        for (t, &p) in parent.iter().enumerate() {
+            for &s in &bounds[p] {
+                own[s].push(t);
+            }
+        }
+        let now: Vec<usize> = parent.iter().map(|&p| labels[p]).collect();
+        for ((l, own), check) in locals.iter_mut().zip(&own).zip(&mut to_check) {
+            let new = Local::new(&verts, &tris, &now, own);
+            // A solid no split touched conforms if it did.
+            *check = new.used != l.used || new.tris != l.tris;
+            *l = new;
+        }
     }
     crate::progress!(
-        "    [vol] surface does not conform by splitting: {} -> {} triangles",
-        triangles.len(),
-        tris.len()
+        "    [vol] surface does not conform by splitting: {started} -> {} triangles",
+        bounding(&parent)
     );
     None
 }
 
 /// Which vertices have two creases meeting at less than a right angle.
-fn sharp_corners(verts: &[[f64; 3]], tris: &[[usize; 3]]) -> Vec<bool> {
+fn sharp_corners(verts: &[[f64; 3]], tris: &[[usize; 3]], labels: &[usize]) -> Vec<bool> {
     let mut creases = vec![Vec::new(); verts.len()];
     for ((a, b), on) in triangles_by_edge(tris) {
-        if !in_a_facet(verts, tris, &on) {
+        if !in_a_facet(verts, tris, labels, &on) {
             creases[a].push(b);
             creases[b].push(a);
         }
@@ -173,12 +239,14 @@ fn split_at(verts: &[[f64; 3]], sharp: &[bool], a: usize, b: usize) -> [f64; 3] 
 /// The longest edge, even where one inside the facet is what is missing:
 /// splitting that one instead makes slivers beside the longest, whose own
 /// inner edges go missing in turn.
-fn edges_to_split(verts: &[[f64; 3]], tris: &[[usize; 3]]) -> Vec<Edge> {
+fn edges_to_split(verts: &[[f64; 3]], tris: &[[usize; 3]], labels: &[usize]) -> Vec<Edge> {
     let mut dt = Delaunay3D::new(verts);
     dt.build_vert_tets();
     let creases: Vec<Edge> = triangles_by_edge(tris)
         .into_iter()
-        .filter(|((a, b), on)| !edge_exists_in_tets(&dt, *a, *b) && !in_a_facet(verts, tris, on))
+        .filter(|((a, b), on)| {
+            !edge_exists_in_tets(&dt, *a, *b) && !in_a_facet(verts, tris, labels, on)
+        })
         .map(|(e, _)| e)
         .collect();
     if !creases.is_empty() {
@@ -270,13 +338,12 @@ pub(super) fn compatible_interior(
             })
             .copied()
             .collect();
-        // Points no sphere holds cannot be why a triangle is lost, so a tie
-        // was cut differently. The surface alone is known to conform.
-        interior = if kept.len() < interior.len() {
-            kept
-        } else {
-            Vec::new()
-        };
+        // Points no sphere holds cannot be why a triangle is lost: a tie was
+        // cut differently, which flips can recover.
+        if kept.len() == interior.len() {
+            break;
+        }
+        interior = kept;
     }
     crate::progress!(
         "    [vol] interior points that leave the surface whole: {} of {n_lattice}",
@@ -311,6 +378,15 @@ mod tests {
     use super::*;
     use crate::utils::surface_enclosed_volume;
 
+    /// One solid bounded by the whole surface.
+    fn conforming_solid(
+        v: &[[f64; 3]],
+        t: &[[usize; 3]],
+    ) -> Option<(Vec<[f64; 3]>, Vec<[usize; 3]>)> {
+        let all: Vec<usize> = (0..t.len()).collect();
+        conforming_surface(v, t, &vec![0; t.len()], &[&all]).map(|(v, t, _)| (v, t))
+    }
+
     fn assert_conforms(verts: &[[f64; 3]], tris: &[[usize; 3]]) {
         let mut dt = Delaunay3D::new(verts);
         dt.build_vert_tets();
@@ -324,8 +400,8 @@ mod tests {
     #[test]
     fn a_thin_pipe_is_refined_until_it_conforms() {
         let (v, t) = tube(0.9, 1.0, 20.0, 12);
-        assert!(!edges_to_split(&v, &t).is_empty());
-        let (verts, tris) = conforming_surface(&v, &t).expect("conforms");
+        assert!(!edges_to_split(&v, &t, &vec![0; t.len()]).is_empty());
+        let (verts, tris) = conforming_solid(&v, &t).expect("conforms");
         assert_eq!(verts[..v.len()], v[..]);
         assert_conforms(&verts, &tris);
         let (before, after) = (
@@ -347,7 +423,7 @@ mod tests {
                 .map(|p| [p[0] + 0.37, p[1] + 0.21, p[2] + 0.13]),
         );
         t.extend(cube(1.0).1.iter().map(|t| t.map(|i| i + n)));
-        assert!(conforming_surface(&v, &t).is_none());
+        assert!(conforming_solid(&v, &t).is_none());
     }
 
     /// The interior points kept leave a conforming surface conforming, where
@@ -355,7 +431,7 @@ mod tests {
     #[test]
     fn interior_points_that_break_the_surface_are_dropped() {
         let (v, t) = tube(1.0, 3.0, 4.0, 12);
-        let (v, t) = conforming_surface(&v, &t).expect("conforms");
+        let (v, t) = conforming_solid(&v, &t).expect("conforms");
         let lattice = super::super::bcc::generate_bcc_interior_points(&v, &t, 0.5, 0.1);
         let n = lattice.len();
         let kept = compatible_interior(&v, &t, lattice);
@@ -369,12 +445,12 @@ mod tests {
     #[test]
     fn sharp_corners_are_split_on_shared_spheres() {
         let (v, t) = cube(2.0);
-        assert!(!sharp_corners(&v, &t).contains(&true));
+        assert!(!sharp_corners(&v, &t, &[0; 12]).contains(&true));
 
         // A tet whose faces meet at (0, 0, 0) at 60 degrees or less.
         let v = [[0.0; 3], [3.0, 0.0, 0.0], [2.0, 1.5, 0.0], [2.0, 0.5, 1.5]];
         let t = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
-        let mut sharp = sharp_corners(&v, &t);
+        let mut sharp = sharp_corners(&v, &t, &[0; 4]);
         assert!(sharp[0]);
         sharp[1..].fill(false);
         for far in 1..4 {

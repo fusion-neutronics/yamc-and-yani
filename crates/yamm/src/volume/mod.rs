@@ -13,6 +13,7 @@ pub(crate) mod dethash;
 mod mesh_improve;
 pub mod optimize;
 mod point_storage;
+pub mod solids;
 
 use self::dethash::{HashMap, HashSet};
 use rayon::prelude::*;
@@ -199,6 +200,12 @@ pub fn mesh_volume(input: &VolumeInput) -> Result<VolumeOutput> {
 
 /// Mesh a volume while borrowing its boundary arrays.
 pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
+    solids::mesh_one(input)
+}
+
+/// Refuse boundary arrays that are not a surface, and target edge lengths that
+/// would take too many points.
+fn check_input(input: &VolumeInputRef<'_>) -> Result<()> {
     // --- Input validation ---
     if input.boundary_vertices.len() < 4 {
         return Err(MesherError::InvalidInput(format!(
@@ -257,183 +264,7 @@ pub fn mesh_volume_ref(input: VolumeInputRef<'_>) -> Result<VolumeOutput> {
             )));
         }
     }
-
-    // Mesh a refinement of the boundary with these interior points, returning
-    // the tets and what the conforming carve left unrecovered, if it was
-    // tried and did.
-    let mesh = |vertices: &[[f64; 3]],
-                triangles: &[[usize; 3]],
-                interior: Vec<[f64; 3]>|
-     -> Result<(VolumeOutput, Option<String>)> {
-        let mut carve_note = None;
-        let mut output = mesh_volume_delaunay(
-            &VolumeInputRef {
-                boundary_vertices: vertices,
-                boundary_triangles: triangles,
-                target_edge_length: input.target_edge_length,
-            },
-            interior,
-            &mut carve_note,
-        )?;
-        // The vertices the refinement added come first among the returned
-        // extra vertices, which is where the tets already index them.
-        if vertices.len() > n_verts {
-            let mut extra = vertices[n_verts..].to_vec();
-            extra.append(&mut output.interior_vertices);
-            output.interior_vertices = extra;
-        }
-        Ok((output, carve_note))
-    };
-    let lattice = |vertices: &[[f64; 3]], triangles: &[[usize; 3]]| {
-        bcc::generate_bcc_interior_points(
-            vertices,
-            triangles,
-            input.target_edge_length,
-            BCC_CLEARANCE,
-        )
-    };
-    let n = input.boundary_triangles.len();
-    let targets = vec![input.target_edge_length; n];
-    let (refined_vertices, refined_triangles, _) = refine_boundary(
-        input.boundary_vertices,
-        input.boundary_triangles,
-        &targets,
-        &vec![0; n],
-    );
-    let interior = lattice(&refined_vertices, &refined_triangles);
-    let (mut output, carve_note) = mesh(&refined_vertices, &refined_triangles, interior)?;
-
-    // --- Refine and retry ---
-    // When the carve cannot recover the boundary, the mesh kept is not
-    // conformal with it: the legacy clip leaves faces of one tet inside the
-    // volume, and a partial facet recovery faces cut across facets. The
-    // segments it fails on are mostly long, thin boundary triangles (the
-    // sides of a cylinder, meshed as slivers its whole length), which the
-    // refinement above leaves alone. Splitting those as well often lets the
-    // carve succeed, with few points added. Failing that, the surface is
-    // refined until a Delaunay mesh contains it, which leaves nothing to
-    // recover. Doing either for every solid instead costs solids that were
-    // fine. A retry is kept when it leaves no tet face off the boundary and
-    // fills it; anything short of that is refused below.
-    let (mut off, mut bounding) = faces_off_boundary(
-        &output.all_vertices(input.boundary_vertices),
-        &output.tetrahedra,
-        &refined_triangles,
-    );
-    let split_all_long = || {
-        let (vertices, triangles, _) = refine_boundary_over(
-            1.0,
-            input.boundary_vertices,
-            input.boundary_triangles,
-            &targets,
-            &vec![0; n],
-        );
-        // Without a further split it would be the first attempt again.
-        (triangles.len() > refined_triangles.len()).then(|| {
-            let interior = lattice(&vertices, &triangles);
-            (vertices, triangles, interior)
-        })
-    };
-    let conform = || {
-        let (vertices, triangles) =
-            conforming_surface::conforming_surface(&refined_vertices, &refined_triangles)?;
-        let interior = lattice(&vertices, &triangles);
-        let interior = conforming_surface::compatible_interior(&vertices, &triangles, interior);
-        Some((vertices, triangles, interior))
-    };
-    type Refined = (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<[f64; 3]>);
-    let retries: [(&str, &dyn Fn() -> Option<Refined>); 2] = [
-        ("its long edges are split", &split_all_long),
-        ("its surface conforms", &conform),
-    ];
-    for (change, refine) in retries {
-        if off == 0 {
-            break;
-        }
-        let Some((vertices, triangles, interior)) = refine() else {
-            continue;
-        };
-        let Ok((retry, _)) = mesh(&vertices, &triangles, interior) else {
-            continue;
-        };
-        let all = retry.all_vertices(input.boundary_vertices);
-        let (off_retry, _) = faces_off_boundary(&all, &retry.tetrahedra, &triangles);
-        let filled = crate::utils::tet_mesh_volume(&all, &retry.tetrahedra);
-        let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-        let kept = off_retry == 0 && (filled - enclosed).abs() <= FILL_REFUSAL * enclosed;
-        crate::progress!(
-            "    [vol] {off} tet faces off the boundary; {off_retry} once {change}{}",
-            if kept { ", kept" } else { ", not kept" }
-        );
-        if kept {
-            output = retry;
-            (off, bounding) = (0, 0);
-        }
-    }
-
-    // --- Emission-boundary invariant: the tets are conformal with their boundary ---
-    // Every face bounding the tets must lie on the boundary. What is left when
-    // the carve cannot recover it, the legacy clip or a carve over partly
-    // recovered facets, has faces inside the volume or cut across facets:
-    // transport meets a surface the tets do not present, and the conformal
-    // repair between solids cannot close it. Refuse it, saying what recovery
-    // left missing, rather than return it.
-    if off > 0 {
-        let cause = match carve_note {
-            Some(note) => format!("The conforming carve could not recover the surface ({note})"),
-            // Recovered, so the faces are those of holes: flat tets that no
-            // flip could take out were dropped (see `mesh_improve`).
-            None => "The conforming carve recovered the surface, but tets of no volume that \
-                     could not be flipped away were dropped, leaving holes"
-                .into(),
-        };
-        return Err(MesherError::MeshingFailed(format!(
-            "{off} of the {bounding} faces bounding this solid's tets lie off its surface, so \
-             its tets are not conformal with it. {cause}, and refining its surface did not \
-             help. Mesh this solid surface-only, or try another target_edge_length or a finer \
-             surface mesh"
-        )));
-    }
-
-    // --- Emission-boundary invariant: positive orientation ---
-    // One O(#tets), allocation-free sign pass at the single point every
-    // internal path funnels through. Measured at ~15 ns/tet: 0.10 ms on a
-    // 6.9k-tet mesh (0.39% of the 27 ms mesh_volume) and 11.7 ms on a 761k-tet
-    // mesh (0.11% of the 10.2 s mesh_volume). Three orders of magnitude below
-    // the meshing itself, so it stays always-on rather than debug-only: a
-    // silently inverted mesh is not something to discover in a transport run.
-    if let Some((idx, signed)) = output.first_non_positive_tet(input.boundary_vertices) {
-        return Err(MesherError::MeshingFailed(format!(
-            "tet {idx} of {} is not positively oriented (signed volume {signed:e}). \
-             Every tet yamm emits must have positive signed volume: transport reads \
-             face normals off a fixed face table that only points outward for \
-             positively oriented tets, and an inverted tet makes the element walk \
-             pick an entry face as its exit. This is a mesher bug",
-            output.tetrahedra.len()
-        )));
-    }
-
-    // --- Emission-boundary invariant: the tets fill their boundary ---
-    // When the conforming carve cannot recover a solid's boundary, the legacy
-    // clip mesh is kept, and its volume can differ from the surface's by a lot
-    // (14.5% on a W7-X solid, 16.8% on GEOUNED FWTBM1). Every tally normalised
-    // over such a mesh is wrong by the same fraction, so refuse it here rather
-    // than return it silently.
-    let all = output.all_vertices(input.boundary_vertices);
-    let filled = crate::utils::tet_mesh_volume(&all, &output.tetrahedra);
-    let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-    if (filled - enclosed).abs() > FILL_REFUSAL * enclosed {
-        return Err(MesherError::MeshingFailed(format!(
-            "the tets fill {filled:.6e} of the {enclosed:.6e} their boundary encloses \
-             ({:+.3}%): the conforming carve could not recover this solid's boundary \
-             and the fallback mesh does not fill it. Its thin or nearly coplanar \
-             features are the usual cause; a different target_edge_length, or a finer \
-             surface mesh there, lets the carve succeed",
-            (filled - enclosed) / enclosed * 100.0
-        )));
-    }
-
-    Ok(output)
+    Ok(())
 }
 
 /// How many times the split threshold a triangle's longest edge must be for
@@ -455,9 +286,8 @@ const COARSE: f64 = 8.0;
 /// them a few times over without the runaway; refining them here too changes
 /// the points a Delaunay mesh starts from, and around a curved, concave
 /// surface the conforming carve then leaves faces off the surface.
-/// [`mesh_volume`] calls this with one target. Solids that share a surface
-/// refine it together first, each triangle with the finest target of the
-/// solids it bounds, so both sides see the same triangles.
+/// [`mesh_volume`] calls this with one target, and [`solids::mesh_solids`]
+/// with the finest target of the solids each triangle bounds.
 ///
 /// Points on a facet's edges lie on that facet, so the surface does not
 /// move. Returns `(vertices, triangles, parent)` as
@@ -469,13 +299,13 @@ pub fn refine_boundary(
     target_edge_lengths: &[f64],
     groups: &[usize],
 ) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>) {
-    refine_boundary_over(COARSE, vertices, triangles, target_edge_lengths, groups)
+    refine_boundary_where(|_| COARSE, vertices, triangles, target_edge_lengths, groups)
 }
 
 /// [`refine_boundary`], a triangle being coarse when its longest edge is over
-/// `coarse` times the split threshold.
-fn refine_boundary_over(
-    coarse: f64,
+/// `coarse(triangle)` times the split threshold.
+fn refine_boundary_where(
+    coarse: impl Fn(usize) -> f64,
     vertices: &[[f64; 3]],
     triangles: &[[usize; 3]],
     target_edge_lengths: &[f64],
@@ -484,12 +314,13 @@ fn refine_boundary_over(
     let limits: Vec<f64> = triangles
         .iter()
         .zip(target_edge_lengths)
-        .map(|(t, &target)| {
+        .enumerate()
+        .map(|(i, (t, &target))| {
             let limit = mesh_improve::SPLIT_FACTOR * target;
             let longest = (0..3)
                 .map(|i| predicates3d::dist_sq_3d(vertices[t[i]], vertices[t[(i + 1) % 3]]))
                 .fold(0.0, f64::max);
-            if longest > (coarse * limit).powi(2) {
+            if longest > (coarse(i) * limit).powi(2) {
                 limit
             } else {
                 f64::INFINITY
@@ -557,28 +388,6 @@ fn boundary_faces_missing(tets: &[[usize; 4]], boundary_triangles: &[[usize; 3]]
         .iter()
         .filter(|t| !faces.contains(&sorted(**t)))
         .count()
-}
-
-/// Refine the surface bounding several solids before they are tet-meshed:
-/// each solid, given as its triangles and target edge length, asks for its
-/// triangles to suit its target ([`refine_boundary`]), the finest asking
-/// winning, so solids that share a surface see the same triangles. `groups`
-/// labels each triangle's surface, and edges are only flipped between
-/// triangles of one. Returns `(vertices, triangles, parent)` as
-/// [`refine_boundary`].
-pub fn refine_solid_boundaries(
-    vertices: &[[f64; 3]],
-    triangles: &[[usize; 3]],
-    groups: &[usize],
-    solids: &[(Vec<usize>, f64)],
-) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>) {
-    let mut targets = vec![f64::INFINITY; triangles.len()];
-    for (own, target) in solids {
-        for &t in own {
-            targets[t] = targets[t].min(*target);
-        }
-    }
-    refine_boundary(vertices, triangles, &targets, groups)
 }
 
 /// Relative fill error above which [`mesh_volume`] refuses its mesh. A mesh the

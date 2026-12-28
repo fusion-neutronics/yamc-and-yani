@@ -9,14 +9,15 @@
 //! edge table is empty. Conformality across shared edges is achieved upstream
 //! by feeding both faces the identical UV samples for the shared edge.
 
+use std::collections::BTreeMap;
+
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use yani_python::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use super::cad::on_threads;
 use yamm::mesher::{mesh_faces_scene, MeshMode, SceneFace, SceneFaceEdge};
-use yamm::volume::conform::{make_conformal, SolidTets};
-use yamm::volume::{mesh_volume, VolumeInput};
+use yamm::volume::solids::{mesh_solids, Fill, Solid};
 
 /// Output from meshing one face in UV space (new scene mesher).
 ///
@@ -145,150 +146,87 @@ pub fn mesh_faces_scene_resolved(
 // points outward for positively oriented tets, and an inverted tet makes the
 // element walk pick an entry face as its exit, so unstructured track-length
 // tallies read far too low. A violation surfaces here as a
-// RuntimeError out of `mesh_volume`. Connectivity then reaches the Arrow file
+// RuntimeError out of `mesh_solids`. Connectivity then reaches the Arrow file
 // unchanged apart from a constant per-solid vertex offset
 // (`yamt::mesh::cad_build::flatten_tet_blocks`), so the invariant survives
 // export.
-/// Tetrahedralize a solid from its conformal boundary surface mesh.
-/// Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
-/// preserved exactly (tet indices `0..len(boundary_vertices)` reference them,
-/// `>=` reference the returned interior vertices), and tets are pre-oriented
-/// to positive volume - so no winding swap or face remapping is needed. The
-/// work runs on ``threads`` threads, or on rayon's global pool when
-/// ``threads`` is ``None`` (the default).
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(name = "_mesh_volume_rs", signature = (boundary_vertices, boundary_triangles, target_edge_length, threads=None))]
-pub fn mesh_volume_rs(
-    py: Python<'_>,
-    boundary_vertices: Vec<[f64; 3]>,
-    boundary_triangles: Vec<[usize; 3]>,
-    target_edge_length: f64,
-    threads: Option<usize>,
-) -> PyResult<(Vec<[f64; 3]>, Vec<[usize; 4]>)> {
-    let input = VolumeInput {
-        boundary_vertices,
-        boundary_triangles,
-        target_edge_length,
-    };
-    let out = py
-        .detach(|| on_threads(threads, || mesh_volume(&input)))?
-        .map_err(|e| PyRuntimeError::new_err(format!("mesh_volume failed: {e}")))?;
-    Ok((out.interior_vertices, out.tetrahedra))
-}
+/// A solid to tet-mesh: its name, its triangle indices and its target edge
+/// length.
+type ToMesh = (String, Vec<usize>, f64);
+/// A solid that has tets: its triangle indices and those.
+type Meshed = (Vec<usize>, Vec<[usize; 4]>);
 
-/// Split the long edges of the surface bounding the tet-meshed ``solids``
-/// before they are meshed. Each solid is ``(its triangle indices, its target
-/// edge length)``; ``groups`` labels each triangle's surface, and edges are
-/// only flipped within one. Returns the new ``(vertices, triangles,
-/// parent)``: the input vertices keep their indices, and ``parent`` is the
-/// input triangle each output triangle takes its surface from.
+/// Fill the solids ``to_mesh`` of a surface with tets, conformal with each
+/// other, with the tets of the solids already ``meshed`` and with the surface,
+/// which is refined to match. ``labels`` gives each triangle's surface.
+///
+/// Returns ``(vertices, triangles, parent, tets, conform, unmatched)``: the
+/// input vertices keep their indices, ``parent`` is the input triangle each
+/// triangle is part of, ``tets`` holds each solid's, those of ``to_mesh``
+/// first, ``conform`` says what the repair did and ``unmatched`` is how many
+/// triangles are not a face of the tets of every solid they bound. The work runs on
+/// ``threads`` threads, or all of them when it is ``None``. A solid that
+/// cannot be meshed raises an error naming it.
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(name = "_refine_tet_boundary")]
-pub fn refine_tet_boundary(
+#[pyo3(name = "_tet_mesh_solids", signature = (vertices, triangles, labels, to_mesh, meshed, threads=None))]
+#[allow(clippy::type_complexity)]
+pub fn tet_mesh_solids(
     py: Python<'_>,
     vertices: Vec<[f64; 3]>,
     triangles: Vec<[usize; 3]>,
-    groups: Vec<usize>,
-    solids: Vec<(Vec<usize>, f64)>,
-) -> PyResult<(Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>)> {
-    let bad = |m: String| Err(pyo3::exceptions::PyValueError::new_err(m));
-    if triangles.len() != groups.len() {
-        return bad(format!(
-            "{} triangles but {} groups",
-            triangles.len(),
-            groups.len()
-        ));
-    }
-    if let Some(t) = triangles
-        .iter()
-        .find(|t| t.iter().any(|&v| v >= vertices.len()))
-    {
-        return bad(format!(
-            "triangle {t:?} indexes past the {} vertices",
-            vertices.len()
-        ));
-    }
-    if let Some(t) = solids
-        .iter()
-        .flat_map(|s| &s.0)
-        .find(|&&t| t >= triangles.len())
-    {
-        return bad(format!(
-            "solid triangle {t} is past the {} triangles",
-            triangles.len()
-        ));
-    }
-    if let Some((_, target)) = solids.iter().find(|s| s.1.is_nan() || s.1 <= 0.0) {
-        return bad(format!(
-            "target edge lengths must be positive, got {target}"
-        ));
-    }
-    Ok(
-        py.detach(|| {
-            yamm::volume::refine_solid_boundaries(&vertices, &triangles, &groups, &solids)
-        }),
-    )
-}
-
-/// One solid for [`conform_tet_meshes`]: `(surface triangle indices, tets)`.
-type ConformSolid = (Vec<usize>, Vec<[usize; 4]>);
-
-/// Make per-solid tet meshes conformal with each other and with their surface.
-///
-/// ``vertices`` is the shared vertex array, ``surface`` the surface triangles
-/// bounding the tet-meshed solids (over ``vertices``), and ``solids`` one
-/// ``(surface triangle indices, tets)`` pair per solid. Returns the refined
-/// surface triangles, the index in ``surface`` each came from, the solids with
-/// their refined surface lists and repaired tets, and
-/// ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
-/// reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
-/// face), lets a flat patch of one face that a solid's tets triangulate their
-/// own way take that triangulation whole; a ``surface`` index can then be
-/// missing from the returned origins, its triangle gone into the patch.
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(name = "_conform_tet_meshes", signature = (vertices, surface, solids, labels=None))]
-pub fn conform_tet_meshes(
-    py: Python<'_>,
-    vertices: Vec<[f64; 3]>,
-    surface: Vec<[usize; 3]>,
-    solids: Vec<ConformSolid>,
-    labels: Option<Vec<usize>>,
-) -> (
+    labels: Vec<usize>,
+    to_mesh: Vec<ToMesh>,
+    meshed: Vec<Meshed>,
+    threads: Option<usize>,
+) -> PyResult<(
+    Vec<[f64; 3]>,
     Vec<[usize; 3]>,
     Vec<usize>,
-    Vec<ConformSolid>,
-    (usize, usize, usize, usize, usize, bool, usize),
-) {
-    py.detach(|| {
-        let mut surface = surface;
-        let mut parent: Vec<usize> = (0..surface.len()).collect();
-        let mut solids: Vec<SolidTets> = solids
-            .into_iter()
-            .map(|(surface, tets)| SolidTets { tets, surface })
-            .collect();
-        let st = make_conformal(
-            &vertices,
-            &mut surface,
-            &mut parent,
-            &mut solids,
-            labels.as_deref(),
-        );
-        (
-            surface,
-            parent,
-            solids.into_iter().map(|s| (s.surface, s.tets)).collect(),
-            (
-                st.edges_split,
-                st.cones,
-                st.surface_triangles_refined,
-                st.conflicts,
-                st.skipped_solids,
-                st.reverted,
-                st.patches_adopted,
-            ),
-        )
-    })
+    Vec<Vec<[usize; 4]>>,
+    BTreeMap<&'static str, usize>,
+    usize,
+)> {
+    let mut names = Vec::with_capacity(to_mesh.len());
+    let mut solids = Vec::with_capacity(to_mesh.len() + meshed.len());
+    for (name, surface, target) in to_mesh {
+        names.push(name);
+        let fill = Fill::ToMesh(target);
+        solids.push(Solid { surface, fill });
+    }
+    for (surface, tets) in meshed {
+        let fill = Fill::Meshed(tets);
+        solids.push(Solid { surface, fill });
+    }
+    let out = py
+        .detach(|| {
+            on_threads(threads, || {
+                mesh_solids(&vertices, &triangles, &labels, &solids)
+            })
+        })?
+        .map_err(|(solid, e)| {
+            let name = &names[solid];
+            PyRuntimeError::new_err(format!(
+                "volume '{name}' could not be tet-meshed: {e}. To keep the rest, leave '{name}' \
+                 out of the volumes to tet-mesh, so it is meshed surface-only"
+            ))
+        })?;
+    let c = out.conform;
+    let conform = BTreeMap::from([
+        ("edges_split", c.edges_split),
+        ("cones", c.cones),
+        ("surface_triangles_refined", c.surface_triangles_refined),
+        ("conflicts", c.conflicts),
+        ("skipped_solids", c.skipped_solids),
+        ("reverted", c.reverted as usize),
+        ("patches_adopted", c.patches_adopted),
+    ]);
+    Ok((
+        out.vertices,
+        out.triangles,
+        out.parent,
+        out.tets,
+        conform,
+        out.unmatched,
+    ))
 }

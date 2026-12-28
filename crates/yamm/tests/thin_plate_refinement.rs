@@ -10,7 +10,7 @@ use crate::common;
 use common::cube;
 use std::collections::HashMap;
 use yamm::utils::{surface_enclosed_volume, tet_mesh_volume};
-use yamm::volume::{mesh_volume, refine_solid_boundaries, VolumeInput};
+use yamm::volume::{mesh_volume, refine_boundary, VolumeInput};
 
 /// A 2 x 100 x 100 plate at `target`: its tet count over the count of
 /// regular tets with edges at the target that fill it.
@@ -37,11 +37,11 @@ fn plate_tets_per_ideal(target: f64) -> f64 {
     // has cocircular quads, and a Delaunay mesh is free to cut them along the
     // other diagonal, which leaves a face across two triangles.
     let all = out.all_vertices(&input.boundary_vertices);
-    let (rv, refined, _) = refine_solid_boundaries(
+    let (rv, refined, _) = refine_boundary(
         &verts,
         &tris,
+        &vec![target; tris.len()],
         &vec![0; tris.len()],
-        &[((0..tris.len()).collect(), target)],
     );
     let mut uses: HashMap<[usize; 3], usize> = HashMap::new();
     for t in &out.tetrahedra {
