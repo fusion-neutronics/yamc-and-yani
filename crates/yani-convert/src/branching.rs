@@ -34,7 +34,9 @@ use arrow_array::builder::{
 };
 use endf::function::Tabulated1D;
 use endf::mf::covariance::{Mf33Subsection, Mf40, Mf40Subsection};
-use endf::radionuclide_production::{LevelRoute, RadionuclideProduction};
+use endf::radionuclide_production::{
+    place_levels, LevelPlacement, LevelRoute, RadionuclideProduction,
+};
 use endf::Material;
 use yamc_convert::covariance::narrow;
 use yamc_convert::sections::ints;
@@ -869,538 +871,179 @@ impl BranchingExtractor {
     /// accumulator, so callers can do this for many evaluations at once and
     /// [`Self::absorb`] the results in file order afterwards.
     pub fn extract_one(&self, material: &Material) -> BranchingPartial {
-        let (mt2type, isomers, tol_ev, linearize_tol) = (
-            &self.mt2type,
-            &self.isomers,
-            self.tol_ev,
-            self.linearize_tol,
-        );
-        let mut out = BranchingPartial::default();
-        let (rows, stats, metastable) = (&mut out.rows, &mut out.stats, &mut out.metastable);
-        // Every state's resolved target and curve, for the MF=40 match below,
-        // and how many states of each (kind, product, quantity) there are,
-        // across every MT of the evaluation: any two of them can end up summed
-        // in one curve, by `merge_duplicates` or by a run's placement.
-        let mut states_by_mt: BTreeMap<i32, BTreeMap<(i64, i64), ProductionState>> =
-            BTreeMap::new();
-        let mut summed: BTreeMap<(String, String, &'static str), usize> = BTreeMap::new();
-
         // The evaluation names itself in MF=1/451, which is the same route
         // Chain::from_endf takes, so parent names match the reactions
         // subsection rather than a filename convention.
         let Some(meta) = material.mf1_mt451() else {
-            return out;
+            return BranchingPartial::default();
         };
-        let parent = endf::gnds_name(
-            (meta.za / 1000) as u32,
-            (meta.za % 1000) as u32,
-            meta.liso as u32,
-        );
-        stats.parents += 1;
+        let mut evaluation = Evaluation {
+            extractor: self,
+            material,
+            za: meta.za,
+            parent: endf::gnds_name(
+                (meta.za / 1000) as u32,
+                (meta.za % 1000) as u32,
+                meta.liso as u32,
+            ),
+            normalisation: normalisation_block(material),
+            states_by_mt: BTreeMap::new(),
+            summed: BTreeMap::new(),
+            out: BranchingPartial::default(),
+        };
         let production = endf::radionuclide_production::radionuclide_production(material);
-        let normalisation = normalisation_block(material);
-        let mut emitted_any = false;
-
-        // What the library's own decay data makes of each product's levels,
-        // placed per product as a run places them, for the report and for the
-        // half-life each level carries. A library without decay data places
-        // nothing here.
-        let mut own_placements: BTreeMap<
-            (i64, i64),
-            BTreeMap<i64, endf::radionuclide_production::LevelPlacement>,
-        > = BTreeMap::new();
-        if !isomers.is_empty() {
-            let mut levels: BTreeMap<
-                (i64, i64),
-                BTreeMap<i64, endf::radionuclide_production::EvaluatedLevel>,
-            > = BTreeMap::new();
-            for (mt, states) in &production {
-                if !mt2type.contains_key(&(*mt as i64)) {
-                    continue;
-                }
-                for s in states {
-                    if let Some((z, a)) = s.nuclide() {
-                        endf::radionuclide_production::add_level(
-                            levels.entry((z, a)).or_default(),
-                            endf::radionuclide_production::EvaluatedLevel {
-                                lfs: s.lfs,
-                                energy: s.excitation_energy(),
-                                half_life: None,
-                            },
-                        );
-                    }
-                }
-            }
-            for (za, levels) in levels {
-                let placed =
-                    endf::radionuclide_production::place_levels(&levels, isomers.get(&za), tol_ev);
-                own_placements.insert(za, placed);
-            }
-        }
-
+        let placements = self.own_placements(&production);
         for (mt, states) in &production {
             // MT=5 names no reaction here: its products, isomers included
             // (MF=6's LIP), are the reactions subsection's `(n,X)` rows, from
             // the reaction library itself (see `crate::anything`), and its
             // MF=9/MF=10 states are recorded there rather than written as a
             // second source of the same split.
-            let Some(rtype) = mt2type.get(&(*mt as i64)) else {
+            if let Some(rtype) = self.mt2type.get(&(*mt as i64)) {
+                evaluation.add_channel(*mt, rtype, states, &placements);
+            }
+        }
+        evaluation.out.stats.parents = 1;
+        evaluation.out.stats.parents_with_data = usize::from(!evaluation.out.rows.is_empty());
+        evaluation.add_covariance()
+    }
+
+    /// What the library's own decay data makes of each product's levels, placed
+    /// per product as a run places them, for the report and for the half-life
+    /// each level carries. A library without decay data places nothing here.
+    fn own_placements(
+        &self,
+        production: &BTreeMap<i32, Vec<RadionuclideProduction>>,
+    ) -> Placements {
+        if self.isomers.is_empty() {
+            return Placements::new();
+        }
+        let mut levels: BTreeMap<
+            (i64, i64),
+            BTreeMap<i64, endf::radionuclide_production::EvaluatedLevel>,
+        > = BTreeMap::new();
+        for (mt, states) in production {
+            if !self.mt2type.contains_key(&(*mt as i64)) {
                 continue;
-            };
-            let mf3 = material
-                .mf3(*mt)
-                .map(|section| Arc::new(section.sigma.clone()));
-            // Per file (MF=9 first, then MF=10): the description of each state
-            // that gave a row, and whether every one had its ground listed.
-            let mut list_lines: [(Vec<String>, bool); 2] = [(Vec::new(), true), (Vec::new(), true)];
-            if let Some(sum) = partial_sum(material, *mt, states)
-                && sum.share > PARTIAL_SUM_TOLERANCE
-            {
-                stats.partial_sum_mismatches.push(format!(
-                        "{parent} MT{mt}: {} sum to {:.3} of {} at {:.4e} eV, a defect of {:.1}% of the nonelastic cross section",
-                        sum.partials, sum.ratio, sum.total, sum.energy, 100.0 * sum.share
-                    ));
             }
             for s in states {
-                let Some((z, a)) = s.nuclide() else {
-                    let why = match s.zap {
-                        -1 => "fission, which leaves no single product".to_string(),
-                        0 => "no product named: IZAP = 0 in MF=9/10, and MF=8 has no single \
-                              subsection for the level naming one (none, several, or ZAP = 0)"
-                            .to_string(),
-                        zap => format!("ZAP {zap} names no single nuclide"),
-                    };
-                    stats
-                        .skipped_states
-                        .push(format!("{parent} MT{mt} level {}: {why}", s.lfs));
-                    continue;
-                };
-                // Every excited level is written as the evaluation gives it,
-                // and a run places it against the decay data it is given
-                // (`place_levels`), so a run on any decay library places it by
-                // the same rule. What the library's own decay data makes of it
-                // is reported here, and its half-life written with the level.
-                let own = own_placements
-                    .get(&(z, a))
-                    .and_then(|levels| levels.get(&s.lfs));
-                let target = if s.lfs > 0 {
-                    endf::radionuclide_production::placeholder(z, a, s.lfs)
-                } else {
-                    endf::gnds_name(z as u32, a as u32, 0)
-                };
-                let route = if s.lfs > 0 {
-                    LevelRoute::AsEvaluated
-                } else {
-                    LevelRoute::Ground
-                };
-                // The tape's own value, kept as a fact: MF=8's ELFS where it
-                // gives one and QM - QI otherwise. excitation_energy() reads
-                // it (an unstated excited level is None there), which is not
-                // what this column records.
-                let level_energy = s.elfs.unwrap_or(s.qm - s.qi);
-                let own_isomer = own.and_then(|p| p.liso).and_then(|liso| {
-                    isomers
-                        .get(&(z, a))
-                        .and_then(|table| table.get(&liso))
-                        .filter(|_| liso > 0)
-                        .map(|isomer| (liso, isomer))
-                });
-                // Against the state the library's own decay data places the
-                // level on, the ground state's energy being zero.
-                let booked = match (s.lfs, own.map(|p| p.liso)) {
-                    (0, _) | (_, Some(Some(0))) => Some(0.0),
-                    _ => own_isomer.and_then(|(_, isomer)| isomer.e_iso),
-                };
-                let level_energy_difference = level_energy_difference(s.lfs, level_energy, booked);
-                // Only an energy match names the state firmly enough to carry
-                // to other decay data: a level its own decay data could place
-                // only by order or by its number carries nothing.
-                let match_half_life = own_isomer
-                    .filter(|_| own.is_some_and(|p| p.route == LevelRoute::Energy))
-                    .and_then(|(_, isomer)| isomer.half_life);
-                if s.lfs > 0 {
-                    metastable.insert(target.clone());
-                    let route = own.map_or(LevelRoute::AsEvaluated, |p| p.route);
-                    *stats
-                        .level_routes
-                        .entry(route.label().to_string())
-                        .or_insert(0) += 1;
-                }
-                if let Some(own) = own.filter(|_| s.lfs > 0) {
-                    let booked = own_isomer.and_then(|(_, isomer)| isomer.e_iso);
-                    let why = match own.route {
-                        LevelRoute::NoIsomers => {
-                            Some("no isomer in the decay data, so the ground state".to_string())
-                        }
-                        LevelRoute::BelowIsomers => {
-                            Some("left over below every isomer, so the ground state".to_string())
-                        }
-                        LevelRoute::Unresolved => {
-                            Some("left over above an isomer, a product of unknown fate".to_string())
-                        }
-                        LevelRoute::IsomerOrder => {
-                            far_from_isomer(s.excitation_energy(), booked, tol_ev).map(|d| {
-                                format!(
-                                    "paired by order with {}, {:+.1} keV from it",
-                                    endf::gnds_name(
-                                        z as u32,
-                                        a as u32,
-                                        own.liso.unwrap_or(0) as u32
-                                    ),
-                                    d / 1.0e3
-                                )
-                            })
-                        }
-                        _ => None,
-                    };
-                    if let Some(why) = why {
-                        let at = match s.excitation_energy() {
-                            Some(e) => format!("at {:.1} keV", e / 1.0e3),
-                            None => "with no excitation energy".to_string(),
-                        };
-                        stats.flagged_levels.push(format!(
-                            "{parent} MT{mt} -> {target}: level {} {at}, {why}",
-                            s.lfs
-                        ));
-                    }
-                }
-                let mut curve = None;
-                for (file, (quantity, tab)) in
-                    [("yield", &s.yields), ("cross_section", &s.cross_section)]
-                        .into_iter()
-                        .enumerate()
-                {
-                    let Some(tab) = tab else { continue };
-                    if !is_linear(tab) {
-                        stats.linearized_curves += 1;
-                    }
-                    let (energy, values) = linearize(tab, linearize_tol);
-                    let list_complete = states.iter().any(|g| {
-                        g.zap == s.zap
-                            && g.lfs == 0
-                            && [&g.yields, &g.cross_section][file].is_some()
-                    });
-                    let lmf = s.lmf.map_or("none".to_string(), |lmf| lmf.to_string());
-                    let difference = level_energy_difference
-                        .map_or("unknown".to_string(), |d| format!("{:+.3} keV", d / 1.0e3));
-                    let (lines, all_complete) = &mut list_lines[file];
-                    lines.push(format!(
-                        "LFS {} -> {target} (LMF {lmf}, {}, {difference})",
-                        s.lfs,
-                        own.map_or(route, |p| p.route).label()
-                    ));
-                    *all_complete &= list_complete;
-                    // The cross section comes second, so it is the curve of a
-                    // state that gives both.
-                    curve = Some((quantity, energy.clone(), values.clone()));
-                    *summed
-                        .entry((
-                            rtype.clone(),
-                            endf::gnds_name(z as u32, a as u32, 0),
-                            quantity,
-                        ))
-                        .or_insert(0) += 1;
-                    rows.push(BranchingRow {
-                        nuclide: parent.clone(),
-                        reaction: rtype.clone(),
-                        target: target.clone(),
-                        quantity: quantity.to_string(),
-                        energy,
-                        values,
-                        states: vec![StateFacts {
-                            mt: *mt,
+                if let Some((z, a)) = s.nuclide() {
+                    endf::radionuclide_production::add_level(
+                        levels.entry((z, a)).or_default(),
+                        endf::radionuclide_production::EvaluatedLevel {
                             lfs: s.lfs,
-                            lmf: s.lmf,
-                            list_complete,
-                            level_route: route,
-                            level_energy,
-                            level_energy_difference,
-                            match_energy: s.excitation_energy(),
-                            match_half_life,
-                            mf3: mf3.clone(),
-                        }],
-                        normalisation: normalisation.clone(),
-                    });
-                    emitted_any = true;
+                            energy: s.excitation_energy(),
+                            half_life: None,
+                        },
+                    );
                 }
-                states_by_mt.entry(*mt).or_default().insert(
-                    (s.zap, s.lfs),
-                    ProductionState {
-                        target,
-                        product: endf::gnds_name(z as u32, a as u32, 0),
-                        curve,
-                        excitation: s.excitation_energy(),
-                    },
-                );
-            }
-
-            // The build log's copy of the facts just stored, one line per list.
-            let token = format!("mt={mt}");
-            let norm_lines: Vec<&str> = normalisation
-                .iter()
-                .flat_map(|block| block.lines())
-                .filter(|line| {
-                    line.starts_with("library ") || line.split_whitespace().any(|t| t == token)
-                })
-                .collect();
-            // Counted only for a live `norm` line; a commented-out one (`#norm`)
-            // is still printed, since it is in the file.
-            let normalised = norm_lines.iter().any(|line| line.starts_with("norm "));
-            for (file, (lines, complete)) in list_lines.into_iter().enumerate() {
-                if lines.is_empty() {
-                    continue;
-                }
-                let mf = [9, 10][file];
-                let kind = if complete { "complete" } else { "isomers only" };
-                *stats
-                    .list_counts
-                    .entry(format!("MF={mf} {kind}"))
-                    .or_insert(0) += 1;
-                // Only the section for this MT is looked for. An evaluation
-                // can give the same total through component MTs instead (Ag115
-                // in ENDF/B-VIII.1 has MT=600-649 and no MT=103), and those are
-                // not summed into one here.
-                if mf3.is_none() {
-                    *stats
-                        .list_counts
-                        .entry("no MF=3 section for the MT".to_string())
-                        .or_insert(0) += 1;
-                }
-                let mut line = format!(
-                    "{parent} MT{mt} {rtype} MF={mf}: {}, {}; {}",
-                    if complete {
-                        "ground listed"
-                    } else {
-                        "isomers only"
-                    },
-                    if mf3.is_some() {
-                        format!("MF=3 section for MT={mt}")
-                    } else {
-                        format!("no MF=3 section for MT={mt}")
-                    },
-                    lines.join("; ")
-                );
-                if normalised {
-                    *stats
-                        .list_counts
-                        .entry("normalised".to_string())
-                        .or_insert(0) += 1;
-                    line.push_str(&format!("; normalised: {}", norm_lines.join(" | ")));
-                }
-                stats.list_facts.push(line);
             }
         }
-        if emitted_any {
-            stats.parents_with_data += 1;
-        }
-
-        // Every MF=40 section, whatever its MT, since the file is the tape's
-        // MF=40 whole. Each state is matched once up front, so a block's
-        // partner, which may sit in another MT's section, is found by level.
-        let mf40: Vec<(i32, &Mf40)> = material
-            .sections()
+        levels
             .into_iter()
-            .filter(|&(mf, _)| mf == 40)
-            .filter_map(|(_, mt)| material.mf40(mt).map(|section| (mt, section)))
-            .collect();
-        let empty = BTreeMap::new();
-        let matched: BTreeMap<i32, Vec<Mf40Match>> = mf40
-            .iter()
-            .map(|&(mt, section)| {
-                let found = if mt2type.contains_key(&(mt as i64)) {
-                    let states = states_by_mt.get(&mt).unwrap_or(&empty);
-                    section
-                        .subsections
-                        .iter()
-                        .map(|sub| match_mf40_state(sub, mt, meta.za, states, tol_ev))
-                        .collect()
-                } else {
-                    vec![Err(UnplacedState::NoChainKind); section.subsections.len()]
-                };
-                (mt, found)
+            .map(|(za, levels)| {
+                let placed = place_levels(&levels, self.isomers.get(&za), self.tol_ev);
+                (za, placed)
             })
-            .collect();
-        let own_mat = material.mat as i64;
-        for &(mt, section) in &mf40 {
-            stats.mf40_sections += 1;
-            if section.subsections.is_empty() {
-                stats.mf40_without_blocks.push(format!(
-                    "{parent} MT{mt}: ZA {} AWR {} LIS {} has no product state",
-                    section.za, section.awr, section.lis
-                ));
-            }
-            let rtype = mt2type.get(&(mt as i64));
-            for (state_idx, (sub, found)) in
-                section.subsections.iter().zip(&matched[&mt]).enumerate()
-            {
-                let excitation_kev = (sub.qm - sub.qi) / 1.0e3;
-                match found {
-                    Err(UnplacedState::NoChainKind) => stats.mf40_states_without_chain_kind += 1,
-                    Err(UnplacedState::NoState) => stats.mf40_unmatched_states.push(format!(
-                        "{parent} MT{mt}: IZAP {} LFS {} at {excitation_kev:.1} keV matches no MF=9 or MF=10 state",
-                        sub.izap, sub.lfs
-                    )),
-                    Err(UnplacedState::Ambiguous(n)) => stats.mf40_unmatched_states.push(format!(
-                        "{parent} MT{mt}: IZAP {} LFS {} at {excitation_kev:.1} keV is within tolerance of {n} MF=9 or MF=10 states of one target, so is not placed",
-                        sub.izap, sub.lfs
-                    )),
-                    Err(UnplacedState::NoEnergy) => stats.mf40_unmatched_states.push(format!(
-                        "{parent} MT{mt}: IZAP {} LFS {} is excited but QM - QI is {excitation_kev:.1} keV, which states no excitation to confirm an MF=9 or MF=10 state by, so is not placed",
-                        sub.izap, sub.lfs
-                    )),
-                    Ok(state) => {
-                        if !matches!(state.curve, Some(("cross_section", ..))) {
-                            stats.mf40_on_yield_channels += 1;
-                        }
-                        let states = states_by_mt.get(&mt).unwrap_or(&empty);
-                        let keyed = states.get(&(mf40_zap(sub, mt, meta.za), sub.lfs));
-                        if !keyed.is_some_and(|keyed| std::ptr::eq(keyed, *state)) {
-                            let mf10 = match keyed.map(|keyed| keyed.excitation) {
-                                None => "no state".to_string(),
-                                Some(Some(e)) => format!("one at {:.1} keV", e / 1.0e3),
-                                Some(None) => "one with no excitation energy".to_string(),
-                            };
-                            stats.mf40_states_placed_by_excitation.push(format!(
-                                "{parent} MT{mt}: IZAP {} LFS {} at {excitation_kev:.1} keV is placed on {} by its excitation, MF=9 and MF=10 giving that IZAP and LFS {mf10}",
-                                sub.izap, sub.lfs, state.target
-                            ));
-                        }
-                    }
-                }
-                let state = found.ok();
-                if sub.subsubsections.is_empty() {
-                    stats.mf40_without_blocks.push(format!(
-                        "{parent} MT{mt} state {state_idx}: QM {} QI {} IZAP {} LFS {} has no sub-subsection",
-                        sub.qm, sub.qi, sub.izap, sub.lfs
-                    ));
-                }
-                // The state's own curve, when the reaction gives its product
-                // another state in the same quantity: `branching.arrow` sums
-                // the two where they share a target, and a run sums them where
-                // its decay data places a level on the other's state.
-                let own_curve = rtype
-                    .zip(state.and_then(|state| state.curve.as_ref().map(|c| (state, c))))
-                    .filter(|(rtype, (state, (quantity, ..)))| {
-                        summed
-                            .get(&((*rtype).clone(), state.product.clone(), *quantity))
-                            .is_some_and(|&n| n > 1)
-                    })
-                    .map(|(_, (_, curve))| curve.clone());
-                for (subsection_idx, ss) in sub.subsubsections.iter().enumerate() {
-                    if ss.mat1 == own_mat {
-                        stats.mf40_mat1_naming_itself += 1;
-                    }
-                    if ss.nc_subsections.is_empty() && ss.ni_subsections.is_empty() {
-                        stats.mf40_without_blocks.push(format!(
-                            "{parent} MT{mt} state {state_idx} sub-subsection {subsection_idx}: MAT1 {} MT1 {} XMF1 {} XLFS1 {} has no block",
-                            ss.mat1, ss.mt1, ss.xmf1, ss.xlfs1
-                        ));
-                    }
-                    // The partner is an MF=10 partial of this evaluation when
-                    // MAT1 is 0 (or, as JEFF-4.0 U235 writes it, this MAT) and
-                    // XMF1 is 10. Any other XMF1 is left unresolved rather
-                    // than read as MF=10, and so is an MT1 of 0, which the
-                    // manual gives no meaning in MF=40.
-                    let partner_mt = ss.mt1 as i32;
-                    let in_this_material = ss.mat1 == 0 || ss.mat1 == own_mat;
-                    let mf10_here = in_this_material && ss.xmf1 == 10.0;
-                    let target1 = if !mf10_here || partner_mt == 0 {
-                        None
-                    } else {
-                        let self_block = partner_mt == mt && ss.xlfs1 == sub.lfs as f64;
-                        match partner_target(
-                            (partner_mt, ss.xlfs1),
-                            self_block,
-                            meta.za,
-                            &mf40,
-                            &matched,
-                            &states_by_mt,
-                            tol_ev,
-                        ) {
-                            Ok(target1) => target1,
-                            Err(why) => {
-                                let why = match why {
-                                    UnresolvedPartner::Ambiguous => {
-                                        "several states sit at that level".to_string()
-                                    }
-                                    UnresolvedPartner::NoMf40State => {
-                                        "that MT's MF=40 section has no state at that level"
-                                            .to_string()
-                                    }
-                                    UnresolvedPartner::NoMf40Section => {
-                                        "that MT has no MF=40 section".to_string()
-                                    }
-                                    UnresolvedPartner::NotInMf10 { zap, mf40_ev } => format!(
-                                        "MF=9 and MF=10 give IZAP {zap} no state at that LFS, MF=40 gives it one at {:.1} keV",
-                                        mf40_ev / 1.0e3
-                                    ),
-                                    UnresolvedPartner::OtherExcitation {
-                                        zap,
-                                        mf10_ev,
-                                        mf40_ev,
-                                    } => {
-                                        let mf10 = match mf10_ev {
-                                            Some(ev) => format!("at {:.1} keV", ev / 1.0e3),
-                                            None => "with no excitation energy".to_string(),
-                                        };
-                                        format!(
-                                            "MF=9 or MF=10 gives IZAP {zap} that LFS {mf10}, MF=40 at {:.1} keV",
-                                            mf40_ev / 1.0e3
-                                        )
-                                    }
-                                };
-                                stats.mf40_partner_unresolved.push(format!(
-                                    "{parent} MT{mt}: IZAP {} LFS {} sub-subsection {subsection_idx}, partner MT{partner_mt} level {}: {why}",
-                                    sub.izap, sub.lfs, ss.xlfs1
-                                ));
-                                None
-                            }
-                        }
-                    };
-                    // Anything but a state's covariance with itself, by the
-                    // reader's own rule (`is_self_block`), so an MT1 of 0 and
-                    // a partner in another material count here too. JEFF-4.0
-                    // U235 MT 4 correlates its ground (LFS 0) with the 77 eV
-                    // isomer (XLFS1 1), both of which resolve to U235.
-                    let n_blocks = ss.nc_subsections.len() + ss.ni_subsections.len();
-                    if !mf10_here || partner_mt != mt || ss.xlfs1 != sub.lfs as f64 {
-                        stats.mf40_cross_state_blocks += n_blocks;
-                    }
-                    if !mf10_here {
-                        stats.mf40_blocks_outside_mf10 += n_blocks;
-                    }
-                    stats.mf40_nc_blocks += ss.nc_subsections.len();
-                    for ni in &ss.ni_subsections {
-                        *stats.mf40_blocks_by_lb.entry(ni.lb).or_insert(0) += 1;
-                    }
-                    stats.mf40_blocks += n_blocks;
-                    out.covariance.push(BranchingCovarianceRow {
-                        nuclide: parent.clone(),
-                        reaction: rtype.cloned(),
-                        target: state.map(|state| state.target.clone()),
-                        target1,
-                        energy: own_curve.as_ref().map(|(_, energy, _)| energy.clone()),
-                        values: own_curve.as_ref().map(|(_, _, values)| values.clone()),
-                        quantity: state
-                            .and_then(|state| state.curve.as_ref())
-                            .map(|(quantity, ..)| quantity.to_string()),
-                        mat: material.mat,
-                        mt,
-                        za: section.za,
-                        awr: section.awr,
-                        lis: section.lis,
-                        state_idx,
-                        qm: sub.qm,
-                        qi: sub.qi,
-                        izap: sub.izap,
-                        lfs: sub.lfs,
-                        subsection_idx,
-                        subsection: ss.clone(),
-                    });
-                }
-            }
+            .collect()
+    }
+
+    /// What is written of the level of product `(z, a)` that `s` produces, `own`
+    /// being where the library's own decay data places it.
+    fn level(
+        &self,
+        s: &RadionuclideProduction,
+        (z, a): (i64, i64),
+        own: Option<&LevelPlacement>,
+    ) -> Level {
+        // Every excited level is written as the evaluation gives it,
+        // and a run places it against the decay data it is given
+        // (`place_levels`), so a run on any decay library places it by
+        // the same rule. What the library's own decay data makes of it
+        // is reported here, and its half-life written with the level.
+        let target = if s.lfs > 0 {
+            endf::radionuclide_production::placeholder(z, a, s.lfs)
+        } else {
+            endf::gnds_name(z as u32, a as u32, 0)
+        };
+        let route = if s.lfs > 0 {
+            LevelRoute::AsEvaluated
+        } else {
+            LevelRoute::Ground
+        };
+        // The tape's own value, kept as a fact: MF=8's ELFS where it
+        // gives one and QM - QI otherwise. excitation_energy() reads
+        // it (an unstated excited level is None there), which is not
+        // what this column records.
+        let level_energy = s.elfs.unwrap_or(s.qm - s.qi);
+        let own_isomer = own.and_then(|p| p.liso).and_then(|liso| {
+            self.isomers
+                .get(&(z, a))
+                .and_then(|table| table.get(&liso))
+                .filter(|_| liso > 0)
+                .map(|isomer| (liso, isomer))
+        });
+        // Against the state the library's own decay data places the
+        // level on, the ground state's energy being zero.
+        let booked = match (s.lfs, own.map(|p| p.liso)) {
+            (0, _) | (_, Some(Some(0))) => Some(0.0),
+            _ => own_isomer.and_then(|(_, isomer)| isomer.e_iso),
+        };
+        let level_energy_difference = level_energy_difference(s.lfs, level_energy, booked);
+        // Only an energy match names the state firmly enough to carry
+        // to other decay data: a level its own decay data could place
+        // only by order or by its number carries nothing.
+        let match_half_life = own_isomer
+            .filter(|_| own.is_some_and(|p| p.route == LevelRoute::Energy))
+            .and_then(|(_, isomer)| isomer.half_life);
+        Level {
+            target,
+            route,
+            own_route: own.map(|p| p.route),
+            energy: level_energy,
+            energy_difference: level_energy_difference,
+            match_half_life,
+            flag: own.filter(|_| s.lfs > 0).and_then(|own| {
+                let isomer_energy = own_isomer.and_then(|(_, isomer)| isomer.e_iso);
+                self.level_flag(s, (z, a), own, isomer_energy)
+            }),
         }
-        out
+    }
+
+    /// Why an excited level is worth a look as the library's own decay data
+    /// places it, `booked` being the energy of the isomer it is placed on.
+    fn level_flag(
+        &self,
+        s: &RadionuclideProduction,
+        (z, a): (i64, i64),
+        own: &LevelPlacement,
+        booked: Option<f64>,
+    ) -> Option<String> {
+        let why = match own.route {
+            LevelRoute::NoIsomers => {
+                Some("no isomer in the decay data, so the ground state".to_string())
+            }
+            LevelRoute::BelowIsomers => {
+                Some("left over below every isomer, so the ground state".to_string())
+            }
+            LevelRoute::Unresolved => {
+                Some("left over above an isomer, a product of unknown fate".to_string())
+            }
+            LevelRoute::IsomerOrder => far_from_isomer(s.excitation_energy(), booked, self.tol_ev)
+                .map(|d| {
+                    format!(
+                        "paired by order with {}, {:+.1} keV from it",
+                        endf::gnds_name(z as u32, a as u32, own.liso.unwrap_or(0) as u32),
+                        d / 1.0e3
+                    )
+                }),
+            _ => None,
+        }?;
+        let at = match s.excitation_energy() {
+            Some(e) => format!("at {:.1} keV", e / 1.0e3),
+            None => "with no excitation energy".to_string(),
+        };
+        Some(format!("level {} {at}, {why}", s.lfs))
     }
 
     /// Merge one evaluation's contribution.
@@ -1464,6 +1107,479 @@ impl BranchingExtractor {
             rows,
             covariance: self.covariance,
             stats: self.stats,
+        }
+    }
+}
+
+/// Where the library's own decay data places the levels of each product, by
+/// `(Z, A)` and level number.
+type Placements = BTreeMap<(i64, i64), BTreeMap<i64, LevelPlacement>>;
+
+/// What is written of one level a reaction produces.
+struct Level {
+    target: String,
+    route: LevelRoute,
+    /// The route the library's own decay data places it by, where it does.
+    own_route: Option<LevelRoute>,
+    energy: f64,
+    energy_difference: Option<f64>,
+    match_half_life: Option<f64>,
+    /// Why the level is worth a look, if it is.
+    flag: Option<String>,
+}
+
+/// One evaluation while its rows are worked out.
+struct Evaluation<'a> {
+    extractor: &'a BranchingExtractor,
+    material: &'a Material,
+    za: i64,
+    parent: String,
+    normalisation: Option<String>,
+    /// Every state's resolved target and curve, for the MF=40 match.
+    states_by_mt: BTreeMap<i32, BTreeMap<(i64, i64), ProductionState>>,
+    /// How many states of each (kind, product, quantity) there are, across
+    /// every MT of the evaluation: any two of them can end up summed in one
+    /// curve, by `merge_duplicates` or by a run's placement.
+    summed: BTreeMap<(String, String, &'static str), usize>,
+    out: BranchingPartial,
+}
+
+/// One MT of an evaluation, and what its rows and its log lines share.
+struct Channel<'a> {
+    mt: i32,
+    /// Its chain kind.
+    rtype: &'a str,
+    states: &'a [RadionuclideProduction],
+    mf3: Option<Arc<Tabulated1D>>,
+    /// Per file (MF=9 first, then MF=10): the description of each state that
+    /// gave a row, and whether every one had its ground listed.
+    lists: [(Vec<String>, bool); 2],
+}
+
+impl Evaluation<'_> {
+    /// Add the rows of one MT, whose chain kind is `rtype`.
+    fn add_channel(
+        &mut self,
+        mt: i32,
+        rtype: &str,
+        states: &[RadionuclideProduction],
+        placements: &Placements,
+    ) {
+        let mut channel = Channel {
+            mt,
+            rtype,
+            states,
+            mf3: self
+                .material
+                .mf3(mt)
+                .map(|section| Arc::new(section.sigma.clone())),
+            lists: [(Vec::new(), true), (Vec::new(), true)],
+        };
+        if let Some(sum) = partial_sum(self.material, mt, states)
+            && sum.share > PARTIAL_SUM_TOLERANCE
+        {
+            self.out.stats.partial_sum_mismatches.push(format!(
+                        "{} MT{mt}: {} sum to {:.3} of {} at {:.4e} eV, a defect of {:.1}% of the nonelastic cross section",
+                        self.parent, sum.partials, sum.ratio, sum.total, sum.energy, 100.0 * sum.share
+                    ));
+        }
+        for s in states {
+            let Some(product) = s.nuclide() else {
+                let why = match s.zap {
+                    -1 => "fission, which leaves no single product".to_string(),
+                    0 => "no product named: IZAP = 0 in MF=9/10, and MF=8 has no single \
+                              subsection for the level naming one (none, several, or ZAP = 0)"
+                        .to_string(),
+                    zap => format!("ZAP {zap} names no single nuclide"),
+                };
+                self.out
+                    .stats
+                    .skipped_states
+                    .push(format!("{} MT{mt} level {}: {why}", self.parent, s.lfs));
+                continue;
+            };
+            let own = placements
+                .get(&product)
+                .and_then(|levels| levels.get(&s.lfs));
+            let level = self.extractor.level(s, product, own);
+            if s.lfs > 0 {
+                let stats = &mut self.out.stats;
+                self.out.metastable.insert(level.target.clone());
+                let route = level.own_route.unwrap_or(level.route);
+                *stats
+                    .level_routes
+                    .entry(route.label().to_string())
+                    .or_insert(0) += 1;
+                if let Some(flag) = &level.flag {
+                    stats.flagged_levels.push(format!(
+                        "{} MT{mt} -> {}: {flag}",
+                        self.parent, level.target
+                    ));
+                }
+            }
+            self.add_state(&mut channel, s, product, level);
+        }
+        self.log_lists(channel);
+    }
+
+    /// Add the rows of one state, one for each file that gives it, and keep the
+    /// state for the MF=40 match.
+    fn add_state(
+        &mut self,
+        channel: &mut Channel,
+        s: &RadionuclideProduction,
+        (z, a): (i64, i64),
+        level: Level,
+    ) {
+        let (mt, rtype) = (channel.mt, channel.rtype);
+        let product = endf::gnds_name(z as u32, a as u32, 0);
+        let mut curve = None;
+        for (file, (quantity, tab)) in [("yield", &s.yields), ("cross_section", &s.cross_section)]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(tab) = tab else { continue };
+            if !is_linear(tab) {
+                self.out.stats.linearized_curves += 1;
+            }
+            let (energy, values) = linearize(tab, self.extractor.linearize_tol);
+            let list_complete = channel.states.iter().any(|g| {
+                g.zap == s.zap && g.lfs == 0 && [&g.yields, &g.cross_section][file].is_some()
+            });
+            let lmf = s.lmf.map_or("none".to_string(), |lmf| lmf.to_string());
+            let difference = level
+                .energy_difference
+                .map_or("unknown".to_string(), |d| format!("{:+.3} keV", d / 1.0e3));
+            let (lines, all_complete) = &mut channel.lists[file];
+            lines.push(format!(
+                "LFS {} -> {} (LMF {lmf}, {}, {difference})",
+                s.lfs,
+                level.target,
+                level.own_route.unwrap_or(level.route).label()
+            ));
+            *all_complete &= list_complete;
+            // The cross section comes second, so it is the curve of a
+            // state that gives both.
+            curve = Some((quantity, energy.clone(), values.clone()));
+            *self
+                .summed
+                .entry((rtype.to_string(), product.clone(), quantity))
+                .or_insert(0) += 1;
+            self.out.rows.push(BranchingRow {
+                nuclide: self.parent.clone(),
+                reaction: rtype.to_string(),
+                target: level.target.clone(),
+                quantity: quantity.to_string(),
+                energy,
+                values,
+                states: vec![StateFacts {
+                    mt,
+                    lfs: s.lfs,
+                    lmf: s.lmf,
+                    list_complete,
+                    level_route: level.route,
+                    level_energy: level.energy,
+                    level_energy_difference: level.energy_difference,
+                    match_energy: s.excitation_energy(),
+                    match_half_life: level.match_half_life,
+                    mf3: channel.mf3.clone(),
+                }],
+                normalisation: self.normalisation.clone(),
+            });
+        }
+        self.states_by_mt.entry(mt).or_default().insert(
+            (s.zap, s.lfs),
+            ProductionState {
+                target: level.target,
+                product,
+                curve,
+                excitation: s.excitation_energy(),
+            },
+        );
+    }
+
+    /// The build log's copy of the facts just stored, one line per list.
+    fn log_lists(&mut self, channel: Channel) {
+        let (mt, rtype, has_mf3) = (channel.mt, channel.rtype, channel.mf3.is_some());
+        let token = format!("mt={mt}");
+        let norm_lines: Vec<&str> = self
+            .normalisation
+            .iter()
+            .flat_map(|block| block.lines())
+            .filter(|line| {
+                line.starts_with("library ") || line.split_whitespace().any(|t| t == token)
+            })
+            .collect();
+        // Counted only for a live `norm` line; a commented-out one (`#norm`)
+        // is still printed, since it is in the file.
+        let normalised = norm_lines.iter().any(|line| line.starts_with("norm "));
+        for (file, (lines, complete)) in channel.lists.into_iter().enumerate() {
+            if lines.is_empty() {
+                continue;
+            }
+            let mf = [9, 10][file];
+            let kind = if complete { "complete" } else { "isomers only" };
+            *self
+                .out
+                .stats
+                .list_counts
+                .entry(format!("MF={mf} {kind}"))
+                .or_insert(0) += 1;
+            // Only the section for this MT is looked for. An evaluation
+            // can give the same total through component MTs instead (Ag115
+            // in ENDF/B-VIII.1 has MT=600-649 and no MT=103), and those are
+            // not summed into one here.
+            if !has_mf3 {
+                *self
+                    .out
+                    .stats
+                    .list_counts
+                    .entry("no MF=3 section for the MT".to_string())
+                    .or_insert(0) += 1;
+            }
+            let mut line = format!(
+                "{} MT{mt} {rtype} MF={mf}: {}, {}; {}",
+                self.parent,
+                if complete {
+                    "ground listed"
+                } else {
+                    "isomers only"
+                },
+                if has_mf3 {
+                    format!("MF=3 section for MT={mt}")
+                } else {
+                    format!("no MF=3 section for MT={mt}")
+                },
+                lines.join("; ")
+            );
+            if normalised {
+                *self
+                    .out
+                    .stats
+                    .list_counts
+                    .entry("normalised".to_string())
+                    .or_insert(0) += 1;
+                line.push_str(&format!("; normalised: {}", norm_lines.join(" | ")));
+            }
+            self.out.stats.list_facts.push(line);
+        }
+    }
+
+    /// Add the evaluation's MF=40, whole, and hand back everything it gave.
+    fn add_covariance(self) -> BranchingPartial {
+        let Evaluation {
+            extractor,
+            material,
+            za,
+            parent,
+            states_by_mt,
+            summed,
+            mut out,
+            ..
+        } = self;
+        let stats = &mut out.stats;
+        // Every MF=40 section, whatever its MT, since the file is the tape's
+        // MF=40 whole. Each state is matched once up front, so a block's
+        // partner, which may sit in another MT's section, is found by level.
+        let mf40: Vec<(i32, &Mf40)> = material
+            .sections()
+            .into_iter()
+            .filter(|&(mf, _)| mf == 40)
+            .filter_map(|(_, mt)| material.mf40(mt).map(|section| (mt, section)))
+            .collect();
+        let empty = BTreeMap::new();
+        let matched: BTreeMap<i32, Vec<Mf40Match>> = mf40
+            .iter()
+            .map(|&(mt, section)| {
+                let found = if extractor.mt2type.contains_key(&(mt as i64)) {
+                    let states = states_by_mt.get(&mt).unwrap_or(&empty);
+                    section
+                        .subsections
+                        .iter()
+                        .map(|sub| match_mf40_state(sub, mt, za, states, extractor.tol_ev))
+                        .collect()
+                } else {
+                    vec![Err(UnplacedState::NoChainKind); section.subsections.len()]
+                };
+                (mt, found)
+            })
+            .collect();
+        let own_mat = material.mat as i64;
+        for &(mt, section) in &mf40 {
+            stats.mf40_sections += 1;
+            if section.subsections.is_empty() {
+                stats.mf40_without_blocks.push(format!(
+                    "{parent} MT{mt}: ZA {} AWR {} LIS {} has no product state",
+                    section.za, section.awr, section.lis
+                ));
+            }
+            let rtype = extractor.mt2type.get(&(mt as i64));
+            for (state_idx, (sub, found)) in
+                section.subsections.iter().zip(&matched[&mt]).enumerate()
+            {
+                let keyed = states_by_mt
+                    .get(&mt)
+                    .and_then(|states| states.get(&(mf40_zap(sub, mt, za), sub.lfs)));
+                note_mf40_state(stats, &format!("{parent} MT{mt}"), sub, *found, keyed);
+                let state = found.ok();
+                if sub.subsubsections.is_empty() {
+                    stats.mf40_without_blocks.push(format!(
+                        "{parent} MT{mt} state {state_idx}: QM {} QI {} IZAP {} LFS {} has no sub-subsection",
+                        sub.qm, sub.qi, sub.izap, sub.lfs
+                    ));
+                }
+                // The state's own curve, when the reaction gives its product
+                // another state in the same quantity: `branching.arrow` sums
+                // the two where they share a target, and a run sums them where
+                // its decay data places a level on the other's state.
+                let own_curve = rtype
+                    .zip(state.and_then(|state| state.curve.as_ref().map(|c| (state, c))))
+                    .filter(|(rtype, (state, (quantity, ..)))| {
+                        summed
+                            .get(&((*rtype).clone(), state.product.clone(), *quantity))
+                            .is_some_and(|&n| n > 1)
+                    })
+                    .map(|(_, (_, curve))| curve.clone());
+                for (subsection_idx, ss) in sub.subsubsections.iter().enumerate() {
+                    if ss.mat1 == own_mat {
+                        stats.mf40_mat1_naming_itself += 1;
+                    }
+                    if ss.nc_subsections.is_empty() && ss.ni_subsections.is_empty() {
+                        stats.mf40_without_blocks.push(format!(
+                            "{parent} MT{mt} state {state_idx} sub-subsection {subsection_idx}: MAT1 {} MT1 {} XMF1 {} XLFS1 {} has no block",
+                            ss.mat1, ss.mt1, ss.xmf1, ss.xlfs1
+                        ));
+                    }
+                    // The partner is an MF=10 partial of this evaluation when
+                    // MAT1 is 0 (or, as JEFF-4.0 U235 writes it, this MAT) and
+                    // XMF1 is 10. Any other XMF1 is left unresolved rather
+                    // than read as MF=10, and so is an MT1 of 0, which the
+                    // manual gives no meaning in MF=40.
+                    let partner_mt = ss.mt1 as i32;
+                    let in_this_material = ss.mat1 == 0 || ss.mat1 == own_mat;
+                    let mf10_here = in_this_material && ss.xmf1 == 10.0;
+                    let target1 = if !mf10_here || partner_mt == 0 {
+                        None
+                    } else {
+                        let self_block = partner_mt == mt && ss.xlfs1 == sub.lfs as f64;
+                        match partner_target(
+                            (partner_mt, ss.xlfs1),
+                            self_block,
+                            za,
+                            &mf40,
+                            &matched,
+                            &states_by_mt,
+                            extractor.tol_ev,
+                        ) {
+                            Ok(target1) => target1,
+                            Err(why) => {
+                                stats.mf40_partner_unresolved.push(format!(
+                                    "{parent} MT{mt}: IZAP {} LFS {} sub-subsection {subsection_idx}, partner MT{partner_mt} level {}: {why}",
+                                    sub.izap, sub.lfs, ss.xlfs1
+                                ));
+                                None
+                            }
+                        }
+                    };
+                    // Anything but a state's covariance with itself, by the
+                    // reader's own rule (`is_self_block`), so an MT1 of 0 and
+                    // a partner in another material count here too. JEFF-4.0
+                    // U235 MT 4 correlates its ground (LFS 0) with the 77 eV
+                    // isomer (XLFS1 1), both of which resolve to U235.
+                    let cross_state = !mf10_here || partner_mt != mt || ss.xlfs1 != sub.lfs as f64;
+                    count_mf40_blocks(stats, ss, cross_state, mf10_here);
+                    out.covariance.push(BranchingCovarianceRow {
+                        nuclide: parent.clone(),
+                        reaction: rtype.cloned(),
+                        target: state.map(|state| state.target.clone()),
+                        target1,
+                        energy: own_curve.as_ref().map(|(_, energy, _)| energy.clone()),
+                        values: own_curve.as_ref().map(|(_, _, values)| values.clone()),
+                        quantity: state
+                            .and_then(|state| state.curve.as_ref())
+                            .map(|(quantity, ..)| quantity.to_string()),
+                        mat: material.mat,
+                        mt,
+                        za: section.za,
+                        awr: section.awr,
+                        lis: section.lis,
+                        state_idx,
+                        qm: sub.qm,
+                        qi: sub.qi,
+                        izap: sub.izap,
+                        lfs: sub.lfs,
+                        subsection_idx,
+                        subsection: ss.clone(),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Count one sub-subsection's blocks. `mf10_here` is whether its partner is an
+/// MF=10 partial of the same evaluation, and `cross_state` whether it is another
+/// state than the block's own.
+fn count_mf40_blocks(
+    stats: &mut BranchingStats,
+    ss: &Mf33Subsection,
+    cross_state: bool,
+    mf10_here: bool,
+) {
+    let n_blocks = ss.nc_subsections.len() + ss.ni_subsections.len();
+    if cross_state {
+        stats.mf40_cross_state_blocks += n_blocks;
+    }
+    if !mf10_here {
+        stats.mf40_blocks_outside_mf10 += n_blocks;
+    }
+    stats.mf40_nc_blocks += ss.nc_subsections.len();
+    for ni in &ss.ni_subsections {
+        *stats.mf40_blocks_by_lb.entry(ni.lb).or_insert(0) += 1;
+    }
+    stats.mf40_blocks += n_blocks;
+}
+
+/// Count or list where an MF=40 state was placed, or why it was not. `keyed` is
+/// the MF=9 or MF=10 state with its IZAP and LFS, which need not be the match.
+fn note_mf40_state(
+    stats: &mut BranchingStats,
+    at: &str,
+    sub: &Mf40Subsection,
+    found: Mf40Match,
+    keyed: Option<&ProductionState>,
+) {
+    let excitation_kev = (sub.qm - sub.qi) / 1.0e3;
+    match found {
+        Err(UnplacedState::NoChainKind) => stats.mf40_states_without_chain_kind += 1,
+        Err(UnplacedState::NoState) => stats.mf40_unmatched_states.push(format!(
+            "{at}: IZAP {} LFS {} at {excitation_kev:.1} keV matches no MF=9 or MF=10 state",
+            sub.izap, sub.lfs
+        )),
+        Err(UnplacedState::Ambiguous(n)) => stats.mf40_unmatched_states.push(format!(
+            "{at}: IZAP {} LFS {} at {excitation_kev:.1} keV is within tolerance of {n} MF=9 or MF=10 states of one target, so is not placed",
+            sub.izap, sub.lfs
+        )),
+        Err(UnplacedState::NoEnergy) => stats.mf40_unmatched_states.push(format!(
+            "{at}: IZAP {} LFS {} is excited but QM - QI is {excitation_kev:.1} keV, which states no excitation to confirm an MF=9 or MF=10 state by, so is not placed",
+            sub.izap, sub.lfs
+        )),
+        Ok(state) => {
+            if !matches!(state.curve, Some(("cross_section", ..))) {
+                stats.mf40_on_yield_channels += 1;
+            }
+            if !keyed.is_some_and(|keyed| std::ptr::eq(keyed, state)) {
+                let mf10 = match keyed.map(|keyed| keyed.excitation) {
+                    None => "no state".to_string(),
+                    Some(Some(e)) => format!("one at {:.1} keV", e / 1.0e3),
+                    Some(None) => "one with no excitation energy".to_string(),
+                };
+                stats.mf40_states_placed_by_excitation.push(format!(
+                    "{at}: IZAP {} LFS {} at {excitation_kev:.1} keV is placed on {} by its excitation, MF=9 and MF=10 giving that IZAP and LFS {mf10}",
+                    sub.izap, sub.lfs, state.target
+                ));
+            }
         }
     }
 }
@@ -1569,6 +1685,38 @@ enum UnresolvedPartner {
         mf10_ev: Option<f64>,
         mf40_ev: f64,
     },
+}
+
+impl std::fmt::Display for UnresolvedPartner {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            UnresolvedPartner::Ambiguous => f.write_str("several states sit at that level"),
+            UnresolvedPartner::NoMf40State => {
+                f.write_str("that MT's MF=40 section has no state at that level")
+            }
+            UnresolvedPartner::NoMf40Section => f.write_str("that MT has no MF=40 section"),
+            UnresolvedPartner::NotInMf10 { zap, mf40_ev } => write!(
+                f,
+                "MF=9 and MF=10 give IZAP {zap} no state at that LFS, MF=40 gives it one at {:.1} keV",
+                mf40_ev / 1.0e3
+            ),
+            UnresolvedPartner::OtherExcitation {
+                zap,
+                mf10_ev,
+                mf40_ev,
+            } => {
+                let mf10 = match mf10_ev {
+                    Some(ev) => format!("at {:.1} keV", ev / 1.0e3),
+                    None => "with no excitation energy".to_string(),
+                };
+                write!(
+                    f,
+                    "MF=9 or MF=10 gives IZAP {zap} that LFS {mf10}, MF=40 at {:.1} keV",
+                    mf40_ev / 1.0e3
+                )
+            }
+        }
+    }
 }
 
 /// The chain target of a block's partner state, level `xlfs1` of `partner_mt`
@@ -1884,6 +2032,46 @@ mod tests {
     }
 
     /// A lin-lin function must come back with its exact points, not resampled.
+    #[test]
+    fn an_excited_level_is_flagged_by_where_the_decay_data_sends_it() {
+        let mut extractor = BranchingExtractor::new(&[], 1.0e3, 1.0e-3);
+        let isomer = endf::radionuclide_production::Isomer {
+            lis: 1,
+            half_life: Some(60.0),
+            e_iso: Some(117.6e3),
+        };
+        extractor
+            .isomers
+            .insert((47, 110), BTreeMap::from([(1, isomer)]));
+        let state = RadionuclideProduction {
+            zap: 47110,
+            lfs: 2,
+            qm: 0.0,
+            qi: -117.0e3,
+            elfs: None,
+            lmf: None,
+            yields: None,
+            cross_section: None,
+        };
+        let level =
+            |route, liso| extractor.level(&state, (47, 110), Some(&LevelPlacement { liso, route }));
+
+        // An energy match carries the isomer's half-life and needs no look.
+        let matched = level(LevelRoute::Energy, Some(1));
+        assert_eq!(matched.target, "Ag110@L2");
+        assert_eq!(matched.match_half_life, Some(60.0));
+        assert_eq!(matched.flag, None);
+        // A pairing by order within the tolerance needs none either, but does
+        // not name the state firmly enough to carry the half-life.
+        let ordered = level(LevelRoute::IsomerOrder, Some(1));
+        assert_eq!((ordered.match_half_life, ordered.flag), (None, None));
+        let ground = level(LevelRoute::BelowIsomers, Some(0));
+        assert_eq!(
+            ground.flag.unwrap(),
+            "level 2 at 117.0 keV, left over below every isomer, so the ground state"
+        );
+    }
+
     #[test]
     fn linear_regions_pass_through_untouched() {
         let t = tab(vec![1.0, 2.0, 4.0], vec![10.0, 20.0, 5.0], 2);

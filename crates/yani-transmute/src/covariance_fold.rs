@@ -2106,8 +2106,7 @@ fn fold_nuclide(
     applied: Option<&BTreeSet<BlockKey>>,
     coverage: &mut Coverage,
 ) -> Option<RateCovariance> {
-    let n = kinds.len();
-    if n == 0 {
+    if kinds.is_empty() {
         return None;
     }
     let blocks = read_lumps(blocks);
@@ -2126,141 +2125,15 @@ fn fold_nuclide(
         by_mt.entry(term.mt).or_default().push(term);
     }
     let reached: BTreeSet<i32> = by_mt.keys().copied().collect();
-    // A channel's own name, or `MT<n>` for a reaction the fold reaches only
-    // through a derivation.
-    let name = |mt: i32| -> String {
-        kinds
-            .iter()
-            .find(|(_, k)| *k == mt)
-            .map(|(kind, _)| kind.clone())
-            .unwrap_or_else(|| format!("MT{mt}"))
-    };
+    let mut fold = Fold::new(flux, reactions, kinds, nuclide);
+    fold.note_unshared_lumps(blocks, &expansion, coverage);
+    let skipped_copy = fold.skipped_copies(blocks, &reached, coverage);
 
-    // A component reads its lump's relative blocks (see [`Term`]). A lump
-    // with a block that is not relative, absolute or short-range, states the
-    // sum's spread in barns, which no relative share carries to a
-    // component, so none reads it. Reported where the fold reaches a
-    // component, whether or not anything else folds, since the channel it
-    // would have covered may have nothing else.
-    let shared = component_lumps(blocks);
-    for (mtl, components) in lumped_reactions(blocks) {
-        let unshared = components.len() > 1
-            && !components.iter().any(|c| shared.contains_key(c))
-            && lump_has_unshared_block(blocks, mtl);
-        if unshared && expansion.terms.iter().any(|t| components.contains(&t.xs)) {
-            coverage.lumped_covariance_not_assignable.insert(
-                (nuclide.to_string(), mtl),
-                components.iter().map(|&c| name(c)).collect(),
-            );
-        }
-    }
-
-    // Absolute covariance, in (1/s)^2, before relativizing.
-    let mut absolute = vec![0.0; n * n];
     let mut used = 0;
-    // The channels a consumed block names, and per reached reaction the
-    // variance each of its own blocks states. Kept block by block rather than
-    // summed onto one grid, because the blocks need not share a grid;
-    // `stated_variance_share` walks them together.
-    let mut named: BTreeSet<usize> = BTreeSet::new();
-    let mut diagonals: BTreeMap<i32, Vec<Diagonal>> = BTreeMap::new();
-    // Per channel, the largest sum of partial rates any relative block of its
-    // own reaction weighted it with, zero variance intervals included. The
-    // consistency check against the rate, and not the share: it is what the
-    // covariance's numerator was built from, whatever the block states.
-    let mut weighted_rate: BTreeMap<usize, f64> = BTreeMap::new();
-    // Per channel, the smallest such sum over the relative blocks of its own
-    // reaction whose grid spans the whole flux range, the only ones whose
-    // partials must add up to the rate rather than to at most it.
-    let mut spanning_rate: BTreeMap<usize, f64> = BTreeMap::new();
-    // The same two for a derived term, whose partials are another reaction's
-    // over its range: as a ratio to that reaction's rate there, as the fold
-    // integrates it, since that is the part of the channel's rate they stand
-    // for. The ratio of the channel's own rate to the one it is divided by
-    // is applied below.
-    let mut derived_weighted: BTreeMap<usize, f64> = BTreeMap::new();
-    let mut derived_spanning: BTreeMap<usize, f64> = BTreeMap::new();
-    // The pairs of distinct reactions a consumed cross block correlates, lower
-    // MT first, for the check that opposing terms of a derivation had one.
-    let mut correlated: BTreeSet<(i32, i32)> = BTreeSet::new();
-    let (flux_lo, flux_hi) = (
-        flux.boundaries[0],
-        flux.boundaries[flux.boundaries.len() - 1],
-    );
-    let spans = |grid: &[f64], range: (f64, f64)| match (grid.first(), grid.last()) {
-        (Some(&a), Some(&b)) => a <= range.0.max(flux_lo) && b >= range.1.min(flux_hi),
-        _ => false,
-    };
-
-    // A pair the tape stores in both orientations is folded from one copy
-    // only, and the MF=32-derived blocks of it are added: the copy is the
-    // lower MT's section, unless a block of it does not expand and the other
-    // copy's all do. Only two copies that both expand have numbers to
-    // compare. A copy left unused that does not expand is a layout gap
-    // whichever copy it is: its numbers were never read, so nothing checks
-    // them against the copy that was folded. Only pairs between two reactions
-    // the fold reaches are listed, so a pair it would skip reports nothing.
-    let mirrored = mirrored_pairs(blocks, &reached);
-    let mut skipped_copy: BTreeSet<(i32, i32)> = BTreeSet::new();
-    for &(a, b) in &mirrored {
-        let (lower_expands, higher_expands) = (
-            orientation_expands(blocks, a, b),
-            orientation_expands(blocks, b, a),
-        );
-        let (unused, unused_expands) = if lower_expands || !higher_expands {
-            ((b, a), higher_expands)
-        } else {
-            ((a, b), lower_expands)
-        };
-        skipped_copy.insert(unused);
-        if lower_expands && higher_expands {
-            let mismatch = mirror_mismatch(blocks, a, b);
-            if mismatch > MIRROR_ROUNDING {
-                coverage
-                    .mirrored_disagree
-                    .insert((nuclide.to_string(), name(a), name(b)), mismatch);
-            }
-        } else if !unused_expands {
-            // The fold skips this copy before it expands it, so its failures
-            // are counted here. The folded copy's, if neither expands, are
-            // counted by the fold as it reaches them.
-            count_unexpandable(blocks, unused.0, unused.1, coverage);
-        }
-    }
-
     for block in blocks {
-        // Whether the fold reaches the block's own reaction. The partner's is
-        // checked below for this evaluation's blocks. Another evaluation's
-        // partner is not: its MAT is known only if it has covariance blocks of
-        // its own, so a partner in the run without any could not be told from
-        // one that is absent.
         let reaches_row = reached.contains(&block.mt);
-        if block.is_cross_material() {
-            if reaches_row {
-                let counts = if applied.is_some_and(|a| a.contains(&block_key(block))) {
-                    &mut coverage.applied_cross_material
-                } else {
-                    &mut coverage.skipped_cross_material
-                };
-                *counts.entry(nuclide.to_string()).or_insert(0) += 1;
-            }
+        let Some(ni) = cross_section_block(block, reaches_row, nuclide, applied, coverage) else {
             continue;
-        }
-        if !block.names_cross_section() {
-            if reaches_row {
-                *coverage
-                    .skipped_other_file
-                    .entry(nuclide.to_string())
-                    .or_insert(0) += 1;
-            }
-            continue;
-        }
-        let ni = match &block.data {
-            CovarianceData::Ni(ni) => ni,
-            // Consumed by `channel_terms`, as the terms it derives.
-            CovarianceData::Nc(_) => continue,
-            // A lumped reaction's component, with no covariance of its own.
-            CovarianceData::Lumped => continue,
         };
 
         let (row_mt, col_mt) = (block.mt, block.partner_mt());
@@ -2296,65 +2169,306 @@ fn fold_nuclide(
             continue;
         }
 
-        // One set of partials per distinct range and cross section, since a
-        // reaction reached through several derivations is usually reached
-        // over the same one. Every term's cross section exists:
-        // `channel_terms` checks.
-        type Keyed = Vec<(((f64, f64), i32), Partials)>;
-        let partials = |grid: &[f64], ts: &[&Term]| -> Keyed {
-            let mut out: Keyed = Vec::new();
-            for t in ts {
-                if !out.iter().any(|(k, _)| *k == (t.range, t.xs)) {
-                    let rx = reactions[&t.xs];
-                    let p = partial_rates_within(flux, rx, grid, expanded.scale, t.range);
-                    out.push(((t.range, t.xs), p));
-                }
-            }
-            out
-        };
-        let rows = partials(&expanded.row_energies, row_terms);
-        let cols = partials(&expanded.col_energies, col_terms);
-        let of = |ps: &Keyed, t: &Term| -> usize {
-            ps.iter()
-                .position(|(k, _)| *k == (t.range, t.xs))
-                .expect("computed above")
-        };
+        fold.add_block(&expanded, (row_mt, row_terms), (col_mt, col_terms));
+        used += 1;
+    }
 
-        // A short-range variance states nothing correlating two parts of one
-        // interval (ENDF-102 section 33.2.2.2), so two terms of the reaction
-        // over different ranges covary only over the part of each interval
-        // both ranges hold: `Fk·ΔEk·∫ ψ² dE` over that overlap. Square-root
-        // weights taken per range and multiplied would give the geometric
-        // mean of the two ranges' integrals instead, so each pair of terms is
-        // contracted against the weights of its overlap. A block that is not
-        // a self-covariance was refused above.
-        if expanded.scale == Scale::ShortRange {
-            for t in row_terms {
-                for u in col_terms {
-                    let overlap = (t.range.0.max(u.range.0), t.range.1.min(u.range.1));
-                    if overlap.0 >= overlap.1 {
-                        continue;
-                    }
-                    let w = partial_rates_within(
-                        flux,
-                        reactions[&t.xs],
-                        &expanded.row_energies,
-                        expanded.scale,
-                        overlap,
-                    );
-                    absolute[t.channel * n + u.channel] +=
-                        t.coefficient * u.coefficient * contract(&expanded, &w, &w);
-                }
+    if used == 0 {
+        return None;
+    }
+
+    for channel in 0..kinds.len() {
+        fold.check_channel(channel, &expansion, rates, coverage);
+    }
+
+    coverage.covered.insert(nuclide.to_string());
+    Some(RateCovariance {
+        kinds: kinds.iter().map(|(k, _)| k.clone()).collect(),
+        relative: relativize(&fold.absolute, kinds, rates),
+    })
+}
+
+/// The block's tabulated data, if it is a covariance of cross sections of this
+/// evaluation. Anything else is counted by why the fold leaves it out, where
+/// `reaches_row`: whether the fold reaches the block's own reaction.
+///
+/// The partner's is checked by the caller for this evaluation's blocks. Another
+/// evaluation's partner is not: its MAT is known only if it has covariance
+/// blocks of its own, so a partner in the run without any could not be told
+/// from one that is absent.
+fn cross_section_block<'a>(
+    block: &'a CovarianceBlock,
+    reaches_row: bool,
+    nuclide: &str,
+    applied: Option<&BTreeSet<BlockKey>>,
+    coverage: &mut Coverage,
+) -> Option<&'a endf::mf::covariance::NiSubsection> {
+    if block.is_cross_material() {
+        if reaches_row {
+            let counts = if applied.is_some_and(|a| a.contains(&block_key(block))) {
+                &mut coverage.applied_cross_material
+            } else {
+                &mut coverage.skipped_cross_material
+            };
+            *counts.entry(nuclide.to_string()).or_insert(0) += 1;
+        }
+        return None;
+    }
+    if !block.names_cross_section() {
+        if reaches_row {
+            *coverage
+                .skipped_other_file
+                .entry(nuclide.to_string())
+                .or_insert(0) += 1;
+        }
+        return None;
+    }
+    match &block.data {
+        CovarianceData::Ni(ni) => Some(ni),
+        // Consumed by `channel_terms`, as the terms it derives.
+        CovarianceData::Nc(_) => None,
+        // A lumped reaction's component, with no covariance of its own.
+        CovarianceData::Lumped => None,
+    }
+}
+
+/// `absolute` over the full rates, so rate from outside every covariance grid
+/// dilutes the uncertainty exactly as much as it should. Zero where either rate
+/// is zero or missing.
+fn relativize(
+    absolute: &[f64],
+    kinds: &[(String, i32)],
+    rates: &BTreeMap<String, f64>,
+) -> Vec<f64> {
+    let rates: Vec<f64> = kinds
+        .iter()
+        .map(|(kind, _)| rates.get(kind).copied().unwrap_or(0.0))
+        .collect();
+    let n = kinds.len();
+    let mut relative = vec![0.0; n * n];
+    for (i, ri) in rates.iter().enumerate() {
+        for (j, rj) in rates.iter().enumerate() {
+            if *ri != 0.0 && *rj != 0.0 {
+                relative[i * n + j] = absolute[i * n + j] / (ri * rj);
             }
+        }
+    }
+    relative
+}
+
+/// Per channel, the extremes of the sums of partial rates its relative blocks
+/// weighted it with. The consistency check against the rate, and not the share:
+/// it is what the covariance's numerator was built from, whatever the block
+/// states.
+#[derive(Default)]
+struct WeightedRates {
+    /// The largest, zero variance intervals included.
+    weighted: BTreeMap<usize, f64>,
+    /// The smallest over the blocks whose grid spans the whole flux range, the
+    /// only ones whose partials must add up to the rate rather than to at most
+    /// it.
+    spanning: BTreeMap<usize, f64>,
+}
+
+/// The partial rates of one reaction's terms on one grid, by the range and the
+/// cross section they are taken over.
+type TermPartials = Vec<(((f64, f64), i32), Partials)>;
+
+fn partials_of<'a>(partials: &'a TermPartials, t: &Term) -> &'a Partials {
+    &partials
+        .iter()
+        .find(|(k, _)| *k == (t.range, t.xs))
+        .expect("computed for every term")
+        .1
+}
+
+/// One nuclide's fold as its blocks are added.
+struct Fold<'a> {
+    flux: &'a FluxDensity<'a>,
+    flux_range: (f64, f64),
+    reactions: &'a BTreeMap<i32, &'a Reaction>,
+    kinds: &'a [(String, i32)],
+    nuclide: &'a str,
+    /// Covariance in (1/s)^2, before relativizing.
+    absolute: Vec<f64>,
+    /// The channels a consumed block names.
+    named: BTreeSet<usize>,
+    /// Per reached reaction, the variance each of its own blocks states. Kept
+    /// block by block rather than summed onto one grid, because the blocks need
+    /// not share a grid; `stated_variance_share` walks them together.
+    diagonals: BTreeMap<i32, Vec<Diagonal>>,
+    /// Of the blocks of a channel's own reaction.
+    own: WeightedRates,
+    /// Of its derived terms, whose partials are another reaction's over its
+    /// range: as a ratio to that reaction's rate there, as the fold integrates
+    /// it, since that is the part of the channel's rate they stand for. The
+    /// ratio of the channel's own rate to the one it is divided by is applied
+    /// in [`Self::check_channel`].
+    derived: WeightedRates,
+    /// The pairs of distinct reactions a consumed cross block correlates, lower
+    /// MT first, for the check that opposing terms of a derivation had one.
+    correlated: BTreeSet<(i32, i32)>,
+}
+
+impl<'a> Fold<'a> {
+    fn new(
+        flux: &'a FluxDensity<'a>,
+        reactions: &'a BTreeMap<i32, &'a Reaction>,
+        kinds: &'a [(String, i32)],
+        nuclide: &'a str,
+    ) -> Fold<'a> {
+        Fold {
+            flux,
+            flux_range: (
+                flux.boundaries[0],
+                flux.boundaries[flux.boundaries.len() - 1],
+            ),
+            reactions,
+            kinds,
+            nuclide,
+            absolute: vec![0.0; kinds.len() * kinds.len()],
+            named: BTreeSet::new(),
+            diagonals: BTreeMap::new(),
+            own: WeightedRates::default(),
+            derived: WeightedRates::default(),
+            correlated: BTreeSet::new(),
+        }
+    }
+
+    /// A channel's own name, or `MT<n>` for a reaction the fold reaches only
+    /// through a derivation.
+    fn name(&self, mt: i32) -> String {
+        self.kinds
+            .iter()
+            .find(|(_, k)| *k == mt)
+            .map(|(kind, _)| kind.clone())
+            .unwrap_or_else(|| format!("MT{mt}"))
+    }
+
+    /// Whether `grid` covers the part of `range` the flux covers.
+    fn spans(&self, grid: &[f64], range: (f64, f64)) -> bool {
+        match (grid.first(), grid.last()) {
+            (Some(&a), Some(&b)) => {
+                a <= range.0.max(self.flux_range.0) && b >= range.1.min(self.flux_range.1)
+            }
+            _ => false,
+        }
+    }
+
+    /// A component reads its lump's relative blocks (see [`Term`]). A lump
+    /// with a block that is not relative, absolute or short-range, states the
+    /// sum's spread in barns, which no relative share carries to a
+    /// component, so none reads it. Reported where the fold reaches a
+    /// component, whether or not anything else folds, since the channel it
+    /// would have covered may have nothing else.
+    fn note_unshared_lumps(
+        &self,
+        blocks: &[CovarianceBlock],
+        expansion: &Expansion,
+        coverage: &mut Coverage,
+    ) {
+        let shared = component_lumps(blocks);
+        for (mtl, components) in lumped_reactions(blocks) {
+            let unshared = components.len() > 1
+                && !components.iter().any(|c| shared.contains_key(c))
+                && lump_has_unshared_block(blocks, mtl);
+            if unshared && expansion.terms.iter().any(|t| components.contains(&t.xs)) {
+                coverage.lumped_covariance_not_assignable.insert(
+                    (self.nuclide.to_string(), mtl),
+                    components.iter().map(|&c| self.name(c)).collect(),
+                );
+            }
+        }
+    }
+
+    /// The orientation, of each pair the tape stores in both, that is not
+    /// folded.
+    ///
+    /// A pair the tape stores in both orientations is folded from one copy
+    /// only, and the MF=32-derived blocks of it are added: the copy is the
+    /// lower MT's section, unless a block of it does not expand and the other
+    /// copy's all do. Only two copies that both expand have numbers to
+    /// compare. A copy left unused that does not expand is a layout gap
+    /// whichever copy it is: its numbers were never read, so nothing checks
+    /// them against the copy that was folded. Only pairs between two reactions
+    /// the fold reaches are listed, so a pair it would skip reports nothing.
+    fn skipped_copies(
+        &self,
+        blocks: &[CovarianceBlock],
+        reached: &BTreeSet<i32>,
+        coverage: &mut Coverage,
+    ) -> BTreeSet<(i32, i32)> {
+        let mirrored = mirrored_pairs(blocks, reached);
+        let mut skipped_copy: BTreeSet<(i32, i32)> = BTreeSet::new();
+        for &(a, b) in &mirrored {
+            let (lower_expands, higher_expands) = (
+                orientation_expands(blocks, a, b),
+                orientation_expands(blocks, b, a),
+            );
+            let (unused, unused_expands) = if lower_expands || !higher_expands {
+                ((b, a), higher_expands)
+            } else {
+                ((a, b), lower_expands)
+            };
+            skipped_copy.insert(unused);
+            if lower_expands && higher_expands {
+                let mismatch = mirror_mismatch(blocks, a, b);
+                if mismatch > MIRROR_ROUNDING {
+                    coverage.mirrored_disagree.insert(
+                        (self.nuclide.to_string(), self.name(a), self.name(b)),
+                        mismatch,
+                    );
+                }
+            } else if !unused_expands {
+                // The fold skips this copy before it expands it, so its failures
+                // are counted here. The folded copy's, if neither expands, are
+                // counted by the fold as it reaches them.
+                count_unexpandable(blocks, unused.0, unused.1, coverage);
+            }
+        }
+
+        skipped_copy
+    }
+
+    /// The partial rates of `terms` on `grid`.
+    ///
+    /// One set of partials per distinct range and cross section, since a
+    /// reaction reached through several derivations is usually reached
+    /// over the same one. Every term's cross section exists:
+    /// `channel_terms` checks.
+    fn partials(&self, terms: &[&Term], grid: &[f64], scale: Scale) -> TermPartials {
+        let mut out = TermPartials::new();
+        for t in terms {
+            if !out.iter().any(|(k, _)| *k == (t.range, t.xs)) {
+                let rx = self.reactions[&t.xs];
+                let p = partial_rates_within(self.flux, rx, grid, scale, t.range);
+                out.push(((t.range, t.xs), p));
+            }
+        }
+        out
+    }
+
+    /// Add one expanded block between two reactions, each with the terms that
+    /// read it.
+    fn add_block(
+        &mut self,
+        expanded: &ExpandedBlock,
+        (row_mt, row_terms): (i32, &[&Term]),
+        (col_mt, col_terms): (i32, &[&Term]),
+    ) {
+        let n = self.kinds.len();
+        let rows = self.partials(row_terms, &expanded.row_energies, expanded.scale);
+        let cols = self.partials(col_terms, &expanded.col_energies, expanded.scale);
+        if expanded.scale == Scale::ShortRange {
+            self.add_short_range(expanded, row_terms, col_terms);
         } else {
             for t in row_terms {
-                let row = &rows[of(&rows, t)].1;
+                let row = partials_of(&rows, t);
                 for u in col_terms {
-                    let col = &cols[of(&cols, u)].1;
-                    let contribution =
-                        t.coefficient * u.coefficient * contract(&expanded, row, col);
+                    let col = partials_of(&cols, u);
+                    let contribution = t.coefficient * u.coefficient * contract(expanded, row, col);
                     let (i, j) = (t.channel, u.channel);
-                    absolute[i * n + j] += contribution;
+                    self.absolute[i * n + j] += contribution;
                     if row_mt != col_mt {
                         // `rᵀ C r'` is a number, so it is both Cov(R_mt, R_mt1)
                         // and its transpose whichever section the block sits in: a
@@ -2367,7 +2481,7 @@ fn fold_nuclide(
                         // ordered pair of terms visits it. Two terms of one
                         // channel correlated by a cross block land on the same
                         // cell twice, which is the `2 c_t c_u Cov` of a sum.
-                        absolute[j * n + i] += contribution;
+                        self.absolute[j * n + i] += contribution;
                     }
                 }
             }
@@ -2376,73 +2490,115 @@ fn fold_nuclide(
         // Only a reaction's own blocks state its variance. A cross block
         // correlates two reactions and gives neither a variance, so it names
         // the channels it reaches and covers none.
-        named.extend(row_terms.iter().chain(col_terms).map(|t| t.channel));
+        self.named
+            .extend(row_terms.iter().chain(col_terms).map(|t| t.channel));
         if row_mt == col_mt {
-            diagonals
+            self.diagonals
                 .entry(row_mt)
                 .or_default()
-                .push(Diagonal::of(&expanded));
+                .push(Diagonal::of(expanded));
         }
         if expanded.scale == Scale::Relative {
-            for (ts, ps, grid) in [
-                (row_terms, &rows, &expanded.row_energies),
-                (col_terms, &cols, &expanded.col_energies),
-            ] {
-                for t in ts.iter() {
-                    let sum = ps[of(ps, t)].1.total().abs();
-                    let (weighted, spanning, sum) = if t.is_own(kinds) {
-                        (&mut weighted_rate, &mut spanning_rate, sum)
-                    } else {
-                        let within = [t.range.0.max(flux_lo), t.range.1.min(flux_hi)];
-                        if t.coefficient == 0.0 || within[0] >= within[1] {
-                            continue;
-                        }
-                        let rate = BARN_TO_CM2 * flux.xs_over(reactions[&t.xs], &within)[0];
-                        if rate == 0.0 {
-                            continue;
-                        }
-                        (&mut derived_weighted, &mut derived_spanning, sum / rate)
-                    };
-                    let e = weighted.entry(t.channel).or_insert(0.0);
-                    *e = e.max(sum);
-                    if spans(grid, t.range) {
-                        let e = spanning.entry(t.channel).or_insert(f64::INFINITY);
-                        *e = e.min(sum);
-                    }
-                }
-            }
+            self.note_partials(row_terms, &rows, &expanded.row_energies);
+            self.note_partials(col_terms, &cols, &expanded.col_energies);
         }
         if row_mt != col_mt {
-            correlated.insert((row_mt.min(col_mt), row_mt.max(col_mt)));
+            self.correlated
+                .insert((row_mt.min(col_mt), row_mt.max(col_mt)));
         }
-        used += 1;
     }
 
-    if used == 0 {
-        return None;
-    }
-
-    // Relativize with the FULL rates, so rate from outside every covariance
-    // grid dilutes the uncertainty exactly as much as it should.
-    let mut relative = vec![0.0; n * n];
-    for i in 0..n {
-        for j in 0..n {
-            let (ri, rj) = (rates.get(&kinds[i].0), rates.get(&kinds[j].0));
-            match (ri, rj) {
-                (Some(&ri), Some(&rj)) if ri != 0.0 && rj != 0.0 => {
-                    relative[i * n + j] = absolute[i * n + j] / (ri * rj);
+    /// Add a short-range variance.
+    ///
+    /// A short-range variance states nothing correlating two parts of one
+    /// interval (ENDF-102 section 33.2.2.2), so two terms of the reaction
+    /// over different ranges covary only over the part of each interval
+    /// both ranges hold: `Fk·ΔEk·∫ ψ² dE` over that overlap. Square-root
+    /// weights taken per range and multiplied would give the geometric
+    /// mean of the two ranges' integrals instead, so each pair of terms is
+    /// contracted against the weights of its overlap. A block that is not
+    /// a self-covariance never gets here.
+    fn add_short_range(
+        &mut self,
+        expanded: &ExpandedBlock,
+        row_terms: &[&Term],
+        col_terms: &[&Term],
+    ) {
+        for t in row_terms {
+            for u in col_terms {
+                let overlap = (t.range.0.max(u.range.0), t.range.1.min(u.range.1));
+                if overlap.0 >= overlap.1 {
+                    continue;
                 }
-                _ => {}
+                let w = partial_rates_within(
+                    self.flux,
+                    self.reactions[&t.xs],
+                    &expanded.row_energies,
+                    expanded.scale,
+                    overlap,
+                );
+                self.absolute[t.channel * self.kinds.len() + u.channel] +=
+                    t.coefficient * u.coefficient * contract(expanded, &w, &w);
             }
         }
     }
 
-    for (channel, (kind, mt)) in kinds.iter().enumerate() {
-        let Some(reaction) = reactions.get(mt).filter(|_| named.contains(&channel)) else {
-            continue;
+    /// Record what a relative block on `grid` weighted each term's channel with.
+    fn note_partials(&mut self, terms: &[&Term], partials: &TermPartials, grid: &[f64]) {
+        for t in terms {
+            let spans = self.spans(grid, t.range);
+            let sum = partials_of(partials, t).total().abs();
+            let (weighted, spanning, sum) = if t.is_own(self.kinds) {
+                (&mut self.own.weighted, &mut self.own.spanning, sum)
+            } else {
+                let within = [
+                    t.range.0.max(self.flux_range.0),
+                    t.range.1.min(self.flux_range.1),
+                ];
+                if t.coefficient == 0.0 || within[0] >= within[1] {
+                    continue;
+                }
+                let rate = BARN_TO_CM2 * self.flux.xs_over(self.reactions[&t.xs], &within)[0];
+                if rate == 0.0 {
+                    continue;
+                }
+                (
+                    &mut self.derived.weighted,
+                    &mut self.derived.spanning,
+                    sum / rate,
+                )
+            };
+            let e = weighted.entry(t.channel).or_insert(0.0);
+            *e = e.max(sum);
+            if spans {
+                let e = spanning.entry(t.channel).or_insert(f64::INFINITY);
+                *e = e.min(sum);
+            }
+        }
+    }
+
+    /// Report what the blocks folded for a channel leave uncertain: opposing
+    /// terms nothing correlates, the share of its rate they state a variance
+    /// for, and partials that do not add up to its rate.
+    fn check_channel(
+        &self,
+        channel: usize,
+        expansion: &Expansion,
+        rates: &BTreeMap<String, f64>,
+        coverage: &mut Coverage,
+    ) {
+        let (kind, mt) = &self.kinds[channel];
+        let Some(reaction) = self
+            .reactions
+            .get(mt)
+            .filter(|_| self.named.contains(&channel))
+        else {
+            return;
         };
-        let key = (nuclide.to_string(), kind.clone());
-        let own_rate = flux.xs_over(reaction, &[flux_lo, flux_hi])[0];
+        let key = (self.nuclide.to_string(), kind.clone());
+        let own_rate = self
+            .flux
+            .xs_over(reaction, &[self.flux_range.0, self.flux_range.1])[0];
         // A derived channel's numerator is built from the reactions its NC
         // blocks name, so its check is that they add up to the reaction they
         // derive, over each block's range, nested derivations included.
@@ -2450,7 +2606,12 @@ fn fold_nuclide(
             .derivations
             .iter()
             .filter(|d| d.channel == channel)
-            .filter_map(|d| Some((d, derivation_mismatch(flux, reactions, d, own_rate)?)))
+            .filter_map(|d| {
+                Some((
+                    d,
+                    derivation_mismatch(self.flux, self.reactions, d, own_rate)?,
+                ))
+            })
             .collect();
         let terms: Vec<&Term> = expansion
             .terms
@@ -2465,32 +2626,37 @@ fn fold_nuclide(
         let opposing = opposing_uncorrelated(
             &terms,
             &derivations,
-            &diagonals,
-            &correlated,
-            flux.boundaries,
+            &self.diagonals,
+            &self.correlated,
+            self.flux.boundaries,
         );
         if !opposing.is_empty() {
             coverage.derived_opposing_uncorrelated.insert(
                 key.clone(),
                 opposing
                     .into_iter()
-                    .map(|(a, b)| (name(a), name(b)))
+                    .map(|(a, b)| (self.name(a), self.name(b)))
                     .collect(),
             );
         }
-        if let Some(share) =
-            stated_variance_share(flux, reaction, &terms, &derivations, &diagonals, reactions)
-        {
+        if let Some(share) = stated_variance_share(
+            self.flux,
+            reaction,
+            &terms,
+            &derivations,
+            &self.diagonals,
+            self.reactions,
+        ) {
             coverage.rate_fraction_covered.insert(key.clone(), share);
         }
         let mut ratios = Vec::new();
-        if let (Some(&weighted), Some(&full)) = (weighted_rate.get(&channel), rates.get(kind))
+        if let (Some(&weighted), Some(&full)) = (self.own.weighted.get(&channel), rates.get(kind))
             && full != 0.0
             && weighted / full > 1.0 + PARTIALS_ROUNDING
         {
             ratios.push(weighted / full);
         }
-        if let (Some(&spanning), Some(&full)) = (spanning_rate.get(&channel), rates.get(kind))
+        if let (Some(&spanning), Some(&full)) = (self.own.spanning.get(&channel), rates.get(kind))
             && full != 0.0
             && spanning / full < 1.0 - PARTIALS_ROUNDING
         {
@@ -2505,12 +2671,12 @@ fn fold_nuclide(
             .filter(|&&full| full != 0.0 && own_rate != 0.0)
         {
             let to_full = BARN_TO_CM2 * own_rate / full;
-            if let Some(&weighted) = derived_weighted.get(&channel)
+            if let Some(&weighted) = self.derived.weighted.get(&channel)
                 && weighted * to_full > 1.0 + PARTIALS_ROUNDING
             {
                 ratios.push(weighted * to_full);
             }
-            if let Some(&spanning) = derived_spanning.get(&channel)
+            if let Some(&spanning) = self.derived.spanning.get(&channel)
                 && spanning * to_full < 1.0 - PARTIALS_ROUNDING
             {
                 ratios.push(spanning * to_full);
@@ -2533,12 +2699,6 @@ fn fold_nuclide(
             }
         }
     }
-
-    coverage.covered.insert(nuclide.to_string());
-    Some(RateCovariance {
-        kinds: kinds.iter().map(|(k, _)| k.clone()).collect(),
-        relative,
-    })
 }
 
 /// Fold every transmutable nuclide's covariance against one spectrum.
@@ -4177,6 +4337,19 @@ impl DamageChannels {
             stored,
             explained,
         })
+    }
+}
+
+#[cfg(test)]
+mod relativize_tests {
+    use super::*;
+
+    #[test]
+    fn a_covariance_is_divided_by_both_rates_and_zero_without_one() {
+        let kinds = ["(n,gamma)", "(n,p)", "(n,a)"].map(|k| (k.to_string(), 0));
+        let rates = BTreeMap::from([("(n,gamma)".to_string(), 2.0), ("(n,p)".to_string(), 0.0)]);
+        let relative = relativize(&[8.0; 9], &kinds, &rates);
+        assert_eq!(relative, [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     }
 }
 
@@ -7097,6 +7270,7 @@ mod transport_field_tests {
 
     /// Elastic states its own covariance, the levels take the total
     /// inelastic's, and capture with none is held at nominal.
+
     #[test]
     fn partials_read_their_own_their_sums_or_nothing() {
         let t = field(

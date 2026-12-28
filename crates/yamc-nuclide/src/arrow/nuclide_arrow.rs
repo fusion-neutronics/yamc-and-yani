@@ -347,6 +347,10 @@ fn narrow_to_present_sections(dir: &Path, scope: &LoadScope) -> Result<LoadScope
     })
 }
 
+/// Reactions, and their products, by MT.
+type ReactionsByMt = HashMap<i32, Arc<Reaction>>;
+type ProductsByMt = HashMap<i32, Arc<[ReactionProduct]>>;
+
 /// Read a nuclide from a `{Name}.arrow/` section directory.
 ///
 /// `scope` selects the subset to materialize. [`LoadScope::full`] reads
@@ -357,7 +361,6 @@ fn narrow_to_present_sections(dir: &Path, scope: &LoadScope) -> Result<LoadScope
 /// recorded on the returned nuclide so the cache can refuse to hand a narrow
 /// load to a caller that needs a wide one.
 pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide, Box<dyn Error>> {
-    let temps_filter = scope.temperatures.as_ref();
     // Whether the large numeric columns can be shared rather than copied out of.
     // See `adopt`: sharing keeps the whole column alive, which only pays when
     // this load keeps every row of it.
@@ -381,30 +384,7 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
     // scope recorded on the nuclide, speaks for what is really on disk.
     let scope = &narrow_to_present_sections(dir, scope)?;
 
-    // Check version.json, and read which library the converter stamped, so a
-    // nuclide read from a folder still knows where its data came from.
-    let version_path = dir.join("version.json");
-    let mut library: Option<String> = None;
-    if crate::storage::exists(&version_path) {
-        let version_str = crate::storage::read_to_string(&version_path)?;
-        let version: serde_json::Value = serde_json::from_str(&version_str)?;
-        library = version
-            .get("library")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(|s| crate::storage::url_cache::library_keyword(s).to_string());
-        let fmt_version = version
-            .get("format_version")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        if fmt_version != i64::from(FORMAT_VERSION) {
-            return Err(format!(
-                "Unsupported Arrow format version: {fmt_version} (this build reads \
-                 {FORMAT_VERSION}). Download the library again."
-            )
-            .into());
-        }
-    }
+    let library = read_library_stamp(dir)?;
 
     // 1. Read nuclide.arrow - basic metadata
     let nuclide_batch = read_arrow_file(&dir.join("nuclide.arrow"))?;
@@ -417,56 +397,8 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
     // We strip "K" here for consistency, but keep the originals for Arrow file lookups.
     let all_temps_raw = get_str_list(&nuclide_batch, "temperatures", 0)?;
 
-    // The union energy grids, one row per temperature, from their own section.
-    // Kept out of `nuclide.arrow`, where one `list<list<f64>>` cell would make a
-    // reader that wanted one temperature decode all of them (6.33 MB on U238). A
-    // ranged download brings only the rows it asked for, and this reads however
-    // many arrived.
-    //
-    // Absent only for a nuclide with no processed temperature, which is what
-    // the ENDF route (no NJOY, no ACE) produces: no temperature means no union
-    // grid, and an Arrow file with no record batches is damage rather than
-    // emptiness, so nothing is written. Tying the requirement to
-    // `temperatures` rather than to a convention is what keeps a truncated
-    // download loud: on a nuclide that HAS temperatures a missing section is an
-    // error here, not an empty map that would leave every cross section
-    // interpolating against nothing.
     let energy_path = temperature_section_path(dir, "energy.arrow", scope);
-    let (energy_temps_raw, energy_values): (Vec<String>, Vec<ScalarBuffer<f64>>) =
-        if crate::storage::exists(&energy_path) {
-            let energy_batch = read_arrow_file(&energy_path)?;
-            let labels = (0..energy_batch.num_rows())
-                .map(|row| get_str(&energy_batch, "temperature", row))
-                .collect::<Result<Vec<_>, _>>()?;
-            let grids = (0..energy_batch.num_rows())
-                .map(|row| borrow_f64_list(&energy_batch, "energy_values", row))
-                .collect::<Result<Vec<_>, _>>()?;
-            (labels, grids)
-        } else if all_temps_raw.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            return Err(format!(
-                "{}: energy.arrow is missing, but this nuclide is published at {} \
-                 temperature(s), so it has union energy grids that every cross section \
-                 is interpolated against",
-                dir.display(),
-                all_temps_raw.len()
-            )
-            .into());
-        };
-
-    // Strip "K" suffix for normalized keys
-    let strip_k = |s: &str| crate::temperature::strip_k(s).to_string();
-    // Sorted numerically, not in file order: the published data lists
-    // temperatures lexicographically ("1200" before "250"), which would leak a
-    // storage detail into `available_temperatures` and make the order depend on
-    // which vintage of a file a user happens to have. Every lookup keys by
-    // label, so this is presentation only.
-    let mut all_temps: Vec<String> = all_temps_raw.iter().map(|t| strip_k(t)).collect();
-    all_temps.sort_by(|a, b| match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-        _ => a.cmp(b),
-    });
+    let energy_grids = read_energy_grids(dir, &energy_path, all_temps_raw.len())?;
 
     // Fission energy release for the delayed-photon scaling, read
     // from its own optional section. OPTIONAL twice over: only evaluations with
@@ -484,59 +416,10 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
         None
     };
 
-    // Determine which temperatures to load (filter uses normalized keys).
-    //
-    // A requested temperature the file does not carry is not an error if the
-    // file BRACKETS it: the two neighbours are loaded instead and the request
-    // is served by blending them once, below. This is the only place in the
-    // process that holds the file's full temperature list at the moment the
-    // filter is applied, which is why the expansion belongs here rather than
-    // at the call sites that build the filter.
-    let mut to_synthesise: Vec<String> = Vec::new();
-    // The rungs the caller asked for by name. Any other rung a filtered load
-    // reads is there only to be blended, and is dropped once it has been.
-    let mut requested_rungs: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let loaded_temps: Vec<String> = if let Some(filter) = temps_filter {
-        let mut wanted: Vec<String> = Vec::new();
-        for label in filter {
-            match crate::temperature::resolve(label, &all_temps)
-                .map_err(|e| format!("{name}: {e}"))?
-            {
-                crate::temperature::TemperatureSource::Exact { idx } => {
-                    wanted.push(all_temps[idx].clone());
-                    requested_rungs.insert(all_temps[idx].clone());
-                }
-                crate::temperature::TemperatureSource::Blend { lo_idx, hi_idx, .. } => {
-                    wanted.push(all_temps[lo_idx].clone());
-                    wanted.push(all_temps[hi_idx].clone());
-                    to_synthesise.push(crate::temperature::strip_k(label).to_string());
-                }
-            }
-        }
-        // Back into the file's own numeric order, and deduplicated: two
-        // requested temperatures can share a bracket endpoint.
-        all_temps
-            .iter()
-            .filter(|t| wanted.iter().any(|w| w == *t))
-            .cloned()
-            .collect()
-    } else {
-        requested_rungs.extend(all_temps.iter().cloned());
-        all_temps.clone()
-    };
-    let bracket_only: Vec<String> = loaded_temps
-        .iter()
-        .filter(|t| !requested_rungs.contains(*t))
-        .cloned()
-        .collect();
-
-    if loaded_temps.is_empty() {
-        return Err(
-            format!("No matching temperatures found for {name}. Available: {all_temps:?}").into(),
-        );
-    }
-    check_ranged_labels(&energy_path, &loaded_temps)?;
-    check_ranged_labels(&reactions_path(dir, scope), &loaded_temps)?;
+    let temperatures = TemperaturePlan::new(&name, &all_temps_raw, scope.temperatures.as_ref())?;
+    let loaded_temps = &temperatures.loaded;
+    check_ranged_labels(&energy_path, loaded_temps)?;
+    check_ranged_labels(&reactions_path(dir, scope), loaded_temps)?;
 
     // Build energy grids per temperature (using normalized keys), keeping only
     // the temperatures this load actually asked for.
@@ -552,16 +435,12 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
     // which is listed under `energy_temperatures` only) are kept regardless: no
     // temperature filter can ever name them, so dropping them on a filtered load
     // would silently change what an unfiltered load provides.
-    let energy_map: HashMap<String, F64Buffer> = energy_temps_raw
+    let energy_map: HashMap<String, F64Buffer> = energy_grids
         .iter()
-        .map(|t| strip_k(t))
-        .zip(energy_values.iter())
-        .filter(|(key, _)| {
-            loaded_temps.iter().any(|t| t == key) || !all_temps.iter().any(|t| t == key)
-        })
+        .filter(|(key, _)| loaded_temps.contains(key) || !temperatures.all.contains(key))
         // Adopt after filtering, so a temperature this load drops is never
         // copied in the first place.
-        .map(|(key, values)| (key, adopt(values, share_buffers)))
+        .map(|(key, values)| (key.clone(), adopt(values, share_buffers)))
         .collect();
 
     // Phase 1: Read reactions + products + distributions, build reactions_per_temp,
@@ -571,181 +450,15 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
     // Under an XsOnly scope the products and distributions are skipped outright:
     // they describe what comes OUT of a reaction, which only transport samples.
     // A reaction-rate collapse needs sigma(E) and nothing else.
-    let mut reactions_per_temp: Vec<HashMap<i32, Arc<Reaction>>> = Vec::new();
-    let fissionable;
-
-    {
-        let reactions_batch = read_arrow_file(&reactions_path(dir, scope))?;
-
-        // Build products lookup, keyed by MT, empty when the scope excludes them.
-        let mut products_map: HashMap<i32, Arc<[ReactionProduct]>> = HashMap::new();
-        if scope.wants_transport_sections() {
-            let products_batch = read_arrow_file(&dir.join("products.arrow"))?;
-            let distributions_batch = read_arrow_file(&dir.join("distributions.arrow"))?;
-
-            // Build distributions lookup
-            let mut distributions_map: HashMap<(i32, i32, i32), ParsedDistribution> =
-                HashMap::new();
-            for row in 0..distributions_batch.num_rows() {
-                let mt = get_i32(&distributions_batch, "reaction_mt", row)?;
-                let prod_idx = get_i32(&distributions_batch, "product_idx", row)?;
-                let dist_idx = get_i32(&distributions_batch, "dist_idx", row)?;
-                let dist = parse_distribution(&distributions_batch, row)?;
-                distributions_map.insert((mt, prod_idx, dist_idx), dist);
-            }
-            // Drop distributions_batch early (16 MB)
-            drop(distributions_batch);
-
-            build_products_map(&products_batch, &distributions_map, &mut products_map)?;
-            // Drop products_batch and distributions_map (no longer needed)
-            drop(products_batch);
-            drop(distributions_map);
-        }
-
-        let mut has_fission = false;
-        let n_reactions = reactions_batch.num_rows();
-
-        // MT 901, heating-local, is built from MT 301 and the photon products
-        // (`crate::heating_local`) and never read: the row the published data
-        // still carries came off a HEATR tape whose photon energies are a
-        // trapezoid on `E p(E)`, 2.1 MeV per W184 thermal capture where the
-        // photon data gives 5.4. Building it needs the products, so only a
-        // load that reads them has one: a cross-sections-only load has no
-        // MT 901, as it has none of an MT the file lacks, whatever its filter
-        // names. A load that reads them reads MT 301 and every
-        // photon-producing reaction whatever its MT filter names, dropping
-        // the ones the filter does not want once MT 901 is built.
-        let builds_heating_local =
-            scope.wants_transport_sections() && scope.wants_mt(MT_HEATING_LOCAL);
-        let feeds_heating_local = |mt: i32| {
-            builds_heating_local
-                && (mt == MT_HEATING
-                    || products_map.get(&mt).is_some_and(|products| {
-                        products.iter().any(|p| p.particle == ParticleType::Photon)
-                    }))
-        };
-
-        for temp_key in &loaded_temps {
-            let mut temp_reactions: HashMap<i32, Arc<Reaction>> = HashMap::new();
-            // Hoisted out of the MT loop: every reaction at this temperature
-            // views the same grid.
-            let energy_grid = energy_map.get(temp_key);
-
-            for rxn_row in 0..n_reactions {
-                let mt = get_i32(&reactions_batch, "mt", rxn_row)?;
-                // Bail before the nested-list reads below, which are what
-                // actually cost: on Fe56 the nine full-grid MTs the activation
-                // path never asks for (total, elastic, nonelastic, inelastic,
-                // absorption, disappearance, heating, damage) are 1.36 MB each
-                // against 0.14 MB for a threshold reaction.
-                if mt == MT_HEATING_LOCAL || !(scope.wants_mt(mt) || feeds_heating_local(mt)) {
-                    continue;
-                }
-                let q_value = get_f64(&reactions_batch, "Q_value", rxn_row)?;
-                let center_of_mass = get_bool(&reactions_batch, "center_of_mass", rxn_row)?;
-                let redundant = get_bool(&reactions_batch, "redundant", rxn_row)?;
-                let xs_temps = get_str_list(&reactions_batch, "xs_temperatures", rxn_row)?;
-                let xs_values = borrow_nested_f64_list(&reactions_batch, "xs_values", rxn_row)?;
-                let xs_thresholds = get_i32_list(&reactions_batch, "xs_threshold_idx", rxn_row)?;
-
-                let temp_idx = match xs_temps
-                    .iter()
-                    .position(|t| crate::temperature::strip_k(t) == temp_key)
-                {
-                    Some(idx) => idx,
-                    None => continue,
-                };
-
-                let cross_section = match xs_values.get(temp_idx) {
-                    Some(values) => adopt(values, share_buffers),
-                    None => continue,
-                };
-
-                let threshold_idx = if temp_idx < xs_thresholds.len() {
-                    xs_thresholds[temp_idx] as usize
-                } else {
-                    0
-                };
-
-                // A view of the nuclide's grid, not a copy of it. This used
-                // to be a `to_vec()` per (MT, temperature) pair over the same
-                // few tens of thousands of points: on ENDF/B-VIII.1 Fe56, 38 MiB
-                // of duplicate grid behind 2.3 MiB of distinct grid. Sharing is
-                // unconditional here (no `share_buffers` check) because the
-                // nuclide holds `energy_map` for the whole of its own lifetime,
-                // so the slice pins nothing the load was going to release.
-                let reaction_energy = match energy_grid {
-                    Some(grid) if threshold_idx > 0 && threshold_idx < grid.len() => {
-                        grid.tail(threshold_idx)
-                    }
-                    Some(grid) => grid.clone(),
-                    None => F64Buffer::default(),
-                };
-
-                // `cross_section_at` binary-searches `energy` and indexes
-                // `cross_section` with what it finds, so a file whose two
-                // sections disagree panics on the first lookup rather than
-                // failing to load. Establishing the invariant here
-                // costs one comparison per (MT, temperature) at load and keeps
-                // that hot path a plain index.
-                //
-                // Skipped when the temperature carries no grid at all: that
-                // leaves `energy` empty, which `cross_section_at` already
-                // reports as no data, and is a different fault from two
-                // sections that disagree.
-                if energy_grid.is_some() && reaction_energy.len() != cross_section.len() {
-                    return Err(format!(
-                        "{}: {name} MT {mt} at {temp_key} K has {} energy points against {} \
-                         cross section values (threshold index {threshold_idx}). nuclide.arrow \
-                         and reactions.arrow disagree, which is what a truncated download, an \
-                         interrupted conversion or a directory half-updated between library \
-                         versions looks like. Re-convert or re-download this nuclide.",
-                        dir.display(),
-                        reaction_energy.len(),
-                        cross_section.len(),
-                    )
-                    .into());
-                }
-
-                let products = products_map
-                    .get(&mt)
-                    .cloned()
-                    .unwrap_or_else(|| Arc::from([]));
-
-                if crate::nuclide::is_fission_mt(mt) && !redundant {
-                    has_fission = true;
-                }
-
-                let reaction = Reaction {
-                    cross_section,
-                    threshold_idx,
-                    energy: reaction_energy,
-                    mt_number: mt,
-                    q_value,
-                    products,
-                    scatter_in_cm: center_of_mass,
-                    redundant,
-                };
-
-                temp_reactions.insert(mt, Arc::new(reaction));
-            }
-
-            if builds_heating_local && let Some(grid) = energy_grid {
-                crate::heating_local::rebuild(
-                    &mut temp_reactions,
-                    grid,
-                    awr,
-                    photon_release.as_ref(),
-                );
-                temp_reactions.retain(|mt, _| scope.wants_mt(*mt));
-            }
-
-            reactions_per_temp.push(temp_reactions);
-        }
-
-        fissionable = has_fission;
-        // reactions_batch, products_map drop here -- freeing ~117 MB before the build
-    }
+    let (reactions, fissionable) = read_reactions(
+        dir,
+        scope,
+        &name,
+        awr,
+        loaded_temps,
+        &energy_map,
+        photon_release.as_ref(),
+    )?;
 
     // Phase 2: build the transport lookup for each loaded temperature from the
     // reactions just read (`crate::fast_xs`). Built rather than read: it is
@@ -756,7 +469,7 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
     // keeps transport from ever trying.
     let mut fast_xs_grids: Vec<FastXSGrid> = Vec::new();
     if scope.wants_transport_sections() {
-        for (temp_idx, temp_key) in loaded_temps.iter().enumerate() {
+        for (temp_key, reactions) in loaded_temps.iter().zip(&reactions) {
             let grid = energy_map.get(temp_key).ok_or_else(|| {
                 format!(
                     "{}: {name} has reactions at {temp_key} K but no union energy grid at \
@@ -766,7 +479,7 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
             })?;
             let fast_grid = FastXSGrid::build(
                 grid,
-                &reactions_per_temp[temp_idx],
+                reactions,
                 photon_release.as_ref(),
                 &format!("{name} at {temp_key} K"),
             )
@@ -781,26 +494,8 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
     // resolve the unresolved-resonance band during tracking, and nu-bar counts
     // fission progeny. A transmutation network takes its fission yields from the
     // chain, not from here.
-    let mut urr_data: Vec<Option<UrrData>> = Vec::new();
-    let mut urr_present = false;
-    let urr_path = dir.join("urr.arrow");
-    if !scope.wants_transport_sections() {
-        urr_data.resize_with(loaded_temps.len(), || None);
-    } else if crate::storage::exists(&urr_path) {
-        let urr_batch = read_arrow_file(&urr_path)?;
-        for temp_key in &loaded_temps {
-            match find_temp_row(&urr_batch, temp_key) {
-                Some(row) => {
-                    let urr = parse_urr(&urr_batch, row)?;
-                    urr_present = true;
-                    urr_data.push(Some(urr));
-                }
-                None => urr_data.push(None),
-            }
-        }
-    } else {
-        urr_data.resize_with(loaded_temps.len(), || None);
-    }
+    let urr_data = read_urr(dir, scope, loaded_temps)?;
+    let urr_present = urr_data.iter().any(Option::is_some);
 
     // MF=33 covariance, and only when asked for. Its own axis of the scope
     // rather than part of the transport/activation split: an uncertainty run
@@ -839,60 +534,20 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
         None
     };
 
-    let mut fission_nu: Option<FissionNuData> = None;
-    let total_nu_path = dir.join("total_nu.arrow");
-    if !scope.wants_transport_sections() {
-        // Left as None: the yield fallback below reads reaction products, which
-        // an XsOnly load does not carry.
-    } else if crate::storage::exists(&total_nu_path) {
-        let nu_batch = read_arrow_file(&total_nu_path)?;
-        fission_nu = Some(parse_fission_nu(&nu_batch)?);
-    } else if fissionable {
-        // Fallback: extract nu-bar from fission reaction product yield.
-        // When total_nu.arrow is missing, the fission product's neutron yield IS the nu-bar.
-        // Compute nu from reaction products when a separate dataset is not available.
-        if let Some(first_temp_reactions) = reactions_per_temp.first() {
-            for &mt in &[18i32, 19, 20, 21, 38] {
-                if let Some(rxn) = first_temp_reactions.get(&mt)
-                    && let Some(neutron_prod) = rxn.products.iter().find(|p| {
-                        p.is_particle_type(&crate::reaction_product::ParticleType::Neutron)
-                    })
-                    && let Some(ref y) = neutron_prod.product_yield
-                {
-                    fission_nu = Some(fission_nu_from_yield(y));
-                    break;
-                }
-            }
-        }
-    }
+    let fission_nu = read_fission_nu(dir, scope, reactions.first().filter(|_| fissionable))?;
 
     let atomic_symbol = name
         .chars()
         .take_while(|c| c.is_alphabetic())
         .collect::<String>();
 
-    // What this load can ANSWER: the labels asked for, the rungs read for them,
-    // and the blends built from rungs nobody asked for. Not those rungs
-    // themselves, which are dropped below once blended, so a later query at
-    // one of them misses and reloads it rather than finding it gone.
-    // `LoadScope::covers` is a subset test, so recording only the request
-    // would also be wrong: a repeat of the intermediate request would rebuild
-    // the blend on every call.
-    let scope = if to_synthesise.is_empty() {
-        scope.clone()
-    } else {
-        let mut answerable: std::collections::HashSet<String> = loaded_temps
-            .iter()
-            .filter(|t| !bracket_only.contains(*t))
-            .cloned()
-            .collect();
-        answerable.extend(to_synthesise.iter().cloned());
-        if let Some(requested) = scope.temperatures.as_ref() {
-            answerable.extend(requested.iter().cloned());
-        }
-        scope.clone().with_temperatures(Some(answerable))
-    };
-
+    let load_scope = temperatures.answerable(scope);
+    let TemperaturePlan {
+        all: available_temperatures,
+        loaded: loaded_temperatures,
+        to_synthesise,
+        bracket_only,
+    } = temperatures;
     let mut nuclide = Nuclide {
         name: Some(name),
         element: crate::nuclide::element_name_from_z(z),
@@ -903,10 +558,10 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
         atomic_weight_ratio: Some(awr),
         library,
         energy: Some(energy_map),
-        reactions: reactions_per_temp,
+        reactions,
         fissionable,
-        available_temperatures: all_temps,
-        loaded_temperatures: loaded_temps,
+        available_temperatures,
+        loaded_temperatures,
         data_path: Some(dir.to_string_lossy().to_string()),
         // The caller that resolved a keyword or URL to this folder records
         // what it was asked for; a folder read directly is its own source.
@@ -925,7 +580,7 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
         fission_chi_flat_cache: Default::default(),
         delayed_neutron_cache: Default::default(),
         inelastic_angle_flat_cache: Default::default(),
-        load_scope: scope,
+        load_scope,
     };
 
     // Build each requested temperature the file does not carry, now that both
@@ -944,12 +599,457 @@ pub fn read_nuclide_from_arrow(dir: &Path, scope: &LoadScope) -> Result<Nuclide,
     Ok(nuclide)
 }
 
+/// Check `version.json`, and read which library the converter stamped, so a
+/// nuclide read from a folder still knows where its data came from.
+fn read_library_stamp(dir: &Path) -> Result<Option<String>, Box<dyn Error>> {
+    let version_path = dir.join("version.json");
+    if !crate::storage::exists(&version_path) {
+        return Ok(None);
+    }
+    let version_str = crate::storage::read_to_string(&version_path)?;
+    let version: serde_json::Value = serde_json::from_str(&version_str)?;
+    let library = version
+        .get("library")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| crate::storage::url_cache::library_keyword(s).to_string());
+    let fmt_version = version
+        .get("format_version")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if fmt_version != i64::from(FORMAT_VERSION) {
+        return Err(format!(
+            "Unsupported Arrow format version: {fmt_version} (this build reads \
+                 {FORMAT_VERSION}). Download the library again."
+        )
+        .into());
+    }
+    Ok(library)
+}
+
+/// The union energy grids by temperature label (without the "K"), one row
+/// each, from their own section.
+/// Kept out of `nuclide.arrow`, where one `list<list<f64>>` cell would make a
+/// reader that wanted one temperature decode all of them (6.33 MB on U238). A
+/// ranged download brings only the rows it asked for, and this reads however
+/// many arrived.
+///
+/// Absent only for a nuclide with no processed temperature, which is what
+/// the ENDF route (no NJOY, no ACE) produces: no temperature means no union
+/// grid, and an Arrow file with no record batches is damage rather than
+/// emptiness, so nothing is written. Tying the requirement to
+/// `temperatures` rather than to a convention is what keeps a truncated
+/// download loud: on a nuclide that HAS temperatures a missing section is an
+/// error here, not an empty map that would leave every cross section
+/// interpolating against nothing.
+fn read_energy_grids(
+    dir: &Path,
+    energy_path: &Path,
+    n_temperatures: usize,
+) -> Result<HashMap<String, ScalarBuffer<f64>>, Box<dyn Error>> {
+    if crate::storage::exists(energy_path) {
+        let energy_batch = read_arrow_file(energy_path)?;
+        (0..energy_batch.num_rows())
+            .map(|row| {
+                let label = get_str(&energy_batch, "temperature", row)?;
+                let grid = borrow_f64_list(&energy_batch, "energy_values", row)?;
+                Ok((crate::temperature::strip_k(&label).to_string(), grid))
+            })
+            .collect()
+    } else if n_temperatures == 0 {
+        Ok(HashMap::new())
+    } else {
+        Err(format!(
+            "{}: energy.arrow is missing, but this nuclide is published at {} \
+                 temperature(s), so it has union energy grids that every cross section \
+                 is interpolated against",
+            dir.display(),
+            n_temperatures
+        )
+        .into())
+    }
+}
+
+/// Which of a file's temperatures a load reads, and what it does with them.
+/// Labels are normalised, without the "K".
+#[derive(Debug)]
+struct TemperaturePlan {
+    /// Every temperature the file is published at, in numeric order.
+    all: Vec<String>,
+    /// Those to read, in the same order.
+    loaded: Vec<String>,
+    /// Requested temperatures the file does not carry, to be blended from
+    /// their neighbours.
+    to_synthesise: Vec<String>,
+    /// Neighbours read only for a blend, and dropped after it.
+    bracket_only: Vec<String>,
+}
+
+impl TemperaturePlan {
+    /// Plan a load of nuclide `name`, published at the labels `published`, for
+    /// the temperatures in `filter`, or for all of them.
+    ///
+    /// A requested temperature the file does not carry is not an error if the
+    /// file BRACKETS it: the two neighbours are loaded instead and the request
+    /// is served by blending them once. The load is the only place in the
+    /// process that holds the file's full temperature list at the moment the
+    /// filter is applied, which is why the expansion belongs here rather than
+    /// at the call sites that build the filter.
+    fn new(
+        name: &str,
+        published: &[String],
+        filter: Option<&std::collections::HashSet<String>>,
+    ) -> Result<TemperaturePlan, Box<dyn Error>> {
+        // Sorted numerically, not in file order: the published data lists
+        // temperatures lexicographically ("1200" before "250"), which would leak a
+        // storage detail into `available_temperatures` and make the order depend on
+        // which vintage of a file a user happens to have. Every lookup keys by
+        // label, so this is presentation only.
+        let mut all: Vec<String> = published
+            .iter()
+            .map(|t| crate::temperature::strip_k(t).to_string())
+            .collect();
+        all.sort_by(|a, b| match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+            _ => a.cmp(b),
+        });
+        let mut to_synthesise: Vec<String> = Vec::new();
+        // The rungs the caller asked for by name. Any other rung a filtered load
+        // reads is there only to be blended, and is dropped once it has been.
+        let mut requested_rungs: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let loaded: Vec<String> = if let Some(filter) = filter {
+            let mut wanted: Vec<String> = Vec::new();
+            for label in filter {
+                match crate::temperature::resolve(label, &all)
+                    .map_err(|e| format!("{name}: {e}"))?
+                {
+                    crate::temperature::TemperatureSource::Exact { idx } => {
+                        wanted.push(all[idx].clone());
+                        requested_rungs.insert(all[idx].clone());
+                    }
+                    crate::temperature::TemperatureSource::Blend { lo_idx, hi_idx, .. } => {
+                        wanted.push(all[lo_idx].clone());
+                        wanted.push(all[hi_idx].clone());
+                        to_synthesise.push(crate::temperature::strip_k(label).to_string());
+                    }
+                }
+            }
+            // Back into the file's own numeric order, and deduplicated: two
+            // requested temperatures can share a bracket endpoint.
+            all.iter()
+                .filter(|t| wanted.iter().any(|w| w == *t))
+                .cloned()
+                .collect()
+        } else {
+            requested_rungs.extend(all.iter().cloned());
+            all.clone()
+        };
+        let bracket_only: Vec<String> = loaded
+            .iter()
+            .filter(|t| !requested_rungs.contains(*t))
+            .cloned()
+            .collect();
+
+        if loaded.is_empty() {
+            return Err(
+                format!("No matching temperatures found for {name}. Available: {all:?}").into(),
+            );
+        }
+        Ok(TemperaturePlan {
+            all,
+            loaded,
+            to_synthesise,
+            bracket_only,
+        })
+    }
+
+    /// What this load can ANSWER: the labels asked for, the rungs read for them,
+    /// and the blends built from rungs nobody asked for. Not those rungs
+    /// themselves, which are dropped once blended, so a later query at
+    /// one of them misses and reloads it rather than finding it gone.
+    /// `LoadScope::covers` is a subset test, so recording only the request
+    /// would also be wrong: a repeat of the intermediate request would rebuild
+    /// the blend on every call.
+    fn answerable(&self, scope: &LoadScope) -> LoadScope {
+        if self.to_synthesise.is_empty() {
+            scope.clone()
+        } else {
+            let mut answerable: std::collections::HashSet<String> = self
+                .loaded
+                .iter()
+                .filter(|t| !self.bracket_only.contains(*t))
+                .cloned()
+                .collect();
+            answerable.extend(self.to_synthesise.iter().cloned());
+            if let Some(requested) = scope.temperatures.as_ref() {
+                answerable.extend(requested.iter().cloned());
+            }
+            scope.clone().with_temperatures(Some(answerable))
+        }
+    }
+}
+
+/// Every reaction the scope wants at each of `loaded_temps`, keyed by MT, and
+/// whether the nuclide is fissionable.
+fn read_reactions(
+    dir: &Path,
+    scope: &LoadScope,
+    name: &str,
+    awr: f64,
+    loaded_temps: &[String],
+    energy_map: &HashMap<String, F64Buffer>,
+    photon_release: Option<&FissionPhotonRelease>,
+) -> Result<(Vec<ReactionsByMt>, bool), Box<dyn Error>> {
+    let share_buffers = scope.is_unfiltered();
+    let mut reactions_per_temp: Vec<ReactionsByMt> = Vec::new();
+    let reactions_batch = read_arrow_file(&reactions_path(dir, scope))?;
+
+    // Empty when the scope excludes the products.
+    let products_map = if scope.wants_transport_sections() {
+        read_products_map(dir)?
+    } else {
+        HashMap::new()
+    };
+
+    let mut has_fission = false;
+    let n_reactions = reactions_batch.num_rows();
+
+    // MT 901, heating-local, is built from MT 301 and the photon products
+    // (`crate::heating_local`) and never read: the row the published data
+    // still carries came off a HEATR tape whose photon energies are a
+    // trapezoid on `E p(E)`, 2.1 MeV per W184 thermal capture where the
+    // photon data gives 5.4. Building it needs the products, so only a
+    // load that reads them has one: a cross-sections-only load has no
+    // MT 901, as it has none of an MT the file lacks, whatever its filter
+    // names. A load that reads them reads MT 301 and every
+    // photon-producing reaction whatever its MT filter names, dropping
+    // the ones the filter does not want once MT 901 is built.
+    let builds_heating_local = scope.wants_transport_sections() && scope.wants_mt(MT_HEATING_LOCAL);
+    let feeds_heating_local = |mt: i32| {
+        builds_heating_local
+            && (mt == MT_HEATING
+                || products_map.get(&mt).is_some_and(|products| {
+                    products.iter().any(|p| p.particle == ParticleType::Photon)
+                }))
+    };
+
+    for temp_key in loaded_temps {
+        let mut temp_reactions: ReactionsByMt = HashMap::new();
+        // Hoisted out of the MT loop: every reaction at this temperature
+        // views the same grid.
+        let energy_grid = energy_map.get(temp_key);
+
+        for rxn_row in 0..n_reactions {
+            let mt = get_i32(&reactions_batch, "mt", rxn_row)?;
+            // Bail before the nested-list reads below, which are what
+            // actually cost: on Fe56 the nine full-grid MTs the activation
+            // path never asks for (total, elastic, nonelastic, inelastic,
+            // absorption, disappearance, heating, damage) are 1.36 MB each
+            // against 0.14 MB for a threshold reaction.
+            if mt == MT_HEATING_LOCAL || !(scope.wants_mt(mt) || feeds_heating_local(mt)) {
+                continue;
+            }
+            let Some(reaction) = read_reaction(
+                &reactions_batch,
+                rxn_row,
+                temp_key,
+                energy_grid,
+                share_buffers,
+                products_map.get(&mt),
+            )
+            .map_err(|e| format!("{}: {name} {e}", dir.display()))?
+            else {
+                continue;
+            };
+            if crate::nuclide::is_fission_mt(mt) && !reaction.redundant {
+                has_fission = true;
+            }
+
+            temp_reactions.insert(mt, Arc::new(reaction));
+        }
+
+        if builds_heating_local && let Some(grid) = energy_grid {
+            crate::heating_local::rebuild(&mut temp_reactions, grid, awr, photon_release);
+            temp_reactions.retain(|mt, _| scope.wants_mt(*mt));
+        }
+
+        reactions_per_temp.push(temp_reactions);
+    }
+
+    Ok((reactions_per_temp, has_fission))
+}
+
+/// The products of every reaction with their distributions, keyed by MT.
+fn read_products_map(dir: &Path) -> Result<ProductsByMt, Box<dyn Error>> {
+    let products_batch = read_arrow_file(&dir.join("products.arrow"))?;
+    let distributions_batch = read_arrow_file(&dir.join("distributions.arrow"))?;
+
+    // Build distributions lookup
+    let mut distributions_map: HashMap<(i32, i32, i32), ParsedDistribution> = HashMap::new();
+    for row in 0..distributions_batch.num_rows() {
+        let mt = get_i32(&distributions_batch, "reaction_mt", row)?;
+        let prod_idx = get_i32(&distributions_batch, "product_idx", row)?;
+        let dist_idx = get_i32(&distributions_batch, "dist_idx", row)?;
+        let dist = parse_distribution(&distributions_batch, row)?;
+        distributions_map.insert((mt, prod_idx, dist_idx), dist);
+    }
+    // Drop distributions_batch early (16 MB)
+    drop(distributions_batch);
+
+    let mut products_map = HashMap::new();
+    build_products_map(&products_batch, &distributions_map, &mut products_map)?;
+    Ok(products_map)
+}
+
+/// One row of `reactions.arrow` at one temperature, on that temperature's
+/// union grid. `None` where the row carries no cross section there.
+fn read_reaction(
+    batch: &RecordBatch,
+    row: usize,
+    temp_key: &str,
+    energy_grid: Option<&F64Buffer>,
+    share_buffers: bool,
+    products: Option<&Arc<[ReactionProduct]>>,
+) -> Result<Option<Reaction>, Box<dyn Error>> {
+    let mt = get_i32(batch, "mt", row)?;
+    let q_value = get_f64(batch, "Q_value", row)?;
+    let center_of_mass = get_bool(batch, "center_of_mass", row)?;
+    let redundant = get_bool(batch, "redundant", row)?;
+    let xs_temps = get_str_list(batch, "xs_temperatures", row)?;
+    let xs_values = borrow_nested_f64_list(batch, "xs_values", row)?;
+    let xs_thresholds = get_i32_list(batch, "xs_threshold_idx", row)?;
+
+    let temp_idx = match xs_temps
+        .iter()
+        .position(|t| crate::temperature::strip_k(t) == temp_key)
+    {
+        Some(idx) => idx,
+        None => return Ok(None),
+    };
+
+    let cross_section = match xs_values.get(temp_idx) {
+        Some(values) => adopt(values, share_buffers),
+        None => return Ok(None),
+    };
+
+    let threshold_idx = if temp_idx < xs_thresholds.len() {
+        xs_thresholds[temp_idx] as usize
+    } else {
+        0
+    };
+
+    // A view of the nuclide's grid, not a copy of it. This used
+    // to be a `to_vec()` per (MT, temperature) pair over the same
+    // few tens of thousands of points: on ENDF/B-VIII.1 Fe56, 38 MiB
+    // of duplicate grid behind 2.3 MiB of distinct grid. Sharing is
+    // unconditional here (no `share_buffers` check) because the
+    // nuclide holds `energy_map` for the whole of its own lifetime,
+    // so the slice pins nothing the load was going to release.
+    let energy = match energy_grid {
+        Some(grid) if threshold_idx > 0 && threshold_idx < grid.len() => grid.tail(threshold_idx),
+        Some(grid) => grid.clone(),
+        None => F64Buffer::default(),
+    };
+
+    // `cross_section_at` binary-searches `energy` and indexes
+    // `cross_section` with what it finds, so a file whose two
+    // sections disagree panics on the first lookup rather than
+    // failing to load. Establishing the invariant here
+    // costs one comparison per (MT, temperature) at load and keeps
+    // that hot path a plain index.
+    //
+    // Skipped when the temperature carries no grid at all: that
+    // leaves `energy` empty, which `cross_section_at` already
+    // reports as no data, and is a different fault from two
+    // sections that disagree.
+    if energy_grid.is_some() && energy.len() != cross_section.len() {
+        return Err(format!(
+            "MT {mt} at {temp_key} K has {} energy points against {} \
+                         cross section values (threshold index {threshold_idx}). nuclide.arrow \
+                         and reactions.arrow disagree, which is what a truncated download, an \
+                         interrupted conversion or a directory half-updated between library \
+                         versions looks like. Re-convert or re-download this nuclide.",
+            energy.len(),
+            cross_section.len(),
+        )
+        .into());
+    }
+
+    let products = products.cloned().unwrap_or_else(|| Arc::from([]));
+
+    Ok(Some(Reaction {
+        cross_section,
+        threshold_idx,
+        energy,
+        mt_number: mt,
+        q_value,
+        products,
+        scatter_in_cm: center_of_mass,
+        redundant,
+    }))
+}
+
+/// The probability tables of the unresolved resonance range at each of
+/// `loaded_temps`, `None` where there are none.
+fn read_urr(
+    dir: &Path,
+    scope: &LoadScope,
+    loaded_temps: &[String],
+) -> Result<Vec<Option<UrrData>>, Box<dyn Error>> {
+    let urr_path = dir.join("urr.arrow");
+    if !scope.wants_transport_sections() || !crate::storage::exists(&urr_path) {
+        return Ok(loaded_temps.iter().map(|_| None).collect());
+    }
+    let urr_batch = read_arrow_file(&urr_path)?;
+    loaded_temps
+        .iter()
+        .map(|temp_key| {
+            find_temp_row(&urr_batch, temp_key)
+                .map(|row| parse_urr(&urr_batch, row))
+                .transpose()
+        })
+        .collect()
+}
+
+/// Fission neutron yields, from `total_nu.arrow` or, without that file, from
+/// the neutron product of `fission_reactions`, a fissionable nuclide's
+/// reactions at one temperature: its yield IS the nu-bar.
+///
+/// `None` for a load without the transport sections, whose reactions carry no
+/// products to read it from.
+fn read_fission_nu(
+    dir: &Path,
+    scope: &LoadScope,
+    fission_reactions: Option<&ReactionsByMt>,
+) -> Result<Option<FissionNuData>, Box<dyn Error>> {
+    if !scope.wants_transport_sections() {
+        return Ok(None);
+    }
+    let total_nu_path = dir.join("total_nu.arrow");
+    if crate::storage::exists(&total_nu_path) {
+        return Ok(Some(parse_fission_nu(&read_arrow_file(&total_nu_path)?)?));
+    }
+    Ok(fission_reactions.and_then(|reactions| {
+        [18, 19, 20, 21, 38].iter().find_map(|mt| {
+            reactions
+                .get(mt)?
+                .products
+                .iter()
+                .find(|p| p.is_particle_type(&crate::reaction_product::ParticleType::Neutron))?
+                .product_yield
+                .as_ref()
+                .map(fission_nu_from_yield)
+        })
+    }))
+}
+
 /// Parse `products.arrow` into a per-MT product lookup, resolving each product's
 /// secondary distributions out of `distributions_map`.
 fn build_products_map(
     products_batch: &RecordBatch,
     distributions_map: &HashMap<(i32, i32, i32), ParsedDistribution>,
-    products_map: &mut HashMap<i32, Arc<[ReactionProduct]>>,
+    products_map: &mut ProductsByMt,
 ) -> Result<(), Box<dyn Error>> {
     // Gathered per MT first, then frozen: each MT's list is shared by every
     // temperature the load builds a reaction for.
@@ -1933,6 +2033,46 @@ mod tests {
         dir.touch("reactions.arrow");
         dir.touch("version.json");
         dir
+    }
+
+    fn plan(filter: Option<&[&str]>) -> Result<TemperaturePlan, Box<dyn Error>> {
+        let published = ["1200K", "250K", "294K", "600K"].map(String::from);
+        let filter = filter.map(|f| f.iter().map(|t| t.to_string()).collect());
+        TemperaturePlan::new("Fe56", &published, filter.as_ref())
+    }
+
+    #[test]
+    fn an_unfiltered_plan_loads_every_temperature_in_numeric_order() {
+        let plan = plan(None).unwrap();
+        assert_eq!(plan.all, ["250", "294", "600", "1200"]);
+        assert_eq!(plan.loaded, plan.all);
+        assert!(plan.to_synthesise.is_empty() && plan.bracket_only.is_empty());
+    }
+
+    #[test]
+    fn a_plan_reads_the_neighbours_of_a_temperature_it_has_to_blend() {
+        // 294 is asked for by name and also brackets 400; 600 only brackets.
+        let plan = plan(Some(&["400", "294"])).unwrap();
+        assert_eq!(plan.loaded, ["294", "600"]);
+        assert_eq!(plan.to_synthesise, ["400"]);
+        assert_eq!(plan.bracket_only, ["600"]);
+        // The load can answer what was asked, not the neighbour it drops.
+        let scope = LoadScope::full()
+            .with_temperatures(Some(["400", "294"].iter().map(|t| t.to_string()).collect()));
+        let mut answerable: Vec<_> = plan
+            .answerable(&scope)
+            .temperatures
+            .unwrap()
+            .into_iter()
+            .collect();
+        answerable.sort();
+        assert_eq!(answerable, ["294", "400"]);
+    }
+
+    #[test]
+    fn a_plan_refuses_a_temperature_outside_the_published_range() {
+        let error = plan(Some(&["2000"])).unwrap_err().to_string();
+        assert!(error.starts_with("Fe56: "), "{error}");
     }
 
     #[test]
