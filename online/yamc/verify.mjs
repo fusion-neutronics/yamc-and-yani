@@ -445,8 +445,8 @@ try {
   // carries on. If this comes to raise an ordinary exception too, the check
   // needs another input that panics.
   out = await runCode(
-    "from yamc._core import _conform_tet_meshes\n" +
-    "_conform_tet_meshes([[0.0, 0.0, 0.0]], [[0, 1, 2]], [([0], [[0, 1, 2, 3]])])\n",
+    "from yamc._core import _tet_mesh_solids\n" +
+    "_tet_mesh_solids([[0.0, 0.0, 0.0]], [[0, 1, 2]], [0], [], [([0], [[0, 1, 2, 3]])])\n",
   );
   check(out.includes("PanicException") && !out.includes("Restarting Python"), "a Rust panic is a Python exception, not a crash", out);
   out = await runCode(examples["Lithium sphere"]);
