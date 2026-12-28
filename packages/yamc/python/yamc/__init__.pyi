@@ -28,7 +28,7 @@ __commit_dirty__: bool | None
 # the time; this one did not.
 
 # Module-level data configuration, backed by property getters/setters on the
-# module object (see _YamcModule in __init__.py). Modelled as annotated module
+# module object (see crates/yani-python/src/settings.py). Modelled as annotated module
 # globals -- the idiomatic stub for a module-level settable value.
 #
 # `transmutation_reactions` and `transmutation_fission_yields` accept `False` as

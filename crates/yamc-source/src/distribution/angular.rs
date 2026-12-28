@@ -22,12 +22,7 @@ pub enum AngularDistribution {
 #[derive(Deserialize)]
 enum AngularDistributionData {
     Isotropic,
-    Monodirectional {
-        // Serialized as `direction`; `reference_uvw` is accepted as a
-        // backward-compatible alias for model JSON written before the rename.
-        #[serde(alias = "reference_uvw")]
-        direction: [f64; 3],
-    },
+    Monodirectional { direction: [f64; 3] },
 }
 
 impl TryFrom<AngularDistributionData> for AngularDistribution {

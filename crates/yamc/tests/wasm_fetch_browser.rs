@@ -7,7 +7,7 @@
 //! the wasm lane compiled the binding and ran no test that fetched. This is
 //! that test. It runs in headless Firefox under
 //!
-//!     wasm-pack test --headless --firefox --features wasm-test
+//!     wasm-pack test --headless --firefox --features wasm
 //!
 //! from `crates/yamc` (the `ci-wasm.yml` lane), fetches Li6 from the published
 //! ENDF/B-VIII.1 objects and runs transport on what arrived. It needs the

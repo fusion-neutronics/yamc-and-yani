@@ -15,7 +15,7 @@
 //! test having to be the only thing standing between a CDN layout change and a
 //! broken exported page.
 //!
-//! Runs as part of `cargo test -p yamc --features wasm-test`. Each test
+//! Runs as part of `cargo test -p yamc --features wasm`. Each test
 //! installs a fresh `InMemoryStorage` as the process-global, so the tests are
 //! serialised, and the global nuclide cache is cleared so that neither can be
 //! served the other's load.

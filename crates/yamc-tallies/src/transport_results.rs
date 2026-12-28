@@ -128,9 +128,7 @@ pub struct TransportResults {
 
     /// Provenance of the run(s) whose statistics these results carry.
     /// One entry for a plain `simulate_transport` result; concatenated
-    /// by `combine_results`. Empty for results built without provenance
-    /// (legacy constructors, unit tests) -- such results are refused by
-    /// `combine_results`.
+    /// by `combine_results`, which refuses results that carry none.
     pub runs: Vec<RunProvenance>,
 }
 

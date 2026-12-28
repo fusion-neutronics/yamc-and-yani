@@ -8,7 +8,7 @@
 //!     sim.add_file("/Li6.arrow/<file>", bytes)   // per file
 //!     sim.simulate_transport(particles, batches, seed)
 //!
-//! Runs as part of `cargo test -p yamc --features wasm-test`. The test
+//! Runs as part of `cargo test -p yamc --features wasm`. The test
 //! installs a fresh `InMemoryStorage` as the process-global; don't add
 //! anything to this file that expects `NativeStorage`-style filesystem
 //! reads -- they'd be redirected.

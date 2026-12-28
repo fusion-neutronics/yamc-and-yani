@@ -42,27 +42,6 @@ pub struct PyReaction {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyReaction {
-    #[new]
-    pub fn new(
-        products: Vec<PyReactionProduct>,
-        cross_section: Vec<f64>,
-        threshold_idx: usize,
-        mt_number: i32,
-        q_value: f64,
-        energy_grid: Vec<f64>,
-        scatter_in_cm: bool,
-    ) -> Self {
-        PyReaction {
-            products,
-            cross_section,
-            threshold_idx,
-            mt_number,
-            q_value,
-            energy_grid,
-            scatter_in_cm,
-        }
-    }
-
     fn __repr__(&self) -> String {
         format!(
             "Reaction(mt={}, q_value={:.4e} eV, products={}, energy_points={})",
@@ -75,14 +54,15 @@ impl PyReaction {
 }
 
 impl PyReaction {
-    pub fn from_reaction(reaction: &Reaction, py: pyo3::Python) -> pyo3::PyResult<Self> {
-        let products = reaction
-            .products
-            .iter()
-            .map(|prod| PyReactionProduct::from_reaction_product(prod.clone(), py))
-            .collect::<pyo3::PyResult<Vec<_>>>()?;
-        Ok(PyReaction {
-            products,
+    pub fn from_reaction(reaction: &Reaction) -> Self {
+        PyReaction {
+            products: reaction
+                .products
+                .iter()
+                .map(|product| PyReactionProduct {
+                    inner: product.clone(),
+                })
+                .collect(),
             // Owned copies: these are `#[pyo3(get)]` attributes, so Python
             // gets a list either way.
             cross_section: reaction.cross_section.to_vec(),
@@ -91,6 +71,6 @@ impl PyReaction {
             q_value: reaction.q_value,
             energy_grid: reaction.energy.to_vec(),
             scatter_in_cm: reaction.scatter_in_cm,
-        })
+        }
     }
 }

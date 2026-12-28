@@ -1575,37 +1575,7 @@ impl PyTransportResults {
         PyList::new(py, items)
     }
 
-    /// Pool this result with one or more other independent runs of the same
-    /// model into one combined result, statistically identical to a single
-    /// longer run. Equivalent to ``yamc.combine_results(self, *others)`` and
-    /// to ``self + other``; see ``combine_results`` for the validation rules.
-    ///
-    /// Args:
-    ///     *others: further ``TransportResults`` from distinct-seed runs of
-    ///         the same model.
-    #[pyo3(signature = (*others))]
-    fn combine<'py>(
-        &self,
-        py: Python<'py>,
-        others: &Bound<'py, PyTuple>,
-    ) -> PyResult<PyTransportResults> {
-        let borrowed: Vec<PyRef<'py, PyTransportResults>> = others
-            .iter()
-            .map(|item| {
-                item.extract().map_err(|_| {
-                    pyo3::exceptions::PyTypeError::new_err(
-                        "combine() arguments must be TransportResults",
-                    )
-                })
-            })
-            .collect::<PyResult<_>>()?;
-        let mut inputs: Vec<&TransportResults> = Vec::with_capacity(borrowed.len() + 1);
-        inputs.push(&self.inner);
-        inputs.extend(borrowed.iter().map(|b| &b.inner));
-        combine_inner(py, &inputs)
-    }
-
-    /// ``results + other`` pools two independent runs (see ``combine``).
+    /// ``results + other`` pools two independent runs (see ``combine_results``).
     fn __add__<'py>(
         &self,
         py: Python<'py>,

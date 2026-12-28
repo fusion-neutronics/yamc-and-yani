@@ -9,6 +9,7 @@ from . import data as data
 from . import shapes as shapes
 from . import sources as sources
 from . import _decay_photons as _decay_photons
+from . import _settings as _settings
 from . import materials as materials
 __all__ = [
     "ClearanceResult",
@@ -43,13 +44,6 @@ __all__ = [
     "download_library",
     "enriched",
     "generate_library",
-    "get_neutron_cross_section_data",
-    "get_photon_cross_section_data",
-    "get_transmutation_branch_ratios",
-    "get_transmutation_decay_data",
-    "get_transmutation_fission_yields",
-    "get_transmutation_reactions",
-    "get_verbose",
     "group_structure",
     "group_structure_names",
     "largest_contributors",
@@ -60,14 +54,7 @@ __all__ = [
     "read_element_from_arrow",
     "read_nuclide_from_arrow",
     "read_photonuclear_from_arrow",
-    "set_neutron_cross_section_data",
     "set_neutron_cross_section_data_entry",
-    "set_photon_cross_section_data",
-    "set_transmutation_branch_ratios",
-    "set_transmutation_decay_data",
-    "set_transmutation_fission_yields",
-    "set_transmutation_reactions",
-    "set_verbose",
     "transmute",
     "verify_library",
 ]
@@ -81,12 +68,7 @@ class AngleDistribution:
     @property
     def energy(self) -> builtins.list[builtins.float]:
         r"""
-        Get energy grid
-        """
-    @property
-    def num_energy_points(self) -> builtins.int:
-        r"""
-        Get number of energy points
+        The incoming energies (eV) it is tabulated at.
         """
     def __repr__(self) -> builtins.str: ...
     def sample(self, incoming_energy: builtins.float) -> builtins.float:
@@ -3192,7 +3174,6 @@ class Reaction:
         r"""
         Whether scattering is in center-of-mass frame (requires CM to LAB conversion).
         """
-    def __new__(cls, products: typing.Sequence[ReactionProduct], cross_section: typing.Sequence[builtins.float], threshold_idx: builtins.int, mt_number: builtins.int, q_value: builtins.float, energy_grid: typing.Sequence[builtins.float], scatter_in_cm: builtins.bool) -> Reaction: ...
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
@@ -3202,58 +3183,42 @@ class ReactionProduct:
     decay rate, and the angle/energy distributions used to sample it.
     """
     @property
+    def decay_rate(self) -> builtins.float:
+        r"""
+        Decay rate (1/s) of the precursors behind a delayed product, zero for a
+        prompt one.
+        """
+    @property
     def particle(self) -> builtins.str:
         r"""
-        Get particle type as string
+        The particle emitted, "neutron" or "photon".
         """
     @property
     def emission_mode(self) -> builtins.str:
         r"""
-        Get emission mode
-        """
-    @property
-    def num_distributions(self) -> builtins.int:
-        r"""
-        Get number of distributions
+        "prompt" or "delayed".
         """
     @property
     def distribution_types(self) -> builtins.list[builtins.str]:
         r"""
-        Get distribution types as strings
+        The kind of each angle and energy distribution, of which a particle
+        follows one.
         """
     @property
     def angle_distribution(self) -> typing.Optional[AngleDistribution]:
         r"""
-        Get angle distribution if available (for UncorrelatedAngleEnergy)
-        Returns None if no angle distribution exists
+        The angle distribution of an UncorrelatedAngleEnergy product, None for
+        any other.
         """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, particle: builtins.str, emission_mode: builtins.str, decay_rate: builtins.float) -> ReactionProduct: ...
     def sample(self, incoming_energy: builtins.float) -> tuple[builtins.float, builtins.float]:
         r"""
-        Sample an outgoing particle from this product
-        Returns tuple of (outgoing_energy, mu_cosine)
-        """
-    def sample_multiple(self, incoming_energy: builtins.float) -> builtins.list[tuple[builtins.float, builtins.float]]:
-        r"""
-        Sample multiple outgoing particles
-        Returns list of (outgoing_energy, mu_cosine) tuples
-        """
-    def is_particle_type(self, particle_name: builtins.str) -> builtins.bool:
-        r"""
-        Check if this product represents a specific particle type
-        """
-    def is_prompt(self) -> builtins.bool:
-        r"""
-        Check if this is a prompt emission
-        """
-    def is_delayed(self) -> builtins.bool:
-        r"""
-        Check if this is a delayed emission
-        """
-    def get_decay_rate(self) -> builtins.float:
-        r"""
-        Get the decay rate for delayed neutron precursors
+        Draw the outgoing energy (eV) and scattering cosine of one particle
+        emitted at `incoming_energy` (eV).
+        
+        Raises:
+            ValueError: For a product of two-body scattering, whose energy
+                follows from its angle: sample `angle_distribution` instead.
         """
 
 @typing.final
@@ -3424,29 +3389,6 @@ class StellaratorShape:
                 NaN or infinite, or the sequences differ in length.
         """
     def __repr__(self) -> builtins.str: ...
-
-@typing.final
-class Tabulated:
-    r"""
-    A tabulated probability distribution (`values` with their `probabilities`,
-    internally carrying a precomputed CDF) used for inverse-transform sampling.
-    """
-    @property
-    def values(self) -> builtins.list[builtins.float]:
-        r"""
-        The tabulated x values (abscissae).
-        """
-    @property
-    def probabilities(self) -> builtins.list[builtins.float]:
-        r"""
-        The probability density at each x value.
-        """
-    def __repr__(self) -> builtins.str: ...
-    def __new__(cls, values: typing.Sequence[builtins.float], probabilities: typing.Sequence[builtins.float]) -> Tabulated: ...
-    def sample(self) -> builtins.float:
-        r"""
-        Sample from the tabulated distribution
-        """
 
 @typing.final
 class TokamakShape:
@@ -5527,11 +5469,6 @@ class Uniform:
         """
     def __repr__(self) -> builtins.str: ...
 
-def _create_test_reaction_product() -> ReactionProduct:
-    r"""
-    Test function to create a simple reaction product for testing
-    """
-
 def available_nuclear_data_libraries() -> dict:
     r"""
     What each hosted nuclear data library provides, keyed by library keyword.
@@ -6167,55 +6104,6 @@ def generate_library(keyword: builtins.str, path: builtins.str, *, parts: typing
         ``<path>/.build/failed/``.
     """
 
-def get_neutron_cross_section_data() -> typing.Any:
-    r"""
-    Get the current cross-section data mapping.
-    
-    Returns ``None`` if nothing has been set, a string if a single global
-    library keyword or directory is in use, or a dict mapping nuclide names
-    to paths.
-    """
-
-def get_photon_cross_section_data() -> typing.Any:
-    r"""
-    Get the explicitly selected photon library or element-to-source mapping.
-    """
-
-def get_transmutation_branch_ratios() -> builtins.str | list[builtins.str] | None:
-    r"""
-    Get the isomeric-branching sources of the transmutation network.
-    
-    Returns:
-        What was assigned: one source as a string, a list of sources (in the
-        order a reaction takes its split from them) as a list, or ``None``
-        when nothing is set and no isomeric-branching overlay is applied.
-    """
-
-def get_transmutation_decay_data() -> typing.Optional[builtins.str]:
-    r"""
-    Get the decay-data source for the transmutation network, or ``None`` when
-    it is unset.
-    """
-
-def get_transmutation_fission_yields() -> typing.Optional[builtins.str | typing.Literal[False]]:
-    r"""
-    Get the fission-yields source for the transmutation network, as it was
-    assigned: the source, ``False`` when it is turned off, or ``None`` when it
-    is unset.
-    """
-
-def get_transmutation_reactions() -> typing.Optional[builtins.str | typing.Literal[False]]:
-    r"""
-    Get the reaction-topology source for the transmutation network, as it was
-    assigned: the source, ``False`` when it is turned off, or ``None`` when it
-    is unset.
-    """
-
-def get_verbose() -> builtins.list[builtins.str]:
-    r"""
-    Get what yani prints, as the list of flags set (see :func:`set_verbose`).
-    """
-
 def group_structure(name: builtins.str) -> builtins.list[builtins.float]:
     r"""
     Energy boundaries of a built-in group structure, in eV.
@@ -6505,114 +6393,11 @@ def read_photonuclear_from_arrow(path: builtins.str) -> typing.Any:
     (MF, MT) section keys. Does not invoke neutron or photoatomic transport.
     """
 
-def set_neutron_cross_section_data(value: builtins.str | dict[builtins.str, builtins.str] | None) -> None:
-    r"""
-    Set the cross-section data mapping.
-    
-    Accepts ``None`` to clear, a string for a global library keyword or
-    directory, or a dict mapping nuclide names to paths or keywords.
-    """
-
 def set_neutron_cross_section_data_entry(nuclide_or_keyword: builtins.str, path: typing.Optional[builtins.str] = None) -> None:
     r"""
     Set the cross-section data path for a single nuclide, or set the global default
     if ``path`` is omitted and ``nuclide_or_keyword`` is a library keyword /
     directory.
-    """
-
-def set_photon_cross_section_data(value: builtins.str | dict[builtins.str, builtins.str] | None) -> None:
-    r"""
-    Select photon data explicitly; neutron settings are never used as a fallback.
-    """
-
-def set_transmutation_branch_ratios(value: typing.Optional[builtins.str | typing.Sequence[builtins.str]]) -> None:
-    r"""
-    Set the isomeric-branching sources of the transmutation network.
-    
-    A source is a library keyword or a path to a ``branching`` subsection.
-    Give one, or several in order: each reaction of each parent (each
-    channel) takes its isomeric split, and the MF=40 covariance of that
-    split, from the first source that evaluates it, and the other sources'
-    data for that channel are not used. The branching report
-    (``TransmutationResults.get_branching_report``) names the source of every
-    channel, and says whether the run mixes libraries.
-    
-    ``"irdff-ii"``, the IAEA dosimetry library IRDFF-II, supplies isomeric
-    branching only, so it is only ever a source here, and only where it is
-    named: it is never a default.
-    
-    It reads back as it was assigned: a string as a string, a list (even one
-    of one) as a list.
-    
-    Args:
-        value: A source, a list of sources in order, or ``None`` (or an empty
-            list) for no isomeric-branching overlay.
-    
-    Raises:
-        ValueError: If a source is empty or is listed twice.
-    
-    Examples:
-        >>> yani.transmutation_branch_ratios = ["irdff-ii", "endf-b8.1"]
-        >>> yani.transmutation_branch_ratios
-        ['irdff-ii', 'endf-b8.1']
-    """
-
-def set_transmutation_decay_data(value: typing.Optional[builtins.str]) -> None:
-    r"""
-    Set the decay-data source: a library keyword or a path.
-    
-    Every transmutation and decay quantity (activity, decay heat, dose) reads
-    it, and there is no default library, so one with it unset is refused
-    before any work, naming the setting. Pass ``None`` to unset it.
-    
-    ``"ukdd-2012"`` and ``"ukdd-2020"``, UKAEA's decay_2012 and decay_2020,
-    supply decay data only, so this is the one setting that takes them.
-    """
-
-def set_transmutation_fission_yields(value: typing.Optional[builtins.str | typing.Literal[False]]) -> None:
-    r"""
-    Set the fission-yields source.
-    
-    Pass a library keyword or a path to choose one. An irradiation reads it,
-    and there is no default library, so one with it unset is refused before
-    any work, naming the setting. Pass ``None`` to unset it.
-    ``"ukfy-4.2"``, the UKFY-4.2 neutron-induced yields, supplies fission
-    yields only, so this is the one setting that takes it.
-    
-    Pass ``False`` to turn the subsection off, which is the honest setting for
-    a material nothing in which fissions and for a library that publishes no
-    yields of its own. A non-zero fission rate that then needs them is refused
-    when the burnup matrix is built, naming the nuclide, rather than losing its
-    fission products while still burning it.
-    """
-
-def set_transmutation_reactions(value: typing.Optional[builtins.str | typing.Literal[False]]) -> None:
-    r"""
-    Set the reaction-topology source.
-    
-    Pass a library keyword or a path to choose one. An irradiation, a N1S
-    decay-photon run, ``Model.radionuclides`` and
-    ``PulseSchedule.time_correct_tally`` read it, and there is no default
-    library, so one with it unset is refused before any work, naming the
-    setting. Pass ``None`` to unset it.
-    
-    Pass ``False`` to turn the subsection off, for a decay-only calculation on
-    a material with no reaction rates. A rate that then needs it is refused
-    when the burnup matrix is built, naming the nuclide and the reaction,
-    rather than being solved as though the reaction produced nothing.
-    """
-
-def set_verbose(value: typing.Sequence[builtins.str]) -> None:
-    r"""
-    Set what yani prints: any of ``"progress"`` (downloads and
-    ``DataUncertainty`` replicas done), ``"eta"`` (elapsed time and time left
-    on those lines; implies ``"progress"``), ``"summary"`` (one line per
-    ``DataUncertainty`` run, covariance repairs counted in one line, notices
-    about the data a run reads), ``"nuclear_data"`` (one line per data file
-    loaded) and ``"data_gaps"`` (every data gap and covariance repair in
-    full). The default is ``["progress", "eta", "summary"]``; ``[]`` prints
-    nothing but the warnings. A data gap that holds 0.1% or more of a rate
-    warns whatever this is.
     """
 
 def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_rho: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, start_angle: builtins.float = 0.0, rotation_angle: builtins.float = 6.283185307179586) -> builtins.list[NeutronSource]:

@@ -146,12 +146,12 @@ def test_invalid_particle_data_assignment_is_atomic(package, particle, key):
 
 
 @pytest.mark.parametrize("package", [yamc, yani], ids=["yamc", "yani"])
-def test_unified_cross_section_api_is_removed(package):
+def test_neutron_and_photon_data_are_set_apart(package):
     for name in (
         "cross_section_data", "get_cross_section_data", "set_cross_section_data",
         "lookup_cross_section_data", "set_cross_section_data_entry",
     ):
         assert not hasattr(package, name)
         assert name not in package.__all__
-    with pytest.raises(AttributeError, match="was removed"):
+    with pytest.raises(AttributeError, match="has no setting 'cross_section_data'"):
         setattr(package, "cross_section_data", "fendl-3.2d")

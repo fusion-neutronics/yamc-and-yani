@@ -35,35 +35,15 @@ pub use geometry::*;
 
 #[cfg(feature = "wasm")]
 pub mod wasm {
-    pub mod config_wasm;
-    pub mod data_wasm;
-    pub mod element_wasm;
     pub mod fetch_plan;
     // The fetcher itself calls the browser's `fetch`, which only exists on
     // wasm32. The plan it executes is the cfg-free module above, so the native
-    // `--features wasm-test` build still compiles and tests everything with
+    // `--features wasm` build still compiles and tests everything with
     // arithmetic in it.
     #[cfg(target_arch = "wasm32")]
     pub mod fetch_wasm;
-    pub mod material_wasm;
-    pub mod nuclide_wasm;
-    pub mod reaction_wasm;
     pub mod simulation_wasm;
 }
-#[cfg(feature = "wasm")]
-pub use wasm::config_wasm;
-#[cfg(feature = "wasm")]
-pub use wasm::data_wasm;
-#[cfg(feature = "wasm")]
-pub use wasm::element_wasm;
-#[cfg(feature = "wasm")]
-pub use wasm::material_wasm;
-#[cfg(feature = "wasm")]
-pub use wasm::material_wasm::WasmMaterial;
-#[cfg(feature = "wasm")]
-pub use wasm::nuclide_wasm;
-#[cfg(feature = "wasm")]
-pub use wasm::reaction_wasm;
 
 #[cfg(feature = "gpu")]
 pub mod gpu;
@@ -79,14 +59,3 @@ use wasm_bindgen::prelude::*;
 pub fn wasm_start() {
     console_error_panic_hook::set_once();
 }
-
-#[cfg(feature = "wasm")]
-pub use wasm::config_wasm::*;
-#[cfg(feature = "wasm")]
-pub use wasm::data_wasm::*;
-#[cfg(feature = "wasm")]
-pub use wasm::element_wasm::*;
-#[cfg(feature = "wasm")]
-pub use wasm::nuclide_wasm::*;
-#[cfg(feature = "wasm")]
-pub use wasm::reaction_wasm::*;

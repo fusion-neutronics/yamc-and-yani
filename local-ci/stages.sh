@@ -44,7 +44,7 @@ stage_rust() {
     step doc tests; cargo test --workspace --doc --exclude yamc-python --exclude yani-python
     step cargo doc; cargo doc --workspace --no-deps
     step examples
-    for e in test_sampling test_real_sampling materials_demo tbr flux_example; do cargo run -p yamc --example $e; done
+    for e in materials_demo tbr flux_example; do cargo run -p yamc --example $e; done
     cargo run -p yamt --example benchmark --release
     step cross checks
     cargo check --workspace --target aarch64-unknown-linux-gnu
@@ -59,10 +59,10 @@ stage_wasm() {
     fixtures
     step yamc wasm
     (cd crates/yamc && wasm-pack build --target web --features wasm)
-    cargo test -p yamc --features wasm-test --lib \
+    cargo test -p yamc --features wasm --lib \
         --test wasm_plots --test wasm_fetch_browser --test wasm_ranged_store \
         --test wasm_simulation --test wasm_simulation_natural_li --test wasm_thermal_store
-    (cd crates/yamc && RUST_BACKTRACE=full wasm-pack test --headless --firefox --features wasm-test)
+    (cd crates/yamc && RUST_BACKTRACE=full wasm-pack test --headless --firefox --features wasm)
     step yani-wasm
     (cd crates/yani-wasm && wasm-pack build --target web --out-dir pkg)
     cargo test -p yani-wasm --locked

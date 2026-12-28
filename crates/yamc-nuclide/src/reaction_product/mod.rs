@@ -80,13 +80,6 @@ impl ReactionProduct {
         self.distribution.len() - 1
     }
 
-    pub fn sample_multiple<R: Rng>(&self, incoming_energy: f64, rng: &mut R) -> Vec<(f64, f64)> {
-        self.distribution
-            .iter()
-            .map(|dist| dist.sample(incoming_energy, rng))
-            .collect()
-    }
-
     /// Whether the product is emitted evenly over directions in the
     /// laboratory frame, whatever its energy: no distribution, or each an
     /// uncorrelated one whose angles are even.
@@ -107,10 +100,6 @@ impl ReactionProduct {
 
     pub fn is_delayed(&self) -> bool {
         self.emission_mode == "delayed"
-    }
-
-    pub fn get_decay_rate(&self) -> f64 {
-        self.decay_rate
     }
 }
 

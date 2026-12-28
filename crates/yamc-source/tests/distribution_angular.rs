@@ -176,13 +176,12 @@ mod tests {
         );
     }
 
-    /// A model file is read through the same check, under either field name,
-    /// so a hand-edited zero direction fails the load rather than the run.
+    /// A model file is read through the same check, so a hand-edited zero direction fails the load rather than the run.
     #[test]
     fn a_model_file_direction_that_points_nowhere_fails_to_load() {
         for json in [
             r#"{"Monodirectional":{"direction":[0.0,0.0,0.0]}}"#,
-            r#"{"Monodirectional":{"reference_uvw":[0.0,-0.0,0.0]}}"#,
+            r#"{"Monodirectional":{"direction":[0.0,-0.0,0.0]}}"#,
         ] {
             let err = serde_json::from_str::<AngularDistribution>(json)
                 .unwrap_err()
@@ -210,9 +209,6 @@ mod tests {
                 "{json}"
             );
         }
-        let legacy: AngularDistribution =
-            serde_json::from_str(r#"{"Monodirectional":{"reference_uvw":[0.0,1.0,0.0]}}"#).unwrap();
-        assert_eq!(direction_of(&legacy), [0.0, 1.0, 0.0]);
         let isotropic: AngularDistribution = serde_json::from_str(r#""Isotropic""#).unwrap();
         assert!(matches!(isotropic, AngularDistribution::Isotropic));
     }

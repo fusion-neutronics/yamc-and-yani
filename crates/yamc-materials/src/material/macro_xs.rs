@@ -18,14 +18,6 @@ impl Material {
         self.lookup_xs_by_mt(301, energy)
     }
 
-    /// Fast lookup of macroscopic heating-local cross section (MT 901) at given energy.
-    /// Uses the same O(1) fast_xs grid index as total cross section.
-    /// Returns 0.0 if heating-local xs not available.
-    #[inline]
-    pub fn lookup_heating_local_xs(&self, energy: f64) -> f64 {
-        self.lookup_xs_by_mt(901, energy)
-    }
-
     /// URR-aware macroscopic cross section for a given MT.
     ///
     /// When `urr` is `Some`, MTs 1 / 2 / 18 / 27 / 102 (total / elastic /
@@ -123,21 +115,6 @@ impl Material {
             }
         }
         0.0
-    }
-
-    /// Look up production cross section (MT 203-207) for the given production type.
-    /// Returns 0.0 if the production cross section is not available.
-    #[inline]
-    pub fn lookup_production_xs(&self, production_mt: i32, energy: f64) -> f64 {
-        self.lookup_xs_by_mt(production_mt, energy)
-    }
-
-    /// Fast lookup of macroscopic damage-energy cross section (MT 444) at given energy.
-    /// Uses the same O(1) fast_xs grid index as total cross section.
-    /// Returns 0.0 if damage-energy xs not available.
-    #[inline]
-    pub fn lookup_damage_energy_xs(&self, energy: f64) -> f64 {
-        self.lookup_xs_by_mt(444, energy)
     }
 
     /// Build a unified energy grid for all nuclides for neutrons across all MT reactions

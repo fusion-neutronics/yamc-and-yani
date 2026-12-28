@@ -92,7 +92,7 @@ def test_a_misspelt_setting_is_refused(name):
 
 
 def test_nuclear_data_sets_every_source_and_refuses_a_bad_library():
-    names = yamc._DATA_SETTINGS
+    names = yamc._core._settings.DATA_SETTINGS
     saved = {name: getattr(yamc, name) for name in names}
     try:
         yamc.nuclear_data = "endf-b8.1"
@@ -200,8 +200,3 @@ def test_a_refused_cell_leaves_the_tally_as_it_was():
     with pytest.raises(TypeError, match="cells must be"):
         tally.cells = "steel"
     assert tally.cells == [3]
-
-
-def test_a_reaction_product_refuses_an_unknown_particle():
-    with pytest.raises(ValueError, match="'neutron' or 'photon'"):
-        yamc.ReactionProduct("electron", "prompt", 0.0)

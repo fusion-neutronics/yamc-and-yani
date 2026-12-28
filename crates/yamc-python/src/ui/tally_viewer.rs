@@ -1,8 +1,10 @@
 //! The plot `tally.plot()` returns, around the page `yamc-plot` makes.
 
 use pyo3::prelude::*;
-use pyo3::types::PyDictMethods;
+use pyo3::types::PyDict;
 use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
+
+use super::isolated_html;
 
 /// Result object for interactive tally plots.
 ///
@@ -25,29 +27,18 @@ impl PyInteractiveTallyPlot {
         &self.html
     }
 
-    /// Rich display as an *isolated* output. The viewer is a full standalone
-    /// HTML document, so we flag `text/html` as `isolated` -- Jupyter and
-    /// myst-nb then sandbox it in an iframe instead of inlining the nested
-    /// document (which would be invalid HTML). Takes precedence over
-    /// `_repr_html_` where supported.
+    /// The page as an *isolated* output, which Jupyter and myst-nb put in an
+    /// iframe: it is a whole HTML document, not a fragment. Takes precedence
+    /// over `_repr_html_` where supported.
     #[pyo3(signature = (include=None, exclude=None))]
+    #[allow(unused_variables)]
     fn _repr_mimebundle_<'py>(
         &self,
-        py: pyo3::prelude::Python<'py>,
-        include: Option<&pyo3::prelude::Bound<'py, pyo3::types::PyAny>>,
-        exclude: Option<&pyo3::prelude::Bound<'py, pyo3::types::PyAny>>,
-    ) -> pyo3::prelude::PyResult<(
-        pyo3::prelude::Bound<'py, pyo3::types::PyDict>,
-        pyo3::prelude::Bound<'py, pyo3::types::PyDict>,
-    )> {
-        let _ = (include, exclude);
-        let data = pyo3::types::PyDict::new(py);
-        data.set_item("text/html", &self.html)?;
-        let html_meta = pyo3::types::PyDict::new(py);
-        html_meta.set_item("isolated", true)?;
-        let metadata = pyo3::types::PyDict::new(py);
-        metadata.set_item("text/html", html_meta)?;
-        Ok((data, metadata))
+        py: Python<'py>,
+        include: Option<&Bound<'py, PyAny>>,
+        exclude: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyDict>)> {
+        isolated_html(py, &self.html)
     }
 
     fn __str__(&self) -> &str {

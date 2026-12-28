@@ -25,7 +25,7 @@ __commit__: str | None
 __commit_dirty__: bool | None
 
 # Module-level data configuration, backed by property getters/setters on the
-# module object (see _YaniModule in __init__.py). Modelled as annotated module
+# module object (see crates/yani-python/src/settings.py). Modelled as annotated module
 # globals -- the idiomatic stub for a module-level settable value.
 #
 # Each extension module carries its own copy of the CONFIG behind these, so
