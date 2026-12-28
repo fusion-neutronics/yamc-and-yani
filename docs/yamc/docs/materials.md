@@ -5,7 +5,13 @@
 
 ### Creating a material
 
-A material is defined by a composition dictionary and a density. The simplest form uses nuclide names as keys with atom fractions as values.
+A material is defined by a composition dictionary and a density. The simplest form uses an element symbol as the key, which is expanded to its natural isotopes.
+
+```python
+iron = yamc.Material(composition={"Fe": 1.0}, density=7.874)
+```
+
+To set the isotopes yourself, use nuclide names as keys with atom fractions as values.
 
 ```python
 iron = yamc.Material(
@@ -22,11 +28,10 @@ iron = yamc.Material(
 ### Composition keys
 
 Composition keys can be nuclide names, element symbols, or chemical formulas. Elements are automatically expanded to their natural isotopic distribution and formulas are parsed into their constituent nuclides.
-Use the full isomer name from the chain, e.g. ``Tc99_m1``, not ``Tc99m``.
 Density and volume must be finite and positive. Relative fractions must be
 finite and non-negative, with a positive sum.
-For ``fraction_type="mass"`` the formula's isotope masses are summed in
-name order, so rebuilding a material gives identical fractions for pooling runs.
+Fractions are by atom unless ``fraction_type="mass"`` is given, see
+[Atom and mass fractions](#atom-and-mass-fractions).
 
 ```python
 # Nuclide names (explicit isotopes)
@@ -53,13 +58,19 @@ mat = yamc.Material(
     composition={"Li4SiO4": 0.6, "Be": 0.4},
     density=2.0,
 )
+
+# Metastable nuclides (use the full isomer name, Tc99_m1 not Tc99m)
+mat = yamc.Material(
+    composition={"Tc99_m1": 1.0},
+    density=11.5,
+)
 ```
 
 ### Density specification
 
 Density is always a float; its meaning is set by the optional ``density_units`` keyword. With ``density_units="atom/barn-cm"`` the value is the total atom density and the composition values are relative atom fractions (requires ``fraction_type="atom"``).
 
-The keyword matches the ``material.density_units`` property. The former ``units`` keyword is not accepted.
+The keyword matches the ``material.density_units`` property.
 
 ```python
 # Mass density (default units g/cm3)
@@ -70,15 +81,21 @@ mat = yamc.Material(composition={"Fe": 1.0}, density=7874.0, density_units="kg/m
 mat = yamc.Material(composition={"Li6": 0.625, "Li7": 0.375}, density=0.08,
                     density_units="atom/barn-cm")
 
-# Absolute per-nuclide atom densities, stored verbatim (e.g. from a solver)
+# Absolute atom density of each nuclide in atom/barn-cm (1 atom/barn-cm is 1e24 atoms/cm3),
+# stored verbatim (e.g. from a solver)
 mat = yamc.Material.from_atom_densities({"Li6": 0.05, "Li7": 0.03})
 ```
 
 ``material.density`` is always a float: the mass density for ``g/cm3``/``kg/m3``, or the total atom density for ``atom/barn-cm`` (and for transmuted materials).
 
-### Atom vs weight percent
+### Atom and mass fractions
 
-The ``fraction_type`` parameter controls how composition fractions are interpreted. The default is ``"atom"`` (atom fractions).
+The ``fraction_type`` parameter sets what the composition values mean:
+
+- ``"atom"`` (the default): each value is that key's share of the atoms.
+- ``"mass"``: each value is that key's share of the mass.
+
+This applies to every kind of key. For a formula the value covers all of its atoms, not its molecules: ``{"H2O": 0.5, "Fe": 0.5}`` means half of the atoms belong to water with ``"atom"``, and half of the mass is water with ``"mass"``.
 
 ```python
 # Atom fractions (default)
@@ -160,12 +177,21 @@ temperature still finds every temperature the library carries.
 Properties are readable after construction.
 
 ```python
-print(mat.name)                  # "iron"
-print(mat.nuclides)             # [("Fe54", 0.0585), ("Fe56", 0.9175), ...]
-print(mat.density)              # 7.874
-print(mat.density_units)        # "g/cm3"
-print(mat.temperature)          # 294.0
-print(mat.average_molar_mass()) # g/mol
+mat = yamc.Material(composition={"Fe": 1.0}, density=7.874, temperature=294, name="iron")
+
+print(mat.name)
+print(mat.nuclides)
+print(mat.density, mat.density_units)
+print(mat.temperature)                    # K, None when it is not set
+print(f"{mat.average_molar_mass():.3f}")  # g/mol
+```
+
+```text
+iron
+[('Fe54', 0.05845), ('Fe56', 0.91754), ('Fe57', 0.02119), ('Fe58', 0.00282)]
+7.874 g/cm3
+294.0
+55.845
 ```
 
 ### Thermal scattering
@@ -195,6 +221,22 @@ come from the same library as the cross sections, ``yamc.neutron_cross_section_d
 included, at the material's temperature. A library without the table, or a
 temperature outside the table's range, raises an error naming the table rather
 than running without it.
+
+To see which tables a library has, ask for its list. This reads only the
+library's manifest, so no cross sections are downloaded:
+
+<!-- doctest: skip -->
+```python
+libraries = yamc.available_nuclear_data_libraries()
+libraries["endf-b8.1"]["thermal_scattering"]  # every table name
+
+# only the tables for water and ice
+[t for t in libraries["endf-b8.1"]["thermal_scattering"] if "H2O" in t]
+# ['c_H_in_H2O', 'c_H_in_H2O_solid', 'c_O_in_H2O_solid']
+```
+
+A name the library does not have is caught when the nuclear data is read, and
+the error lists the names it does have.
 
 `jeff-4.0` also carries Zircaloy-4 irradiated to 10, 20, ... 80 GWd/t, one
 table per isotope and burnup: `c_Zr90_in_Zy4_40GWdt`, `c_Sn118_in_Zy4_40GWdt`
@@ -239,7 +281,7 @@ eurofer = yamc.Material(
     fraction_type="mass",
     name="eurofer",
 )
-helium = yamc.Material(composition={"He4": 1.0}, density=8e-3, name="helium coolant")  # 8 MPa, 400 C
+helium = yamc.Material(composition={"He4": 1.0}, density=5.6e-3, name="helium coolant")  # 8 MPa, 400 C
 beryllium = yamc.Material(composition={"Be": 1.0}, density=1.85, name="beryllium")
 
 breeder_zone = yamc.Material.mix_materials(
@@ -248,8 +290,26 @@ breeder_zone = yamc.Material.mix_materials(
     fraction_type="volume",
     name="breeder zone",
 )
-print(f"{breeder_zone.density:.3f} {breeder_zone.density_units}")  # 1.973 g/cm3
+print(f"{breeder_zone.density:.3f} {breeder_zone.density_units}")  # 1.972 g/cm3
 ```
+
+There is no void material to mix in. Leave the void out instead: volume
+fractions that sum to less than 1 make the rest of the mixture void, which
+lowers the density. A warning says so, in case a component was forgotten.
+
+```python
+# tungsten with 40% void
+tungsten = yamc.Material(composition={"W": 1.0}, density=19.3, name="tungsten")
+porous_tungsten = yamc.Material.mix_materials(
+    materials=[tungsten],
+    fractions=[0.6],
+    fraction_type="volume",
+    name="porous tungsten",
+)
+print(f"{porous_tungsten.density:.2f} {porous_tungsten.density_units}")  # 11.58 g/cm3
+```
+
+Atom and mass fractions have to sum to 1, since void has neither atoms nor mass.
 
 ### Material collections
 
@@ -296,24 +356,41 @@ impurities at their specified maxima or a heat's analysis. Use the
 `entry(name)["source"]` says which values are targets, which are maxima and
 which a heat's analysis, and where each comes from.
 
-| Name | Density (g/cm³) | Source |
-| --- | --- | --- |
-| `Eurofer97` | 7.75 | F4E-2008-GRT-010 specification: alloying targets |
-| `Eurofer97-with-impurities` | 7.75 | the same, impurities at their specified maxima |
-| `F82H` | 7.87 | IEA heat 9741 alloying elements (no impurity analysis bundled) |
-| `316L(N)-IG` | 7.93 | ITER grade: mid-range alloying |
-| `316L(N)-IG-with-impurities` | 7.93 | the same, Co, Nb, Ta, Cu, Ti, P, S, B at their maxima |
-| `V-4Cr-4Ti` | 6.05 | NIFS-HEAT-2 Cr and Ti |
-| `V-4Cr-4Ti-with-impurities` | 6.05 | the same, NIFS-HEAT-2 impurity analysis (17 elements, wppm) |
-| `CuCrZr-IG` | 8.90 | ITER grade: mid-range Cr and Zr |
-| `CuCrZr-IG-with-impurities` | 8.90 | the same, O at its maximum (no other impurity is specified) |
-| `Tungsten` | 19.25 | pure tungsten at Plansee's density |
-| `Tungsten-with-impurities` | 19.25 | Plansee pure tungsten, impurities at their guaranteed maxima |
-| `Beryllium S-65C` | 1.85 | beryllium alone at S-65C's density |
-| `Beryllium S-65C-with-impurities` | 1.85 | S-65C maxima, uranium at ITER's 30 wppm |
-| `Pb-17Li` | 9.84 | eutectic, natural lithium, density at 300 °C |
-| `Li4SiO4` | 2.40 | stoichiometric, natural lithium, theoretical density |
-| `Li2TiO3` | 3.43 | stoichiometric, natural lithium, theoretical density |
+The table is generated from the bundled data. Compositions are mass fractions,
+as the specifications give them.
+
+```python exec="1"
+import yamc
+
+fusion = yamc.materials.fusion
+
+# Where values can be read. A plain name also serves its -with-impurities twin.
+links = {
+    "Eurofer97": "[specification table](https://doi.org/10.1016/j.fusengdes.2018.06.027)",
+    "F82H": "[heat 9741 analyses](https://publikationen.bibliothek.kit.edu/270042354)",
+    "316L(N)-IG": "[ITER materials, Co and Nb limits](https://www.fusion.qst.go.jp/ITER/FDR/PDD/PDD_2_13_Materials.pdf)",
+    "V-4Cr-4Ti": "[NIFS-HEAT-2 analysis](https://doi.org/10.1016/j.nme.2020.100782)",
+    "CuCrZr-IG": "[ITER materials, Cr and Zr ranges](https://doi.org/10.1016/j.jnucmat.2007.03.017)",
+    "Tungsten": "[Plansee tungsten](https://www.plansee.com/en/materials/tungsten/alloys.html)",
+    "Beryllium S-65C-with-impurities": "[ITER armour, uranium limit](https://www.ipp.mpg.de/1533163/Tutorial_Hirai.pdf)",
+    "Pb-17Li": "[Mas de les Valls et al.](https://doi.org/10.1016/j.jnucmat.2008.02.016)",
+    "Li4SiO4": "[Roux et al.](https://doi.org/10.1016/S0022-3115(96)00136-5)",
+    "Li2TiO3": "[Roux et al.](https://doi.org/10.1016/S0022-3115(96)00136-5)",
+}
+
+print("| Name | Density (g/cm³) | Composition (mass fractions) | Source |")
+print("| --- | --- | --- | --- |")
+for name in fusion:
+    e = fusion.entry(name)
+    assert e["fraction"] == "mass", name
+    comp = ", ".join(f"{k} {v:g}" for k, v in e["composition"].items())
+    # The DOI link replaces the address some sources end with.
+    source = e["source"].split(", https://")[0]
+    link = links.get(name) or links.get(name.removesuffix("-with-impurities"))
+    if link:
+        source += f". See {link}"
+    print(f"| `{name}` | {e['density']:.2f} | {comp} | {source} |")
+```
 
 Breeders come with natural lithium and ceramics at full density: for an
 enriched or porous breeder, build the material from its composition with
@@ -412,6 +489,7 @@ The macroscopic cross section for a reaction can be retrieved by name or MT numb
 ```python
 # By reaction name
 energy, xs = mat.macroscopic_cross_section(reaction="(n,total)")
+energy, xs = mat.macroscopic_cross_section(reaction="(n,gamma)")
 
 # By MT number
 energy, xs = mat.macroscopic_cross_section(reaction=1)   # total
@@ -537,6 +615,13 @@ ax.legend()
 fig.savefig("mean_free_path.png", dpi=100)
 ```
 
+```text
+concrete: 8.4 cm at 14.06 MeV
+polyethylene: 9.3 cm at 14.06 MeV
+tungsten: 2.9 cm at 14.06 MeV
+lithium lead: 6.6 cm at 14.06 MeV
+```
+
 ![Neutron mean free path in concrete, polyethylene, tungsten and lithium lead](materials/mean_free_path.png)
 
 ### Sampling
@@ -556,6 +641,8 @@ nuclide_name = mat.sample_interacting_nuclide(energy=14e6, seed=42)
 
 Materials can be transmuted standalone using a pre-computed multigroup flux spectrum, without running transport. This is useful when the flux is known from a prior simulation.
 
+All the transmutation functionality in this section is also available in yamc's sister code [YANI](https://fusion-energy.github.io/yamc-and-yani/yani/), a smaller package for transmutation and activation without transport. Use ``import yani`` in place of ``import yamc``; its [usage guide](https://fusion-energy.github.io/yamc-and-yani/yani/usage/) covers schedules, spectra and results in more depth.
+
 The example below uses a simple hand-specified 3-group spectrum so it can be read in isolation. In a real workflow the spectrum is usually obtained from a transport tally. See [Neutron and photon flux spectra](tallies.md#neutron-and-photon-flux-spectra) for how to score an energy-binned flux on a cell and feed ``results[tally].mean`` (scaled by the source strength) into ``transmute()``.
 
 <!-- doctest: skip -->
@@ -564,19 +651,20 @@ The example below uses a simple hand-specified 3-group spectrum so it can be rea
 # with an error naming this setting.
 yamc.neutron_cross_section_data = "endf-b8.1"
 
-# The transmutation network is assembled from the per-subsection sources;
-# point the three network-forming parts at the chain file.
-yamc.transmutation_decay_data = "transmutation-endf-b8.1-sfr.arrow"
-yamc.transmutation_reactions = "transmutation-endf-b8.1-sfr.arrow"
-yamc.transmutation_fission_yields = "transmutation-endf-b8.1-sfr.arrow"
+# The transmutation network is assembled from the per-subsection sources.
+yamc.transmutation_decay_data = "endf-b8.1"
+yamc.transmutation_reactions = "endf-b8.1"
+yamc.transmutation_fission_yields = "endf-b8.1"
+
+material = yamc.materials.pnnl.material("Steel, Stainless 304", volume=1.0)  # cm3
 
 # The spectrum rides on each irradiation pulse: a NeutronSource whose energy is
 # a Histogram over the energy groups. The Histogram normalizes the shape, so a
 # multigroup flux from a tally can be passed straight in; see "Neutron and
 # photon flux spectra" for the full workflow. The pulse rate is the total flux
 # magnitude [n/cm^2/s]; Cooldown is decay-only.
-energy_groups = [1e-5, 0.625, 1e5, 2e7]   # 3 groups (eV, ascending); or a name like "CCFE-709"
-multigroup_flux = [1e12, 5e12, 1e14]      # thermal, epithermal, fast
+energy_groups = [1e-5, 0.625, 1e5, 1.41e7]   # 3 groups (eV, ascending); or a name like "CCFE-709"
+multigroup_flux = [1e12, 5e12, 1e14]         # thermal, epithermal, fast
 
 spectrum = yamc.NeutronSource(energy=yamc.sources.Histogram(energy_groups, multigroup_flux))
 total_flux = sum(multigroup_flux)
@@ -595,6 +683,17 @@ for t, mat in zip(results.times, results.step_materials(material_id=material.id)
 final = results.get_final_material(material_id=material.id)
 if final is not None:
     print(f"Final: {len(final.nuclides)} nuclides")
+```
+
+```text
+0 s: 24 nuclides
+3600 s: 180 nuclides
+7200 s: 180 nuclides
+10800 s: 180 nuclides
+14400 s: 180 nuclides
+18000 s: 180 nuclides
+21600 s: 141 nuclides
+Final: 141 nuclides
 ```
 
 Parameters:
@@ -630,8 +729,23 @@ if final is not None:
     result.uncovered    # dict[str, float], activity no limit in the set covers
     print(result)       # a short report of the dominant nuclides
 
-    results = final.clearance_indices()   # dict[str, ClearanceResult], every set
-    routes = [name for name, r in results.items() if r.clearable]
+    indices = final.clearance_indices()   # dict[str, ClearanceResult], every set
+    routes = [name for name, r in indices.items() if r.clearable]
+```
+
+```text
+Steel, Stainless 304  UK_EPR16_out_of_scope: index 1.854e+10 of 1  [NOT CLEARABLE]
+  nuclide        activity        limit    share
+  Mn56          1.708e+10            1   92.1%
+  Ni57          6.623e+06         0.01    3.6%
+  Co58          5.884e+07          0.1    3.2%
+  Mn54          8.083e+06          0.1    0.4%
+  Cr49          6.587e+05         0.01    0.4%
+  Al29          1.513e+05         0.01    0.1%
+  Mg27          1.439e+05         0.01    0.1%
+  V49           1.244e+05         0.01    0.1%
+  V52           9.209e+04         0.01    0.0%
+  Ni65          3.982e+06            1    0.0%
 ```
 
 ``metal=True`` applies the NRC's activated metal rows, ``apply_default_limit``
@@ -649,15 +763,22 @@ unit, with SI prefixes, and the totals also take ``by_nuclide=True``.
 <!-- doctest: skip -->
 ```python
 if final is not None:
-    final.activity(units="Bq/g")
+    print(f"{final.activity(units='Bq/g'):.3e} Bq/g")
     final.activity(units="kBq/kg")
     final.activity(units="TBq")                       # a total, needs volume
-    final.decay_heat(units="W/cm3")
-    final.decay_heat(units="W/cm3", component="gamma")   # the gamma part alone
-    final.contact_dose(units="uSv/h")
+    print(f"{final.decay_heat(units='W/cm3'):.3e} W/cm3")
+    print(f"{final.decay_heat(units='W/cm3', component='gamma'):.3e} W/cm3 of it gamma")
+    print(f"{final.contact_dose(units='Sv/h'):.0f} Sv/h")
     energies, rates = final.decay_photon_spectrum(units="1/(s cm3)")   # photons/s/cm3
     for continuum in final.decay_photon_continua(units="1/(s eV cm3)"):
-        print(continuum.nuclide, continuum.emission_rate)       # photons/s/cm3
+        print(continuum.nuclide, continuum.emission_rate)   # photons/s/cm3, none in this steel
+```
+
+```text
+1.727e+10 Bq/g
+5.561e-02 W/cm3
+3.728e-02 W/cm3 of it gamma
+7090 Sv/h
 ```
 
 ``component`` splits decay heat into the recoverable-heat components the
@@ -826,6 +947,10 @@ mean = results.get_nuclide_density(material_id=mid, nuclide="Mn56", step=1)
 sigma = results.get_nuclide_uncertainty(material_id=mid, nuclide="Mn56", step=1)
 if mean is not None and sigma is not None:
     print(f"Mn56: {mean:.3e} +/- {sigma:.3e}  ({100 * sigma / mean:.1f}%)")
+```
+
+```text
+Mn56: 7.663e-10 +/- 1.949e-11  (2.5%)
 ```
 
 Each sample redraws the inputs listed under [Choosing what to
@@ -1465,6 +1590,10 @@ if activity is not None:
           f"({activity.relative_standard_deviation:.1%}, {activity.replicas} replicas)")
 ```
 
+```text
+1.38e+11 +/- 7.6e+09 Bq (5.5%, 320 replicas)
+```
+
 Each returns an ``Estimate``. ``nominal`` is the unperturbed run and is there
 whether or not uncertainty was asked for, while ``mean``, ``standard_deviation`` and
 ``relative_standard_deviation`` are ``None`` below two replicas, because a spread over
@@ -1504,9 +1633,18 @@ The decay-photon spectrum comes back line by line:
 <!-- doctest: skip -->
 ```python
 lines = results.get_decay_photon_spectrum_uncertainty(material_id=mid, step=1)
-for line in (lines or [])[:5]:
+brightest = sorted(lines or [], key=lambda line: line.nominal, reverse=True)
+for line in brightest[:5]:
     print(f"{line.energy:10.1f} eV  {line.nominal:.3e} photons/s  "
           f"emitted in {line.emitting}/{line.replicas} replicas")
+```
+
+```text
+  846754.0 eV  5.657e+10 photons/s  emitted in 320/320 replicas
+ 1434060.0 eV  4.948e+10 photons/s  emitted in 320/320 replicas
+ 1778850.0 eV  2.226e+10 photons/s  emitted in 320/320 replicas
+ 1810720.0 eV  1.556e+10 photons/s  emitted in 320/320 replicas
+ 2113050.0 eV  8.202e+09 photons/s  emitted in 320/320 replicas
 ```
 
 The set of lines is not the same in every replica: a nuclide that falls below the
