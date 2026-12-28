@@ -2,7 +2,6 @@
 
 import os as _os
 import sys as _sys
-import types as _types
 
 # Single source of truth for the version: the installed package metadata
 # (populated by maturin from pyproject's ``[project].version``). Read it at
@@ -34,7 +33,7 @@ from yamc._core import __commit__, __commit_dirty__  # noqa: F401
 # Re-export submodules. sources (distribution zoo), parallel (MPI/GPU
 # helpers), materials (curated material collections) and shapes (the lumps
 # self-shielding takes) are PyO3 submodules of _core, like data.
-from yamc._core import data, materials, parallel, shapes, sources  # noqa: F401
+from yamc._core import _settings, data, materials, parallel, shapes, sources  # noqa: F401
 
 # Explicit imports for names used below (silences ruff F405). ``X as X``
 # marks intentional re-exports (PEP 484) for type checkers; griffe doesn't
@@ -55,23 +54,9 @@ from yamc._core import (  # noqa: F811
     Tally as Tally,
     Tracks as Tracks,
     WeightWindowBounds as WeightWindowBounds,
-    get_transmutation_decay_data as _get_transmutation_decay_data,
-    get_verbose as _get_verbose,
-    get_transmutation_reactions as _get_transmutation_reactions,
-    get_transmutation_fission_yields as _get_transmutation_fission_yields,
-    get_transmutation_branch_ratios as _get_transmutation_branch_ratios,
-    get_neutron_cross_section_data as _get_neutron_cross_section_data,
-    get_photon_cross_section_data as _get_photon_cross_section_data,
     available_nuclear_data_libraries as available_nuclear_data_libraries,  # noqa: F401
     lookup_photon_cross_section_data as lookup_photon_cross_section_data,  # noqa: F401
     lookup_neutron_cross_section_data as lookup_neutron_cross_section_data,  # noqa: F401  (public helper)
-    set_transmutation_decay_data as _set_transmutation_decay_data,
-    set_verbose as _set_verbose,
-    set_transmutation_reactions as _set_transmutation_reactions,
-    set_transmutation_fission_yields as _set_transmutation_fission_yields,
-    set_transmutation_branch_ratios as _set_transmutation_branch_ratios,
-    set_neutron_cross_section_data as _set_neutron_cross_section_data,
-    set_photon_cross_section_data as _set_photon_cross_section_data,
     set_neutron_cross_section_data_entry as set_neutron_cross_section_data_entry,  # noqa: F401  (public helper)
 )
 
@@ -80,119 +65,9 @@ from yamc._core import (  # noqa: F811
 # done, so a new submodule cannot arrive with only one of the two names.
 
 
-# ---------------------------------------------------------------------------
-# Module-level properties for transport and transmutation data
-# ---------------------------------------------------------------------------
-
-_DATA_SETTINGS = (
-    "neutron_cross_section_data",
-    "photon_cross_section_data",
-    "transmutation_decay_data",
-    "transmutation_reactions",
-    "transmutation_fission_yields",
-    "transmutation_branch_ratios",
-)
-_SETTINGS = ("nuclear_data", *_DATA_SETTINGS, "verbose")
-
-
-class _YamcModule(_types.ModuleType):
-    """Module subclass exposing particle data and the per-subsection
-    transmutation_* sources as properties."""
-
-    def __setattr__(self, name, value):
-        # A misspelt setting would otherwise be stored and never read.
-        if not (
-            name.startswith("_") or hasattr(self, name) or isinstance(value, _types.ModuleType)
-        ):
-            raise AttributeError(f"{__name__} has no setting {name!r}; it has {_SETTINGS}")
-        super().__setattr__(name, value)
-
-    @property
-    def nuclear_data(self):
-        """One library for every setting: the string all of them hold, or
-        None when they differ. Setting it sets the neutron and photon cross
-        sections, the decay data, reactions, fission yields and branch ratios;
-        set any of those afterwards to take it from another library."""
-        first, *others = (getattr(self, name) for name in _DATA_SETTINGS)
-        return first if all(first == other for other in others) else None
-
-    @nuclear_data.setter
-    def nuclear_data(self, value):
-        for name in _DATA_SETTINGS:
-            setattr(self, name, value)
-
-    @property
-    def neutron_cross_section_data(self):
-        return _get_neutron_cross_section_data()
-
-    @neutron_cross_section_data.setter
-    def neutron_cross_section_data(self, value):
-        _set_neutron_cross_section_data(value)
-
-    @property
-    def photon_cross_section_data(self):
-        return _get_photon_cross_section_data()
-
-    @photon_cross_section_data.setter
-    def photon_cross_section_data(self, value):
-        _set_photon_cross_section_data(value)
-
-    @property
-    def transmutation_decay_data(self):
-        return _get_transmutation_decay_data()
-
-    @transmutation_decay_data.setter
-    def transmutation_decay_data(self, value):
-        _set_transmutation_decay_data(value)
-
-    @property
-    def verbose(self):
-        return _get_verbose()
-
-    @verbose.setter
-    def verbose(self, value):
-        _set_verbose(value)
-
-    @property
-    def transmutation_reactions(self):
-        return _get_transmutation_reactions()
-
-    @transmutation_reactions.setter
-    def transmutation_reactions(self, value):
-        _set_transmutation_reactions(value)
-
-    @property
-    def transmutation_fission_yields(self):
-        return _get_transmutation_fission_yields()
-
-    @transmutation_fission_yields.setter
-    def transmutation_fission_yields(self, value):
-        _set_transmutation_fission_yields(value)
-
-    @property
-    def transmutation_branch_ratios(self):
-        return _get_transmutation_branch_ratios()
-
-    @transmutation_branch_ratios.setter
-    def transmutation_branch_ratios(self, value):
-        _set_transmutation_branch_ratios(value)
-
-
-_sys.modules[__name__].__class__ = _YamcModule
-
-# The properties above are how these are read and set.
-for _name in (*_DATA_SETTINGS, "verbose"):
-    globals().pop(f"get_{_name}", None)
-    globals().pop(f"set_{_name}", None)
-del _name
-
-
-
-# `Enriched` and `enriched()` are a pyclass and pyfunction in the bindings
-# crate, arriving through the `_core` star-import above. They were a dataclass
-# here and a second, unrelated dataclass in yani, so the two wheels disagreed on
-# the type and the generated stub had to name one wheel and import it into the
-# other.
+# yamc.nuclear_data, yamc.verbose and the other settings are attributes of the
+# package, backed by functions of the extension.
+_sys.modules[__name__].__class__ = _settings.SettingsModule
 
 
 # ---------------------------------------------------------------------------
@@ -392,129 +267,6 @@ from yamc._export import to_html as _model_to_html  # noqa: E402
 Model.to_html = _model_to_html
 
 
-# ---------------------------------------------------------------------------
-# Labelled results: TallyResult.to_xarray / to_dataset
-# ---------------------------------------------------------------------------
-# yamc knows the coordinate values for every tally axis (score names, nuclide
-# names, energy bin edges, ...) at result-construction time. These helpers
-# attach them to an xarray object so results are self-describing and
-# n-dimensional-native, with no hard xarray dependency (imported lazily).
-from yamc._core import TallyResult as _TallyResult  # noqa: E402
-
-
-def _tally_axis_coords(tally, dims, shape):
-    """Best-effort coordinate values per tally axis.
-
-    Attaches a coordinate only when its length matches the axis size; axes
-    without retrievable coordinate values (e.g. mesh voxels) are left as plain
-    integer indices, which is still a valid xarray.
-    """
-    coords = {}
-    for dim, size in zip(dims, shape):
-        values = None
-        if dim == "score":
-            values = [str(s) for s in (tally.scores or [])]
-        elif dim == "nuclide":
-            values = list(tally.nuclides or [])
-        elif dim == "parent_nuclide":
-            values = list(tally.parent_nuclides or [])
-        elif dim == "energy":
-            edges = tally.energy_bins
-            if edges is not None and len(edges) == size + 1:
-                # one coordinate per bin -- label by the bin's lower edge (eV)
-                values = list(edges[:-1])
-        if values is not None and len(values) == size:
-            coords[dim] = values
-    return coords
-
-
-def _units_attrs(result):
-    """The ``units`` attribute (CF convention) when every score shares one,
-    plus the source strength the values carry."""
-    units = result.units
-    attrs = {"units": units[0]} if len(set(units)) == 1 else {}
-    if result.source_strength is not None:
-        attrs["source_strength"], attrs["source_strength_per"] = result.source_strength
-    return attrs
-
-
-def _with_score_units(obj, result):
-    """Scores with different units get them as a ``units`` coordinate on the
-    ``score`` axis, since one ``units`` attribute cannot hold them. The
-    energy axis is labelled in eV."""
-    units = result.units
-    if len(set(units)) > 1 and "score" in obj.dims:
-        obj = obj.assign_coords(units=("score", units))
-    if "energy" in obj.coords:
-        obj["energy"].attrs["units"] = "eV"
-    return obj
-
-
-def _tallyresult_to_xarray(self, field="mean"):
-    """Return one tally field as a labelled ``xarray.DataArray``.
-
-    Dimensions are named from ``dim_labels`` and carry real coordinate values
-    (score names, nuclide names, energy-bin lower edges in eV) wherever yamc
-    knows them. ``attrs["units"]`` holds the unit of the values (see
-    ``TallyResult.units``), and ``attrs["source_strength"]`` the source
-    strength when one is set. Requires xarray (``pip install yamc[xarray]``).
-
-    Args:
-        field (str): which field -- ``"mean"`` (default), ``"standard_deviation"``,
-            ``"rel_err"``, ``"variance"``, ``"count"``, or ``"vov"`` (the
-            dimensionless relative variance of the variance).
-    """
-    try:
-        import xarray as xr
-    except ImportError as exc:  # pragma: no cover - only without xarray installed
-        raise ImportError(
-            "to_xarray() requires xarray. Install with `pip install xarray` "
-            "(or `pip install yamc[xarray]`)."
-        ) from exc
-    arr = self.to_numpy(field)
-    dims = list(self.dim_labels)
-    coords = _tally_axis_coords(self.tally, dims, self.shape)
-    attrs = _units_attrs(self)
-    if field in ("rel_err", "count", "vov"):
-        attrs["units"] = "1"
-    elif field == "variance" and "units" in attrs:
-        attrs["units"] = f"({attrs['units']})2"
-    da = xr.DataArray(arr, dims=dims, coords=coords, name=self.tally.name or field, attrs=attrs)
-    if field not in ("mean", "standard_deviation"):
-        if "energy" in da.coords:
-            da["energy"].attrs["units"] = "eV"
-        return da
-    return _with_score_units(da, self)
-
-
-def _tallyresult_to_dataset(self):
-    """Return ``mean``, ``standard_deviation`` and ``rel_err`` as one labelled
-    ``xarray.Dataset`` sharing the tally's named, coordinate-bearing axes.
-
-    ``mean`` and ``standard_deviation`` carry ``attrs["units"]`` (see
-    ``TallyResult.units``), ``rel_err`` is ``"1"``, and the dataset's attrs
-    hold the source strength when one is set. Requires xarray
-    (``pip install yamc[xarray]``).
-    """
-    try:
-        import xarray as xr
-    except ImportError as exc:  # pragma: no cover - only without xarray installed
-        raise ImportError(
-            "to_dataset() requires xarray. Install with `pip install xarray` "
-            "(or `pip install yamc[xarray]`)."
-        ) from exc
-    dims = list(self.dim_labels)
-    coords = _tally_axis_coords(self.tally, dims, self.shape)
-    attrs = _units_attrs(self)
-    units = {"units": attrs.pop("units")} if "units" in attrs else {}
-    data_vars = {
-        "mean": (dims, self.to_numpy("mean"), units),
-        "standard_deviation": (dims, self.to_numpy("standard_deviation"), units),
-        "rel_err": (dims, self.to_numpy("rel_err"), {"units": "1"}),
-    }
-    return _with_score_units(xr.Dataset(data_vars=data_vars, coords=coords, attrs=attrs), self)
-
-
 def _tallyresult_to_vtkhdf(self, path, **kwargs):
     """Write this mesh tally result to a VTK-HDF file for ParaView.
 
@@ -532,128 +284,19 @@ def _tallyresult_to_vtkhdf(self, path, **kwargs):
     tally_result_to_vtkhdf(path, self, **kwargs)
 
 
-_TallyResult.to_xarray = _tallyresult_to_xarray
-_TallyResult.to_dataset = _tallyresult_to_dataset
+from yamc._core import TallyResult as _TallyResult  # noqa: E402
+from yamc._xarray import to_dataset as _to_dataset, to_xarray as _to_xarray  # noqa: E402
+
+_TallyResult.to_xarray = _to_xarray
+_TallyResult.to_dataset = _to_dataset
 _TallyResult.to_vtkhdf = _tallyresult_to_vtkhdf
 
 
-# ---------------------------------------------------------------------------
-# Typed signatures for Jupyter (?/shift-tab)
-# ---------------------------------------------------------------------------
-# PyO3 exposes ``__text_signature__`` (parameter names + defaults) but no type
-# annotations, so the signature line shown by Jupyter's ``?`` / shift-tab is
-# untyped. Overlay the annotations from the shipped ``_core`` type stub onto
-# each class's existing (correctly structured) signature and attach the result
-# as ``Cls.__signature__`` so the signature line carries real types.
-#
-# Best-effort and fully guarded: tab-completion already reads the stub via
-# Jedi and ``?`` already shows the docstring -- this only upgrades the
-# signature line. Compiled methods (``method_descriptor``, no ``__dict__``) and
-# module-level functions (``builtin_function_or_method``) cannot take an
-# injected ``__signature__`` and are intentionally left untouched.
+# The types in each class's signature, which Jupyter shows on `?` and shift-tab.
+from yamc._signatures import add_types as _add_types  # noqa: E402
 
-def _inject_signatures():
-    try:
-        import ast
-        import inspect
-        from pathlib import Path
-
-        import yamc._core as _core
-    except Exception:
-        return
-
-    stub = Path(__file__).parent / "_core" / "__init__.pyi"
-    try:
-        tree = ast.parse(stub.read_text())
-    except Exception:
-        return
-
-    class _Ann(str):
-        # Render the annotation text verbatim, without the surrounding quotes a
-        # plain ``str`` annotation would get when inspect formats the signature.
-        __slots__ = ()
-
-        def __repr__(self):
-            return str(self)
-
-    _qualifier_modules = {"builtins", "typing", "yamc"}
-
-    class _StripQualifiers(ast.NodeTransformer):
-        # Rewrite ``builtins.str`` / ``typing.Optional`` / ``yamc.Enriched`` to
-        # the bare name so the signature line matches the docs. Operating on the
-        # AST (rather than string replacement) means a string inside a
-        # ``Literal[...]`` is never accidentally rewritten.
-        def visit_Attribute(self, node):
-            self.generic_visit(node)
-            if isinstance(node.value, ast.Name) and node.value.id in _qualifier_modules:
-                return ast.copy_location(ast.Name(id=node.attr, ctx=ast.Load()), node)
-            return node
-
-    def _annotation(node):
-        return _Ann(ast.unparse(_StripQualifiers().visit(node)))
-
-    for cls_node in tree.body:
-        if not isinstance(cls_node, ast.ClassDef):
-            continue
-        target = getattr(_core, cls_node.name, None)
-        if target is None:
-            continue
-        ctor = next(
-            (
-                f
-                for f in cls_node.body
-                if isinstance(f, ast.FunctionDef) and f.name in ("__new__", "__init__")
-            ),
-            None,
-        )
-        if ctor is None:
-            continue
-        args = ctor.args
-        annotations = {
-            a.arg: _annotation(a.annotation)
-            for a in (
-                *args.posonlyargs,
-                *args.args,
-                args.vararg,
-                *args.kwonlyargs,
-                args.kwarg,
-            )
-            if a is not None and a.annotation is not None
-        }
-        if not annotations:
-            continue
-        try:
-            sig = inspect.signature(target)
-        except (ValueError, TypeError):
-            continue
-        params = [
-            p.replace(annotation=annotations[p.name]) if p.name in annotations else p
-            for p in sig.parameters.values()
-        ]
-        try:
-            target.__signature__ = sig.replace(parameters=params)
-        except Exception:
-            continue
+_add_types()
 
 
-_inject_signatures()
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-# Define ``__all__`` so ``from yamc import *`` and tab-completion expose only
-# the public surface: everything re-exported from the Rust core (`yamc._core`)
-# plus the helpers defined here, minus the stdlib modules imported for internal
-# use (``sys``/``types``/``dataclass``) and the private ``_``-prefixed config
-# aliases. Computed (rather than hand-listed) so it tracks new ``_core``
-# exports automatically. ``dir()`` is captured at module scope first because a
-
-# comprehension has its own scope in Python 3.
-_public_names = dir()
-__all__ = sorted(
-    name
-    for name in _public_names
-    if not name.startswith("_") and name not in {"sys", "types", "dataclass"}
-)
-del _public_names
+# Every name above but the private ones, so it follows what `_core` exports.
+__all__ = sorted(name for name in dir() if not name.startswith("_"))

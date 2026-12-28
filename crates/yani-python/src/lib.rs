@@ -32,7 +32,7 @@ use pyo3::prelude::*;
 /// The attributes that record the `.pyi` metadata, which only `stub_gen` reads.
 #[cfg(not(feature = "stub-gen"))]
 pub use no_stub_gen as stub;
-use pyo3::wrap_pyfunction;
+use pyo3::{wrap_pyfunction, wrap_pymodule};
 #[cfg(feature = "stub-gen")]
 pub use pyo3_stub_gen::derive as stub;
 
@@ -55,6 +55,7 @@ pub mod particle;
 pub mod pickle;
 pub mod processing;
 pub mod read;
+pub mod settings;
 mod shapes;
 pub mod transmutation_results;
 pub mod transmute;
@@ -164,8 +165,6 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     // so the yamc and yani wheels share the one hook.
     #[cfg(target_os = "emscripten")]
     m.add_function(wrap_pyfunction!(config::_set_data_fetcher, m)?)?;
-    m.add_function(wrap_pyfunction!(config::get_neutron_cross_section_data, m)?)?;
-    m.add_function(wrap_pyfunction!(config::set_neutron_cross_section_data, m)?)?;
     m.add_function(wrap_pyfunction!(
         config::lookup_neutron_cross_section_data,
         m
@@ -174,32 +173,8 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
         config::set_neutron_cross_section_data_entry,
         m
     )?)?;
-    m.add_function(wrap_pyfunction!(config::get_photon_cross_section_data, m)?)?;
-    m.add_function(wrap_pyfunction!(config::set_photon_cross_section_data, m)?)?;
     m.add_function(wrap_pyfunction!(
         config::lookup_photon_cross_section_data,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(config::get_verbose, m)?)?;
-    m.add_function(wrap_pyfunction!(config::set_verbose, m)?)?;
-    m.add_function(wrap_pyfunction!(config::get_transmutation_decay_data, m)?)?;
-    m.add_function(wrap_pyfunction!(config::set_transmutation_decay_data, m)?)?;
-    m.add_function(wrap_pyfunction!(config::get_transmutation_reactions, m)?)?;
-    m.add_function(wrap_pyfunction!(config::set_transmutation_reactions, m)?)?;
-    m.add_function(wrap_pyfunction!(
-        config::get_transmutation_fission_yields,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
-        config::set_transmutation_fission_yields,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
-        config::get_transmutation_branch_ratios,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
-        config::set_transmutation_branch_ratios,
         m
     )?)?;
 
@@ -259,6 +234,10 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
         &decay_photons
     )?)?;
     add_submodule(py, m, &decay_photons, package, "_decay_photons")?;
+
+    m.add_wrapped(wrap_pymodule!(settings::_settings))?;
+    let settings = m.getattr("_settings")?.cast_into::<PyModule>()?;
+    register_submodule(py, &settings, package, "_settings")?;
 
     finish(m, package)
 }
@@ -377,14 +356,8 @@ mod _core {
     use crate::config::_set_data_fetcher;
     #[pymodule_export]
     use crate::config::{
-        cache_dir, get_neutron_cross_section_data, get_photon_cross_section_data,
-        get_transmutation_branch_ratios, get_transmutation_decay_data,
-        get_transmutation_fission_yields, get_transmutation_reactions, get_verbose,
-        lookup_neutron_cross_section_data, lookup_photon_cross_section_data,
-        set_neutron_cross_section_data, set_neutron_cross_section_data_entry,
-        set_photon_cross_section_data, set_transmutation_branch_ratios,
-        set_transmutation_decay_data, set_transmutation_fission_yields,
-        set_transmutation_reactions, set_verbose,
+        cache_dir, lookup_neutron_cross_section_data, lookup_photon_cross_section_data,
+        set_neutron_cross_section_data_entry,
     };
     #[pymodule_export]
     use crate::contributors::largest_contributors;
@@ -422,6 +395,8 @@ mod _core {
     use crate::read::read_photonuclear_from_arrow;
     #[pymodule_export]
     use crate::read::{read_element_from_arrow, read_nuclide_from_arrow};
+    #[pymodule_export]
+    use crate::settings::_settings;
     #[pymodule_export]
     use crate::transmutation_results::{PyEstimate, PyLineEstimate, PyTransmutationResults};
     #[pymodule_export]
@@ -480,7 +455,14 @@ mod _core {
     #[pymodule_init]
     fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {
         crate::set_wheel("yani");
-        for name in ["sources", "shapes", "data", "materials", "_decay_photons"] {
+        for name in [
+            "sources",
+            "shapes",
+            "data",
+            "materials",
+            "_decay_photons",
+            "_settings",
+        ] {
             let child = m.getattr(name)?.cast_into::<PyModule>()?;
             crate::register_submodule(m.py(), &child, "yani", name)?;
         }

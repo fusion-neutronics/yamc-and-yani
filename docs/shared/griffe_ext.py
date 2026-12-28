@@ -39,16 +39,12 @@ class PublicApi(griffe.Extension):
     explicitly imported name (``Model``, ``Cell``, ``Tally``, ...) -- griffe
     does not yet honor the ``from x import y as y`` re-export convention.
     Mirror the runtime ``__all__`` rule instead: every non-underscore
-    top-level member (minus the stdlib imports) is public.
-
-    ``yani`` re-exports explicitly (``X as X``) rather than through a dynamic
-    ``__all__``, so it needs this for the second reason only: the re-export
-    convention griffe does not yet honor.
+    top-level member is public.
     """
 
     def on_package(self, *, pkg: griffe.Module, **kwargs) -> None:
         if pkg.name not in {"yamc", "yani"}:
             return
         for name, member in pkg.members.items():
-            if not name.startswith("_") and name not in {"sys", "types", "dataclass"}:
+            if not name.startswith("_"):
                 member.public = True

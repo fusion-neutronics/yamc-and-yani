@@ -86,6 +86,23 @@ SUBMODULES: dict[str, list[str]] = {
     "_decay_photons": [
         "get_radionuclides_from_chain",
     ],
+    # The functions behind the settings, which are attributes of the package.
+    "_settings": [
+        "get_neutron_cross_section_data",
+        "set_neutron_cross_section_data",
+        "get_photon_cross_section_data",
+        "set_photon_cross_section_data",
+        "get_transmutation_decay_data",
+        "set_transmutation_decay_data",
+        "get_transmutation_reactions",
+        "set_transmutation_reactions",
+        "get_transmutation_fission_yields",
+        "set_transmutation_fission_yields",
+        "get_transmutation_branch_ratios",
+        "set_transmutation_branch_ratios",
+        "get_verbose",
+        "set_verbose",
+    ],
     # Curated material collections. `pnnl` and `fusion` are MaterialCollection
     # instances added in lib.rs, so it has no stub-gen metadata and is
     # declared in the submodule stub separately (see SUBMODULE_EXTRA).

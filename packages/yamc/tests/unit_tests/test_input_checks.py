@@ -92,7 +92,7 @@ def test_a_misspelt_setting_is_refused(name):
 
 
 def test_nuclear_data_sets_every_source_and_refuses_a_bad_library():
-    names = yamc._DATA_SETTINGS
+    names = yamc._core._settings.DATA_SETTINGS
     saved = {name: getattr(yamc, name) for name in names}
     try:
         yamc.nuclear_data = "endf-b8.1"
