@@ -272,7 +272,7 @@ eurofer = yamc.Material(
     fraction_type="mass",
     name="eurofer",
 )
-helium = yamc.Material(composition={"He4": 1.0}, density=8e-3, name="helium coolant")  # 8 MPa, 400 C
+helium = yamc.Material(composition={"He4": 1.0}, density=5.6e-3, name="helium coolant")  # 8 MPa, 400 C
 beryllium = yamc.Material(composition={"Be": 1.0}, density=1.85, name="beryllium")
 
 breeder_zone = yamc.Material.mix_materials(
@@ -281,7 +281,7 @@ breeder_zone = yamc.Material.mix_materials(
     fraction_type="volume",
     name="breeder zone",
 )
-print(f"{breeder_zone.density:.3f} {breeder_zone.density_units}")  # 1.973 g/cm3
+print(f"{breeder_zone.density:.3f} {breeder_zone.density_units}")  # 1.972 g/cm3
 ```
 
 There is no void material to mix in. Leave the void out instead: volume
