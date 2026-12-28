@@ -641,6 +641,8 @@ nuclide_name = mat.sample_interacting_nuclide(energy=14e6, seed=42)
 
 Materials can be transmuted standalone using a pre-computed multigroup flux spectrum, without running transport. This is useful when the flux is known from a prior simulation.
 
+All the transmutation functionality in this section is also available in yamc's sister code [YANI](https://fusion-energy.github.io/yamc-and-yani/yani/), a smaller package for transmutation and activation without transport. Use ``import yani`` in place of ``import yamc``; its [usage guide](https://fusion-energy.github.io/yamc-and-yani/yani/usage/) covers schedules, spectra and results in more depth.
+
 The example below uses a simple hand-specified 3-group spectrum so it can be read in isolation. In a real workflow the spectrum is usually obtained from a transport tally. See [Neutron and photon flux spectra](tallies.md#neutron-and-photon-flux-spectra) for how to score an energy-binned flux on a cell and feed ``results[tally].mean`` (scaled by the source strength) into ``transmute()``.
 
 <!-- doctest: skip -->
