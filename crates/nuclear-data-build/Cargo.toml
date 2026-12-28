@@ -55,7 +55,7 @@ sysinfo = { version = "0.37", default-features = false, features = ["system", "d
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [dev-dependencies]
-lzma-rust2.workspace = true
+yamc-test-cache = { path = "../yamc-test-cache" }
 
 [lints.rust]
 # No `unsafe` in our own code. The few audited sites carry an explicit

@@ -37,7 +37,7 @@ njoy = ["dep:rustjoy"]
 # fixtures in `fixtures/` and the golden dumps in `tests/golden/` are stored
 # xz-compressed (an evaluation is highly repetitive and compresses about six to
 # one), and this reads them and writes the goldens. Pure Rust, so there is no C
-# toolchain to have, and unlike `lzma-rs` its encoder actually compresses.
+# toolchain to have.
 [dev-dependencies]
 lzma-rust2.workspace = true
 

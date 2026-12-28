@@ -34,9 +34,7 @@ fn with_covariance(nuclide: &str, tape: &[u8], tmp: &Path) -> Option<PathBuf> {
             std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy section");
         }
     }
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &tape[..], &mut raw).expect("tape decompresses");
-    let text = String::from_utf8(raw).expect("ENDF is text");
+    let text = yamc_test_cache::unxz_text(tape);
     let evaluation = endf::Material::from_str(&text).expect("tape parses");
     assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("writes"));
     Some(dir)

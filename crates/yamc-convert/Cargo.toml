@@ -30,7 +30,6 @@ serde_json.workspace = true
 # Resolves the nuclear-data fixture cache the same way the loader does,
 # rather than through `HOME` alone.
 yamc-test-cache = { path = "../yamc-test-cache" }
-lzma-rs.workspace = true
 tempfile.workspace = true
 # The reader is the only judge that matters: a conversion can satisfy every
 # schema and still produce something yamc refuses to load. The tests drive the

@@ -25,22 +25,17 @@ use yamc_convert::thermal::{write_version, Prepared};
 use yamc_nuclide::thermal_scattering::{
     labels_for_temperature, load_thermal, read_thermal_from_arrow, thermal_temperatures,
 };
+use yamc_test_cache::unxz_text;
 
 const SIO2: &[u8] = include_bytes!("../../endf/fixtures/tsl-SiO2-beta.endf.xz");
 const SYNTHETIC: &[u8] = include_bytes!("../../endf/fixtures/synthetic-thermal.ace.xz");
 const NAME: &str = "c_Test";
 
-fn xz(bytes: &[u8]) -> String {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut std::io::BufReader::new(bytes), &mut out).unwrap();
-    String::from_utf8(out).unwrap()
-}
-
 /// SiO2's law with the synthetic ACE at each of its temperatures, written as
 /// the converter publishes it.
 fn table(tmp: &Path) -> PathBuf {
-    let law = ThermalScattering::from_endf(&Material::from_str(&xz(SIO2)).unwrap()).unwrap();
-    let ace = endf::ace::tables_from_str(&xz(SYNTHETIC), None).unwrap();
+    let law = ThermalScattering::from_endf(&Material::from_str(&unxz_text(SIO2)).unwrap()).unwrap();
+    let ace = endf::ace::tables_from_str(&unxz_text(SYNTHETIC), None).unwrap();
     let aces = law
         .temperatures
         .iter()

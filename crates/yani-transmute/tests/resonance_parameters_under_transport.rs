@@ -41,8 +41,7 @@ fn w186(tmp: &Path) -> Option<PathBuf> {
             std::fs::copy(entry.path(), dir.join(name)).expect("copy section");
         }
     }
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &W186_ENDF[..], &mut raw).expect("fixture decompresses");
+    let raw = yamc_test_cache::unxz(W186_ENDF);
     let evaluation = tmp.join("w186.endf");
     std::fs::write(&evaluation, raw).expect("write evaluation");
     let material = endf::Material::from_file(&evaluation).expect("W186 parses");

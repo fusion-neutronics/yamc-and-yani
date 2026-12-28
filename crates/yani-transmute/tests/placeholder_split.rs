@@ -25,8 +25,7 @@ const TA182M1: &[u8] = include_bytes!("../../endf/fixtures/dec-073_Ta_182m1.jeff
 const TA182M2: &[u8] = include_bytes!("../../endf/fixtures/dec-073_Ta_182m2.jeff40.endf.xz");
 
 fn evaluation(compressed: &[u8]) -> endf::Material {
-    let mut text = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut text).expect("fixture decompresses");
+    let text = yamc_test_cache::unxz(compressed);
     endf::Material::from_str(std::str::from_utf8(&text).expect("UTF-8")).expect("parses")
 }
 

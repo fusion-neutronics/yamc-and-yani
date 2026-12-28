@@ -26,7 +26,6 @@ faer = { version = "0.24", default-features = false, features = ["std"] }
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 libm = "0.2.16"
-lzma-rs = "0.3"
 lzma-rust2 = "0.21"
 numpy = "0.30"
 once_cell = "1.21.3"

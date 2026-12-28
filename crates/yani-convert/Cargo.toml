@@ -40,11 +40,10 @@ rayon.workspace = true
 
 # Tests only. `yani` is here so the round trip crosses the boundary that
 # matters: this crate writes the files and yani's own reader takes them back,
-# rather than a reader that shares this writer's assumptions. lzma-rs reads the
-# xz fixtures, as it does in the endf crate.
+# rather than a reader that shares this writer's assumptions.
 [dev-dependencies]
 yani = { path = "../yani" }
-lzma-rs.workspace = true
+yamc-test-cache = { path = "../yamc-test-cache" }
 serde_json.workspace = true
 # The reader of `branching_covariance.arrow`, which the covariance round trip
 # has to cross for the same reason the chain round trip crosses yani's.

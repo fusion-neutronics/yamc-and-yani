@@ -301,9 +301,7 @@ mod tests {
 
     fn evaluation(nsub: i64) -> tempfile::NamedTempFile {
         let compressed = include_bytes!("../../endf/fixtures/n-003_Li_006_trimmed.endf.xz");
-        let mut decoded = Vec::new();
-        lzma_rs::xz_decompress(&mut &compressed[..], &mut decoded).unwrap();
-        let text = String::from_utf8(decoded).unwrap();
+        let text = yamc_test_cache::unxz_text(compressed);
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
         let header = lines
             .iter()

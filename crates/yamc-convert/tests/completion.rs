@@ -72,8 +72,7 @@ fn fixture(name: &str, into: &Path) -> PathBuf {
         "n-003_Li_006.endf" => include_bytes!("fixtures/n-003_Li_006.endf.xz"),
         other => panic!("no such fixture: {other}"),
     };
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
+    let out = yamc_test_cache::unxz(compressed);
     let path = into.join(name);
     std::fs::write(&path, out).expect("fixture is written");
     path

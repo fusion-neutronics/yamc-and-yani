@@ -47,8 +47,7 @@ const CR52_ENDFB81: &[u8] =
 
 fn material(compressed: &[u8], dir: &Path, name: &str) -> Material {
     let path = dir.join(format!("{name}.endf"));
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut raw).expect("fixture decompresses");
+    let raw = yamc_test_cache::unxz(compressed);
     std::fs::write(&path, raw).expect("fixture writes");
     Material::from_file(&path).expect("evaluation parses")
 }

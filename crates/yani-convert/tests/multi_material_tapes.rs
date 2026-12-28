@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use yamc_test_cache::unxz_text;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -54,12 +55,6 @@ fn provenance() -> yani_convert::Provenance {
         created_utc: "2026-10-23T00:00:00+00:00".to_string(),
         converter: String::new(),
     }
-}
-
-fn text(compressed: &[u8]) -> String {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    String::from_utf8(out).expect("fixture is UTF-8")
 }
 
 /// The synthetic U235 yields restated as Th232's (ZA 90232, MAT 9040), so
@@ -150,9 +145,9 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 #[test]
 fn tapes_convert_to_what_their_split_files_convert_to() {
     let dir = scratch("tapes");
-    let decay: Vec<String> = DECAY.iter().map(|b| text(b)).collect();
-    let neutron: Vec<String> = NEUTRON.iter().map(|b| text(b)).collect();
-    let u235 = text(U235_YIELDS);
+    let decay: Vec<String> = DECAY.iter().map(|b| unxz_text(b)).collect();
+    let neutron: Vec<String> = NEUTRON.iter().map(|b| unxz_text(b)).collect();
+    let u235 = unxz_text(U235_YIELDS);
     let fpy = vec![as_th232(&u235), u235];
 
     let split = [
@@ -251,7 +246,7 @@ fn tapes_convert_to_what_their_split_files_convert_to() {
 #[test]
 fn production_reads_every_material_of_a_tape() {
     let dir = scratch("production-tape");
-    let neutron: Vec<String> = NEUTRON.iter().map(|b| text(b)).collect();
+    let neutron: Vec<String> = NEUTRON.iter().map(|b| unxz_text(b)).collect();
     let split = write(&dir, "n", &neutron);
     let one = write(&dir, "tape", &[tape(&neutron, true)]);
 

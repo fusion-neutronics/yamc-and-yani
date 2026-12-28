@@ -14,8 +14,7 @@ use yamc_convert::entry::{convert_neutron_xs, Provenance, Source};
 const LI6_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-003_Li_006_trimmed.endf.xz");
 
 fn unpack(compressed: &[u8], to: &Path) -> PathBuf {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
+    let out = yamc_test_cache::unxz(compressed);
     std::fs::write(to, out).expect("fixture is written");
     to.to_path_buf()
 }

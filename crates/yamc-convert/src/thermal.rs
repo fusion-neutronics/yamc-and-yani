@@ -1102,12 +1102,6 @@ mod tests {
     use arrow_array::Array;
     use arrow_ipc::reader::FileReader;
 
-    fn xz(bytes: &[u8]) -> String {
-        let mut out = Vec::new();
-        lzma_rs::xz_decompress(&mut std::io::BufReader::new(bytes), &mut out).unwrap();
-        String::from_utf8(out).unwrap()
-    }
-
     const SIO2: &[u8] = include_bytes!("../../endf/fixtures/tsl-SiO2-beta.endf.xz");
     const ZR_ZRH: &[u8] = include_bytes!("../../endf/fixtures/tsl-ZrinZrH.endf.xz");
     const SYNTHETIC: &[u8] = include_bytes!("../../endf/fixtures/synthetic-thermal.ace.xz");
@@ -1115,7 +1109,8 @@ mod tests {
     /// The synthetic continuous table, given each of `law`'s temperatures in
     /// turn, standing in for what NJOY would write.
     fn aces_for(law: &ThermalScattering) -> Vec<ThermalAce> {
-        let tables = endf::ace::tables_from_str(&xz(SYNTHETIC), None).unwrap();
+        let tables =
+            endf::ace::tables_from_str(&yamc_test_cache::unxz_text(SYNTHETIC), None).unwrap();
         law.temperatures
             .iter()
             .map(|&t| {
@@ -1146,7 +1141,10 @@ mod tests {
     }
 
     fn law(fixture: &[u8]) -> ThermalScattering {
-        ThermalScattering::from_endf(&Material::from_str(&xz(fixture)).unwrap()).unwrap()
+        ThermalScattering::from_endf(
+            &Material::from_str(&yamc_test_cache::unxz_text(fixture)).unwrap(),
+        )
+        .unwrap()
     }
 
     fn rows(path: &Path) -> Vec<arrow_array::RecordBatch> {

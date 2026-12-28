@@ -19,6 +19,8 @@ nuclear-data-schema = { path = "../nuclear-data-schema" }
 # string would be the kind of parser that survives until someone reformats the
 # marker.
 serde_json.workspace = true
+# The evaluations committed as fixtures are xz-compressed.
+lzma-rust2.workspace = true
 
 [dev-dependencies]
 # For the activation-scope fixture the transport_ready test builds.

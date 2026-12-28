@@ -83,8 +83,7 @@ impl Fixture {
             }
         }
         let evaluation = tmp.join("evaluation.endf");
-        let mut raw = Vec::new();
-        lzma_rs::xz_decompress(&mut &self.endf[..], &mut raw).expect("fixture decompresses");
+        let raw = yamc_test_cache::unxz(self.endf);
         std::fs::write(&evaluation, raw).expect("write evaluation");
         let material = endf::Material::from_file(&evaluation).expect("evaluation parses");
         assert!(

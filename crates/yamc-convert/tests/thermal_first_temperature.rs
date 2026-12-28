@@ -18,8 +18,7 @@ const ZY4_350K: &[u8] = include_bytes!("../../endf/fixtures/tsl-Zr90inZy4-350K.j
 const ZR90: &[u8] = include_bytes!("fixtures/n-040_Zr_090.endfb80.endf.xz");
 
 fn unpack(compressed: &[u8], to: &Path) -> PathBuf {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
+    let out = yamc_test_cache::unxz(compressed);
     std::fs::write(to, out).expect("fixture is written");
     to.to_path_buf()
 }

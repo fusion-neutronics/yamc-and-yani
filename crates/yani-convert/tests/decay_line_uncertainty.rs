@@ -19,9 +19,7 @@ macro_rules! fixture {
 }
 
 fn material(compressed: &[u8]) -> Material {
-    let mut text = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut text).expect("fixture decompresses");
-    Material::from_str(&String::from_utf8(text).expect("fixture is UTF-8")).expect("parses")
+    Material::from_str(&yamc_test_cache::unxz_text(compressed)).expect("parses")
 }
 
 /// The tape's decay data, and the nuclide as yani reads it back after a

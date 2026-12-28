@@ -82,7 +82,6 @@ debug_transmutation = []
 # real converter from the committed ENDF fixture. No cycle: `yamc-convert` does
 # not depend on this crate.
 yamc-convert = { path = "../yamc-convert" }
-lzma-rs.workspace = true
 tempfile.workspace = true
 # Explicit thread pools for the thread-count determinism test. A dev-dependency
 # rather than a target-split one: dev-deps are not built for wasm32, so there is
