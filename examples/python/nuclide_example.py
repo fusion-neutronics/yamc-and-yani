@@ -35,63 +35,26 @@ print(f"MT 3 cross section at 1 eV: {micro_mt_3[0]:.6f} barns")
 print(f"Energy grid points: {len(energy)}")
 
 print("\n=== Reaction Products and Angular Distributions ===")
-# Load a heavier nuclide that has product data
 nuc_pb = yamc.Nuclide('Pb208')
 nuc_pb.read_nuclear_data('tests/Pb208.arrow')
 reactions = nuc_pb.reactions['294']
 
-# Find reactions with product data
-reactions_with_products = []
-for mt, reaction in reactions.items():
-    reactions_with_products.append((mt, reaction))
-
-print(f"Found {len(reactions_with_products)} reactions with product data")
-
-# Examine the first few reactions with products
-for i, (mt, reaction) in enumerate(reactions_with_products[:5]):
-    if len(reaction.products) > 0:
+for mt, reaction in list(reactions.items())[:5]:
+    for product in reaction.products[:1]:
         print(f"\n--- Reaction MT {mt} ---")
-        product = reaction.products[0]
         print(f"  Particle: {product.particle}")
         print(f"  Emission mode: {product.emission_mode}")
-        print(f"  Decay rate: {product.get_decay_rate()} /s")
-        print(f"  Number of distributions: {product.num_distributions}")
+        print(f"  Distribution types: {product.distribution_types}")
 
-        # We can now examine distribution types through the Python wrapper
-        try:
-            dist_types = product.distribution_types
-            print(f"  Distribution types: {dist_types}")
-        except Exception as e:
-            print(f"  Error getting distribution types: {e}")
+# Two-body scattering fixes the energy from the angle, so elastic scattering
+# has an angle distribution alone
+elastic = reactions[2].products[0]
+print(f"\nElastic scattering cosine at 1 MeV: {elastic.angle_distribution.sample(1e6):.3f}")
 
-        # Sample from the reaction product (only for neutrons with energy distributions)
-        # Note: Some products (like elastic MT2) only have angle distributions and use
-        # two-body kinematics for energy, so direct sampling may not be supported.
-        if product.particle == "neutron":
-            try:
-                outgoing_energy, mu = product.sample(1e6)  # 1 MeV incoming
-                print(f"  Sample result at 1 MeV: E_out = {outgoing_energy:.2e} eV, mu = {mu:.3f}")
-            except:  # noqa: E722 - need bare except to catch Rust panics
-                # Catch both regular exceptions and Rust panics (PanicException)
-                print("  Sampling not supported for this product (likely elastic/two-body kinematics)")
-
-        # Note: The following demonstrates full distribution examination
-        # which is now possible through our enhanced Python wrapper
-        # The distribution_types property shows what types of distributions are available
-        # Currently supported types:
-        # - 'UncorrelatedAngleEnergy': Independent angle and energy sampling
-        # - 'KalbachMann': Correlated angle-energy distribution with Kalbach-Mann systematics
-        
-        # For detailed distribution examination, we can check the types
-        if hasattr(product, 'distribution_types'):
-            for j, dist_type in enumerate(product.distribution_types):
-                print(f"  Distribution {j+1}: {dist_type}")
-                if dist_type == 'UncorrelatedAngleEnergy':
-                    print("    -> Independent angle and energy sampling")
-                elif dist_type == 'KalbachMann':
-                    print("    -> Correlated Kalbach-Mann distribution")
-                else:
-                    print(f"    -> Unknown distribution type: {dist_type}")
+# The other products have an energy distribution too
+two_n = reactions[16].products[0]
+outgoing_energy, mu = two_n.sample(14.06e6)
+print(f"(n,2n) neutron at 14.06 MeV: E_out = {outgoing_energy:.2e} eV, mu = {mu:.3f}")
 
 print("\n=== Reaction Sampling ===")
 # Demonstrate reaction sampling (Monte Carlo physics)
@@ -104,10 +67,3 @@ for energy in energies_to_test:
         print(f"  Energy {energy:.1e} eV -> MT {reaction['mt_number']}")
     else:
         print(f"  Energy {energy:.1e} eV -> No reaction sampled")
-
-print("\n=== Tabulated Sampling ===")
-# Test tabulated sampling
-x_vals = [-1.0, 0.0, 1.0]
-p_vals = [0.0, 0.5, 1.0]  # CDF
-mu_tabulated = yamc.Tabulated(x_vals, p_vals).sample()
-print(f"Tabulated mu sample: {mu_tabulated:.3f}")

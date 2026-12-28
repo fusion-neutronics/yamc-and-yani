@@ -98,10 +98,10 @@ jobs:
           wasm-pack build --target web --features wasm
           # The library's tests and the wasm test files: the rest of the yamc
           # suite runs, without the wasm feature, in the Rust tests workflow.
-          cargo test -p yamc --features wasm-test --lib \
+          cargo test -p yamc --features wasm --lib \
             --test wasm_plots --test wasm_fetch_browser --test wasm_ranged_store \
             --test wasm_simulation --test wasm_simulation_natural_li --test wasm_thermal_store
-          RUST_BACKTRACE=full wasm-pack test --headless --firefox --features wasm-test
+          RUST_BACKTRACE=full wasm-pack test --headless --firefox --features wasm
 
   # The browser binding, which the job above does not cover: `yamc` builds for
   # wasm32 there, but `yani-wasm` is a separate crate with its own dependency

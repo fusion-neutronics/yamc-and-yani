@@ -56,15 +56,6 @@ impl OverlayXsData {
             .map(|elem| elem.calculate_xs(energy))
     }
 
-    /// Look up microscopic photon heating KERMA cross section for a nuclide.
-    /// Returns eV·barns (energy deposited per unit fluence).
-    pub fn lookup_photon_heating(&self, nuclide: &str, energy: f64) -> f64 {
-        match self.photon_elements.get(nuclide) {
-            Some(elem) => elem.calculate_xs(energy).heating,
-            None => 0.0,
-        }
-    }
-
     /// Per-nuclide number density (atoms / barn-cm) to weight the microscopic
     /// XS by. Returns `1.0` for any nuclide without a stored density, so a
     /// unit-density nuclide overlay (empty `densities`) scores bare barns.

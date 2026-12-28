@@ -8,7 +8,7 @@
 //! stand-in ACE), and checks the loader reads the same table from the store
 //! as from the whole folder on disk, having fetched a fraction of its bytes.
 //!
-//! Runs as part of `cargo test -p yamc --features wasm-test`.
+//! Runs as part of `cargo test -p yamc --features wasm`.
 
 #![cfg(all(feature = "wasm", not(target_arch = "wasm32")))]
 

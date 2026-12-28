@@ -530,7 +530,7 @@ impl WasmSimulation {
         // Wall-clock around transport, for the figure of merit. The shared
         // `Timer` is a 0.0 stub under wasm32, so measure the elapsed time
         // directly here. On wasm32 use the JS millisecond clock; on a
-        // native target (the `--features wasm-test` integration test) use
+        // native target (the `--features wasm` integration test) use
         // `std::time::Instant` -- calling `js_sys::Date::now()` natively
         // panics ("cannot call wasm-bindgen imported functions on non-wasm
         // targets").
@@ -583,7 +583,7 @@ impl WasmSimulation {
 }
 
 // `storage` and `with_model` serve the wasm32-only fetcher in `fetch_wasm`, so
-// on the native `--features wasm-test` build nothing calls them.
+// on the native `--features wasm` build nothing calls them.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 impl WasmSimulation {
     /// The in-memory store this simulation reads from. Cheap to clone; the

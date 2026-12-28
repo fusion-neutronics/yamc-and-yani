@@ -308,7 +308,7 @@ impl PyNuclide {
                 .unwrap_or_else(|| idx.to_string());
             let mt_dict = PyDict::new(py);
             for (mt, reaction) in mt_map {
-                let py_reaction = crate::material::PyReaction::from_reaction(reaction, py)?;
+                let py_reaction = crate::material::PyReaction::from_reaction(reaction);
                 let py_reaction_obj = Py::new(py, py_reaction)?;
                 mt_dict.set_item(mt, py_reaction_obj)?;
             }

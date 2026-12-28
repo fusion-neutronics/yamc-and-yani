@@ -220,8 +220,6 @@ OMITTED: dict[str, set[str]] = {
         "Particle",
         "PhotonSource",
         "ReactionProduct",
-        "Tabulated",
-        "_create_test_reaction_product",
         # `Material.transmute` takes a `Histogram` spectrum and nothing else, so
         # `sources` registers only that on this wheel. These stay declared
         # because `NeutronSource.position`/`.direction` are typed with them.

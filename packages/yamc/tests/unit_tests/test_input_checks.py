@@ -200,8 +200,3 @@ def test_a_refused_cell_leaves_the_tally_as_it_was():
     with pytest.raises(TypeError, match="cells must be"):
         tally.cells = "steel"
     assert tally.cells == [3]
-
-
-def test_a_reaction_product_refuses_an_unknown_particle():
-    with pytest.raises(ValueError, match="'neutron' or 'photon'"):
-        yamc.ReactionProduct("electron", "prompt", 0.0)

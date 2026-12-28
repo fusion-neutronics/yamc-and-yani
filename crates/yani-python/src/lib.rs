@@ -81,9 +81,7 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     if transport {
         m.add_class::<material::PyAngleDistribution>()?;
         m.add_class::<material::PyReactionProduct>()?;
-        m.add_class::<material::PyTabulated>()?;
         m.add_class::<particle::PyParticle>()?;
-        m.add_function(wrap_pyfunction!(material::create_test_reaction_product, m)?)?;
     }
     m.add_class::<material::PyDoseCoefficients>()?;
     m.add_class::<material::PyPhotonCoefficients>()?;

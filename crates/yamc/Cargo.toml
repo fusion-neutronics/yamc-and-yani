@@ -41,7 +41,6 @@ sha2 = "0.10"
 wasm-bindgen = { version = "0.2", optional = true }
 js-sys = { version = "0.3", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
-serde-wasm-bindgen = { version = "0.6", optional = true }
 # `WasmSimulation.fetchNuclearData` pulls the model's nuclear data through the
 # browser's own `fetch`: wasm-bindgen-futures turns its Promises into futures
 # and back, web-sys types the Response. Only the three web-sys interfaces the
@@ -131,14 +130,12 @@ wasm = [
     "dep:wasm-bindgen",
     "dep:js-sys",
     "dep:console_error_panic_hook",
-    "dep:serde-wasm-bindgen",
     "dep:wasm-bindgen-futures",
     "dep:web-sys",
     "dep:nuclear-data-schema",
     # `plotHtml` on WasmSimulation pulls in the viewer templating.
     "dep:yamc-plot"
 ]
-wasm-test = ["wasm"]
 mesh = ["dep:yamt", "yamc-tallies/mesh"]
 cad = ["mesh"]
 # GPU compute path. Off by default HERE, but on by default for the wheel:

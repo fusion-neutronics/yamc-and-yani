@@ -230,20 +230,14 @@ pub struct TallySerde {
     pub filters: Vec<Filter>,
     pub units: String,
     pub multiply_density: bool,
-    /// Estimator. `#[serde(default)]` keeps backwards compatibility
-    /// with serialized tallies that pre-date the field -- they
-    /// reconstruct as track-length, matching their original behavior.
+    /// Estimator, track-length where the file names none.
     #[serde(default)]
     pub estimator: crate::Estimator,
-    /// Overlay material response. `#[serde(default,
-    /// skip_serializing_if)]` keeps backwards compatibility: tallies that
-    /// pre-date the field reconstruct as `None`, and ordinary tallies don't
-    /// emit it. `BTreeMap` keeps the JSON key order (and thus `PartialEq`)
+    /// Overlay material response, written only when there is one. `BTreeMap` keeps the JSON key order (and thus `PartialEq`)
     /// deterministic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_material: Option<std::collections::BTreeMap<String, f64>>,
-    /// Covariance of the bin means. `#[serde(default, skip_serializing_if)]`
-    /// keeps older serialized tallies reading, as off.
+    /// Covariance of the bin means, written only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub covariance: bool,
 }
@@ -476,17 +470,6 @@ impl Tally {
             return f.num_bins();
         }
         1
-    }
-
-    /// Get the energy filter if present
-    pub fn get_energy_filter(&self) -> Option<&crate::EnergyFilter> {
-        self.filters.iter().find_map(|f| {
-            if let Filter::Energy(ef) = f {
-                Some(ef)
-            } else {
-                None
-            }
-        })
     }
 
     /// Get the energy-function filter if present (`energy_function=` /

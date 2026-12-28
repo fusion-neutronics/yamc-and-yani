@@ -87,11 +87,6 @@ class _YaniModule(_types.ModuleType):
     """
 
     def __setattr__(self, name, value):
-        if name == "cross_section_data":
-            raise AttributeError(
-                "cross_section_data was removed; set neutron_cross_section_data "
-                "and photon_cross_section_data independently"
-            )
         # A misspelt setting would otherwise be stored and never read.
         if not (
             name.startswith("_") or hasattr(self, name) or isinstance(value, _types.ModuleType)

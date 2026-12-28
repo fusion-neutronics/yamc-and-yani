@@ -211,9 +211,7 @@ impl RegularRectangularMesh {
 
     /// Calculate which mesh bins are crossed by a particle track and the length
     /// in each. Returns a [`BinsCrossedIter`] that lazily walks the track
-    /// without heap-allocating a `Vec<MeshCrossing>`. Hot-path scoring code
-    /// should use this; the older `bins_crossed` method (returning a `Vec`)
-    /// remains for tests and code that needs a fully-materialised list.
+    /// without heap-allocating a `Vec<MeshCrossing>`, for the scoring hot path.
     #[allow(clippy::needless_range_loop)]
     pub fn bins_crossed_iter(
         &self,
@@ -384,9 +382,7 @@ impl RegularRectangularMesh {
         }
     }
 
-    /// Materialised version of [`Self::bins_crossed_iter`]. Retained for backwards
-    /// compatibility and for tests that want a `Vec`. Hot-path code should
-    /// use the iterator form directly to avoid the heap allocation.
+    /// [`Self::bins_crossed_iter`] collected into a `Vec`.
     pub fn bins_crossed(
         &self,
         r0: [f64; 3],

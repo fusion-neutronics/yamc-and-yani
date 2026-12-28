@@ -171,8 +171,7 @@ fn collision_neutron_heating_matches_track_length() {
 
 #[test]
 fn collision_neutron_heating_local_matches_track_length() {
-    // Same equivalence for `heating-local` (MT 901) -- uses
-    // `lookup_heating_local_xs` instead of `lookup_heating_xs`.
+    // Same equivalence for `heating-local` (MT 901).
     let mut tl = build_sphere_model_with_score(
         Estimator::TrackLength,
         Score::HeatingLocal(HeatingLocalScore),

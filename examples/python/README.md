@@ -88,7 +88,6 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 
 ## Performance / benchmarks
 
-- [`tally_speed_comparision.py`](tally_speed_comparision.py) -- particles/sec comparison with tallies enabled.
 - [`benchmark_csg_vs_mesh.py`](benchmark_csg_vs_mesh.py) -- **(mesh)** CSG vs mesh geometry transport benchmark.
 - [`simple_tokamak.py`](simple_tokamak.py) -- larger tokamak model (configurable particle count and tracking mode).
 

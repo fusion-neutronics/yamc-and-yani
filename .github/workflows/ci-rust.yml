@@ -198,8 +198,6 @@ jobs:
       - name: Test yamc examples
         if: ${{ github.event_name != 'pull_request' || runner.os == 'Linux' }}
         run: |
-          cargo run -p yamc --example test_sampling
-          cargo run -p yamc --example test_real_sampling
           cargo run -p yamc --example materials_demo
           cargo run -p yamc --example tbr
           cargo run -p yamc --example flux_example

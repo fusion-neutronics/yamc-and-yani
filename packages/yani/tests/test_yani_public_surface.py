@@ -34,7 +34,6 @@ TRANSPORT_ONLY = [
     "PhotonSource",
     "ReactionProduct",
     "Sphere",
-    "Tabulated",
     "Tally",
 ]
 

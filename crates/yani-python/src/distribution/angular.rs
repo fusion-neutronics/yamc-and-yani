@@ -33,7 +33,6 @@ impl PyIsotropic {
     /// Returns:
     ///     List[float]: Unit direction vector [u, v, w].
     pub fn sample(&self) -> [f64; 3] {
-        // Python bindings use thread_rng for backwards compatibility
         let mut rng = rand::rng();
         self.inner.sample(&mut rng)
     }
@@ -99,7 +98,6 @@ impl PyMonodirectional {
     /// Returns:
     ///     List[float]: Unit direction vector [u, v, w] (always the reference direction).
     pub fn sample(&self) -> [f64; 3] {
-        // Python bindings use thread_rng for backwards compatibility
         let mut rng = rand::rng();
         self.inner.sample(&mut rng)
     }

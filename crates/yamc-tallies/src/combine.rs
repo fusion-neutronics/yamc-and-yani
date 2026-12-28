@@ -11,8 +11,8 @@
 //!
 //! Combining is refused (hard error) when it cannot be proven sound:
 //!
-//! - **Missing provenance**: results built without run metadata (legacy
-//!   constructors) carry no seed/fingerprint to validate.
+//! - **Missing provenance**: results built without run metadata carry no
+//!   seed/fingerprint to validate.
 //! - **Shared base seed**: yamc derives per-particle RNG streams from
 //!   `base_seed + global_particle_index x stride`, so two runs with the
 //!   same base seed share histories and are not independent.

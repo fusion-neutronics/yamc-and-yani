@@ -70,7 +70,6 @@ __all__ = [
     "Surface",
     "SurfaceSource",
     "SurvivalBiasing",
-    "Tabulated",
     "Tally",
     "TallyIter",
     "TallyResult",
@@ -138,12 +137,7 @@ class AngleDistribution:
     @property
     def energy(self) -> builtins.list[builtins.float]:
         r"""
-        Get energy grid
-        """
-    @property
-    def num_energy_points(self) -> builtins.int:
-        r"""
-        Get number of energy points
+        The incoming energies (eV) it is tabulated at.
         """
     def __repr__(self) -> builtins.str: ...
     def sample(self, incoming_energy: builtins.float) -> builtins.float:
@@ -5805,58 +5799,42 @@ class ReactionProduct:
     decay rate, and the angle/energy distributions used to sample it.
     """
     @property
+    def decay_rate(self) -> builtins.float:
+        r"""
+        Decay rate (1/s) of the precursors behind a delayed product, zero for a
+        prompt one.
+        """
+    @property
     def particle(self) -> builtins.str:
         r"""
-        Get particle type as string
+        The particle emitted, "neutron" or "photon".
         """
     @property
     def emission_mode(self) -> builtins.str:
         r"""
-        Get emission mode
-        """
-    @property
-    def num_distributions(self) -> builtins.int:
-        r"""
-        Get number of distributions
+        "prompt" or "delayed".
         """
     @property
     def distribution_types(self) -> builtins.list[builtins.str]:
         r"""
-        Get distribution types as strings
+        The kind of each angle and energy distribution, of which a particle
+        follows one.
         """
     @property
     def angle_distribution(self) -> typing.Optional[AngleDistribution]:
         r"""
-        Get angle distribution if available (for UncorrelatedAngleEnergy)
-        Returns None if no angle distribution exists
+        The angle distribution of an UncorrelatedAngleEnergy product, None for
+        any other.
         """
     def __repr__(self) -> builtins.str: ...
-    def __new__(cls, particle: builtins.str, emission_mode: builtins.str, decay_rate: builtins.float) -> ReactionProduct: ...
     def sample(self, incoming_energy: builtins.float) -> tuple[builtins.float, builtins.float]:
         r"""
-        Sample an outgoing particle from this product
-        Returns tuple of (outgoing_energy, mu_cosine)
-        """
-    def sample_multiple(self, incoming_energy: builtins.float) -> builtins.list[tuple[builtins.float, builtins.float]]:
-        r"""
-        Sample multiple outgoing particles
-        Returns list of (outgoing_energy, mu_cosine) tuples
-        """
-    def is_particle_type(self, particle_name: builtins.str) -> builtins.bool:
-        r"""
-        Check if this product represents a specific particle type
-        """
-    def is_prompt(self) -> builtins.bool:
-        r"""
-        Check if this is a prompt emission
-        """
-    def is_delayed(self) -> builtins.bool:
-        r"""
-        Check if this is a delayed emission
-        """
-    def get_decay_rate(self) -> builtins.float:
-        r"""
-        Get the decay rate for delayed neutron precursors
+        Draw the outgoing energy (eV) and scattering cosine of one particle
+        emitted at `incoming_energy` (eV).
+        
+        Raises:
+            ValueError: For a product of two-body scattering, whose energy
+                follows from its angle: sample `angle_distribution` instead.
         """
 
 @typing.final
@@ -6504,29 +6482,6 @@ class SurvivalBiasing:
     def weight_survive(self, value: builtins.float) -> None: ...
     def __new__(cls, weight_cutoff: builtins.float = 0.25, weight_survive: builtins.float = 1.0) -> SurvivalBiasing: ...
     def __repr__(self) -> builtins.str: ...
-
-@typing.final
-class Tabulated:
-    r"""
-    A tabulated probability distribution (`values` with their `probabilities`,
-    internally carrying a precomputed CDF) used for inverse-transform sampling.
-    """
-    @property
-    def values(self) -> builtins.list[builtins.float]:
-        r"""
-        The tabulated x values (abscissae).
-        """
-    @property
-    def probabilities(self) -> builtins.list[builtins.float]:
-        r"""
-        The probability density at each x value.
-        """
-    def __repr__(self) -> builtins.str: ...
-    def __new__(cls, values: typing.Sequence[builtins.float], probabilities: typing.Sequence[builtins.float]) -> Tabulated: ...
-    def sample(self) -> builtins.float:
-        r"""
-        Sample from the tabulated distribution
-        """
 
 @typing.final
 class Tally:
@@ -11011,11 +10966,6 @@ def _cad_mesh_to_arrow(path: typing.Optional[builtins.str], vertices: typing.Seq
         separated: For a mesh that was not imprinted, ``(a, b)`` solid pairs
             (1-based solid ids) within the contact tolerance in the mesh that
             do not touch in the CAD, so the gap between them is kept.
-    """
-
-def _create_test_reaction_product() -> ReactionProduct:
-    r"""
-    Test function to create a simple reaction product for testing
     """
 
 def _mesh_face(face_id: builtins.int, boundary_edges: typing.Sequence[typing.Any], holes: typing.Optional[typing.Sequence[typing.Sequence[typing.Any]]] = None, is_planar: builtins.bool = True, mesh_mode: builtins.str = 'coarse') -> _FaceOutput:
