@@ -177,12 +177,21 @@ temperature still finds every temperature the library carries.
 Properties are readable after construction.
 
 ```python
-print(mat.name)                  # "iron"
-print(mat.nuclides)             # [("Fe54", 0.0585), ("Fe56", 0.9175), ...]
-print(mat.density)              # 7.874
-print(mat.density_units)        # "g/cm3"
-print(mat.temperature)          # 294.0
-print(mat.average_molar_mass()) # g/mol
+mat = yamc.Material(composition={"Fe": 1.0}, density=7.874, temperature=294, name="iron")
+
+print(mat.name)
+print(mat.nuclides)
+print(mat.density, mat.density_units)
+print(mat.temperature)                    # K, None when it is not set
+print(f"{mat.average_molar_mass():.3f}")  # g/mol
+```
+
+```text
+iron
+[('Fe54', 0.05845), ('Fe56', 0.91754), ('Fe57', 0.02119), ('Fe58', 0.00282)]
+7.874 g/cm3
+294.0
+55.845
 ```
 
 ### Thermal scattering
@@ -606,6 +615,13 @@ ax.legend()
 fig.savefig("mean_free_path.png", dpi=100)
 ```
 
+```text
+concrete: 8.4 cm at 14.06 MeV
+polyethylene: 9.3 cm at 14.06 MeV
+tungsten: 2.9 cm at 14.06 MeV
+lithium lead: 6.6 cm at 14.06 MeV
+```
+
 ![Neutron mean free path in concrete, polyethylene, tungsten and lithium lead](materials/mean_free_path.png)
 
 ### Sampling
@@ -633,19 +649,20 @@ The example below uses a simple hand-specified 3-group spectrum so it can be rea
 # with an error naming this setting.
 yamc.neutron_cross_section_data = "endf-b8.1"
 
-# The transmutation network is assembled from the per-subsection sources;
-# point the three network-forming parts at the chain file.
-yamc.transmutation_decay_data = "transmutation-endf-b8.1-sfr.arrow"
-yamc.transmutation_reactions = "transmutation-endf-b8.1-sfr.arrow"
-yamc.transmutation_fission_yields = "transmutation-endf-b8.1-sfr.arrow"
+# The transmutation network is assembled from the per-subsection sources.
+yamc.transmutation_decay_data = "endf-b8.1"
+yamc.transmutation_reactions = "endf-b8.1"
+yamc.transmutation_fission_yields = "endf-b8.1"
+
+material = yamc.materials.pnnl.material("Steel, Stainless 304", volume=1.0)  # cm3
 
 # The spectrum rides on each irradiation pulse: a NeutronSource whose energy is
 # a Histogram over the energy groups. The Histogram normalizes the shape, so a
 # multigroup flux from a tally can be passed straight in; see "Neutron and
 # photon flux spectra" for the full workflow. The pulse rate is the total flux
 # magnitude [n/cm^2/s]; Cooldown is decay-only.
-energy_groups = [1e-5, 0.625, 1e5, 2e7]   # 3 groups (eV, ascending); or a name like "CCFE-709"
-multigroup_flux = [1e12, 5e12, 1e14]      # thermal, epithermal, fast
+energy_groups = [1e-5, 0.625, 1e5, 1.41e7]   # 3 groups (eV, ascending); or a name like "CCFE-709"
+multigroup_flux = [1e12, 5e12, 1e14]         # thermal, epithermal, fast
 
 spectrum = yamc.NeutronSource(energy=yamc.sources.Histogram(energy_groups, multigroup_flux))
 total_flux = sum(multigroup_flux)
@@ -664,6 +681,17 @@ for t, mat in zip(results.times, results.step_materials(material_id=material.id)
 final = results.get_final_material(material_id=material.id)
 if final is not None:
     print(f"Final: {len(final.nuclides)} nuclides")
+```
+
+```text
+0 s: 24 nuclides
+3600 s: 180 nuclides
+7200 s: 180 nuclides
+10800 s: 180 nuclides
+14400 s: 180 nuclides
+18000 s: 180 nuclides
+21600 s: 141 nuclides
+Final: 141 nuclides
 ```
 
 Parameters:
@@ -699,8 +727,23 @@ if final is not None:
     result.uncovered    # dict[str, float], activity no limit in the set covers
     print(result)       # a short report of the dominant nuclides
 
-    results = final.clearance_indices()   # dict[str, ClearanceResult], every set
-    routes = [name for name, r in results.items() if r.clearable]
+    indices = final.clearance_indices()   # dict[str, ClearanceResult], every set
+    routes = [name for name, r in indices.items() if r.clearable]
+```
+
+```text
+Steel, Stainless 304  UK_EPR16_out_of_scope: index 1.854e+10 of 1  [NOT CLEARABLE]
+  nuclide        activity        limit    share
+  Mn56          1.708e+10            1   92.1%
+  Ni57          6.623e+06         0.01    3.6%
+  Co58          5.884e+07          0.1    3.2%
+  Mn54          8.083e+06          0.1    0.4%
+  Cr49          6.587e+05         0.01    0.4%
+  Al29          1.513e+05         0.01    0.1%
+  Mg27          1.439e+05         0.01    0.1%
+  V49           1.244e+05         0.01    0.1%
+  V52           9.209e+04         0.01    0.0%
+  Ni65          3.982e+06            1    0.0%
 ```
 
 ``metal=True`` applies the NRC's activated metal rows, ``apply_default_limit``
@@ -718,15 +761,22 @@ unit, with SI prefixes, and the totals also take ``by_nuclide=True``.
 <!-- doctest: skip -->
 ```python
 if final is not None:
-    final.activity(units="Bq/g")
+    print(f"{final.activity(units='Bq/g'):.3e} Bq/g")
     final.activity(units="kBq/kg")
     final.activity(units="TBq")                       # a total, needs volume
-    final.decay_heat(units="W/cm3")
-    final.decay_heat(units="W/cm3", component="gamma")   # the gamma part alone
-    final.contact_dose(units="uSv/h")
+    print(f"{final.decay_heat(units='W/cm3'):.3e} W/cm3")
+    print(f"{final.decay_heat(units='W/cm3', component='gamma'):.3e} W/cm3 of it gamma")
+    print(f"{final.contact_dose(units='Sv/h'):.0f} Sv/h")
     energies, rates = final.decay_photon_spectrum(units="1/(s cm3)")   # photons/s/cm3
     for continuum in final.decay_photon_continua(units="1/(s eV cm3)"):
-        print(continuum.nuclide, continuum.emission_rate)       # photons/s/cm3
+        print(continuum.nuclide, continuum.emission_rate)   # photons/s/cm3, none in this steel
+```
+
+```text
+1.727e+10 Bq/g
+5.561e-02 W/cm3
+3.728e-02 W/cm3 of it gamma
+7090 Sv/h
 ```
 
 ``component`` splits decay heat into the recoverable-heat components the
@@ -895,6 +945,10 @@ mean = results.get_nuclide_density(material_id=mid, nuclide="Mn56", step=1)
 sigma = results.get_nuclide_uncertainty(material_id=mid, nuclide="Mn56", step=1)
 if mean is not None and sigma is not None:
     print(f"Mn56: {mean:.3e} +/- {sigma:.3e}  ({100 * sigma / mean:.1f}%)")
+```
+
+```text
+Mn56: 7.663e-10 +/- 1.949e-11  (2.5%)
 ```
 
 Each sample redraws the inputs listed under [Choosing what to
@@ -1534,6 +1588,10 @@ if activity is not None:
           f"({activity.relative_standard_deviation:.1%}, {activity.replicas} replicas)")
 ```
 
+```text
+1.38e+11 +/- 7.6e+09 Bq (5.5%, 320 replicas)
+```
+
 Each returns an ``Estimate``. ``nominal`` is the unperturbed run and is there
 whether or not uncertainty was asked for, while ``mean``, ``standard_deviation`` and
 ``relative_standard_deviation`` are ``None`` below two replicas, because a spread over
@@ -1573,9 +1631,18 @@ The decay-photon spectrum comes back line by line:
 <!-- doctest: skip -->
 ```python
 lines = results.get_decay_photon_spectrum_uncertainty(material_id=mid, step=1)
-for line in (lines or [])[:5]:
+brightest = sorted(lines or [], key=lambda line: line.nominal, reverse=True)
+for line in brightest[:5]:
     print(f"{line.energy:10.1f} eV  {line.nominal:.3e} photons/s  "
           f"emitted in {line.emitting}/{line.replicas} replicas")
+```
+
+```text
+  846754.0 eV  5.657e+10 photons/s  emitted in 320/320 replicas
+ 1434060.0 eV  4.948e+10 photons/s  emitted in 320/320 replicas
+ 1778850.0 eV  2.226e+10 photons/s  emitted in 320/320 replicas
+ 1810720.0 eV  1.556e+10 photons/s  emitted in 320/320 replicas
+ 2113050.0 eV  8.202e+09 photons/s  emitted in 320/320 replicas
 ```
 
 The set of lines is not the same in every replica: a nuclide that falls below the
