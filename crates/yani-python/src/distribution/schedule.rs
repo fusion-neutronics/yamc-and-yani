@@ -32,6 +32,8 @@ use yamc_nuclide::config::ChainUse;
 use yani_transmute::n1s_dose::{time_corrected_dose, CampaignTally};
 #[cfg(feature = "transport")]
 use yani_transmute::n1s_uncertainty::TcfEnsemble;
+#[cfg(feature = "transport")]
+use yani_transmute::uncertainty_report::UnconvergedReport;
 
 /// Extract a duration -- either a plain number of seconds or a `(value, unit)`
 /// tuple -- from a Python object and convert it to seconds via the core unit
@@ -1512,7 +1514,7 @@ fn ensemble_dict<'py>(py: Python<'py>, e: &TcfEnsemble) -> PyResult<Bound<'py, P
     info.set_item("stopped_early", e.stopped_early)?;
     info.set_item(
         "unconverged",
-        crate::data_uncertainty::unconverged_to_list(py, &e.unconverged)?,
+        crate::data_uncertainty::report_to_python(py, &UnconvergedReport(&e.unconverged))?,
     )?;
     info.set_item("sources", &e.sources)?;
     info.set_item("not_perturbed", &e.not_perturbed)?;
