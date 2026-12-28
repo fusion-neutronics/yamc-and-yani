@@ -92,10 +92,6 @@ pub const WW_STACK_U32: u32 = WW_STACK as u32;
 /// `WW_SPLIT_COPIES_PER_HISTORY`: past it a particle goes on whole.
 pub const WW_SPLIT_COPIES_PER_HISTORY: u32 = 1_000_000;
 
-/// What a transport kernel writes to `out_alive` for a history paused at its
-/// dispatch's step limit, to go on in the next.
-pub const HISTORY_PAUSED: u32 = 2;
-
 /// A window bin's direction lobe, as the CPU's `DirectionLobe` holds it: a
 /// von Mises-Fisher lobe about `mean` carrying `share` of the importance.
 #[derive(Debug, Clone, Copy)]

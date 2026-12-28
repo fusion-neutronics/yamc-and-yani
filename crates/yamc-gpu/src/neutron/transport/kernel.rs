@@ -30,9 +30,7 @@ use crate::common::sampling::fission_chi::sample_fission_progeny_energy;
 use crate::common::scoring::{add_to_history, score_surface_crossing};
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
 use crate::neutron::transport::windows::{WW_DUE_COLLISION, WW_DUE_STOP, WW_DUE_SURFACE};
-use crate::neutron::variance_reduction::{
-    HISTORY_PAUSED, WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32,
-};
+use crate::neutron::variance_reduction::{WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32};
 use crate::photon::production_kinematics::sample_photon_kinematics;
 use crate::photon::production_select::{
     band_channel_factor, photon_product_total, sample_photon_count, sample_photon_product,
@@ -1377,6 +1375,23 @@ pub(super) const BANK_SLOTS_PER_STEP: u64 = 32;
 pub(super) const PAUSE_F64S: usize = 10 + 8 * PEND_SLOTS + 8 * WW_STACK + PERHIST_K as usize;
 pub(super) const PAUSE_U32S: usize = 19 + 2 * PEND_SLOTS + 4 * WW_STACK + PERHIST_K as usize;
 const _: () = assert!(PEND_SLOTS == 4 && WW_STACK == 16);
+/// Where the pause below puts what sharing a history's copies reads.
+pub(super) const PAUSED_LAYOUT: crate::common::dispatch_slices::PausedLayout =
+    crate::common::dispatch_slices::PausedLayout {
+        u32s: PAUSE_U32S,
+        f64s: PAUSE_F64S,
+        alive: 6,
+        queued: 9,
+        held: 11,
+        made: 12,
+        stack_len: 10,
+        stack_depth: WW_STACK,
+        stack_u32s: 19 + 2 * PEND_SLOTS,
+        stack_u32_fields: 4,
+        first_field: 2,
+        stack_f64s: 10 + 8 * PEND_SLOTS,
+        stack_f64_fields: 8,
+    };
 
 #[allow(clippy::manual_clamp, clippy::assign_op_pattern, clippy::identity_op)]
 #[cube(launch)]
@@ -1384,7 +1399,7 @@ pub(crate) fn multi_cell_transport_kernel(
     seeds: &[u32],
     // This dispatch's slice of the launch, `[start, end)` histories (see
     // `crate::common::dispatch_slices`).
-    launch_range: &[u32],
+    launch_range: &mut [u32],
     energies: &[f64],
     positions: &[f64],
     directions: &[f64],
@@ -2284,11 +2299,18 @@ pub(crate) fn multi_cell_transport_kernel(
         if entry + 1 < launch_range.len() {
             pos = launch_range[entry] as usize;
             resumed = launch_range[entry + 1];
+            // Until this dispatch leaves it paused.
+            launch_range[entry + 1] = 0u32;
         }
     }
     let pos = pos;
     if pos >= end || pos >= seeds.len() {
         terminate!();
+    }
+    // More than one thread may fly parts of one history, and any of them may
+    // find it did not finish.
+    if resumable && resumed == 0u32 {
+        out_alive[pos] = 0u32;
     }
 
     // Per-particle state in registers.
@@ -2425,7 +2447,10 @@ pub(crate) fn multi_cell_transport_kernel(
     // Per-thread base into the global spill buffers. `spill_cap` is comptime,
     // so this is a constant stride multiply. `usize` to match the kernel's
     // buffer-index type (pos).
-    let spill_base = pos * spill_cap as usize;
+    let mut spill_base = pos * spill_cap as usize;
+    if resumable {
+        spill_base = ABSOLUTE_POS * spill_cap as usize;
+    }
     // Per-source variance: the source neutron this thread
     // descends from, and its base row in `src_acc`. Only read/used when
     // `per_source_var` (else `source_idx` is a size-1 dummy). Stamped into every
@@ -2581,8 +2606,17 @@ pub(crate) fn multi_cell_transport_kernel(
                 dz = paused_f[ww_f + 96 + wi];
                 weight = paused_f[ww_f + 112 + wi];
                 on_surface = paused_u[ww_u + 48 + wi];
-                if left == 0u32 {
-                    ww_n -= 1u32;
+                // Below it, entries whose copies went to other threads.
+                let mut empty = true;
+                while empty {
+                    empty = false;
+                    if ww_n > 0u32 {
+                        let left = paused_u[ww_u + (ww_n - 1u32) as usize];
+                        if left == 0u32 {
+                            ww_n -= 1u32;
+                            empty = true;
+                        }
+                    }
                 }
             }
             state = crate::common::pcg32::expand_seed(walk_seed);
@@ -6217,7 +6251,7 @@ pub(crate) fn multi_cell_transport_kernel(
             paused_u[pu + 91 + e] = th_bin[e];
             i += 1u32;
         }
-        out_alive[pos] = HISTORY_PAUSED;
+        launch_range[2 + 2 * ABSOLUTE_POS] = crate::common::dispatch_slices::THREAD_PAUSED;
         terminate!();
     }
 
@@ -6307,7 +6341,9 @@ pub(crate) fn multi_cell_transport_kernel(
     if truncated == 1u32 {
         alive = 1u32;
     }
-    out_alive[pos] = alive;
+    if !resumable || alive == 1u32 {
+        out_alive[pos] = alive;
+    }
     out_n_steps[pos] = n_steps;
     out_final_energy[pos] = energy;
 }

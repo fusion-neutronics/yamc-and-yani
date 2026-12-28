@@ -12,7 +12,10 @@
 //! Under weight windows one history can outlast the watchdog, so a launch's
 //! dispatches are limited in steps and a history pauses from one to the next.
 //! A neutron and a photon model with windows that split run unpaused and
-//! paused every 13 steps (`YAMC_GPU_DISPATCH_STEPS`), to the same requirement.
+//! paused every 13 steps (`YAMC_GPU_DISPATCH_STEPS`). Between those dispatches
+//! idle threads take over split copies that wait in other threads' histories,
+//! so a history's scores add up in another order: its tallies must agree to
+//! rounding.
 //!
 //! Self-skips without the Fe56 / Fe fixtures or an f64 GPU. Run it:
 //!   cargo test -p yamc --features gpu --release --test integration gpu_dispatch_slices:: \
@@ -141,9 +144,10 @@ fn windows(photon: bool) -> WeightWindowBounds {
     }
 }
 
-/// A digest of everything the run returned: each tally bin's mean and
-/// standard deviation, and each history's final energy, step count and fate.
-fn digest(photon: bool, windowed: bool, coupled: bool) -> Option<u64> {
+/// A digest of everything the run returned (each tally bin's mean and
+/// standard deviation, and each history's final energy, step count and fate),
+/// and the tally values themselves.
+fn digest(photon: bool, windowed: bool, coupled: bool) -> Option<(u64, Vec<f64>)> {
     let (mut model, tally) = model(photon)?;
     if coupled {
         // The neutron run needs photon data for the photons it makes.
@@ -158,11 +162,9 @@ fn digest(photon: bool, windowed: bool, coupled: bool) -> Option<u64> {
     let settings = run_settings(HISTORIES, 21);
     let run = yamc::gpu::run_on_gpu(&mut model, &settings).expect("GPU transport");
     let mut h = DefaultHasher::new();
-    for v in tally
-        .get_mean()
-        .iter()
-        .chain(tally.get_standard_deviation().iter())
-    {
+    let mut values = tally.get_mean();
+    values.extend(tally.get_standard_deviation());
+    for v in &values {
         v.to_bits().hash(&mut h);
     }
     for e in &run.final_energies {
@@ -170,12 +172,12 @@ fn digest(photon: bool, windowed: bool, coupled: bool) -> Option<u64> {
     }
     run.n_steps.hash(&mut h);
     run.alive.hash(&mut h);
-    Some(h.finish())
+    Some((h.finish(), values))
 }
 
 /// The digests of the neutron and photon runs, without and with windows, and
 /// of a windowed neutron run that carries its secondary photons.
-fn digests() -> [u64; 5] {
+fn digests() -> [(u64, Vec<f64>); 5] {
     [
         (false, false, false),
         (true, false, false),
@@ -189,7 +191,7 @@ fn digests() -> [u64; 5] {
 }
 
 /// `digests` in a process of its own, with this slice size and step limit.
-fn digests_in_child(slice: &str, steps: &str) -> Vec<u64> {
+fn digests_in_child(slice: &str, steps: &str) -> Vec<(u64, Vec<f64>)> {
     // libtest names a test by its module path less the crate: `<file>::<name>`
     // in `tests/integration.rs`, the bare name in a binary of its own.
     let test_path = match module_path!().split_once("::") {
@@ -210,10 +212,12 @@ fn digests_in_child(slice: &str, steps: &str) -> Vec<u64> {
     );
     stdout
         .lines()
-        .find_map(|l| l.strip_prefix("DIGESTS "))
-        .expect("the child reports its digests")
-        .split_whitespace()
-        .map(|v| v.parse().unwrap())
+        .filter_map(|l| l.strip_prefix("DIGEST "))
+        .map(|l| {
+            let mut words = l.split_whitespace();
+            let digest = words.next().unwrap().parse().unwrap();
+            (digest, words.map(|v| v.parse().unwrap()).collect())
+        })
         .collect()
 }
 
@@ -221,9 +225,12 @@ fn digests_in_child(slice: &str, steps: &str) -> Vec<u64> {
 fn slicing_a_launch_does_not_change_its_result() {
     if std::env::var(STEPS_ENV).is_ok() {
         // A child: report its digests.
-        let [n, p, nw, pw, cw] = digests();
         // On a line of its own: on one core libtest leaves its own line open.
-        println!("\nDIGESTS {n} {p} {nw} {pw} {cw}");
+        println!();
+        for (digest, values) in digests() {
+            let values: Vec<String> = values.iter().map(|v| format!("{v:e}")).collect();
+            println!("DIGEST {digest} {}", values.join(" "));
+        }
         return;
     }
     if yamc_gpu::GpuContext::new().is_err() || model(true).is_none() {
@@ -235,8 +242,9 @@ fn slicing_a_launch_does_not_change_its_result() {
     eprintln!(
         "one dispatch {whole:?}, {SLICE}-history slices or {PAUSED}-step dispatches {sliced:?}"
     );
-    assert_ne!(whole[0], whole[2], "the neutron windows did not act");
-    assert_ne!(whole[1], whole[3], "the photon windows did not act");
+    assert_eq!((whole.len(), sliced.len()), (5, 5));
+    assert_ne!(whole[0].0, whole[2].0, "the neutron windows did not act");
+    assert_ne!(whole[1].0, whole[3].0, "the photon windows did not act");
     let runs = [
         "neutron",
         "photon",
@@ -245,9 +253,18 @@ fn slicing_a_launch_does_not_change_its_result() {
         "windowed coupled",
     ];
     for (i, run) in runs.iter().enumerate() {
-        assert_eq!(
-            whole[i], sliced[i],
-            "the {run} result depends on how its launch was dispatched"
-        );
+        if i < 2 {
+            assert_eq!(
+                whole[i], sliced[i],
+                "the {run} result depends on how its launch was dispatched"
+            );
+        }
+        assert_eq!(whole[i].1.len(), sliced[i].1.len());
+        for (a, b) in whole[i].1.iter().zip(&sliced[i].1) {
+            assert!(
+                (a - b).abs() <= 1e-7 * a.abs(),
+                "the {run} result depends on how its launch was dispatched: {a:e} against {b:e}"
+            );
+        }
     }
 }

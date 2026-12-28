@@ -63,7 +63,7 @@ use crate::neutron::transport::{
     PERHIST_K, REGION_CROSS_EPS,
 };
 use crate::neutron::variance_reduction::{
-    VarianceReductionInputs, HISTORY_PAUSED, WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32,
+    VarianceReductionInputs, WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32,
 };
 use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
 use crate::photon::sampling::compton_doppler::compton_doppler_sample;
@@ -97,7 +97,7 @@ pub const PLANCK_C_EVA: f64 = 12_398.419_843_320_026;
 /// more storage buffers than the adapter advertises aliases bindings and
 /// produces garbage reads that look like physics bugs. Kept in lockstep with
 /// the kernel signature by `photon_kernel_storage_buffer_count_matches_signature`.
-pub const PHOTON_KERNEL_STORAGE_BUFFER_COUNT: u32 = 90;
+pub const PHOTON_KERNEL_STORAGE_BUFFER_COUNT: u32 = 89;
 
 /// `run_params` slot holding the model's `photon_cutoff_energy` in eV.
 /// One buffer carries the per-run scalars so adding another costs a slot
@@ -151,6 +151,23 @@ const PAUSE_F64S: usize =
     8 + 8 * PHOTON_CASCADE_STACK_CAP as usize + 8 * WW_STACK + PERHIST_K as usize;
 const PAUSE_U32S: usize =
     19 + PHOTON_CASCADE_STACK_CAP as usize + 6 * WW_STACK + PERHIST_K as usize;
+/// Where the pause puts what sharing a history's copies reads.
+const PAUSED_LAYOUT: crate::common::dispatch_slices::PausedLayout =
+    crate::common::dispatch_slices::PausedLayout {
+        u32s: PAUSE_U32S,
+        f64s: PAUSE_F64S,
+        alive: 18,
+        queued: 6,
+        held: 11,
+        made: 12,
+        stack_len: 8,
+        stack_depth: WW_STACK,
+        stack_u32s: 19 + PHOTON_CASCADE_STACK_CAP as usize,
+        stack_u32_fields: 6,
+        first_field: 2,
+        stack_f64s: 8 + 8 * PHOTON_CASCADE_STACK_CAP as usize,
+        stack_f64_fields: 8,
+    };
 
 // `unused_assignments`: cubecl's `#[cube]` macro can't lower
 // `let mut x: f64;` without an initializer (it needs the binding to
@@ -175,7 +192,7 @@ fn multi_cell_photon_transport_kernel(
     // `crate::common::dispatch_slices`). When `resumable`: the steps a thread
     // may take, then for each thread its history (`u32::MAX` for none) and
     // whether that history is paused rather than new.
-    launch_range: &[u32],
+    launch_range: &mut [u32],
     energies: &[f64],
     // Per-particle initial statistical weight (one f64 per source
     // particle, same indexing as `energies`). Banked coupled photons
@@ -475,11 +492,18 @@ fn multi_cell_photon_transport_kernel(
         if entry + 1 < launch_range.len() {
             pos = launch_range[entry] as usize;
             resumed = launch_range[entry + 1];
+            // Until this dispatch leaves it paused.
+            launch_range[entry + 1] = 0u32;
         }
     }
     let pos = pos;
     if pos >= end || pos >= seeds.len() {
         terminate!();
+    }
+    // More than one thread may fly parts of one history, and any of them may
+    // find it did not finish.
+    if resumable && resumed == 0u32 {
+        out_alive[pos] = 0u32;
     }
 
     let i3 = pos * 3;
@@ -532,7 +556,10 @@ fn multi_cell_photon_transport_kernel(
     let mut th_val = Array::<f64>::new(PERHIST_K as usize);
     let mut th_count = 0u32;
     let mut spill_count = 0u32;
-    let spill_base = pos * spill_cap as usize;
+    let mut spill_base = pos * spill_cap as usize;
+    if resumable {
+        spill_base = ABSOLUTE_POS * spill_cap as usize;
+    }
     let mut my_source_idx = 0u32;
     if per_source_var || mesh_direct {
         my_source_idx = source_idx[pos];
@@ -760,8 +787,17 @@ fn multi_cell_photon_transport_kernel(
                 ww_due = 0u32;
                 alive = 1u32;
                 step = 0u32;
-                if left == 0u32 {
-                    ww_n -= 1u32;
+                // Below it, entries whose copies went to other threads.
+                let mut empty = true;
+                while empty {
+                    empty = false;
+                    if ww_n > 0u32 {
+                        let left = ww_left[(ww_n - 1u32) as usize];
+                        if left == 0u32 {
+                            ww_n -= 1u32;
+                            empty = true;
+                        }
+                    }
                 }
             } else {
                 keep_going = 0u32;
@@ -3268,7 +3304,7 @@ fn multi_cell_photon_transport_kernel(
             paused_u[pu + 131 + e] = th_bin[e];
             i += 1u32;
         }
-        out_alive[pos] = HISTORY_PAUSED;
+        launch_range[2 + 2 * ABSOLUTE_POS] = crate::common::dispatch_slices::THREAD_PAUSED;
         terminate!();
     }
 
@@ -3348,7 +3384,9 @@ fn multi_cell_photon_transport_kernel(
     if stack_size > 0u32 || ww_n > 0u32 {
         alive = 1u32;
     }
-    out_alive[pos] = alive;
+    if !resumable || alive == 1u32 {
+        out_alive[pos] = alive;
+    }
     out_n_steps[pos] = n_steps;
     out_final_energy[pos] = energy;
     let _ = exp_f64(0.0);
@@ -3862,10 +3900,8 @@ pub fn run_multi_cell_photon_transport(
     );
     let mut relay = crate::common::dispatch_slices::Relay::new(n);
     let threads = if resumable { relay.threads() } else { 0 };
-    let paused_f_len = (threads * PAUSE_F64S).max(1);
-    let paused_u_len = (threads * PAUSE_U32S).max(1);
-    let paused_f_h = client.empty(paused_f_len * std::mem::size_of::<f64>());
-    let paused_u_h = client.empty(paused_u_len * std::mem::size_of::<u32>());
+    let mut paused =
+        crate::common::dispatch_slices::PausedState::new(&client, &PAUSED_LAYOUT, threads);
     loop {
         let (range, len) = if resumable {
             match relay.next_dispatch() {
@@ -3887,7 +3923,7 @@ pub fn run_multi_cell_photon_transport(
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WORKGROUP_SIZE),
             BufferArg::from_raw_parts(seeds_h.clone(), n),
-            BufferArg::from_raw_parts(range_h, range.len()),
+            BufferArg::from_raw_parts(range_h.clone(), range.len()),
             BufferArg::from_raw_parts(energies_h.clone(), n),
             BufferArg::from_raw_parts(weights_h.clone(), n),
             BufferArg::from_raw_parts(parent_h.clone(), n),
@@ -3992,8 +4028,8 @@ pub fn run_multi_cell_photon_transport(
             BufferArg::from_raw_parts(src_acc_h.clone(), src_acc_len),
             BufferArg::from_raw_parts(lost_count_h.clone(), 1),
             BufferArg::from_raw_parts(lost_f64_h.clone(), lost_records_z.len()),
-            BufferArg::from_raw_parts(paused_f_h.clone(), paused_f_len),
-            BufferArg::from_raw_parts(paused_u_h.clone(), paused_u_len),
+            BufferArg::from_raw_parts(paused.f64s.clone(), (threads * PAUSED_LAYOUT.f64s).max(1),),
+            BufferArg::from_raw_parts(paused.u32s.clone(), (threads * PAUSED_LAYOUT.u32s).max(1),),
             max_steps,
             per_history,
             spill_cap as u32,
@@ -4006,9 +4042,9 @@ pub fn run_multi_cell_photon_transport(
         let _ = pollster::block_on(client.sync());
         let elapsed = dispatched.elapsed();
         if resumable {
-            let status = client.read_one(out_alive_h.clone()).unwrap();
-            let status: &[u32] = bytemuck::cast_slice(&status);
-            relay.record(elapsed, |history| status[history] == HISTORY_PAUSED);
+            let list = client.read_one(range_h).unwrap();
+            relay.record(elapsed, bytemuck::cast_slice(&list));
+            paused.share(&client, &PAUSED_LAYOUT, &mut relay);
         } else {
             slices.record(len, elapsed);
         }
