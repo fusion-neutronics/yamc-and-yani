@@ -81,7 +81,8 @@ mat = yamc.Material(composition={"Fe": 1.0}, density=7874.0, density_units="kg/m
 mat = yamc.Material(composition={"Li6": 0.625, "Li7": 0.375}, density=0.08,
                     density_units="atom/barn-cm")
 
-# Absolute per-nuclide atom densities, stored verbatim (e.g. from a solver)
+# Absolute atom density of each nuclide in atom/barn-cm (1 atom/barn-cm is 1e24 atoms/cm3),
+# stored verbatim (e.g. from a solver)
 mat = yamc.Material.from_atom_densities({"Li6": 0.05, "Li7": 0.03})
 ```
 
