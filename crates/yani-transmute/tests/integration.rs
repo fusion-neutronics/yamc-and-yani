@@ -50,6 +50,8 @@ mod isomer_branching_uncertainty;
 mod isomer_only_branching;
 #[path = "level_placement.rs"]
 mod level_placement;
+#[path = "n1s_dose.rs"]
+mod n1s_dose;
 #[path = "nubar_field.rs"]
 mod nubar_field;
 #[path = "placeholder_split.rs"]
