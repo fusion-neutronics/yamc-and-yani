@@ -124,35 +124,7 @@ impl Tally {
         energy_index: Option<usize>,
         value_type: &str,
     ) -> Result<Vec<Vec<f64>>, String> {
-        let mesh_filter = self.get_mesh_filter().ok_or("Tally has no MeshFilter")?;
-        let mesh = mesh_filter
-            .rectangular_mesh()
-            .ok_or("extract_mesh_slice requires a rectangular mesh")?;
-
-        let ll = mesh.lower_left();
-        let ur = mesh.upper_right();
-        let dim = mesh.shape();
-        let width = mesh.width();
-
-        // Determine fixed axis and (h_size, v_size) for this basis.
-        let (fixed_axis, h_size, _v_size) = Self::slice_geometry(basis, dim)?;
-
-        // Determine which bin along the fixed axis the coordinate falls in.
-        let fixed_dim = dim[fixed_axis];
-        let fixed_ll = ll[fixed_axis];
-        let fixed_ur = ur[fixed_axis];
-        let fixed_width = width[fixed_axis];
-
-        let coord = slice_coord.unwrap_or((fixed_ll + fixed_ur) / 2.0);
-
-        if coord < fixed_ll || coord >= fixed_ur {
-            return Err(format!(
-                "slice_coord {coord:.4} is outside mesh bounds [{fixed_ll:.4}, {fixed_ur:.4})"
-            ));
-        }
-
-        let fixed_index = ((coord - fixed_ll) / fixed_width).floor() as usize;
-        let fixed_index = fixed_index.min(fixed_dim - 1);
+        let bin = self.mesh_slice_bin(basis, slice_coord)?;
 
         // Reuse the multi-slice extractor (single slice) and reshape the
         // flat row-major buffer into the `Vec<Vec<f64>>` grid this
@@ -160,7 +132,7 @@ impl Tally {
         let slices = self.extract_mesh_slices_from(
             result,
             basis,
-            &[fixed_index],
+            &[bin],
             score_index,
             energy_index,
             value_type,
@@ -170,12 +142,33 @@ impl Tally {
             .next()
             .ok_or("extract_mesh_slice produced no slice")?;
 
-        let values_2d = flat
-            .chunks(h_size)
-            .map(|row| row.to_vec())
-            .collect::<Vec<_>>();
+        let dim = self.slice_mesh()?.shape();
+        let (_, h_size, _) = Self::slice_geometry(basis, dim)?;
+        Ok(flat.chunks(h_size).map(<[f64]>::to_vec).collect())
+    }
 
-        Ok(values_2d)
+    /// The rectangular mesh slices are taken from.
+    fn slice_mesh(&self) -> Result<&crate::RegularRectangularMesh, String> {
+        self.get_mesh_filter()
+            .ok_or("Tally has no MeshFilter")?
+            .rectangular_mesh()
+            .ok_or_else(|| "a mesh slice requires a rectangular mesh".to_string())
+    }
+
+    /// The bin a slice parallel to `basis` through `coord`, by default the middle
+    /// of the mesh, takes along the axis normal to it.
+    pub fn mesh_slice_bin(&self, basis: &str, coord: Option<f64>) -> Result<usize, String> {
+        let mesh = self.slice_mesh()?;
+        let (axis, _, _) = Self::slice_geometry(basis, mesh.shape())?;
+        let (low, high) = (mesh.lower_left()[axis], mesh.upper_right()[axis]);
+        let coord = coord.unwrap_or(0.5 * (low + high));
+        if !(low..high).contains(&coord) {
+            return Err(format!(
+                "slice_coord {coord:.4} is outside mesh bounds [{low:.4}, {high:.4})"
+            ));
+        }
+        let bin = ((coord - low) / mesh.width()[axis]).floor() as usize;
+        Ok(bin.min(mesh.shape()[axis] - 1))
     }
 
     /// Resolve the slice geometry for a basis plane: the fixed axis index
@@ -242,10 +235,7 @@ impl Tally {
         energy_index: Option<usize>,
         value_type: &str,
     ) -> Result<Vec<(usize, Vec<f64>)>, String> {
-        let mesh_filter = self.get_mesh_filter().ok_or("Tally has no MeshFilter")?;
-        let mesh = mesh_filter
-            .rectangular_mesh()
-            .ok_or("extract_mesh_slices requires a rectangular mesh")?;
+        let mesh = self.slice_mesh()?;
         let dim = mesh.shape();
 
         let (fixed_axis, h_size, v_size) = Self::slice_geometry(basis, dim)?;

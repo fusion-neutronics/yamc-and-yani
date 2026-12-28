@@ -4,6 +4,22 @@ use crate::geometry::Geometry;
 use yamc_geo::cell::GeoCell;
 use yamc_geo::geometry::CsgGeometry;
 
+/// The ids of `cell` and of its material, as plots and voxel grids give them:
+/// -1 for one that is unset, and for the material of a void cell.
+pub fn cell_and_material_ids(
+    cell: &crate::geometry::cell::Cell,
+    materials: &[std::sync::Arc<yamc_materials::material::Material>],
+) -> [i32; 2] {
+    let material = cell
+        .material_idx
+        .and_then(|i| materials.get(i as usize))
+        .and_then(|m| m.get_material_id());
+    [
+        cell.cell_id.map_or(-1, |id| id as i32),
+        material.map_or(-1, |id| id as i32),
+    ]
+}
+
 /// Convert a transport-ready Geometry to a serializable CsgGeometry.
 ///
 /// Extracts cell_id, material_id, names, and region from each cell.
@@ -23,12 +39,10 @@ pub fn cell_to_geo_cell(
     materials: &[std::sync::Arc<yamc_materials::material::Material>],
 ) -> GeoCell {
     let mat = cell.material_idx.and_then(|i| materials.get(i as usize));
+    let [cell_id, material_id] = cell_and_material_ids(cell, materials);
     GeoCell {
-        cell_id: cell.cell_id.map(|id| id as i32).unwrap_or(-1),
-        material_id: mat
-            .and_then(|m| m.get_material_id())
-            .map(|id| id as i32)
-            .unwrap_or(-1),
+        cell_id,
+        material_id,
         name: cell.name.clone(),
         material_name: mat.and_then(|m| m.get_name().map(|n| n.to_string())),
         region: cell.region.clone(),
@@ -47,14 +61,10 @@ pub fn mesh_geometry_to_geo_mesh(mesh: &crate::geometry::mesh::MeshGeometry) -> 
     let mut volumes = Vec::with_capacity(num_volumes);
     for vol_id in 0..num_volumes {
         let cell = &mesh.cells[vol_id];
-        let cell_id = cell.cell_id.map(|id| id as i32).unwrap_or(-1);
+        let [cell_id, material_id] = cell_and_material_ids(cell, &mesh.materials);
         let mat = cell
             .material_idx
             .and_then(|i| mesh.materials.get(i as usize));
-        let material_id = mat
-            .and_then(|m| m.get_material_id())
-            .map(|id| id as i32)
-            .unwrap_or(-1);
         let material_name = mat.and_then(|m| m.get_name().map(|n| n.to_string()));
 
         // The triangles bounding this volume: the viewer places points by
@@ -89,12 +99,7 @@ pub fn mesh_geometry_to_geo_mesh(mesh: &crate::geometry::mesh::MeshGeometry) -> 
         });
     }
 
-    let bb = &topo.global_aabb;
-    yamc_geo::GeoMesh {
-        volumes,
-        global_min: [bb[0], bb[1], bb[2]],
-        global_max: [bb[3], bb[4], bb[5]],
-    }
+    yamc_geo::GeoMesh { volumes }
 }
 
 #[cfg(test)]
@@ -135,8 +140,8 @@ mod tests {
         assert_eq!(geo.name.as_deref(), Some("ball"));
         assert_eq!(geo.material_name.as_deref(), Some("water"));
         // The region is carried over intact.
-        assert!(geo.contains((0.0, 0.0, 0.0)));
-        assert!(!geo.contains((5.0, 0.0, 0.0)));
+        assert!(geo.region.contains((0.0, 0.0, 0.0)));
+        assert!(!geo.region.contains((5.0, 0.0, 0.0)));
     }
 
     #[test]

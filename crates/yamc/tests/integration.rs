@@ -266,8 +266,6 @@ mod o16_negative_kerma_heating;
 mod option_matrix;
 #[path = "photon_heating_estimators_agree.rs"]
 mod photon_heating_estimators_agree;
-#[path = "plot.rs"]
-mod plot;
 #[path = "reaction_product.rs"]
 mod reaction_product;
 #[path = "replica_weights.rs"]

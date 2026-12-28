@@ -1021,6 +1021,13 @@ impl MeshGeometry {
         self.locate_cell(point, usize::MAX)
     }
 
+    /// The ids of the cell at `point` and of its material, -1 for none.
+    pub fn ids_at(&self, point: (f64, f64, f64)) -> [i32; 2] {
+        self.find_cell_index(point).map_or([-1; 2], |index| {
+            crate::geometry::conversion::cell_and_material_ids(&self.cells[index], &self.materials)
+        })
+    }
+
     /// The cell containing `point`, asking `hint` (the cell the particle was
     /// last in) first. A point in no volume, inside the mesh's bounding box or
     /// outside it, is in the implicit complement: leaving the geometry is

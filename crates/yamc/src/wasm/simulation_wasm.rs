@@ -39,6 +39,7 @@ use std::sync::{Arc, RwLock};
 
 use wasm_bindgen::prelude::*;
 
+use yamc_geo::{Basis, Resolution, SliceGrid};
 use yamc_nuclide::in_memory_storage::InMemoryStorage;
 use yamc_nuclide::storage;
 
@@ -56,29 +57,46 @@ pub struct WasmSimulation {
     model: Arc<RwLock<Option<Model>>>,
 }
 
-/// The CSG geometry of a loaded model, or the reason the wasm viewer cannot
-/// use it: mesh-backed models do not plot in the browser yet.
-///
-/// One place for the four viewer entry points that need it. Without the
-/// `mesh` feature the enum has one variant and clippy would rather see a
-/// `let`, but the second arm is exactly what exists under that feature.
-#[allow(clippy::infallible_destructuring_match)]
+/// The model's CSG geometry, or why `what` cannot use it: mesh-backed models do
+/// not plot in the browser yet.
+#[cfg_attr(
+    not(feature = "mesh"),
+    allow(clippy::unnecessary_wraps, unused_variables)
+)]
 fn csg_geometry<'a>(
     model: &'a Model,
     what: &str,
 ) -> Result<&'a crate::geometry::csg::Geometry, String> {
-    let geom = match &model.geometry {
-        GeometryKind::Csg(g) => g,
+    match &model.geometry {
+        GeometryKind::Csg(g) => Ok(g),
         #[cfg(feature = "mesh")]
-        GeometryKind::Mesh(_) => {
-            return Err(format!(
-                "{what}: mesh-geometry models are not supported in the wasm viewer yet"
-            ));
-        }
-    };
-    let _ = what;
-    Ok(geom)
+        GeometryKind::Mesh(_) => Err(format!(
+            "{what}: mesh-geometry models are not supported in the wasm viewer yet"
+        )),
+    }
 }
+
+/// `geometry` as a plot page holds it.
+fn plot_geometry(geometry: &crate::geometry::csg::Geometry) -> yamc_plot::PlotGeometry {
+    yamc_plot::PlotGeometry::csg(
+        &crate::geometry::conversion::geometry_to_csg(geometry),
+        geometry.has_bodies(),
+    )
+}
+
+/// A JSON argument object; an empty string stands for an empty one.
+fn parse_params<T: Default + serde::de::DeserializeOwned>(
+    json: &str,
+    what: &str,
+) -> Result<T, String> {
+    if json.trim().is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_str(json).map_err(|e| format!("{what} params: {e}"))
+}
+
+/// Pixels a slice is sampled at for the first view of a page.
+const PLOT_PIXELS: usize = 40_000;
 
 #[wasm_bindgen]
 impl WasmSimulation {
@@ -193,106 +211,7 @@ impl WasmSimulation {
             .join(",")
     }
 
-    // --- Geometry plotting API (used by the in-browser viewer) ---
-    //
-    // These four entries let the JS host drive the same interactive plot
-    // the Python `model.plot()` flow produces, refreshed from the *currently
-    // loaded* model. The viewer JS expects raw slice data + bounding box +
-    // CsgGeometry JSON; this returns exactly those shapes so the shared
-    // `yamc-plot::VIEWER_JS` can mount once and refresh on every Apply.
-
-    /// Sample a 2D slice through the loaded model's geometry.
-    ///
-    /// `params_json` accepts:
-    /// ```json
-    /// { "origin":  [ox, oy, oz],
-    ///   "width":   [wh, wv],
-    ///   "pixels":  [ph, pv],
-    ///   "basis":   "xy" | "xz" | "yz" }
-    /// ```
-    ///
-    /// Returns an interleaved `[cell_id, mat_id, cell_id, mat_id, ...]`
-    /// flat `Vec<i32>` of length `ph * pv * 2`, rows top-to-bottom. `-1`
-    /// for void cells / material-less cells. Matches the wire format the
-    /// inline `JsCsgPlotter.sampleGrid(...)` produces, so the same
-    /// viewer JS consumes both.
-    #[wasm_bindgen(js_name = sampleSlice)]
-    pub fn sample_slice(&self, params_json: String) -> Result<Vec<i32>, String> {
-        #[derive(serde::Deserialize)]
-        struct Params {
-            origin: [f64; 3],
-            width: [f64; 2],
-            pixels: [usize; 2],
-            basis: String,
-        }
-        let p: Params = serde_json::from_str(&params_json)
-            .map_err(|e| format!("sampleSlice params JSON: {e}"))?;
-
-        let model = self.model.read().unwrap_or_else(|p| p.into_inner());
-        let model = model
-            .as_ref()
-            .ok_or_else(|| "no model loaded -- call load_model_json first".to_string())?;
-        let geom = csg_geometry(model, "sampleSlice")?;
-
-        let (cells, mats) = geom.sample_slice(
-            (p.origin[0], p.origin[1], p.origin[2]),
-            (p.width[0], p.width[1]),
-            (p.pixels[0], p.pixels[1]),
-            &p.basis,
-        );
-
-        // Flatten to [cell, mat, cell, mat, ...] row-by-row. Rows come back
-        // bottom-to-top from sample_slice; the viewer JS expects top-to-bottom,
-        // so reverse the outer iteration (matches `to_presampled_grid` in
-        // yamc-python).
-        let ph = p.pixels[0];
-        let pv = p.pixels[1];
-        let mut out = Vec::with_capacity(ph * pv * 2);
-        for row in (0..pv).rev() {
-            let crow = &cells[row];
-            let mrow = &mats[row];
-            for col in 0..ph {
-                out.push(crow[col]);
-                out.push(mrow[col]);
-            }
-        }
-        Ok(out)
-    }
-
-    /// Bounding box of the loaded geometry as `[cx, cy, cz, wx, wy, wz]`
-    /// (center + widths in cm). Used by the JS viewer to seed initial view
-    /// origin/width and to scale wheel-zoom step size.
-    #[wasm_bindgen(js_name = boundingBox)]
-    pub fn bounding_box(&self) -> Result<Vec<f64>, String> {
-        let model = self.model.read().unwrap_or_else(|p| p.into_inner());
-        let model = model
-            .as_ref()
-            .ok_or_else(|| "no model loaded".to_string())?;
-        let geom = csg_geometry(model, "boundingBox")?;
-        let bb = geom.bounding_box();
-        let cx = 0.5 * (bb.lower_left[0] + bb.upper_right[0]);
-        let cy = 0.5 * (bb.lower_left[1] + bb.upper_right[1]);
-        let cz = 0.5 * (bb.lower_left[2] + bb.upper_right[2]);
-        let wx = bb.upper_right[0] - bb.lower_left[0];
-        let wy = bb.upper_right[1] - bb.lower_left[1];
-        let wz = bb.upper_right[2] - bb.lower_left[2];
-        Ok(vec![cx, cy, cz, wx, wy, wz])
-    }
-
-    /// CsgGeometry JSON for the *visualization* -- same shape Python's
-    /// `model.plot()` embeds as `GEOMETRY_JSON`. Lets the JS viewer build
-    /// its cell/material name maps + legend from the currently loaded
-    /// model. Errors if no model is loaded or the model is mesh-backed.
-    #[wasm_bindgen(js_name = geometryJson)]
-    pub fn geometry_json(&self) -> Result<String, String> {
-        let model = self.model.read().unwrap_or_else(|p| p.into_inner());
-        let model = model
-            .as_ref()
-            .ok_or_else(|| "no model loaded".to_string())?;
-        let geom = csg_geometry(model, "geometryJson")?;
-        let csg = crate::geometry::conversion::geometry_to_csg(geom);
-        serde_json::to_string(&csg).map_err(|e| format!("geometry_to_csg serialize: {e}"))
-    }
+    // --- Plotting API ---
 
     /// Build the full interactive-viewer HTML for the currently loaded
     /// model -- same shape Python's `model.plot()._repr_html_()` produces.
@@ -300,173 +219,51 @@ impl WasmSimulation {
     /// `plotHtml` and rewrites `iframe.srcdoc` so the viewer reflects the
     /// post-edit geometry/source.
     ///
-    /// `params_json` accepts an optional initial view spec -- same keys as
-    /// `sampleSlice` (`origin`, `width`, `pixels`, `basis`). Empty / "{}"
-    /// auto-fits to the model's bounding box.
+    /// `params_json` may give the first view: `origin` (3 numbers), `width` (2)
+    /// and `basis` ("xy", "xz" or "yz"). An empty string or "{}" shows the whole
+    /// geometry.
     #[wasm_bindgen(js_name = plotHtml)]
     pub fn plot_html(&self, params_json: String) -> Result<String, String> {
         #[derive(serde::Deserialize, Default)]
         struct Params {
             origin: Option<[f64; 3]>,
             width: Option<[f64; 2]>,
-            pixels: Option<[usize; 2]>,
             basis: Option<String>,
         }
-        let p: Params = if params_json.trim().is_empty() {
-            Params::default()
-        } else {
-            serde_json::from_str(&params_json).map_err(|e| format!("plotHtml params: {e}"))?
-        };
-
+        let p: Params = parse_params(&params_json, "plotHtml")?;
         let model = self.model.read().unwrap_or_else(|p| p.into_inner());
-        let model = model
-            .as_ref()
-            .ok_or_else(|| "no model loaded".to_string())?;
-        let geom = csg_geometry(model, "plotHtml")?;
-        let csg = crate::geometry::conversion::geometry_to_csg(geom);
-        let geometry_json =
-            serde_json::to_string(&csg).map_err(|e| format!("geometry_to_csg serialize: {e}"))?;
-
-        // Auto-fit view if caller passed nothing. Matches the defaults
-        // Python's `model.plot()` uses (see yamc-python::id_map_helper::
-        // parse_sample_slice_params): center on bbox.center, width on
-        // bbox.width along the chosen basis, 40 000 total pixels with
-        // aspect ratio derived from width.
-        let bb = geom.bounding_box();
-        let bb_width = bb.width();
-        let wx = bb_width[0].max(1.0);
-        let wy = bb_width[1].max(1.0);
-        let wz = bb_width[2].max(1.0);
-        let basis = p.basis.unwrap_or_else(|| "xy".to_string());
-        let origin = p.origin.unwrap_or_else(|| bb.center());
-        let (def_h, def_v) = match basis.as_str() {
-            "xz" => (wx, wz),
-            "yz" => (wy, wz),
-            _ => (wx, wy),
-        };
-        let width = p.width.unwrap_or([def_h, def_v]);
-        let pixels = p.pixels.unwrap_or_else(|| {
-            // 40 000 default total, split by aspect ratio (same as Python).
-            let aspect = width[0] / width[1];
-            let pv = (40_000.0 / aspect).sqrt();
-            let ph = (40_000.0 / pv) as usize;
-            [ph, pv as usize]
-        });
-        let total_pixels = pixels[0] * pixels[1];
-
-        // Build cell + material name maps the same way Python does:
-        // iterate the CsgGeometry's cells (NOT geom.materials) so an
-        // unreferenced material doesn't sneak into the legend, and the
-        // material_name carries through cell_to_geo_cell's lookup logic.
-        let mut cell_names = std::collections::HashMap::new();
-        let mut material_names = std::collections::HashMap::new();
-        for cell in &csg.cells {
-            if let Some(ref n) = cell.name {
-                cell_names.insert(cell.cell_id, n.clone());
-            }
-            if cell.material_id != -1
-                && let Some(ref name) = cell.material_name
-            {
-                material_names.insert(cell.material_id, name.clone());
-            }
-        }
-
-        // Optional source-distribution JSON -- viewer.js draws the source
-        // overlay when this is non-null. Shape must match what the Python
-        // `model.plot()` path emits (see yamc-python::model::plot):
-        //   {"sources": [{"strength": ..., "spatial": ..., "energy": ...}, ...]}
-        // Anything else and the viewer's inline sampler returns no points,
-        // which is why "I don't see the source" was the first symptom.
-        let source_dist_json = if !model.sources.is_empty() {
-            let entries: Vec<serde_json::Value> = model
-                .sources
-                .iter()
-                .filter_map(|ps| ps.source())
-                .map(|src| {
-                    serde_json::json!({
-                        "strength": src.strength,
-                        "spatial": &src.space,
-                        "energy": &src.energy,
-                    })
-                })
-                .collect();
-            serde_json::to_string(&serde_json::json!({ "sources": entries })).ok()
-        } else {
-            None
-        };
-
+        let model = model.as_ref().ok_or("no model loaded")?;
+        let geometry = csg_geometry(model, "plotHtml")?;
+        let bbox = geometry.bounding_box();
+        let view = SliceGrid::fit(
+            p.basis.as_deref().unwrap_or("xy").parse()?,
+            &bbox,
+            p.origin,
+            p.width,
+            Resolution::Total(PLOT_PIXELS),
+        )?;
+        let sources = model.source_distributions();
         let params = yamc_plot::InteractiveViewParams {
-            origin: (origin[0], origin[1], origin[2]),
-            width: (width[0], width[1]),
-            total_pixels,
-            basis: basis.clone(),
-            // Match Python `model.plot()`'s default (color_by="cell").
-            // For the editor's two-cell demos "material" looks identical,
-            // but a single-material multi-cell model is only visually
-            // distinct under "cell".
+            view,
             color_by: "cell".into(),
             outline: Some("cell".into()),
             axis_units: "cm".into(),
-            bbox_widths: [wx, wy, wz],
-            outline_color: "#000000".into(),
-            outline_thickness: 1,
-            // Editor specifically wants the source visible by default --
-            // Python's `model.plot()` defaults to None (hidden), but a
-            // recipient opening an exported HTML needs to see the source
-            // to understand the geometry. The checkbox is still toggleable.
-            n_samples: if model.sources.is_empty() {
-                None
-            } else {
-                Some(1000)
+            bbox_widths: bbox.width(),
+            colors: Default::default(),
+            contour: Default::default(),
+            // Shown from the start: whoever opens an exported page needs to see
+            // where the source is to understand the geometry.
+            source: yamc_plot::SourceParams {
+                n_samples: sources.is_some().then_some(1000),
+                ..Default::default()
             },
-            plane_tolerance: 1.0,
-            source_color: "#ff0000".into(),
-            source_size: 3,
         };
-
-        let surface_table = yamc_plot::build_surface_table(&csg);
-
-        // Pre-sample the initial view so the viewer can paint the
-        // colormap immediately instead of running its JS per-pixel
-        // cell-finder on first render. The grid is base64-i32-pairs
-        // (`grid.data.len() = ph * pv * 2` ints), so for the default
-        // 200×200 view it's ~320 KB inlined in the HTML. Big save in
-        // time-to-first-paint for multi-cell / many-surface models.
-        let (cells, mats) = geom.sample_slice(
-            (origin[0], origin[1], origin[2]),
-            (width[0], width[1]),
-            (pixels[0], pixels[1]),
-            &basis,
-        );
-        let mut presampled_data = Vec::with_capacity(pixels[0] * pixels[1] * 2);
-        // sample_slice rows are bottom-to-top; viewer expects top-to-bottom.
-        for row in (0..pixels[1]).rev() {
-            for col in 0..pixels[0] {
-                presampled_data.push(cells[row][col]);
-                presampled_data.push(mats[row][col]);
-            }
-        }
-        let presampled = yamc_plot::PresampledGrid {
-            data: presampled_data,
-            ph: pixels[0],
-            pv: pixels[1],
-        };
-
+        let rendered = yamc_plot::PresampledGrid::sample(&view, |point| geometry.ids_at(point));
         Ok(yamc_plot::build_interactive_html(
-            &geometry_json,
-            "csg",
-            None,
+            &plot_geometry(geometry),
             &params,
-            &cell_names,
-            &material_names,
-            None,
-            source_dist_json.as_deref(),
-            Some(&presampled),
-            // The wasm path rejects mesh-geometry models and cannot load a
-            // model with bodies at all (bodies do not round-trip from JSON), so
-            // there is never a body to render here.
-            false,
-            Some(&surface_table),
+            sources.as_ref(),
+            &rendered,
         ))
     }
 
@@ -497,12 +294,8 @@ impl WasmSimulation {
             #[serde(default)]
             outline: Option<String>,
         }
-        let p: Params = if params_json.trim().is_empty() {
-            Params::default()
-        } else {
-            serde_json::from_str(&params_json).map_err(|e| format!("tallyPlotHtml params: {e}"))?
-        };
-        let basis = p.basis.unwrap_or_else(|| "xz".to_string());
+        let p: Params = parse_params(&params_json, "tallyPlotHtml")?;
+        let basis: Basis = p.basis.as_deref().unwrap_or("xz").parse()?;
         let outline = p.outline.unwrap_or_else(|| "cell".to_string());
 
         let model = self.model.read().unwrap_or_else(|p| p.into_inner());
@@ -525,175 +318,48 @@ impl WasmSimulation {
                 ));
             }
         };
-        let ll = mesh.lower_left();
-        let ur = mesh.upper_right();
-        let dim = mesh.shape();
-        let width = mesh.width();
-
-        let fixed_axis = match basis.as_str() {
-            "xy" => 2,
-            "xz" => 1,
-            "yz" => 0,
-            other => return Err(format!("invalid basis '{other}'")),
+        let mesh = yamc_plot::MeshMeta {
+            lower_left: mesh.lower_left(),
+            upper_right: mesh.upper_right(),
+            shape: mesh.shape(),
+            width: mesh.width(),
         };
-        let fixed_dim = dim[fixed_axis];
-        // Embed every slice along the perpendicular axis -- same default
-        // Python's tally.plot(slices="all") uses.
-        let slice_indices: Vec<usize> = (0..fixed_dim).collect();
-
-        let mean_slices = tally
-            .extract_mesh_slices(&basis, &slice_indices, p.score_index, None, "mean")
-            .map_err(|e| format!("extract_mesh_slices(mean): {e}"))?;
-        let std_slices = tally
-            .extract_mesh_slices(
-                &basis,
-                &slice_indices,
-                p.score_index,
-                None,
-                "standard_deviation",
-            )
-            .map_err(|e| format!("extract_mesh_slices(std): {e}"))?;
-        let rel_slices = tally
-            .extract_mesh_slices(
-                &basis,
-                &slice_indices,
-                p.score_index,
-                None,
-                "relative_error",
-            )
-            .map_err(|e| format!("extract_mesh_slices(rel): {e}"))?;
-
-        let embedded_slices: Vec<yamc_plot::EmbeddedSlice> = mean_slices
-            .into_iter()
-            .map(|(bin_index, data)| yamc_plot::EmbeddedSlice {
-                basis: basis.clone(),
-                bin_index,
-                data,
-            })
-            .collect();
-        let extra_values = vec![
-            yamc_plot::ExtraValueSlices {
-                value_name: "standard_deviation".into(),
-                slices: std_slices
-                    .into_iter()
-                    .map(|(b, d)| yamc_plot::EmbeddedSlice {
-                        basis: basis.clone(),
-                        bin_index: b,
-                        data: d,
-                    })
-                    .collect(),
-            },
-            yamc_plot::ExtraValueSlices {
-                value_name: "relative_error".into(),
-                slices: rel_slices
-                    .into_iter()
-                    .map(|(b, d)| yamc_plot::EmbeddedSlice {
-                        basis: basis.clone(),
-                        bin_index: b,
-                        data: d,
-                    })
-                    .collect(),
-            },
-        ];
-
-        let mesh_meta = yamc_plot::MeshMeta {
-            lower_left: ll,
-            upper_right: ur,
-            shape: dim,
-            width,
+        // Every slice, as Python's tally.plot(slices="all").
+        let bins: Vec<usize> = (0..mesh.shape[basis.axes()[2]]).collect();
+        let values = |name: &str| {
+            tally
+                .extract_mesh_slices(basis.name(), &bins, p.score_index, None, name)
+                .map(|slices| yamc_plot::ValueSlices {
+                    name: name.to_string(),
+                    slices,
+                })
+                .map_err(|e| format!("extract_mesh_slices({name}): {e}"))
         };
-
-        // Geometry overlay -- same plumbing plotHtml uses.
-        let (geometry_json, cell_names, material_names, surface_table) = match &model.geometry {
-            GeometryKind::Csg(g) => {
-                let csg = crate::geometry::conversion::geometry_to_csg(g);
-                let mut cn = std::collections::HashMap::new();
-                let mut mn = std::collections::HashMap::new();
-                for cell in &csg.cells {
-                    if let Some(ref n) = cell.name {
-                        cn.insert(cell.cell_id, n.clone());
-                    }
-                    if cell.material_id != -1
-                        && let Some(ref name) = cell.material_name
-                    {
-                        mn.insert(cell.material_id, name.clone());
-                    }
-                }
-                let table = yamc_plot::build_surface_table(&csg);
-                (
-                    Some(serde_json::to_string(&csg).unwrap_or_default()),
-                    cn,
-                    mn,
-                    Some(table),
-                )
-            }
-            #[cfg(feature = "mesh")]
-            GeometryKind::Mesh(_) => {
-                return Err("mesh-geometry tally overlay not supported in wasm yet".into());
-            }
-        };
-
-        let initial_slice_index = slice_indices[0].min(fixed_dim - 1);
-        let tally_params = yamc_plot::InteractiveTallyParams {
-            initial_basis: basis.clone(),
-            initial_slice_index,
+        let geometry = csg_geometry(model, "tallyPlotHtml")?;
+        let params = yamc_plot::InteractiveTallyParams {
+            basis,
+            slice: 0,
             colorscale: "Viridis".into(),
             log_scale: true,
-            outline: if outline == "none" {
-                None
-            } else {
-                Some(outline)
-            },
-            outline_color: "#000000".into(),
-            outline_thickness: 1,
+            outline: (outline != "none").then_some(outline),
+            contour: Default::default(),
             axis_units: "cm".into(),
-            outline_pixels: 40_000,
+            outline_pixels: PLOT_PIXELS,
             title: tally.name.clone().unwrap_or_else(|| "tally".to_string()),
             colorbar_title: "value".into(),
             colorbar_auto: false,
             scaling_factor: 1.0,
             font_size: 18,
             show_colorbar: true,
-            display_value: "mean".into(),
         };
-
         Ok(yamc_plot::build_interactive_tally_html(
-            geometry_json.as_deref(),
-            Some("csg"),
+            Some(&plot_geometry(geometry)),
+            &mesh,
+            &values("mean")?,
+            &[values("standard_deviation")?, values("relative_error")?],
+            &params,
             None,
-            &mesh_meta,
-            &embedded_slices,
-            &extra_values,
-            &tally_params,
-            &cell_names,
-            &material_names,
-            None,
-            surface_table.as_deref(),
         ))
-    }
-
-    /// Sample `n` source-particle positions using the loaded model's source
-    /// distribution. Returns a flat `[x0,y0,z0, x1,y1,z1, ...]` of length
-    /// `n * 3`. Drives the JS viewer's source-overlay dot cloud -- using the
-    /// real Rust sampler avoids the drift the inline JS sampler warns about.
-    #[wasm_bindgen(js_name = sampleSourcePoints)]
-    pub fn sample_source_points(&self, n: u32, seed: u64) -> Result<Vec<f64>, String> {
-        use rand::rngs::StdRng;
-        use rand::SeedableRng;
-        let model = self.model.read().unwrap_or_else(|p| p.into_inner());
-        let model = model
-            .as_ref()
-            .ok_or_else(|| "no model loaded".to_string())?;
-        let mut rng = StdRng::seed_from_u64(seed);
-        let mut out = Vec::with_capacity(n as usize * 3);
-        let selector = yamc_source::source::SourceSelector::new(&model.sources);
-        for _ in 0..n {
-            let particle = model.sample_source_with(&selector, &mut rng);
-            out.push(particle.position[0]);
-            out.push(particle.position[1]);
-            out.push(particle.position[2]);
-        }
-        Ok(out)
     }
 
     /// Run the loaded model. `particles`, `batches`, `seed` override the

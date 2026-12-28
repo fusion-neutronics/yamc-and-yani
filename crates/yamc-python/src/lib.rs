@@ -20,9 +20,9 @@ use yani_python::stub::gen_stub_pyfunction;
 
 pub mod geometry;
 pub mod hdf5_writer;
-pub mod id_map_helper;
 pub mod lost_particle;
 pub mod simulation;
+pub mod slice;
 pub mod tally;
 
 // The transmutation-side bindings live in `yani-python` so the standalone
@@ -137,8 +137,8 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<geometry::PyCellOverlap>()?;
     m.add_class::<geometry::PyOverlapReport>()?;
     m.add_class::<geometry::PyBoundingBox>()?;
-    m.add_class::<id_map_helper::PyGeometrySliceData>()?;
-    m.add_class::<id_map_helper::PyVoxelData>()?;
+    m.add_class::<slice::PyGeometrySliceData>()?;
+    m.add_class::<slice::PyVoxelData>()?;
     m.add_class::<tally::PyMeshSliceData>()?;
     m.add_class::<ui::PyInteractivePlot>()?;
     m.add_class::<ui::PyInteractiveTallyPlot>()?;

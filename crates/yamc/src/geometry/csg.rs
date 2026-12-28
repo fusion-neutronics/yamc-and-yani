@@ -1,5 +1,4 @@
 use crate::geometry::cell::{Cell, CellSerde};
-use rayon::prelude::*;
 use std::collections::HashSet;
 use std::sync::Arc; // Used for surface deduplication
 use yamc_geo::Bvh;
@@ -890,96 +889,10 @@ impl Geometry {
         })
     }
 
-    /// Generate 2D maps of cell IDs and material IDs for a slice through the geometry.
-    ///
-    /// # Arguments
-    /// * `origin` - Center point of the plot (x, y, z)
-    /// * `width` - Width of the plot in each basis direction (width_h, width_v)
-    /// * `pixels` - Number of pixels in each direction (pixels_h, pixels_v)
-    /// * `basis` - The plane to slice: "xy", "xz", or "yz"
-    ///
-    /// # Returns
-    /// A tuple of (cell_ids, material_ids) where each is a `Vec<Vec<i32>>`.
-    /// - The outer Vec corresponds to the vertical axis (y for "xy", z for "xz"/"yz")
-    /// - The inner Vec corresponds to the horizontal axis (x for "xy"/"xz", y for "yz")
-    /// - A value of -1 indicates no cell was found at that location
-    /// - Material ID is -1 for void cells (cells without materials)
-    pub fn sample_slice(
-        &self,
-        origin: (f64, f64, f64),
-        width: (f64, f64),
-        pixels: (usize, usize),
-        basis: &str,
-    ) -> (Vec<Vec<i32>>, Vec<Vec<i32>>) {
-        let (pixels_h, pixels_v) = pixels;
-        let (width_h, width_v) = width;
-
-        // Calculate lower-left corner from origin and width
-        let half_width_h = width_h / 2.0;
-        let half_width_v = width_v / 2.0;
-
-        // Create coordinate arrays centered on origin
-        let h_vals: Vec<f64> = (0..pixels_h)
-            .map(|i| {
-                if pixels_h > 1 {
-                    -half_width_h + width_h * (i as f64) / ((pixels_h - 1) as f64)
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-
-        let v_vals: Vec<f64> = (0..pixels_v)
-            .map(|i| {
-                if pixels_v > 1 {
-                    -half_width_v + width_v * (i as f64) / ((pixels_v - 1) as f64)
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-
-        // Basis code: 0=xy, 1=xz, 2=yz; anything else yields all-(-1) grids,
-        // matching the previous behavior of `_ => continue`.
-        let basis_code: i32 = match basis {
-            "xy" => 0,
-            "xz" => 1,
-            "yz" => 2,
-            _ => {
-                return (
-                    vec![vec![-1i32; pixels_h]; pixels_v],
-                    vec![vec![-1i32; pixels_h]; pixels_v],
-                );
-            }
-        };
-
-        // Fill the grid row-by-row in parallel. Each row is independent
-        // (pure reads on &self, disjoint output Vecs).
-        let (cell_ids, material_ids): (Vec<Vec<i32>>, Vec<Vec<i32>>) = v_vals
-            .par_iter()
-            .map(|&v| {
-                let mut row_cells = vec![-1i32; pixels_h];
-                let mut row_materials = vec![-1i32; pixels_h];
-                for (j, &h) in h_vals.iter().enumerate() {
-                    let point = match basis_code {
-                        0 => (origin.0 + h, origin.1 + v, origin.2),
-                        1 => (origin.0 + h, origin.1, origin.2 + v),
-                        _ => (origin.0, origin.1 + h, origin.2 + v),
-                    };
-                    if let Some(cell) = self.find_cell(point) {
-                        row_cells[j] = cell.cell_id.map(|id| id as i32).unwrap_or(-1);
-                        row_materials[j] = cell
-                            .material_idx
-                            .and_then(|mi| self.materials.get(mi as usize))
-                            .and_then(|m| m.get_material_id())
-                            .map(|id| id as i32)
-                            .unwrap_or(-1);
-                    }
-                }
-                (row_cells, row_materials)
-            })
-            .unzip();
-
-        (cell_ids, material_ids)
+    /// The ids of the cell at `point` and of its material, -1 for none.
+    pub fn ids_at(&self, point: (f64, f64, f64)) -> [i32; 2] {
+        self.find_cell(point).map_or([-1; 2], |cell| {
+            crate::geometry::conversion::cell_and_material_ids(cell, &self.materials)
+        })
     }
 }

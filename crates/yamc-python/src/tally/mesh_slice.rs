@@ -18,51 +18,23 @@ pub(crate) fn mesh_error(message: String) -> PyErr {
 /// Rich return type for ``Tally.extract_mesh_slice()`` and
 /// ``TallyResult.extract_mesh_slice()``.
 ///
-/// Behaves like a 2D list of floats for backward compatibility
-/// (``np.array(tally.extract_mesh_slice(...))`` still works), while also
-/// exposing coordinate metadata for matplotlib plotting.
+/// Carries the voxel edges and axis labels a matplotlib plot needs beside the
+/// ``values``, a 2D list of floats by rows from the bottom.
+/// ``np.array(tally.extract_mesh_slice(...))`` gives them as an array.
 #[gen_stub_pyclass]
-#[pyclass(module = "yamc._core", name = "MeshSliceData")]
+#[pyclass(module = "yamc._core", name = "MeshSliceData", get_all)]
 pub struct PyMeshSliceData {
-    #[pyo3(get)]
     pub values: Vec<Vec<f64>>,
-    #[pyo3(get)]
     pub h_edges: Vec<f64>,
-    #[pyo3(get)]
     pub v_edges: Vec<f64>,
-    #[pyo3(get)]
     pub extent: (f64, f64, f64, f64),
-    #[pyo3(get)]
-    pub h_label: String,
-    #[pyo3(get)]
-    pub v_label: String,
+    pub h_label: &'static str,
+    pub v_label: &'static str,
 }
 
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyMeshSliceData {
-    /// Backward compatibility: ``np.array(tally.extract_mesh_slice(...))`` works.
-    fn __len__(&self) -> usize {
-        self.values.len()
-    }
-
-    fn __getitem__(&self, idx: isize) -> PyResult<Vec<f64>> {
-        let len = self.values.len() as isize;
-        let i = if idx < 0 { idx + len } else { idx };
-        if i < 0 || i >= len {
-            return Err(pyo3::exceptions::PyIndexError::new_err(
-                "index out of range",
-            ));
-        }
-        Ok(self.values[i as usize].clone())
-    }
-
-    fn __iter__(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        use pyo3::types::PyList;
-        let list = PyList::new(py, &slf.values)?;
-        list.call_method0("__iter__").map(|it| it.into())
-    }
-
     /// Support ``np.array(mesh_slice_data)`` → 2D array of values.
     #[pyo3(signature = (dtype=None, copy=None))]
     fn __array__(
@@ -99,7 +71,6 @@ pub(crate) fn mesh_slice_data(
     values: Vec<Vec<f64>>,
     basis: &str,
 ) -> PyResult<PyMeshSliceData> {
-    use crate::id_map_helper::basis_axes;
     let mesh_filter = tally.get_mesh_filter().ok_or_else(|| {
         pyo3::exceptions::PyValueError::new_err(
             "tally has no mesh (pass mesh= to the Tally constructor)",
@@ -108,23 +79,20 @@ pub(crate) fn mesh_slice_data(
     let mesh = mesh_filter.rectangular_mesh().ok_or_else(|| {
         pyo3::exceptions::PyValueError::new_err("mesh slice plotting requires a rectangular mesh")
     })?;
-    let (h_idx, v_idx, _, h_label, v_label, _) =
-        basis_axes(basis).map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let basis: yamc::geo::Basis = basis
+        .parse()
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let [h, v, _] = basis.axes();
+    let [h_label, v_label, _] = basis.labels();
     let edges = mesh.edges();
-    let (h_edges, v_edges) = (edges[h_idx].clone(), edges[v_idx].clone());
-    let extent = (
-        h_edges[0],
-        h_edges[h_edges.len() - 1],
-        v_edges[0],
-        v_edges[v_edges.len() - 1],
-    );
+    let (h_edges, v_edges) = (edges[h].clone(), edges[v].clone());
     Ok(PyMeshSliceData {
         values,
+        extent: crate::slice::extent(&h_edges, &v_edges),
         h_edges,
         v_edges,
-        extent,
-        h_label: h_label.to_string(),
-        v_label: v_label.to_string(),
+        h_label,
+        v_label,
     })
 }
 

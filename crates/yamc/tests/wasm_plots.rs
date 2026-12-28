@@ -1,8 +1,5 @@
-//! End-to-end check of the wasm-bindgen geometry-plot API
-//! (`sampleSlice`, `boundingBox`, `geometryJson`, `sampleSourcePoints`)
-//! on a native target. These methods drive the in-browser interactive
-//! viewer in commit C5; this test locks down the wire format so changes
-//! that quietly break it get caught before the JS host does.
+//! The plot pages `WasmSimulation` makes for the page `model.to_html()` writes
+//! (`plotHtml`, `tallyPlotHtml`), checked on a native target.
 
 #![cfg(feature = "wasm")]
 
@@ -24,8 +21,7 @@ use yamc_source::source::{
 
 fn two_sphere_model() -> Model {
     // Inner sphere (r=3) + outer sphere (r=10), Li-6 in both. Two cells
-    // so sample_slice has interesting cell-id structure across the
-    // boundary.
+    // so a slice shows more than one.
     let inner = Surface {
         surface_id: None,
         kind: SurfaceKind::Sphere {
@@ -167,68 +163,6 @@ fn tally_plot_html_errors_on_non_mesh_tally() {
 }
 
 #[test]
-fn sample_slice_returns_interleaved_grid_top_to_bottom() {
-    let model_json = serde_json::to_string(&two_sphere_model()).unwrap();
-    let sim = WasmSimulation::new();
-    sim.load_model_json(model_json).unwrap();
-
-    let params = r#"{"origin":[0.0,0.0,0.0],"width":[20.0,20.0],"pixels":[8,8],"basis":"xy"}"#;
-    let flat = sim.sample_slice(params.to_string()).expect("sample_slice");
-
-    assert_eq!(flat.len(), 8 * 8 * 2, "8x8 grid × 2 ints per pixel");
-
-    // Centre pixel is inside the inner sphere → core (cell_id=1).
-    // Pixel (3,4) sits closest to (0,0) for an 8x8 grid centered at origin.
-    let centre_idx = (4 * 8 + 3) * 2;
-    let cell_at_centre = flat[centre_idx];
-    assert!(
-        cell_at_centre == 1,
-        "centre of xy slice should be in core (cell_id=1), got {cell_at_centre}"
-    );
-
-    // A corner pixel is outside the outer sphere → -1.
-    let corner = flat[0];
-    assert_eq!(
-        corner, -1,
-        "corner outside outer sphere should be void (-1)"
-    );
-}
-
-#[test]
-fn bounding_box_matches_geometry() {
-    let model_json = serde_json::to_string(&two_sphere_model()).unwrap();
-    let sim = WasmSimulation::new();
-    sim.load_model_json(model_json).unwrap();
-    let bb = sim.bounding_box().expect("bounding_box");
-    assert_eq!(bb.len(), 6);
-    // [cx, cy, cz, wx, wy, wz] -- concentric spheres at origin, outer r=10.
-    assert!(bb[0].abs() < 1e-9, "cx: {}", bb[0]);
-    assert!(bb[1].abs() < 1e-9, "cy: {}", bb[1]);
-    assert!(bb[2].abs() < 1e-9, "cz: {}", bb[2]);
-    // Widths ≈ 20 (diameter of outer sphere).
-    for w in &bb[3..6] {
-        assert!((*w - 20.0).abs() < 1e-6, "width {w} ≈ 20");
-    }
-}
-
-#[test]
-fn geometry_json_carries_cell_metadata() {
-    let model_json = serde_json::to_string(&two_sphere_model()).unwrap();
-    let sim = WasmSimulation::new();
-    sim.load_model_json(model_json).unwrap();
-    let json = sim.geometry_json().expect("geometry_json");
-    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-    let cells = parsed["cells"].as_array().expect("cells array");
-    assert_eq!(cells.len(), 2);
-    let names: Vec<_> = cells
-        .iter()
-        .filter_map(|c| c["name"].as_str().map(str::to_string))
-        .collect();
-    assert!(names.contains(&"core".to_string()));
-    assert!(names.contains(&"shell".to_string()));
-}
-
-#[test]
 fn plot_html_returns_self_contained_viewer() {
     let model_json = serde_json::to_string(&two_sphere_model()).unwrap();
     let sim = WasmSimulation::new();
@@ -244,7 +178,7 @@ fn plot_html_returns_self_contained_viewer() {
     assert!(html.contains("\"shell\""));
 
     // Explicit params override the auto-fit values.
-    let params = r#"{"origin":[1.0,2.0,3.0],"width":[5.0,7.0],"pixels":[200,300],"basis":"xz"}"#;
+    let params = r#"{"origin":[1.0,2.0,3.0],"width":[5.0,7.0],"basis":"xz"}"#;
     let html2 = sim
         .plot_html(params.to_string())
         .expect("plotHtml with params");
@@ -408,20 +342,4 @@ fn plot_html_rejects_bad_params_json() {
     // Missing closing brace.
     let err = sim.plot_html("{\"basis\":\"xy\"".to_string()).unwrap_err();
     assert!(err.contains("plotHtml params"), "got: {err}");
-}
-
-#[test]
-fn sample_source_points_returns_3n_floats_at_the_source_position() {
-    let model_json = serde_json::to_string(&two_sphere_model()).unwrap();
-    let sim = WasmSimulation::new();
-    sim.load_model_json(model_json).unwrap();
-    let pts = sim.sample_source_points(20, 42).expect("source points");
-    assert_eq!(pts.len(), 20 * 3, "n=20 → 60 floats");
-    // Point source at (1.5, 0, 0); every sample sits there.
-    for i in 0..20 {
-        let off = i * 3;
-        assert!((pts[off] - 1.5).abs() < 1e-9, "x[{i}]={}", pts[off]);
-        assert!(pts[off + 1].abs() < 1e-9, "y[{i}]={}", pts[off + 1]);
-        assert!(pts[off + 2].abs() < 1e-9, "z[{i}]={}", pts[off + 2]);
-    }
 }

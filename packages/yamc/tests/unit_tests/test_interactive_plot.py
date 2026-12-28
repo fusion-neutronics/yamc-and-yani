@@ -14,7 +14,7 @@ def _make_geometry():
 
 
 class TestInteractivePlotReturn:
-    """Test that interactive_plot returns an InteractivePlot object."""
+    """Test that plot returns an InteractivePlot object."""
 
     def test_returns_plot(self):
         geom = _make_geometry()

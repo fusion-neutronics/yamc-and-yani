@@ -1,27 +1,20 @@
-//! The browser views evaluate CSG surfaces in JavaScript, in three copies of
-//! `surfaceEval`: viewer.js (cell fills and hover), the CSG worker in
-//! viewer_html.rs (cell fills) and tally_viewer.js (outlines and hover). For
-//! every surface kind each copy must give the sign of Rust's
-//! `Surface::evaluate` (else cells are drawn with the wrong fill), and the two
-//! that hover a value hover can compare with half a pixel. For a kind it does
-//! not know it must give NaN, which is never filled or hovered. The browser
-//! app's surface editor (app.js) must give every kind fields and write an
-//! unedited surface back as it was, in JSON that Rust loads.
-//!
-//! The JS runs under Node. Without `node` on PATH these tests fail rather than
-//! skip: every CI runner that runs them ships Node, and a skip would pass
-//! having checked nothing.
+//! The browser views evaluate CSG surfaces in JavaScript, with `surfaceEval` in
+//! common.js. For every surface kind it must give the sign of Rust's
+//! `Surface::evaluate` (else cells are drawn with the wrong fill) and a value
+//! hover can compare with half a pixel. For a kind it does not know it must
+//! give NaN, which is never filled or hovered. A slice sampled there must be
+//! the one `SliceGrid` samples. The browser app's surface editor (app.js) must
+//! give every kind fields and write an unedited surface back as it was, in JSON
+//! that Rust loads.
 
-use std::collections::{HashMap, HashSet};
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::collections::HashSet;
 
 use serde_json::{json, Value};
+use yamc_geo::region::{HalfspaceType, RegionExpr};
 use yamc_geo::surface::{ConeSheet, Surface, SurfaceKind};
-use yamc_plot::{
-    build_interactive_html, build_interactive_tally_html, EmbeddedSlice, InteractiveTallyParams,
-    InteractiveViewParams, MeshMeta,
-};
+use yamc_geo::{Basis, Resolution, SliceGrid};
+
+use crate::support::{geometry, COMMON_JS};
 
 const APP_JS: &str = include_str!("../../../packages/yamc/python/yamc/_browser_template/app.js");
 
@@ -43,7 +36,7 @@ fn all_kinds() -> HashSet<String> {
 /// Kinds the browser views do not evaluate, by design: a flux surface is a
 /// level set of a Fourier boundary and an implicit surface a user formula,
 /// both searched for along a ray in Rust and not reproduced in JavaScript.
-/// Each is NaN in every `surfaceEval` copy and gets no editor card, which is
+/// Each is NaN in `surfaceEval` and gets no editor card, which is
 /// the unknown-kind behaviour tested below.
 const NOT_IN_BROWSER: &[&str] = &["Flux", "Implicit"];
 
@@ -303,98 +296,6 @@ fn points(case: &(Surface, Vec<[f64; 3]>), rng: &mut Rng) -> (Vec<[f64; 3]>, Vec
     (out, brackets)
 }
 
-fn view_params() -> InteractiveViewParams {
-    InteractiveViewParams {
-        origin: (0.0, 0.0, 0.0),
-        width: (10.0, 10.0),
-        total_pixels: 100,
-        basis: "xy".into(),
-        color_by: "cell".into(),
-        outline: None,
-        axis_units: "cm".into(),
-        bbox_widths: [10.0, 10.0, 10.0],
-        outline_color: "#000000".into(),
-        outline_thickness: 1,
-        n_samples: None,
-        plane_tolerance: 1.0,
-        source_color: "#ff0000".into(),
-        source_size: 3,
-    }
-}
-
-fn tally_params() -> InteractiveTallyParams {
-    InteractiveTallyParams {
-        initial_basis: "xy".into(),
-        initial_slice_index: 0,
-        colorscale: "Viridis".into(),
-        log_scale: true,
-        outline: Some("cell".into()),
-        outline_color: "#000000".into(),
-        outline_thickness: 1,
-        axis_units: "cm".into(),
-        outline_pixels: 40_000,
-        title: "test".into(),
-        colorbar_title: "flux".into(),
-        colorbar_auto: false,
-        scaling_factor: 1.0,
-        font_size: 18,
-        show_colorbar: true,
-        display_value: "mean".into(),
-    }
-}
-
-/// The JS that holds each `surfaceEval` copy, taken from the HTML the plots
-/// ship, and whether it has the hover lookup `surfacesAtPoint`.
-fn js_copies() -> Vec<(&'static str, String, bool)> {
-    let html = build_interactive_html(
-        "{\"cells\":[]}",
-        "csg",
-        None,
-        &view_params(),
-        &HashMap::new(),
-        &HashMap::new(),
-        None,
-        None,
-        None,
-        false,
-        None,
-    );
-    // The worker pool's source is a template literal ahead of viewer.js.
-    let (worker, page) = html
-        .split_once("const CSG_WORKER_SOURCE = `")
-        .and_then(|(_, rest)| rest.split_once("`;"))
-        .expect("no CSG_WORKER_SOURCE");
-    let mesh = MeshMeta {
-        lower_left: [-10.0, -10.0, -10.0],
-        upper_right: [10.0, 10.0, 10.0],
-        shape: [2, 2, 2],
-        width: [10.0, 10.0, 10.0],
-    };
-    let slices = vec![EmbeddedSlice {
-        basis: "xy".into(),
-        bin_index: 0,
-        data: vec![0.0; 4],
-    }];
-    let tally = build_interactive_tally_html(
-        Some("{\"cells\":[]}"),
-        Some("csg"),
-        None,
-        &mesh,
-        &slices,
-        &[],
-        &tally_params(),
-        &HashMap::new(),
-        &HashMap::new(),
-        None,
-        None,
-    );
-    vec![
-        ("viewer.js", page.to_string(), true),
-        ("the CSG worker", worker.to_string(), false),
-        ("tally_viewer.js", tally, true),
-    ]
-}
-
 /// The top-level `function name(...) { ... }` of `js` (one starting a line),
 /// up to its matching brace.
 fn js_function<'a>(js: &'a str, name: &str) -> &'a str {
@@ -447,31 +348,7 @@ fn js_with(js: &str, roots: &[&str]) -> String {
 
 /// Runs `script` under Node and parses the JSON it prints.
 fn node(script: &str) -> Value {
-    let mut child = Command::new("node")
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| {
-            panic!(
-                "could not run `node` ({e}). These tests run the browser views' JavaScript \
-                 under Node.js: install it (https://nodejs.org) and put `node` on PATH."
-            )
-        });
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(script.as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(
-        out.status.success(),
-        "node failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).expect("node printed no JSON")
+    serde_json::from_slice(&crate::support::node(&[], script)).expect("node printed no JSON")
 }
 
 /// Prints the side `surfaceEval` puts each point of each case on.
@@ -483,7 +360,7 @@ console.log(JSON.stringify(CASES.map((c) => c.points.map(([x, y, z]) => {
 ";
 
 #[test]
-fn every_surface_eval_copy_has_rusts_sign_for_every_kind() {
+fn surface_eval_has_rusts_sign_for_every_kind() {
     let cases = cases();
     let covered: HashSet<String> = cases.iter().map(|(s, _)| kind_name(&s.kind)).collect();
     let expected: HashSet<String> = all_kinds()
@@ -499,38 +376,91 @@ fn every_surface_eval_copy_has_rusts_sign_for_every_kind() {
         .zip(&points)
         .map(|((s, _), p)| json!({ "surface": s, "points": p }))
         .collect();
-    for (copy, js, _) in js_copies() {
-        let script = format!(
-            "{}\nconst CASES = {};\n{SIDES_JS}",
-            js_with(&js, &["surfaceEval"]),
-            Value::Array(input.clone()),
-        );
-        let got = node(&script);
-        let mut wrong = Vec::new();
-        let mut n = 0;
-        for (((surface, _), pts), sides) in cases.iter().zip(&points).zip(got.as_array().unwrap()) {
-            for (p, js_side) in pts.iter().zip(sides.as_array().unwrap()) {
-                let f = eval(surface, *p);
-                assert!(
-                    !f.is_nan(),
-                    "{:?} at {p:?}: Rust evaluate is NaN",
+    let script = format!(
+        "{COMMON_JS}\nconst CASES = {};\n{SIDES_JS}",
+        Value::Array(input)
+    );
+    let got = node(&script);
+    let mut wrong = Vec::new();
+    let mut n = 0;
+    for (((surface, _), pts), sides) in cases.iter().zip(&points).zip(got.as_array().unwrap()) {
+        for (p, js_side) in pts.iter().zip(sides.as_array().unwrap()) {
+            let f = eval(surface, *p);
+            assert!(
+                !f.is_nan(),
+                "{:?} at {p:?}: Rust evaluate is NaN",
+                surface.kind
+            );
+            n += 1;
+            if js_side.as_i64() != Some(side(f)) {
+                wrong.push(format!(
+                    "{:?} at {p:?}: Rust {f:e}, JS side {js_side}",
                     surface.kind
-                );
-                n += 1;
-                if js_side.as_i64() != Some(side(f)) {
-                    wrong.push(format!(
-                        "{:?} at {p:?}: Rust {f:e}, JS side {js_side}",
-                        surface.kind
-                    ));
-                }
+                ));
             }
         }
-        assert!(
-            wrong.is_empty(),
-            "{copy} disagrees with Surface::evaluate at {} of {n} points, e.g.\n{}",
-            wrong.len(),
-            wrong[..wrong.len().min(10)].join("\n")
-        );
+    }
+    assert!(
+        wrong.is_empty(),
+        "surfaceEval disagrees with Surface::evaluate at {} of {n} points, e.g.\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(10)].join("\n")
+    );
+}
+
+/// Prints the ids each of `VIEWS` samples from `CELLS`, in two parts as the
+/// workers do.
+const SAMPLE_JS: &str = "
+console.log(JSON.stringify(VIEWS.map(([basis, o, w, [ph, pv]]) => {
+  const rows = (from, to) => sampleCsgRows(CELLS, basis, ...o, ...w, ph, pv, from, to);
+  return [...rows(0, 5), ...rows(5, pv)];
+})));
+";
+
+/// The browser samples the points of a slice that Rust does, in rows from the
+/// top.
+#[test]
+fn a_slice_is_the_one_rust_samples() {
+    let below =
+        |s: &std::sync::Arc<Surface>| RegionExpr::Halfspace(HalfspaceType::Below(s.clone()));
+    let above =
+        |s: &std::sync::Arc<Surface>| RegionExpr::Halfspace(HalfspaceType::Above(s.clone()));
+    let plane = |a, b, c, d| std::sync::Arc::new(Surface::new_plane(a, b, c, d, None, None));
+    // An asymmetric wedge beside a ball, so no axis can stand in for another.
+    let slope = plane(0.48, 0.6, 0.64, 0.5);
+    let ball = std::sync::Arc::new(Surface::new_sphere(1.0, -2.0, 0.5, 3.0, None, None));
+    let csg = geometry(vec![
+        RegionExpr::Intersection(Box::new(below(&ball)), Box::new(below(&slope))),
+        RegionExpr::Intersection(Box::new(above(&ball)), Box::new(above(&slope))),
+    ]);
+    let views = [Basis::Xy, Basis::Xz, Basis::Yz].map(|basis| {
+        SliceGrid::new(
+            basis,
+            [0.5, -1.0, 0.25],
+            [9.0, 7.0],
+            Resolution::Each([23, 17]),
+        )
+        .unwrap()
+    });
+    let args: Vec<Value> = views
+        .iter()
+        .map(|v| json!([v.basis.name(), v.origin, v.width, v.pixels]))
+        .collect();
+    let got = node(&format!(
+        "{COMMON_JS}\nconst CELLS = {};\nconst VIEWS = {};\n{SAMPLE_JS}",
+        json!(csg.cells),
+        Value::Array(args)
+    ));
+    for (view, js) in views.iter().zip(got.as_array().unwrap()) {
+        let rust = view.sample(|p| {
+            csg.cells
+                .iter()
+                .find(|c| c.region.contains(p))
+                .map_or([-1; 2], |c| [c.cell_id, c.material_id])
+        });
+        let from_top: Vec<i32> = rust.rchunks(23).flatten().flatten().copied().collect();
+        assert!([-1, 1, 2].iter().all(|id| rust.iter().any(|p| p[0] == *id)));
+        assert_eq!(js, &json!(from_top), "{:?}", view.basis);
     }
 }
 
@@ -590,24 +520,17 @@ fn hover_finds_a_surface_within_half_a_pixel_of_it() {
         );
         input.push(json!({ "surface": surface, "tol": tol, "on": on, "off": off }));
     }
-    for (copy, js, hover) in js_copies() {
-        if !hover {
-            continue;
-        }
-        let script = format!(
-            "let SURFACE_TABLE = [];\n{}\nconst CASES = {};\n{HOVER_JS}",
-            js_with(&js, &["surfacesAtPoint"]),
-            Value::Array(input.clone()),
+    let got = node(&format!(
+        "let SURFACE_TABLE = [];\n{COMMON_JS}\nconst CASES = {};\n{HOVER_JS}",
+        Value::Array(input.clone()),
+    ));
+    for (case, missed) in input.iter().zip(got.as_array().unwrap()) {
+        assert_eq!(
+            missed,
+            &json!([0, 0]),
+            "[points tol/2 off not hovered, points 4 tol off hovered] for {}",
+            case["surface"]["kind"]
         );
-        let got = node(&script);
-        for (case, missed) in input.iter().zip(got.as_array().unwrap()) {
-            assert_eq!(
-                missed,
-                &json!([0, 0]),
-                "{copy}: [points tol/2 off not hovered, points 4 tol off hovered] for {}",
-                case["surface"]["kind"]
-            );
-        }
     }
 }
 
@@ -640,36 +563,23 @@ const regions = {
 /// leaves combine as before.
 #[test]
 fn an_unknown_kind_is_nan_never_filled_and_never_hovered() {
-    for (copy, js, hover) in js_copies() {
-        let roots: &[&str] = if hover {
-            &["evalExpr", "surfacesAtPoint"]
-        } else {
-            &["evalExpr"]
-        };
-        let hovered = if hover {
-            "surfacesAtPoint(0, 0, 0, Infinity)"
-        } else {
-            "[]"
-        };
-        let script = format!(
-            "let SURFACE_TABLE = [];\n{}\n{UNKNOWN_JS}\n\
-             console.log(JSON.stringify({{ ...regions, hovered: {hovered} }}));",
-            js_with(&js, roots),
-        );
-        assert_eq!(
-            node(&script),
-            json!({
-                "value": "NaN",
-                "below": null, "above": null, "complement": null,
-                "and_false": false, "false_and": false, "and_true": null,
-                "or_true": true, "true_or": true, "or_false": null,
-                "true_and_true": true, "false_or_false": false,
-                "not_true": false, "not_false": true,
-                "hovered": [],
-            }),
-            "{copy}"
-        );
-    }
+    let script = format!(
+        "let SURFACE_TABLE = [];\n{COMMON_JS}\n{UNKNOWN_JS}\n\
+         const hovered = surfacesAtPoint(0, 0, 0, Infinity);\n\
+         console.log(JSON.stringify({{ ...regions, hovered }}));",
+    );
+    assert_eq!(
+        node(&script),
+        json!({
+            "value": "NaN",
+            "below": null, "above": null, "complement": null,
+            "and_false": false, "false_and": false, "and_true": null,
+            "or_true": true, "true_or": true, "or_false": null,
+            "true_and_true": true, "false_or_false": false,
+            "not_true": false, "not_false": true,
+            "hovered": [],
+        })
+    );
 }
 
 /// `a` and `b` are the same JSON, numbers compared as f64 (JS writes `1.0`

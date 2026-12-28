@@ -38,7 +38,7 @@ impl PyBoundingBox {
     ///
     /// An unbounded region (a half-space, or a cell with no outer surface)
     /// produces infinite extents, which cannot be voxelized. Mirrors
-    /// [`yamc_geo::BoundingBox::is_finite`].
+    /// [`yamc::geo::BoundingBox::is_finite`].
     ///
     /// Returns:
     ///     bool

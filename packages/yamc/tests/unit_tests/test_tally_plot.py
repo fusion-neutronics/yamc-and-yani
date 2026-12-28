@@ -25,7 +25,7 @@ def _make_geometry():
 
 
 class TestInteractiveTallyPlotReturn:
-    """Test that interactive_plot returns an InteractiveTallyPlot object."""
+    """Test that plot returns an InteractiveTallyPlot object."""
 
     def test_returns_plot(self):
         tally = _make_mesh_tally()
@@ -149,6 +149,28 @@ class TestInteractiveTallyPlotSlices:
         assert '"xy:1"' in plot.html
 
 
+    @pytest.mark.parametrize(
+        "kwargs, shown",
+        [
+            ({}, 2),
+            ({"slice_coord": 8.5}, 4),
+            ({"slices": "all"}, 2),
+            ({"slices": "all", "slice_coord": 1.0}, 0),
+            ({"slices": [3, 4]}, 3),
+        ],
+    )
+    def test_the_slice_nearest_the_one_asked_for_is_shown_first(self, kwargs, shown):
+        """And the title gives where it is, for each of the five 2 cm bins."""
+        html = _make_mesh_tally().plot(basis="xy", **kwargs).html
+        assert f"const INITIAL_SLICE_BIN = {shown};" in html
+        assert f"(XY plane at z = {2 * shown + 1:.4f} cm)" in html
+
+    @pytest.mark.parametrize("kwargs", [{"slices": []}, {"slices": [5]}, {"slices": "some"}, {"slice_coord": 11.0}])
+    def test_a_slice_that_is_not_there_is_refused(self, kwargs):
+        with pytest.raises(ValueError, match="slice"):
+            _make_mesh_tally().plot(basis="xy", **kwargs)
+
+
 class TestInteractiveTallyPlotWithGeometry:
     """Test with geometry overlay."""
 
@@ -262,8 +284,8 @@ class TestInteractiveTallyPlotMeshData:
     def test_mesh_bounds(self):
         tally = _make_mesh_tally()
         plot = tally.plot()
-        assert "MESH_LL = [0,0,0]" in plot.html
-        assert "MESH_UR = [10,10,10]" in plot.html
+        assert "MESH_LL = [0.0,0.0,0.0]" in plot.html
+        assert "MESH_UR = [10.0,10.0,10.0]" in plot.html
 
     def test_mesh_dimensions(self):
         tally = _make_mesh_tally()
@@ -273,7 +295,7 @@ class TestInteractiveTallyPlotMeshData:
     def test_mesh_width(self):
         tally = _make_mesh_tally()
         plot = tally.plot()
-        assert "MESH_WIDTH = [2,2,2]" in plot.html
+        assert "MESH_WIDTH = [2.0,2.0,2.0]" in plot.html
 
     def test_slice_dims(self):
         tally = _make_mesh_tally()

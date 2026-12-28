@@ -60,7 +60,7 @@ stage_wasm() {
     step yamc wasm
     (cd crates/yamc && wasm-pack build --target web --features wasm)
     cargo test -p yamc --features wasm-test --lib \
-        --test wasm_sample_slice --test wasm_fetch_browser --test wasm_ranged_store \
+        --test wasm_plots --test wasm_fetch_browser --test wasm_ranged_store \
         --test wasm_simulation --test wasm_simulation_natural_li --test wasm_thermal_store
     (cd crates/yamc && RUST_BACKTRACE=full wasm-pack test --headless --firefox --features wasm-test)
     step yani-wasm

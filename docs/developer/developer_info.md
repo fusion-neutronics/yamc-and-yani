@@ -450,7 +450,7 @@ yamc-and-yani/
                        dispatch)
     yamc-particle/  -- Runtime particle state (Particle struct + helpers)
     yamc-source/    -- Particle source specs + spatial/energy/angle samplers
-    yamc-geo/       -- CSG geometry primitives (surfaces, regions, BVH);
+    yamc-geo/       -- CSG geometry primitives (surfaces, regions, BVH, slices);
                        compiles to native and wasm32
     yamc-nuclide/   -- Evaluated neutron nuclear data (Nuclide, Reaction,
                        reaction-product sampling)
