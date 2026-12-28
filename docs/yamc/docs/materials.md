@@ -213,6 +213,22 @@ included, at the material's temperature. A library without the table, or a
 temperature outside the table's range, raises an error naming the table rather
 than running without it.
 
+To see which tables a library has, ask for its list. This reads only the
+library's manifest, so no cross sections are downloaded:
+
+<!-- doctest: skip -->
+```python
+libraries = yamc.available_nuclear_data_libraries()
+libraries["endf-b8.1"]["thermal_scattering"]  # every table name
+
+# only the tables for water and ice
+[t for t in libraries["endf-b8.1"]["thermal_scattering"] if "H2O" in t]
+# ['c_H_in_H2O', 'c_H_in_H2O_solid', 'c_O_in_H2O_solid']
+```
+
+A name the library does not have is caught when the nuclear data is read, and
+the error lists the names it does have.
+
 `jeff-4.0` also carries Zircaloy-4 irradiated to 10, 20, ... 80 GWd/t, one
 table per isotope and burnup: `c_Zr90_in_Zy4_40GWdt`, `c_Sn118_in_Zy4_40GWdt`
 and so on, beside the unirradiated `c_Zr90_in_Zy4`. The evaluation gives each
