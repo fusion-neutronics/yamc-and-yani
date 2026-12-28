@@ -148,7 +148,7 @@ const NO_HISTORY: u32 = u32::MAX;
 /// is paused, its state kept in its thread's slot, and goes on in the same
 /// thread next time; a thread whose history ended is given the next one, so
 /// the threads stay busy until the launch runs out of histories. The step
-/// limit follows wall time towards [`RELAY_DISPATCH_SECS`]. Neither changes a
+/// limit follows wall time towards `RELAY_DISPATCH_SECS`. Neither changes a
 /// result: a history takes the same steps wherever it is paused.
 ///
 /// Then the longest histories are left, and [`Relay::share`] hands the split
