@@ -608,7 +608,11 @@ transport under the photon window of the step's layout. A step's decay
 photons start at unit weight and its results are multiplied by the photons
 it emits per second, so that photon window is scaled to them: a photon born
 where the importance (one over the window) is its mean over the step's
-source starts at its survival weight. Each decay photon is aimed at the
+source starts at its survival weight. The photons are drawn by where they
+matter: each radionuclide of each region in proportion to its emission rate
+times its photons' importance, at a weight that leaves the dose unchanged.
+Behind a shield few photons then start in the front face, where most of the
+activity is and from where they seldom get through. Each decay photon is aimed at the
 tally regions in sight, or into its bin's direction lobe, and meets the
 window where it is born, as N1S decay photons do. The class factors of N1S
 do not apply: each step's source is already the inventory of that step.

@@ -109,6 +109,12 @@ const MAX_REJECTIONS: usize = 1_000_000;
 /// Decay photons drawn per step to scale shutdown dose windows' photon
 /// window for the step's photons (see [`CellDecaySource::scaled`]).
 const SCALE_BIRTHS: usize = 4096;
+/// Photons drawn from each (region, emitter) to find its importance (see
+/// [`CellDecaySource::aim_births`]).
+const ENTRY_BIRTHS: usize = 16;
+/// Share of the mean importance added to every (region, emitter)'s when its
+/// photons are drawn by importance (see [`CellDecaySource::aim_births`]).
+const BIRTH_DEFENSIVE: f64 = 0.1;
 /// Groups the activation transport's chunks are split into to measure its
 /// noise in the dose. Each group's rates are an estimate from histories of
 /// its own, every region's solved from them gives the activation that group
@@ -242,6 +248,11 @@ pub(crate) struct CellDecaySource<'a> {
     /// Replicas each photon carries, when it carries any.
     replicas: Option<usize>,
     parents: Vec<String>,
+    /// How the photons are drawn under a photon window: per entry, the
+    /// cumulative chance of drawing it and the weight its photons then start
+    /// at (see [`aim_births`](Self::aim_births)). Empty when each is drawn by
+    /// its rate, at unit weight.
+    births: Vec<(f64, f64)>,
 }
 
 impl<'a> CellDecaySource<'a> {
@@ -332,15 +343,122 @@ impl<'a> CellDecaySource<'a> {
         Some(out)
     }
 
+    /// Draws the photons from now on by where they matter: each (region,
+    /// emitter) in proportion to its rate times its photons' mean importance
+    /// (one over `window`), found from [`ENTRY_BIRTHS`] of them, each photon
+    /// starting at the weight that leaves every expectation as it was.
+    ///
+    /// Drawn by rate alone, most photons behind a shield start in its front
+    /// face, where the activity is, and are rouletted as they are born, while
+    /// the few born near its back carry the dose. [`BIRTH_DEFENSIVE`] of the
+    /// mean importance is added to each, so an entry whose importance was
+    /// missed is still drawn, at a weight of at most `(1 + BIRTH_DEFENSIVE) /
+    /// BIRTH_DEFENSIVE`. An entry seen outside every window counts as an
+    /// average one.
+    fn aim_births(&mut self, window: &WeightWindowBounds, seed: u64) {
+        use rayon::prelude::*;
+        let this = &*self;
+        // A region's emitters are entries in a row, and share its points.
+        let regions: Vec<&[(u32, u16, f64)]> = this.entries.chunk_by(|a, b| a.0 == b.0).collect();
+        let importance: Vec<Option<f64>> = regions
+            .into_par_iter()
+            .enumerate()
+            .flat_map_iter(|(r, entries)| {
+                let mut rng = FastRng::new(yamc_rng::expand_seed(yamc_rng::history_seed(
+                    seed, r as u64,
+                )));
+                let (site, em, _) = entries[0];
+                let points: Vec<[f64; 3]> = (0..ENTRY_BIRTHS)
+                    .map(|_| this.born_at(site, em, &mut rng).0)
+                    .collect();
+                let mean = |em: u16| {
+                    let seen: Vec<f64> = points
+                        .iter()
+                        .filter_map(|&p| {
+                            let energy = this.emitters[em as usize].sample(&mut rng);
+                            let (lower, _) = window
+                                .locate(p, energy)
+                                .and_then(|b| window.bounds_near(b, p))?;
+                            (lower > 0.0).then_some(1.0 / lower)
+                        })
+                        .collect();
+                    (!seen.is_empty()).then(|| seen.iter().sum::<f64>() / seen.len() as f64)
+                };
+                entries.iter().map(|e| e.1).map(mean).collect::<Vec<_>>()
+            })
+            .collect();
+        let rate = |i: usize| self.entries[i].2 - if i > 0 { self.entries[i - 1].2 } else { 0.0 };
+        let (mut sum, mut known) = (0.0, 0.0);
+        for (i, imp) in importance.iter().enumerate() {
+            if let Some(x) = imp {
+                sum += rate(i) * x;
+                known += rate(i);
+            }
+        }
+        let mean = sum / known;
+        if !(mean.is_finite() && mean > 0.0) {
+            return;
+        }
+        let total = self.total();
+        let share: Vec<f64> = importance
+            .iter()
+            .map(|x| (x.unwrap_or(mean) / mean + BIRTH_DEFENSIVE) / (1.0 + BIRTH_DEFENSIVE))
+            .collect();
+        // The entries of unknown importance at the mean leave these shares'
+        // rate-weighted mean at one, but for rounding.
+        let norm: f64 = share
+            .iter()
+            .enumerate()
+            .map(|(i, x)| rate(i) * x)
+            .sum::<f64>()
+            / total;
+        let mut cumulative = 0.0;
+        self.births = share
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                cumulative += rate(i) * x;
+                (cumulative, norm / x)
+            })
+            .collect();
+    }
+
     /// One decay photon without its emitter's labels, with the index of
     /// its (region, emitter) entry and the emitter.
     fn draw<R: rand::Rng>(&self, rng: &mut R) -> (Particle, usize, u16) {
-        let t = rng.random::<f64>() * self.total();
-        let i = self.entries.partition_point(|e| e.2 <= t);
-        let i = i.min(self.entries.len() - 1);
-        let (s, em, _) = self.entries[i];
+        let u = rng.random::<f64>();
+        let (i, weight) = match self.births.last() {
+            Some(&(total, _)) => {
+                let i = self.births.partition_point(|b| b.0 <= u * total);
+                let i = i.min(self.births.len() - 1);
+                (i, self.births[i].1)
+            }
+            None => {
+                let i = self.entries.partition_point(|e| e.2 <= u * self.total());
+                (i.min(self.entries.len() - 1), 1.0)
+            }
+        };
+        let mut p = self.born_in(i, rng);
+        p.weight = weight;
+        (p, i, self.entries[i].1)
+    }
+
+    /// One decay photon of entry `i`, at unit weight.
+    fn born_in<R: rand::Rng>(&self, i: usize, rng: &mut R) -> Particle {
+        let (site, em, _) = self.entries[i];
         let energy = self.emitters[em as usize].sample(rng);
-        let site = &self.sites[s as usize];
+        let (position, direction) = self.born_at(site, em, rng);
+        let mut p = Particle::new(position, direction, energy);
+        p.configuration = self.to as u16;
+        p.particle_type = ParticleType::Photon;
+        p.weight = 1.0;
+        p
+    }
+
+    /// Where a photon of emitter `em` in region `site` is born, and heading
+    /// where, in the observed configuration.
+    fn born_at<R: rand::Rng>(&self, site: u32, em: u16, rng: &mut R) -> ([f64; 3], [f64; 3]) {
+        let site = &self.sites[site as usize];
         let point = point_in(self.geometry, site.cell, &site.within, rng).unwrap_or_else(|| {
             panic!(
                 "no point of cell {} found in {MAX_REJECTIONS} draws in its region",
@@ -358,19 +476,13 @@ impl<'a> CellDecaySource<'a> {
             stage: 0,
             parent: em as usize,
         };
-        let (position, direction) = decay_site(self.geometry, &emitter, self.to, rng)
-            .unwrap_or_else(|| {
-                panic!(
-                    "cell {} has no site in the observed configuration: its body is taken \
+        decay_site(self.geometry, &emitter, self.to, rng).unwrap_or_else(|| {
+            panic!(
+                "cell {} has no site in the observed configuration: its body is taken \
                      out, or its host is too full of bodies to take the activity they displace",
-                    describe(self.geometry, site.cell)
-                )
-            });
-        let mut p = Particle::new(position, direction, energy);
-        p.configuration = self.to as u16;
-        p.particle_type = ParticleType::Photon;
-        p.weight = 1.0;
-        (p, i, em)
+                describe(self.geometry, site.cell)
+            )
+        })
     }
 }
 
@@ -1588,6 +1700,7 @@ fn r2s(
             ratios: Vec::new(),
             replicas,
             parents: parents.clone(),
+            births: Vec::new(),
         };
         let mut total = 0.0;
         for a in &activated {
@@ -1666,6 +1779,9 @@ fn r2s(
                 let scaled = w
                     .window(ParticleType::Photon, step.configuration)
                     .and_then(|ww| src.scaled(ww, settings.seed ^ i as u64));
+                if let Some(ww) = &scaled {
+                    src.aim_births(ww, settings.seed ^ i as u64);
+                }
                 if scaled.is_none() {
                     unwindowed.push(i);
                 }
@@ -1900,6 +2016,113 @@ mod tests {
         let mut model = Model::new(geometry, vec![source], vec![]);
         model.verbose = Verbose::silent();
         Some(model)
+    }
+
+    /// Drawing decay photons by importance moves the draws to the regions and
+    /// emitters that matter and leaves every expectation alone: each (region,
+    /// emitter)'s share of the weight stays its share of the rate, whether
+    /// its window is low, high or missing, and the total stays one a photon.
+    #[test]
+    fn births_drawn_by_importance_keep_each_regions_rate() {
+        let world = Arc::new(Surface {
+            surface_id: Some(1),
+            kind: SurfaceKind::Sphere {
+                x0: 0.0,
+                y0: 0.0,
+                z0: 0.0,
+                radius: 50.0,
+            },
+            boundary: BoundaryType::Vacuum,
+            name: None,
+        });
+        let inside = Region::new_from_halfspace(HalfspaceType::Below(world));
+        let geometry = GeometryKind::Csg(
+            Geometry::new(vec![Cell::new(Some(1), inside, None, None)], vec![]).expect("geometry"),
+        );
+        let line = |name: &str, energy: f64| DecaySpectrum {
+            name: name.into(),
+            per_atom: 1.0,
+            spectra: vec![DecayPhotonSpectrum::Lines {
+                energies: vec![energy],
+                intensities: vec![1.0],
+            }],
+            cumulative: vec![1.0],
+        };
+        let emitters = [line("soft", 1.0e5), line("hard", 1.0e6)];
+        // Three 10 cm boxes in a row along x, one voxel each.
+        let sites = (0..3)
+            .map(|k| Site {
+                cell: 0,
+                within: Element::Box {
+                    lower: [10.0 * k as f64, 0.0, 0.0],
+                    width: [10.0; 3],
+                },
+            })
+            .collect();
+        let rates = [900.0, 50.0, 30.0, 10.0, 6.0, 4.0];
+        let mut total = 0.0;
+        let entries = rates
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                total += r;
+                (i as u32 / 2, i as u16 % 2, total)
+            })
+            .collect();
+        let mut source = CellDecaySource {
+            geometry: &geometry,
+            to: 0,
+            emitters: &emitters,
+            sites,
+            entries,
+            ratios: Vec::new(),
+            replicas: None,
+            parents: vec!["soft".into(), "hard".into()],
+            births: Vec::new(),
+        };
+        // The front box hardly matters, the back one a thousand times more,
+        // and the hard line in the middle one has no window.
+        let lower = vec![1.0, 0.1, 1.0e-3, 0.5, -1.0, 1.0e-4];
+        let window = WeightWindowBounds {
+            mesh: RegularRectangularMesh::new([0.0; 3], [30.0, 10.0, 10.0], [3, 1, 1]),
+            particle: ParticleType::Photon,
+            energy_bins: Some(vec![1.0, 3.0e5, 1.0e8]),
+            upper_bounds: lower.iter().map(|l| 5.0 * l).collect(),
+            lower_bounds: lower,
+            survival_factor: 3.0,
+            max_split: 10,
+            weight_floor: 1e-38,
+            checks: None,
+            crossing_factor: 1.0,
+            interpolated: false,
+            scatter_aim: false,
+            direction_lobes: None,
+        };
+        source.aim_births(&window, 3);
+
+        let n = 200_000;
+        let mut rng = FastRng::new(9);
+        let (mut drawn, mut weight) = ([0usize; 6], [0.0f64; 6]);
+        for _ in 0..n {
+            let (p, i, em) = source.draw(&mut rng);
+            assert_eq!(usize::from(em), i % 2);
+            assert_eq!((p.position[0] / 10.0) as usize, i / 2);
+            drawn[i] += 1;
+            weight[i] += p.weight;
+        }
+        for i in 0..6 {
+            // Each draw of an entry has one weight, so its share of the
+            // weight is as uncertain as its count.
+            assert!(drawn[i] > 0, "entry {i} was never drawn");
+            let (got, want) = (weight[i] / n as f64, rates[i] / total);
+            let sigma = got / (drawn[i] as f64).sqrt();
+            assert!(
+                (got - want).abs() < 5.0 * sigma,
+                "entry {i}: {got} of the weight, {want} of the rate"
+            );
+        }
+        let back = (drawn[4] + drawn[5]) as f64 / n as f64;
+        assert!(back > 0.5, "the box that matters got {back} of the photons");
     }
 
     /// The atoms of `nuclide` summed over every region at each step's end.
