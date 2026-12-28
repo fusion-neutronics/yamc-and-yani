@@ -113,7 +113,9 @@ the unsplit dose, each with a standard error of 2 %.
 Weight windows work in both runs. Windows made for the whole problem serve both
 halves, and are the better choice when they can be made: behind 40 cm of iron
 split at 5 cm they made the second run about 5 times more efficient, against
-about 3 times for windows generated from the recording. ``source.moved(rotation, translation)`` carries the particles into
+about 3 times for windows generated from the recording. Give a generation from a recording more histories than one
+from an ordinary source: in the same problem, 2 of 42 runs under windows made
+with 20,000 histories did worse than no windows, and none of 18 with 100,000. ``source.moved(rotation, translation)`` carries the particles into
 a second model built in another frame, and ``source.to_dict()`` gives them as
 columns. Recording needs a CSG surface that particles can cross (not a vacuum,
 reflective or periodic one) and ``tracking_mode="surface"``; both runs are CPU

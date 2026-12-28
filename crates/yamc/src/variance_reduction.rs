@@ -480,9 +480,14 @@ impl DirectionLobe {
         if !(score > 0.0 && weight > 0.0) {
             return None;
         }
-        let eta_w = vmf_natural(scaled([sums[4], sums[5], sums[6]], 1.0 / weight));
-        let m_s = scaled([sums[0], sums[1], sums[2]], 1.0 / score);
-        let mm_s = [8, 9, 10, 11, 12, 13].map(|i| sums[i] / score);
+        // The moments on a grid: the sums' last bits depend on the order the
+        // threads added them in, and the search below can end at another lobe
+        // for a difference that small.
+        let moment =
+            |i: usize, of: f64| (sums[i] / of * WINDOW_GRID_STEPS).round() / WINDOW_GRID_STEPS;
+        let eta_w = vmf_natural([4, 5, 6].map(|i| moment(i, weight)));
+        let m_s = [0, 1, 2].map(|i| moment(i, score));
+        let mm_s = [8, 9, 10, 11, 12, 13].map(|i| moment(i, score));
         // The importance as the ratio of two von Mises-Fisher distributions,
         // all lobe: its concentration and mean start the fit.
         let ratio = sub(vmf_natural(m_s), eta_w);
@@ -1834,6 +1839,12 @@ pub const LOCAL_MASK_CAP: f64 = 1.0e4;
 /// Fine groups per decade the fiducial pass of an automatic grouping scores.
 pub const AUTO_GROUPS_PER_DECADE: usize = 2;
 
+/// The most two passes' fluxes in a bin may differ, as a ratio, and still be
+/// the same flux. Where only particles that have not collided go (a void beside
+/// a shield), both passes fly the same tracks and score the same flux but for
+/// its last bits, which depend on the order the threads added it in.
+const SAME_FLUX: f64 = 1.0 + 1e-9;
+
 /// A group's windows in a voxel take the shape of its own extrapolated flux
 /// only below this relative error of it, and the single-group windows above.
 /// The extrapolation raises each group's ratio of the two passes' flux to the
@@ -2027,7 +2038,7 @@ impl WeightWindowGeneratorDeGVR {
             let uses_own = |v: usize| {
                 g_all[base + v] > 0.0
                     && single[v] > 0.0
-                    && asymptotic[base + v] <= fiducial[base + v]
+                    && asymptotic[base + v] <= SAME_FLUX * fiducial[base + v]
                     && e_all[base + v] < GROUP_WINDOW_MAX_RELATIVE_ERROR
             };
             let (mut sum_w, mut sum) = (0.0, 0.0);
@@ -3254,6 +3265,33 @@ mod tests {
     }
 
     #[test]
+    fn a_group_with_the_same_flux_in_both_passes_does_not_turn_on_its_last_bits() {
+        // Voxel 0 of the one group only sees particles that have not
+        // collided, so both passes score the same flux there, whichever way
+        // the last bit falls.
+        let generator = WeightWindowGeneratorDeGVR {
+            mesh: RegularRectangularMesh::try_new([0.0; 3], [2.0, 1.0, 1.0], [2, 1, 1]).unwrap(),
+            energy_bins: Some(vec![1.0, 2.0]),
+            ..degvr(3.0, 5.0, 2.0)
+        };
+        let (fiducial, single, rel) = ([0.7, 0.5], [2.0, 0.1], [0.1; 2]);
+        let field = |same: f64| {
+            generator.aligned_field(&fiducial, &[same, 0.01], &rel, &rel, 2.0, &single, &rel)
+        };
+        let equal = field(0.7);
+        assert_eq!(equal.own, [true, true]);
+        for other in [0.7_f64.next_up(), 0.7_f64.next_down()] {
+            let a = field(other);
+            assert_eq!(a.own, equal.own);
+            for (x, y) in a.flux.iter().zip(&equal.flux) {
+                assert!((x / y - 1.0).abs() < 1e-12, "{x:e} against {y:e}");
+            }
+        }
+        // A flux that does grow with density still borrows.
+        assert_eq!(field(0.7001).own, [false, true]);
+    }
+
+    #[test]
     fn groups_borrow_the_single_group_windows_where_their_own_are_unresolved() {
         // Two voxels, two groups, both attenuating everywhere. Group 1's flux
         // in voxel 1 is too noisy to shape its windows: its relative error
@@ -3862,6 +3900,22 @@ mod tests {
 
     fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    #[test]
+    fn a_lobe_does_not_turn_on_the_last_bits_of_its_sums() {
+        for (n, share) in [(1_000, 0.4), (4_000, 0.6), (16_000, 0.9)] {
+            let sums = lobe_sums(n, |_| 1.0, lobed(share, 20.0, [0.6, 0.0, 0.8]));
+            let lobe = DirectionLobe::fit(&sums);
+            assert!(lobe.is_some());
+            for k in 1..8 {
+                let mut other = sums;
+                for (i, x) in other.iter_mut().enumerate() {
+                    *x *= 1.0 + f64::EPSILON * ((i * k) % 5) as f64;
+                }
+                assert_eq!(DirectionLobe::fit(&other), lobe, "{n} entries, change {k}");
+            }
+        }
     }
 
     #[test]
