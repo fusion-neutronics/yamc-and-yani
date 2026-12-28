@@ -70,7 +70,7 @@ mat = yamc.Material(
 
 Density is always a float; its meaning is set by the optional ``density_units`` keyword. With ``density_units="atom/barn-cm"`` the value is the total atom density and the composition values are relative atom fractions (requires ``fraction_type="atom"``).
 
-The keyword matches the ``material.density_units`` property. The former ``units`` keyword is not accepted.
+The keyword matches the ``material.density_units`` property.
 
 ```python
 # Mass density (default units g/cm3)
