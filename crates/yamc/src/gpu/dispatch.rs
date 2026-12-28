@@ -814,9 +814,7 @@ fn run_on_gpu_dispatch(
         match vr {
             crate::variance_reduction::VarianceReduction::SurvivalBiasing(_) => {}
             crate::variance_reduction::VarianceReduction::WeightWindowBounds(w) => {
-                if let Some(reason) = gpu_window_refusal(w, model.tracking_mode)
-                    .or_else(|| gpu_window_path_refusal(model))
-                {
+                if let Some(reason) = gpu_window_refusal(w, model.tracking_mode) {
                     return Err(GpuDispatchError::WeightWindowsUnsupported { reason });
                 }
             }
@@ -1055,16 +1053,6 @@ fn gpu_window_refusal(
         );
     }
     None
-}
-
-/// Why the GPU cannot play weight windows on `model`'s transport path, or
-/// `None` when it can: only a shutdown dose's decay photons rule them out.
-fn gpu_window_path_refusal(model: &Model) -> Option<String> {
-    model.use_decay_photons.then(|| {
-        "a shutdown dose's windows run on the CPU only; use compute='cpu', or set \
-         use_decay_photons=False"
-            .into()
-    })
 }
 
 /// Build the kernel's variance-reduction input buffer from the model's
@@ -6163,19 +6151,6 @@ mod tests {
         assert_eq!(gpu_window_refusal(&d, TrackingMode::Woodcock), None);
         w.particle = ParticleType::Photon;
         assert_eq!(gpu_window_refusal(&w, TrackingMode::Surface), None);
-    }
-
-    #[test]
-    fn gpu_windows_are_refused_only_beside_decay_photons() {
-        let geometry = crate::geometry::Geometry::new(Vec::new(), Vec::new()).unwrap();
-        let mut model = Model::new(geometry, Vec::new(), Vec::new());
-        assert_eq!(gpu_window_path_refusal(&model), None);
-        model.transport_secondary_photons = true;
-        assert_eq!(gpu_window_path_refusal(&model), None);
-        model.use_decay_photons = true;
-        assert!(gpu_window_path_refusal(&model)
-            .unwrap()
-            .contains("use_decay_photons=False"));
     }
 
     #[test]

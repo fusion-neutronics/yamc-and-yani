@@ -492,7 +492,10 @@ pub fn run_multi_cell_transport(
     // the bank is nearly full and it is emptied between dispatches, so it need
     // only hold what the threads bank from one dispatch to the next.
     let resumable = vr.params[crate::neutron::variance_reduction::VR_WW_ON] != 0.0;
-    let drains = resumable && (coupled.coupled_enabled[0] != 0 || fission_bank.enabled[0] != 0);
+    let drains = resumable
+        && (coupled.coupled_enabled[0] != 0
+            || decay.decay_enabled[0] != 0
+            || fission_bank.enabled[0] != 0);
     let mut bank_capacity = photon_bank_capacity.max(1);
     let mut bank_reserve = 0;
     if drains {
