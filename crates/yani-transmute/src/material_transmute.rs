@@ -2074,16 +2074,101 @@ fn first_order_contributors(
     half_life: Option<&HalfLifeSampling>,
     decay_branching: Option<&crate::decay_branching_uncertainty::Candidates>,
 ) -> Result<FirstOrder, Box<dyn std::error::Error>> {
-    use crate::uncertainty::Contributor;
-    let solve = |ps: &[PerSpectrum], base: &Arc<HashMap<String, ChainNuclide>>| {
-        replica_steps(initial, steps, ps, base, parts, stepper)
+    let mut run = FirstOrderRun {
+        initial,
+        steps,
+        per_spectrum,
+        chain,
+        parts,
+        stepper,
+        nominal: Vec::new(),
+        populated: HashSet::new(),
+    };
+    run.nominal = run.solve(per_spectrum, chain)?;
+    run.populated = run
+        .nominal
+        .iter()
+        .flat_map(|m| m.keys())
+        .chain(initial.nuclides.keys())
+        .cloned()
+        .collect();
+    let mut out = FirstOrder {
+        contributors: Vec::new(),
+        sensitivities: Vec::new(),
+        nominal: Vec::new(),
+    };
+    if let Some(sampler) = sampler {
+        run.cross_sections(sampler, &mut out)?;
+    }
+    if let (Some(half_life), Some(chains)) = (half_life, chains) {
+        run.half_lives(half_life, chains, &mut out)?;
+    }
+    if let (Some(branchings), Some(chains)) = (decay_branching, chains) {
+        run.decay_branchings(branchings, chains, &mut out)?;
+    }
+    out.contributors
+        .retain(|c| c.variance.iter().any(|m| !m.is_empty()));
+    rank_by_reach(&mut out.contributors);
+    out.nominal = run.nominal;
+    Ok(out)
+}
+
+/// A value per nuclide at each step.
+type PerStep<T> = Vec<HashMap<String, T>>;
+
+/// `run` on every job, in their order.
+fn in_parallel<J: Sync, R: Send>(jobs: &[J], run: impl Fn(&J) -> R + Sync) -> Vec<R> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        jobs.par_iter().map(&run).collect()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        jobs.iter().map(run).collect()
+    }
+}
+
+/// The solves [`first_order_contributors`] compares against the nominal one.
+struct FirstOrderRun<'a> {
+    initial: &'a Material,
+    steps: &'a [TransmuteStep],
+    per_spectrum: &'a [PerSpectrum],
+    chain: &'a Arc<HashMap<String, ChainNuclide>>,
+    parts: yani::ChainParts,
+    stepper: &'a ForwardEulerStepper,
+    /// The unperturbed inventory after each step.
+    nominal: PerStep<f64>,
+    /// Every nuclide that is in an inventory at some step.
+    populated: HashSet<String>,
+}
+
+impl FirstOrderRun<'_> {
+    fn solve(
+        &self,
+        ps: &[PerSpectrum],
+        base: &Arc<HashMap<String, ChainNuclide>>,
+    ) -> Result<PerStep<f64>, String> {
+        replica_steps(self.initial, self.steps, ps, base, self.parts, self.stepper)
             .map(|m| densities_of(&m))
             .map_err(|e| e.to_string())
-    };
-    let nominal = solve(per_spectrum, chain)?;
-    // (N' - N) / h, per step and nuclide, over the union of both inventories.
-    let sensitivity = |perturbed: &[HashMap<String, f64>]| -> Vec<HashMap<String, f64>> {
-        nominal
+    }
+
+    /// A solve with one replica's worth of chain edits, on the pruned chains.
+    fn solve_edited(&self, edits: &ChainEdits, c: &ReplicaChains) -> Result<PerStep<f64>, String> {
+        let base = Arc::new(edits.apply(&c.base));
+        let ps: Vec<PerSpectrum> = self
+            .per_spectrum
+            .iter()
+            .zip(&c.folded)
+            .map(|((r, w, _), folded)| (r.clone(), w.clone(), Arc::new(edits.apply(folded))))
+            .collect();
+        self.solve(&ps, &base)
+    }
+
+    /// `(N' - N) / h`, per step and nuclide, over the union of both inventories.
+    fn sensitivity(&self, perturbed: &[HashMap<String, f64>]) -> PerStep<f64> {
+        self.nominal
             .iter()
             .zip(perturbed)
             .map(|(a, b)| {
@@ -2096,55 +2181,41 @@ fn first_order_contributors(
                     .collect()
             })
             .collect()
-    };
+    }
 
-    let mut out: Vec<Contributor> = Vec::new();
-    let mut sensitivities: Vec<Sensitivity> = Vec::new();
-
-    // Cross sections: one solve per (spectrum, nuclide, channel).
-    if let Some(sampler) = sampler {
+    /// One solve per (spectrum, nuclide, channel).
+    fn cross_sections(&self, sampler: &Sampler, out: &mut FirstOrder) -> Result<(), String> {
         type Job = (usize, String, usize, String);
-        let factors: Vec<_> = (0..per_spectrum.len())
+        let factors: Vec<_> = (0..self.per_spectrum.len())
             .map(|a| sampler.factors(a))
             .collect();
         let mut jobs: Vec<Job> = Vec::new();
         for (a, spectrum_factors) in factors.iter().enumerate() {
             for (name, kinds, _, _) in spectrum_factors {
                 for (i, kind) in kinds.iter().enumerate() {
-                    let rate = per_spectrum[a].0.get(*name).and_then(|r| r.get(kind));
+                    let rate = self.per_spectrum[a].0.get(*name).and_then(|r| r.get(kind));
                     if rate.is_some_and(|r| *r > 0.0) {
                         jobs.push((a, (*name).clone(), i, kind.clone()));
                     }
                 }
             }
         }
-        let run = |(a, name, _, kind): &Job| -> Result<Vec<HashMap<String, f64>>, String> {
-            let mut ps: Vec<PerSpectrum> = per_spectrum.to_vec();
+        let run = |(a, name, _, kind): &Job| -> Result<PerStep<f64>, String> {
+            let mut ps: Vec<PerSpectrum> = self.per_spectrum.to_vec();
             if let Some(r) = ps[*a].0.get_mut(name).and_then(|r| r.get_mut(kind)) {
                 *r *= 1.0 + SENSITIVITY_STEP;
             }
-            Ok(sensitivity(&solve(&ps, chain)?))
+            Ok(self.sensitivity(&self.solve(&ps, self.chain)?))
         };
-        let results: Vec<Result<Vec<HashMap<String, f64>>, String>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                use rayon::prelude::*;
-                jobs.par_iter().map(run).collect()
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                jobs.iter().map(run).collect()
-            }
-        };
+        let results = in_parallel(&jobs, run);
         // w[nuclide or (nuclide, kind)][step][output] -> vector over the
         // field's columns, accumulated over spectra (every spectrum reads the
         // same field, so the columns are the same independent deviates).
-        type PerStep = Vec<HashMap<String, Vec<f64>>>;
-        let mut block: HashMap<String, PerStep> = HashMap::new();
-        let mut channel: HashMap<(String, String), PerStep> = HashMap::new();
+        let mut block: HashMap<String, PerStep<Vec<f64>>> = HashMap::new();
+        let mut channel: HashMap<(String, String), PerStep<Vec<f64>>> = HashMap::new();
         for ((a, name, i, kind), sens) in jobs.iter().zip(results) {
             let sens = sens?;
-            sensitivities.push(Sensitivity {
+            out.sensitivities.push(Sensitivity {
                 source: "cross_sections",
                 nuclide: name.clone(),
                 input: Input::Rate {
@@ -2162,10 +2233,10 @@ fn first_order_contributors(
             for target in [
                 block
                     .entry(name.clone())
-                    .or_insert_with(|| vec![HashMap::new(); steps.len()]),
+                    .or_insert_with(|| vec![HashMap::new(); self.steps.len()]),
                 channel
                     .entry((name.clone(), kind.clone()))
-                    .or_insert_with(|| vec![HashMap::new(); steps.len()]),
+                    .or_insert_with(|| vec![HashMap::new(); self.steps.len()]),
             ] {
                 for (step, per) in sens.iter().enumerate() {
                     for (out_name, s) in per {
@@ -2185,7 +2256,7 @@ fn first_order_contributors(
                 }
             }
         }
-        let collapse = |w: PerStep| -> Vec<HashMap<String, f64>> {
+        let collapse = |w: PerStep<Vec<f64>>| -> PerStep<f64> {
             w.into_iter()
                 .map(|per| {
                     per.into_iter()
@@ -2196,7 +2267,7 @@ fn first_order_contributors(
                 .collect()
         };
         for (name, w) in block {
-            out.push(Contributor {
+            out.contributors.push(crate::uncertainty::Contributor {
                 source: "cross_sections".to_string(),
                 nuclide: name,
                 reaction: None,
@@ -2204,62 +2275,40 @@ fn first_order_contributors(
             });
         }
         for ((name, kind), w) in channel {
-            out.push(Contributor {
+            out.contributors.push(crate::uncertainty::Contributor {
                 source: "cross_sections".to_string(),
                 nuclide: name,
                 reaction: Some(kind),
                 variance: collapse(w),
             });
         }
+        Ok(())
     }
 
-    // A solve with one replica's worth of chain edits, on the pruned chains.
-    let solve_edited = |edits: &ChainEdits, c: &ReplicaChains| {
-        let base = Arc::new(edits.apply(&c.base));
-        let ps: Vec<PerSpectrum> = per_spectrum
-            .iter()
-            .zip(&c.folded)
-            .map(|((r, w, _), folded)| (r.clone(), w.clone(), Arc::new(edits.apply(folded))))
-            .collect();
-        solve(&ps, &base)
-    };
-    let populated: HashSet<&str> = nominal
-        .iter()
-        .flat_map(|m| m.keys())
-        .chain(initial.nuclides.keys())
-        .map(|s| s.as_str())
-        .collect();
-
-    // Half-lives: one solve per populated nuclide with a stated sigma.
-    if let (Some(h), Some(c)) = (half_life, chains) {
+    /// One solve per populated nuclide with a stated sigma.
+    fn half_lives(
+        &self,
+        h: &HalfLifeSampling,
+        c: &ReplicaChains,
+        out: &mut FirstOrder,
+    ) -> Result<(), String> {
         let jobs: Vec<&(String, f64, f64)> = h
             .candidates
             .iter()
-            .filter(|(n, _, _)| populated.contains(n.as_str()))
+            .filter(|(n, _, _)| self.populated.contains(n.as_str()))
             .collect();
-        let run =
-            |(name, t, _): &&(String, f64, f64)| -> Result<Vec<HashMap<String, f64>>, String> {
-                let edits = ChainEdits {
-                    half_lives: HashMap::from([(name.clone(), t * (1.0 + SENSITIVITY_STEP))]),
-                    ..Default::default()
-                };
-                Ok(sensitivity(&solve_edited(&edits, c)?))
+        let run = |(name, t, _): &&(String, f64, f64)| -> Result<PerStep<f64>, String> {
+            let edits = ChainEdits {
+                half_lives: HashMap::from([(name.clone(), t * (1.0 + SENSITIVITY_STEP))]),
+                ..Default::default()
             };
-        let results: Vec<Result<Vec<HashMap<String, f64>>, String>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                use rayon::prelude::*;
-                jobs.par_iter().map(run).collect()
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                jobs.iter().map(run).collect()
-            }
+            Ok(self.sensitivity(&self.solve_edited(&edits, c)?))
         };
+        let results = in_parallel(&jobs, run);
         for ((name, t, sigma), sens) in jobs.into_iter().zip(results) {
             let rel = sigma / t;
             let sens = sens?;
-            sensitivities.push(Sensitivity {
+            out.sensitivities.push(Sensitivity {
                 source: "half_life",
                 nuclide: name.clone(),
                 input: Input::HalfLife { nominal: *t },
@@ -2274,28 +2323,34 @@ fn first_order_contributors(
                         .collect()
                 })
                 .collect();
-            out.push(Contributor {
+            out.contributors.push(crate::uncertainty::Contributor {
                 source: "half_life".to_string(),
                 nuclide: name.clone(),
                 reaction: None,
                 variance,
             });
         }
+        Ok(())
     }
 
-    // Decay branchings: one solve per populated parent and direction, moving
-    // the ratios along it by a step that changes none by more than the
-    // relative step, so every row stays well clear of zero. A parent absent
-    // from every inventory decays nowhere and cannot move one.
-    if let (Some(b), Some(c)) = (decay_branching, chains) {
+    /// One solve per populated parent and direction, moving
+    /// the ratios along it by a step that changes none by more than the
+    /// relative step, so every row stays well clear of zero. A parent absent
+    /// from every inventory decays nowhere and cannot move one.
+    fn decay_branchings(
+        &self,
+        b: &crate::decay_branching_uncertainty::Candidates,
+        c: &ReplicaChains,
+        out: &mut FirstOrder,
+    ) -> Result<(), String> {
         use crate::decay_branching_uncertainty::Split;
         let jobs: Vec<(&Split, usize)> = b
             .splits
             .iter()
-            .filter(|t| populated.contains(t.parent.as_str()))
+            .filter(|t| self.populated.contains(t.parent.as_str()))
             .flat_map(|t| (0..t.directions.len()).map(move |k| (t, k)))
             .collect();
-        let run = |&(t, k): &(&Split, usize)| -> Result<Vec<HashMap<String, f64>>, String> {
+        let run = |&(t, k): &(&Split, usize)| -> Result<PerStep<f64>, String> {
             let step = t.step(k, SENSITIVITY_STEP);
             let edits = ChainEdits {
                 decay_branchings: HashMap::from([(t.parent.clone(), t.shifted(k, step))]),
@@ -2303,7 +2358,8 @@ fn first_order_contributors(
             };
             // `sensitivity` divides by the relative step; rescaled, `s` is dN
             // per unit along the direction.
-            Ok(sensitivity(&solve_edited(&edits, c)?)
+            Ok(self
+                .sensitivity(&self.solve_edited(&edits, c)?)
                 .into_iter()
                 .map(|per| {
                     per.into_iter()
@@ -2312,24 +2368,14 @@ fn first_order_contributors(
                 })
                 .collect())
         };
-        let results: Vec<Result<Vec<HashMap<String, f64>>, String>> = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                use rayon::prelude::*;
-                jobs.par_iter().map(run).collect()
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                jobs.iter().map(run).collect()
-            }
-        };
+        let results = in_parallel(&jobs, run);
         // The directions factor the ratios' covariance, so a parent's
         // first-order variance, `J C J^T`, is the sum of their squared
         // sensitivities, whatever the shape the ratios are drawn with.
-        let mut by_parent: Vec<(String, Vec<HashMap<String, f64>>)> = Vec::new();
+        let mut by_parent: Vec<(String, PerStep<f64>)> = Vec::new();
         for ((t, k), sens) in jobs.into_iter().zip(results) {
             let sens = sens?;
-            sensitivities.push(Sensitivity {
+            out.sensitivities.push(Sensitivity {
                 source: "decay_branching",
                 nuclide: t.parent.clone(),
                 input: Input::Branching { direction: k },
@@ -2348,22 +2394,15 @@ fn first_order_contributors(
             }
         }
         for (parent, variance) in by_parent {
-            out.push(Contributor {
+            out.contributors.push(crate::uncertainty::Contributor {
                 source: "decay_branching".to_string(),
                 nuclide: parent,
                 reaction: None,
                 variance,
             });
         }
+        Ok(())
     }
-
-    out.retain(|c| c.variance.iter().any(|m| !m.is_empty()));
-    rank_by_reach(&mut out);
-    Ok(FirstOrder {
-        contributors: out,
-        sensitivities,
-        nominal,
-    })
 }
 
 /// Order `contributors` by reach, largest first: the variance each gives,
