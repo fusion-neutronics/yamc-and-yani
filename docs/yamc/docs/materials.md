@@ -96,7 +96,6 @@ The ``fraction_type`` parameter sets what the composition values mean:
 - ``"mass"``: each value is that key's share of the mass.
 
 This applies to every kind of key. For a formula the value covers all of its atoms, not its molecules: ``{"H2O": 0.5, "Fe": 0.5}`` means half of the atoms belong to water with ``"atom"``, and half of the mass is water with ``"mass"``.
-With ``"mass"``, a formula's isotope masses are summed in name order, so rebuilding a material gives identical fractions for pooling runs.
 
 ```python
 # Atom fractions (default)
