@@ -355,13 +355,32 @@ import yamc
 
 fusion = yamc.materials.fusion
 
+# Where values can be read. A plain name also serves its -with-impurities twin.
+links = {
+    "Eurofer97": "[specification table](https://doi.org/10.1016/j.fusengdes.2018.06.027)",
+    "F82H": "[heat 9741 analyses](https://publikationen.bibliothek.kit.edu/270042354)",
+    "316L(N)-IG": "[ITER materials, Co and Nb limits](https://www.fusion.qst.go.jp/ITER/FDR/PDD/PDD_2_13_Materials.pdf)",
+    "V-4Cr-4Ti": "[NIFS-HEAT-2 analysis](https://doi.org/10.1016/j.nme.2020.100782)",
+    "CuCrZr-IG": "[ITER materials, Cr and Zr ranges](https://doi.org/10.1016/j.jnucmat.2007.03.017)",
+    "Tungsten": "[Plansee tungsten](https://www.plansee.com/en/materials/tungsten/alloys.html)",
+    "Beryllium S-65C-with-impurities": "[ITER armour, uranium limit](https://www.ipp.mpg.de/1533163/Tutorial_Hirai.pdf)",
+    "Pb-17Li": "[Mas de les Valls et al.](https://doi.org/10.1016/j.jnucmat.2008.02.016)",
+    "Li4SiO4": "[Roux et al.](https://doi.org/10.1016/S0022-3115(96)00136-5)",
+    "Li2TiO3": "[Roux et al.](https://doi.org/10.1016/S0022-3115(96)00136-5)",
+}
+
 print("| Name | Density (g/cm³) | Composition (mass fractions) | Source |")
 print("| --- | --- | --- | --- |")
 for name in fusion:
     e = fusion.entry(name)
     assert e["fraction"] == "mass", name
     comp = ", ".join(f"{k} {v:g}" for k, v in e["composition"].items())
-    print(f"| `{name}` | {e['density']:.2f} | {comp} | {e['source']} |")
+    # The DOI link replaces the address some sources end with.
+    source = e["source"].split(", https://")[0]
+    link = links.get(name) or links.get(name.removesuffix("-with-impurities"))
+    if link:
+        source += f". See {link}"
+    print(f"| `{name}` | {e['density']:.2f} | {comp} | {source} |")
 ```
 
 Breeders come with natural lithium and ceramics at full density: for an
