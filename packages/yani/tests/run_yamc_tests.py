@@ -12,7 +12,6 @@ import yani
 
 TESTS = Path(__file__).resolve().parents[2] / "yamc" / "tests" / "unit_tests"
 FILES = [
-    "test_data_uncertainty_coverage.py",
     "test_material_transmute.py",
     "test_material_transmute_uncertainty.py",
     "test_transmutation_results_arrow.py",

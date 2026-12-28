@@ -210,7 +210,7 @@ pub fn tet_mesh_volume(vertices: &[[f64; 3]], tetrahedra: &[[usize; 4]]) -> f64 
 /// one. The choice depends only on coordinates, so two solids that share a
 /// face, and list its triangles in different orders and orientations, cut it
 /// the same way and their surfaces still match.
-fn bisect_triangle(
+pub(crate) fn bisect_triangle(
     t: &[usize; 3],
     mid: impl Fn((usize, usize)) -> Option<usize>,
     verts: &[[f64; 3]],
@@ -290,7 +290,7 @@ fn shorter_diagonal(verts: &[[f64; 3]], p: (usize, usize), q: (usize, usize)) ->
 /// leave a seam when they are dropped. Off-centre points leave no ties. The
 /// point stays on the edge, so on its facet, and depends only on the edge, so
 /// two solids sharing it split it at the same place.
-fn split_point(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn split_point(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     let lex = |x: &[f64; 3], y: &[f64; 3]| {
         x[0].total_cmp(&y[0])
             .then(x[1].total_cmp(&y[1]))
@@ -319,7 +319,7 @@ fn split_point(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// there. Original triangles are not flipped, so a surface that needed no
 /// refinement comes back unchanged, and no flip makes an edge longer than the
 /// pair's limit, so refining the result again changes nothing.
-fn delaunay_flip_coplanar(
+pub(crate) fn delaunay_flip_coplanar(
     verts: &[[f64; 3]],
     tris: &mut [[usize; 3]],
     parent: &mut [usize],

@@ -75,6 +75,15 @@ def test_touching_cuboids(tmp_path):
     _check(assembly, ["a", "b"], 0.8, tmp_path)
 
 
+def test_thin_pipe(tmp_path):
+    """The facets of a pipe much longer than its wall is thick can only be
+    tet-meshed once they are refined, and transport then has to track against
+    the refined ones."""
+    assembly = cq.Assembly()
+    assembly.add(cq.Workplane("XY").circle(1.0).circle(0.9).extrude(30), name="pipe")
+    _check(assembly, ["pipe"], 3.0, tmp_path)
+
+
 def test_a_solid_that_cannot_be_tet_meshed_is_named(monkeypatch):
     """The tet mesher's refusal reaches the caller naming the solid, rather
     than a mesh whose tets leave its surface."""
