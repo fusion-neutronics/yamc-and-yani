@@ -31,8 +31,8 @@ Composition keys can be nuclide names, element symbols, or chemical formulas. El
 Use the full isomer name from the chain, e.g. ``Tc99_m1``, not ``Tc99m``.
 Density and volume must be finite and positive. Relative fractions must be
 finite and non-negative, with a positive sum.
-For ``fraction_type="mass"`` the formula's isotope masses are summed in
-name order, so rebuilding a material gives identical fractions for pooling runs.
+Fractions are by atom unless ``fraction_type="mass"`` is given, see
+[Atom and mass fractions](#atom-and-mass-fractions).
 
 ```python
 # Nuclide names (explicit isotopes)
@@ -88,9 +88,15 @@ mat = yamc.Material.from_atom_densities({"Li6": 0.05, "Li7": 0.03})
 
 ``material.density`` is always a float: the mass density for ``g/cm3``/``kg/m3``, or the total atom density for ``atom/barn-cm`` (and for transmuted materials).
 
-### Atom vs weight percent
+### Atom and mass fractions
 
-The ``fraction_type`` parameter controls how composition fractions are interpreted. The default is ``"atom"`` (atom fractions).
+The ``fraction_type`` parameter sets what the composition values mean:
+
+- ``"atom"`` (the default): each value is that key's share of the atoms.
+- ``"mass"``: each value is that key's share of the mass.
+
+This applies to every kind of key. For a formula the value covers all of its atoms, not its molecules: ``{"H2O": 0.5, "Fe": 0.5}`` means half of the atoms belong to water with ``"atom"``, and half of the mass is water with ``"mass"``.
+With ``"mass"``, a formula's isotope masses are summed in name order, so rebuilding a material gives identical fractions for pooling runs.
 
 ```python
 # Atom fractions (default)
