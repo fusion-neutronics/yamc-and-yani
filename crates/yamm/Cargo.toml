@@ -12,6 +12,9 @@
 # `volume/{aabb_bvh,boundary_recovery,cdt2d,delaunay3d,mod,optimize,predicates3d}.rs`.
 # The `YAMM_*` debug and tuning environment variables are left out too, all but
 # `YAMM_VERBOSE`, with the diagnostics they printed.
+# Two functions are split into stages with the same results: `mesh_volume_delaunay`
+# (its clip is in `volume/clip_filter.rs`) and `recover_segments_with_steiner` (in
+# `volume/boundary_recovery/segments.rs`); carry upstream changes to them over by hand.
 # Otherwise it differs only in comments: transport-facing wording in volume/{mod,types}.rs
 # and this repo's ASCII/banner house style -- plus extra pinched-ring tests in
 # volume/boundary_recovery.rs. To re-sync, three-way merge each file with the
