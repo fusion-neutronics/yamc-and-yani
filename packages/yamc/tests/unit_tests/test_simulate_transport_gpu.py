@@ -718,7 +718,7 @@ def test_simulate_transport_gpu_rejects_photon_particle_filter():
     model = yamc.Model(
         geometry=geometry, tallies=[tally], source=source,
     )
-    with pytest.raises(ValueError, match="filters"):
+    with pytest.raises(ValueError, match="particle= [(].*Neutron in this pass"):
         model.simulate_transport(compute='gpu', total_particles=50, seed=42)
 
 
@@ -1233,5 +1233,5 @@ def test_simulate_transport_gpu_energy_function_without_spatial_binner_raises():
         scores=['flux'], energy_function=([1e-5, 1e2, 1e5, 1e8], [1.0] * 4),
     )
     model = yamc.Model(geometry=geometry, tallies=[tally], source=source)
-    with pytest.raises(ValueError, match="spatial binner"):
+    with pytest.raises(ValueError, match="needs cells="):
         model.simulate_transport(compute='gpu', total_particles=100, seed=42)
