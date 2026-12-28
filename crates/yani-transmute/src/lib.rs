@@ -91,6 +91,7 @@ pub use branching_rule::{
     BranchingChannel, BranchingReport, BranchingState, DroppedChannel, Placeholder, UnmodelledRate,
     BRANCHING_RATE_TOLERANCE,
 };
+pub use cross_material::CrossMaterial;
 pub use isomer_branching_uncertainty::IsomerIntervalProductions;
 pub use material_transmute::{
     activation_mts, apply_coupled_branching, data_releases_read, load_replica_data,

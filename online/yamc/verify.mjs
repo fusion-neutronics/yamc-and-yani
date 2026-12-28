@@ -328,9 +328,10 @@ try {
   // smoothing each voxel's flux ratio with its neighbours' before the
   // extrapolation 1.398e-05 +/- 12%. The random stream of photon relaxation
   // changing gives 1.272e-05 +/- 13%, and the analog run then scores
-  // in 26 of the 30 layers rather than 27.
+  // in 26 of the 30 layers rather than 27. Extrapolating the windows with each
+  // flux pass's own errors gives 1.267e-05 +/- 13%.
   out = await runCode(examples["Weight windows"]);
-  check(out.includes("      295    0.000e+00 +/-   0%    1.272e-05 +/-  13%"), "weight windows: only the windows reach the back", out);
+  check(out.includes("      295    0.000e+00 +/-   0%    1.267e-05 +/-  13%"), "weight windows: only the windows reach the back", out);
   check(out.includes("Layers with a score: analog 26 of 30, weight windows 30 of 30"), "weight windows: layers reached");
   check((await app(() => window.yamcOnline.plots)) === 4, "weight windows drew both results and both flux maps");
 
