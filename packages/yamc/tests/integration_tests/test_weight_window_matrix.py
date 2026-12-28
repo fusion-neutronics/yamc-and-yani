@@ -334,21 +334,6 @@ def test_window_applies_on_decay_photons():
     assert_unbiased(analog[:2], ww[:2], "N1S decay-photon window")
 
 
-def test_neutron_and_photon_windows_run_on_gpu_with_decay_photons():
-    """N1S decay photons on the GPU under windows for both particles.
-
-    Split neutrons bank a decay photon each time they collide, far more than the
-    device bank holds, so it has to be emptied while the neutrons still fly.
-    """
-    if not yamc.parallel.gpu_available():
-        pytest.skip("no f64 GPU, or yamc built without the gpu feature")
-    windows = [acting_window(particle=p) for p in ("neutron", "photon")]
-    cpu = run(build(particle="photon", decay=True), n=N_UNBIASED)
-    gpu = run(build(particle="photon", decay=True, vr=windows), n=N_UNBIASED, compute="gpu")
-    assert_window_acted(cpu[0], gpu[0], "N1S windows on the GPU")
-    assert_unbiased(cpu[:2], gpu[:2], "N1S windows on the GPU")
-
-
 def test_window_runs_on_gpu():
     """compute='gpu' refuses windows checked on leaving a voxel, naming the
     setting to change, and plays them checked at collisions, alone or with
@@ -370,6 +355,21 @@ def test_window_runs_on_gpu():
         gpu = run(build(vr=[window]), compute="gpu")
         assert_window_acted(gpu_analog[0], gpu[0], f"GPU window at {checks}")
         assert_unbiased(analog[:2], gpu[:2], f"GPU window at {checks}")
+
+
+def test_neutron_and_photon_windows_run_on_gpu_with_decay_photons():
+    """N1S decay photons on the GPU under windows for both particles.
+
+    Split neutrons bank a decay photon each time they collide, far more than the
+    device bank holds, so it has to be emptied while the neutrons still fly.
+    """
+    if not yamc.parallel.gpu_available():
+        pytest.skip("no f64 GPU, or yamc built without the gpu feature")
+    windows = [acting_window(particle=p) for p in ("neutron", "photon")]
+    cpu = run(build(particle="photon", decay=True), n=N_UNBIASED)
+    gpu = run(build(particle="photon", decay=True, vr=windows), n=N_UNBIASED, compute="gpu")
+    assert_window_acted(cpu[0], gpu[0], "N1S windows on the GPU")
+    assert_unbiased(cpu[:2], gpu[:2], "N1S windows on the GPU")
 
 
 # ---------------------------------------------------------------------------
