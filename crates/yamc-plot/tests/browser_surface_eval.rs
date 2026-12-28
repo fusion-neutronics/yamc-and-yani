@@ -319,7 +319,7 @@ fn js_function<'a>(js: &'a str, name: &str) -> &'a str {
 
 /// `roots` and every top-level function of `js` they call, transitively, as
 /// JS that defines them.
-fn js_with(js: &str, roots: &[&str]) -> String {
+pub fn js_with(js: &str, roots: &[&str]) -> String {
     let names: Vec<&str> = js
         .match_indices("\nfunction ")
         .map(|(at, _)| {
@@ -347,7 +347,7 @@ fn js_with(js: &str, roots: &[&str]) -> String {
 }
 
 /// Runs `script` under Node and parses the JSON it prints.
-fn node(script: &str) -> Value {
+pub fn node(script: &str) -> Value {
     serde_json::from_slice(&crate::support::node(&[], script)).expect("node printed no JSON")
 }
 

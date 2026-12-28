@@ -159,7 +159,7 @@ fn tally_plot_html_errors_on_non_mesh_tally() {
     sim.load_model_json(serde_json::to_string(&model).unwrap())
         .unwrap();
     let err = sim.tally_plot_html("{}".to_string()).unwrap_err();
-    assert!(err.contains("MeshFilter"), "got: {err}");
+    assert!(err.contains("has no mesh"), "got: {err}");
 }
 
 #[test]

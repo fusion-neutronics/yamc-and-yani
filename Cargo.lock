@@ -6312,6 +6312,7 @@ dependencies = [
  "serde",
  "serde_json",
  "yamc-geo",
+ "yamc-tallies",
 ]
 
 [[package]]

@@ -2,9 +2,8 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use std::sync::Arc;
-use yamc::geo::Basis;
 use yamc_particle::particle::ParticleType;
-use yamc_plot::{InteractiveTallyParams, MeshMeta, PlotGeometry, PresampledGrid, ValueSlices};
+use yamc_plot::{PlotGeometry, PresampledGrid, SliceBins, TallyPlot, TallyPlotOptions};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::{
     DoseCoefficients, EnergyBins, EnergyFunction, Response, Score, Tally, TallyInputs,
@@ -1043,46 +1042,14 @@ impl PyTally {
         font_size: usize,
         show_colorbar: bool,
     ) -> PyResult<crate::ui::PyInteractiveTallyPlot> {
-        let plane: Basis = basis.parse().map_err(PyValueError::new_err)?;
-        let length_scale = yamc_plot::axis_unit_scale(axis_units).map_err(PyValueError::new_err)?;
-        if let Some(outline) = outline {
-            crate::slice::check_plot_colors(outline, None)?;
-        }
-        let mesh_filter = self.inner.get_mesh_filter().ok_or_else(|| {
-            PyValueError::new_err("tally has no mesh (pass mesh= to the Tally constructor)")
-        })?;
-        let mesh = mesh_filter.rectangular_mesh().ok_or_else(|| {
-            PyValueError::new_err("mesh slice plotting requires a rectangular mesh")
-        })?;
-        let mesh = MeshMeta {
-            lower_left: mesh.lower_left(),
-            upper_right: mesh.upper_right(),
-            shape: mesh.shape(),
-            width: mesh.width(),
-        };
-        let [_, _, normal] = plane.axes();
-
-        // The slices to embed, and the one of them to show first.
-        let wanted = self
-            .inner
-            .mesh_slice_bin(basis, slice_coord)
-            .map_err(PyValueError::new_err)?;
-        let bins: Vec<usize> = match slices {
-            None => vec![wanted],
-            Some(s) if s.extract::<&str>().is_ok_and(|s| s == "all") => {
-                (0..mesh.shape[normal]).collect()
-            }
-            Some(s) => s.extract().map_err(|_| {
+        let slices = match slices {
+            None => SliceBins::Initial,
+            Some(s) if s.extract::<&str>().is_ok_and(|s| s == "all") => SliceBins::All,
+            Some(s) => SliceBins::Bins(s.extract().map_err(|_| {
                 PyValueError::new_err("slices must be None, 'all', or a list of ints")
-            })?,
+            })?),
         };
-        let slice = *bins
-            .iter()
-            .min_by_key(|bin| bin.abs_diff(wanted))
-            .ok_or_else(|| PyValueError::new_err("slices must not be empty"))?;
-
-        // The first value is drawn; the tooltip gives the others too.
-        let names: Vec<String> = match value {
+        let values = match value {
             None => vec!["mean".to_string()],
             Some(v) => yani_python::args::one_or_many(v)?
                 .iter()
@@ -1090,95 +1057,35 @@ impl PyTally {
                 .collect::<PyResult<_>>()
                 .map_err(|_| PyValueError::new_err("value must be a string or list of strings ('mean', 'standard_deviation', 'relative_error')"))?,
         };
-        let values = names
-            .into_iter()
-            .map(|name| {
-                let slices = self
-                    .inner
-                    .extract_mesh_slices(basis, &bins, score_index, energy_index, &name)
-                    .map_err(super::mesh_error)?;
-                Ok(ValueSlices { name, slices })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        let [shown, extra @ ..] = &values[..] else {
-            return Err(PyValueError::new_err("value list must not be empty"));
-        };
-
-        let voxels: usize = values
-            .iter()
-            .flat_map(|value| &value.slices)
-            .map(|(_, data)| data.len())
-            .sum();
-        // Doubles in base64, and the page around them.
-        let html_mb = (voxels * 8) as f64 * 4.0 / 3.0 / (1024.0 * 1024.0) + 0.5;
-        if html_mb > 16.0 {
-            let message = format!(
-                "Embedding {} slices will produce ~{html_mb:.0} MB HTML. Consider reducing slices.",
-                bins.len()
-            );
-            py.import("warnings")?.call_method1("warn", (message,))?;
-        }
-
-        // The slice first shown is outlined here, so the page has it at once.
-        let outline_pixels = resolution.unwrap_or(crate::slice::PLOT_PIXELS);
-        let view = mesh
-            .slice_view(plane, slice, outline_pixels)
-            .map_err(PyValueError::new_err)?;
-        let (geometry, outline_grid) = match geometry {
-            None => (None, None),
-            Some(g) => {
-                let (page, grid) = plot_geometry_and_grid(py, g, &view)?;
-                (Some(page), outline.is_some().then_some(grid))
-            }
-        };
-
-        let units = self.inner.derive_units();
-        let params = InteractiveTallyParams {
-            basis: plane,
-            slice,
+        let options = TallyPlotOptions {
+            basis: basis.parse().map_err(PyValueError::new_err)?,
+            slice_coord,
+            slices,
+            score_index,
+            energy_index,
+            values,
             colorscale: colorscale.to_string(),
             log_scale,
             outline: outline.map(String::from),
             contour: crate::ui::parse_contour_kwargs(contour_kwargs)?,
+            resolution: resolution.unwrap_or(crate::slice::PLOT_PIXELS),
             axis_units: axis_units.to_string(),
-            outline_pixels,
-            title: title.map_or_else(
-                || {
-                    format!(
-                        "Tally {} ({} plane at {} = {:.4} {axis_units})",
-                        shown.name,
-                        basis.to_uppercase(),
-                        plane.labels()[2],
-                        mesh.slice_position(plane, slice) * length_scale,
-                    )
-                },
-                String::from,
-            ),
-            colorbar_title: colorbar_title.map_or_else(
-                || {
-                    format!(
-                        "{} [{}]",
-                        self.inner.name.as_deref().unwrap_or("Tally"),
-                        units
-                            .get(score_index)
-                            .map_or("per source-particle", String::as_str)
-                    )
-                },
-                String::from,
-            ),
-            colorbar_auto: colorbar_title.is_none(),
+            title: title.map(String::from),
+            colorbar_title: colorbar_title.map(String::from),
             scaling_factor,
             font_size,
             show_colorbar,
         };
-        let html = yamc_plot::build_interactive_tally_html(
-            geometry.as_ref(),
-            &mesh,
-            shown,
-            extra,
-            &params,
-            outline_grid.as_ref(),
-        );
+        let plot = TallyPlot::new(&self.inner, options).map_err(super::mesh_error)?;
+        if let Some(warning) = plot.size_warning() {
+            py.import("warnings")?.call_method1("warn", (warning,))?;
+        }
+        // The slice first shown is outlined here, so the page has it at once.
+        let (geometry, outline) = geometry
+            .map(|g| plot_geometry_and_grid(py, g, plot.view()))
+            .transpose()?
+            .unzip();
+        let html = plot.html(geometry.as_ref(), outline.as_ref());
         Ok(crate::ui::PyInteractiveTallyPlot::new(html))
     }
 

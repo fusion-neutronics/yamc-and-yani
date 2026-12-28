@@ -251,7 +251,7 @@ plot.to_html("flux_map.html")
 |-----------|------|---------|-------------|
 | `geometry` | Geometry or MeshGeometry | `None` | Optional outline overlay |
 | `basis` | str | `"xy"` | Initial slice plane: ``"xy"``, ``"xz"``, or ``"yz"`` |
-| `slice_coord` | float | mesh center | Initial slice coordinate (cm) |
+| `slice_coord` | float | mesh center | Initial slice coordinate (cm). The plot opens at the embedded slice nearest to it |
 | `slices` | None, list[int], or ``"all"`` | None | Which slices to embed for the in-browser slider. ``None`` = just the initial slice; ``"all"`` = every bin (larger HTML, full slider) |
 | `score_index` | int | 0 | Which score (when the tally has multiple) |
 | `energy_index` | int or None | None | Energy bin; ``None`` sums over energy |
@@ -263,7 +263,7 @@ plot.to_html("flux_map.html")
 | `axis_units` | str | `"cm"` | Axis units: ``"mm"``, ``"cm"``, ``"m"``, or ``"km"``; anything else raises |
 | `contour_kwargs` | dict | None | Outline appearance: ``{"colors": [...], "linewidths": int}`` |
 | `title` | str or None | None | Plot title (auto-generated if None) |
-| `colorbar_title` | str or None | None | Colorbar label. If None, the tally's name and per-source-particle unit, followed by ``× factor`` whenever the scaling factor is not 1 |
+| `colorbar_title` | str or None | None | Colorbar label. If None, the tally's name and per-source-particle unit, followed by ``× factor`` whenever the scaling factor is not 1. A relative error is labelled as one and never scaled |
 | `scaling_factor` | float | 1.0 | Multiply all tally values by this factor (unit conversion) |
 | `font_size` | int | 18 | Base font size in pixels for labels and ticks |
 | `show_colorbar` | bool | `True` | Show the colorbar alongside the plot |

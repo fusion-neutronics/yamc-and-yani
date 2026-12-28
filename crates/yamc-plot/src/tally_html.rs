@@ -68,6 +68,9 @@ pub struct InteractiveTallyParams {
     pub axis_units: String,
     pub outline_pixels: usize,
     pub title: String,
+    /// Whether `title` was made from the slice rather than given: the viewer then
+    /// remakes it as the slice changes.
+    pub title_auto: bool,
     pub colorbar_title: String,
     /// Whether `colorbar_title` was made from the tally rather than given:
     /// an auto label shows the scaling factor beside the unit, so a scaled
@@ -358,6 +361,7 @@ const COLORSCALES = {{
 }};
 
 const TITLE = {title};
+const TITLE_AUTO = {title_auto};
 
 // ---- State ----
 let state = {{
@@ -425,6 +429,7 @@ init();
         initial_slice_index = params.slice,
         display_value = js_literal(&shown.name),
         title = js_literal(&params.title),
+        title_auto = params.title_auto,
         colorbar_title = js_literal(&params.colorbar_title),
         colorbar_auto = params.colorbar_auto,
         colorscale = js_literal(&params.colorscale),

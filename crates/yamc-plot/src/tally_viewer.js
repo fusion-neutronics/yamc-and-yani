@@ -11,7 +11,7 @@
 //   PRESAMPLED_OUTLINE_B64 (+ _PH/_PV when non-null),
 //   OUTLINE_PIXELS, INITIAL_SLICE_BIN, NATIVE_BASIS,
 //   INITIAL_SCALING_FACTOR, INITIAL_FONT_SIZE, COLORSCALES,
-//   DISPLAY_VALUE, TITLE, HAS_BODIES,
+//   DISPLAY_VALUE, TITLE, TITLE_AUTO, HAS_BODIES,
 //   let state = { … };
 //
 // common.js comes first, in a script element of its own.
@@ -163,7 +163,7 @@ function renderHeatmap(sliceData, nH, nV, mask) {
   canvas.height = cH;
 
   // Compute data range (skip zeros/NaN/masked), apply scaling factor
-  const sf = state.scalingFactor;
+  const sf = displayScale();
   let dMin = Infinity, dMax = -Infinity;
   for (let k = 0; k < sliceData.length; k++) {
     if (mask && !mask[k]) continue;
@@ -188,7 +188,7 @@ function renderHeatmap(sliceData, nH, nV, mask) {
 // the range state.dataMin to state.dataMax.
 function heatmapImage(sliceData, nH, nV, mask, cW, cH) {
   const [aH, aV] = basisAxes(state.basis);
-  const sf = state.scalingFactor;
+  const sf = displayScale();
   const useLog = state.logScale && state.dataMin > 0;
   const lo = useLog ? Math.log10(state.dataMin) : state.dataMin;
   const hi = useLog ? Math.log10(state.dataMax) : state.dataMax;
@@ -612,7 +612,7 @@ canvas.addEventListener('mousemove', e => {
     if (state.currentSliceMask && !state.currentSliceMask[idx]) {
       valStr = '<br>value: no data';
     } else {
-      const val = state.currentSliceData[idx] * state.scalingFactor;
+      const val = state.currentSliceData[idx] * displayScale();
       valStr = '<br>' + DISPLAY_VALUE + ': ' + val.toExponential(4);
       // Show extra values (standard_deviation, relative_error, etc.)
       const sliceKey = state.basis === NATIVE_BASIS
@@ -725,11 +725,25 @@ document.getElementById('vmax-input').addEventListener('change', () => {
   renderFrame();
 });
 
+// What the displayed values are multiplied by: a relative error has no scale.
+function displayScale() {
+  return DISPLAY_VALUE === 'relative_error' ? 1 : state.scalingFactor;
+}
+
+// The title of the slice shown, unless the user gave one.
+function titleText() {
+  if (!TITLE_AUTO) return TITLE;
+  const axis = basisAxes(state.basis)[2];
+  const coord = MESH_LL[axis] + MESH_WIDTH[axis] * (state.sliceIdx + 0.5);
+  return `Tally ${DISPLAY_VALUE} (${state.basis.toUpperCase()} plane at ` +
+    `${basisLabels(state.basis)[2].toLowerCase()} = ${(coord * unitScale(state.units)).toFixed(4)} ${state.units})`;
+}
+
 // The colorbar label as shown: an auto label (made from the tally's unit)
 // carries the scaling factor, so scaled values never sit under the unscaled
 // unit alone. A label the user typed is shown as typed.
 function colorbarText() {
-  const sf = state.scalingFactor;
+  const sf = displayScale();
   return state.colorbarAuto && sf !== 1 ? `${state.colorbarLabel} × ${sf}` : state.colorbarLabel;
 }
 
@@ -880,7 +894,7 @@ document.getElementById('download-btn').addEventListener('click', () => {
 
   // Title
   oc.fillStyle = '#222'; oc.font = (fs + 2) + 'px sans-serif'; oc.textAlign = 'center';
-  oc.fillText(TITLE, padL + plotW/2, 18);
+  oc.fillText(titleText(), padL + plotW/2, 18);
 
   // Ticks
   oc.fillStyle = '#222'; oc.strokeStyle = '#666'; oc.lineWidth = 1;

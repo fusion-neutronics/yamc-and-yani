@@ -280,7 +280,7 @@ impl WasmSimulation {
     ///
     /// Returns the full self-contained interactive tally viewer HTML --
     /// same shape Python's `tally.plot()._repr_html_()` produces.
-    /// Errors if the tally has no MeshFilter or no model is loaded.
+    /// Errors if the tally has no mesh or no model is loaded.
     #[wasm_bindgen(js_name = tallyPlotHtml)]
     pub fn tally_plot_html(&self, params_json: String) -> Result<String, String> {
         #[derive(serde::Deserialize, Default)]
@@ -306,60 +306,30 @@ impl WasmSimulation {
             .tallies
             .get(p.tally_index)
             .ok_or_else(|| format!("tally_index {} out of range", p.tally_index))?;
-        let mesh_filter = tally
-            .get_mesh_filter()
-            .ok_or_else(|| format!("tally {} has no MeshFilter", p.tally_index))?;
-        let mesh = match mesh_filter.kind() {
-            yamc_tallies::MeshKind::Rectangular(m) => m,
-            yamc_tallies::MeshKind::Cylindrical(_) => {
-                return Err(format!(
-                    "tally {} uses a cylindrical mesh, which tallyPlotHtml does not support",
-                    p.tally_index
-                ));
-            }
-        };
-        let mesh = yamc_plot::MeshMeta {
-            lower_left: mesh.lower_left(),
-            upper_right: mesh.upper_right(),
-            shape: mesh.shape(),
-            width: mesh.width(),
-        };
-        // Every slice, as Python's tally.plot(slices="all").
-        let bins: Vec<usize> = (0..mesh.shape[basis.axes()[2]]).collect();
-        let values = |name: &str| {
-            tally
-                .extract_mesh_slices(basis.name(), &bins, p.score_index, None, name)
-                .map(|slices| yamc_plot::ValueSlices {
-                    name: name.to_string(),
-                    slices,
-                })
-                .map_err(|e| format!("extract_mesh_slices({name}): {e}"))
-        };
-        let geometry = csg_geometry(model, "tallyPlotHtml")?;
-        let params = yamc_plot::InteractiveTallyParams {
+        let geometry = plot_geometry(csg_geometry(model, "tallyPlotHtml")?);
+        let options = yamc_plot::TallyPlotOptions {
             basis,
-            slice: 0,
+            slice_coord: None,
+            slices: yamc_plot::SliceBins::All,
+            score_index: p.score_index,
+            energy_index: None,
+            values: ["mean", "standard_deviation", "relative_error"]
+                .map(String::from)
+                .to_vec(),
             colorscale: "Viridis".into(),
             log_scale: true,
             outline: (outline != "none").then_some(outline),
             contour: Default::default(),
+            resolution: PLOT_PIXELS,
             axis_units: "cm".into(),
-            outline_pixels: PLOT_PIXELS,
-            title: tally.name.clone().unwrap_or_else(|| "tally".to_string()),
-            colorbar_title: "value".into(),
-            colorbar_auto: false,
+            title: Some(tally.name.clone().unwrap_or_else(|| "tally".to_string())),
+            colorbar_title: Some("value".into()),
             scaling_factor: 1.0,
             font_size: 18,
             show_colorbar: true,
         };
-        Ok(yamc_plot::build_interactive_tally_html(
-            Some(&plot_geometry(geometry)),
-            &mesh,
-            &values("mean")?,
-            &[values("standard_deviation")?, values("relative_error")?],
-            &params,
-            None,
-        ))
+        // The page samples the outline itself.
+        Ok(yamc_plot::TallyPlot::new(tally, options)?.html(Some(&geometry), None))
     }
 
     /// Run the loaded model. `particles`, `batches`, `seed` override the
