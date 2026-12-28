@@ -7,17 +7,8 @@ surface mesh made by ``MeshGeometry.from_cadquery`` (which calls it for
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
-
-
-def _solid_boundary(vertices, triangles):
-    """A solid's surface triangles over just the vertices they use, as
-    ``(boundary_vertices, boundary_triangles)``. The surface is already
-    index-shared, so no welding by position: that would merge the two sides of
-    a solid thinner than the weld's tolerance."""
-    used = sorted({i for tri in triangles for i in tri})
-    local = {i: k for k, i in enumerate(used)}
-    return [vertices[i] for i in used], [[local[i] for i in tri] for tri in triangles]
 
 
 def _default_tet_edge_length(vertices):
@@ -25,20 +16,6 @@ def _default_tet_edge_length(vertices):
     extents = [max(v[i] for v in vertices) - min(v[i] for v in vertices) for i in range(3)]
     diag = sum(e * e for e in extents) ** 0.5
     return max(diag / 10.0, 1e-9)
-
-
-def _refine_for_tets(vertices, triangles, surface_ids, solids):
-    """Split the surface's long edges once for every tet-meshed volume, each
-    of ``solids`` (its triangle indices, its target edge length) asking for
-    its own, so two volumes sharing a surface mesh onto the same triangles.
-
-    Returns ``(vertices, triangles, parent)``, ``parent`` giving the input
-    triangle each output triangle takes its surface from.
-    """
-    from yamc._core import _refine_tet_boundary
-
-    vertices, refined, parent = _refine_tet_boundary(vertices, triangles, surface_ids, solids)
-    return [list(v) for v in vertices], [list(t) for t in refined], list(parent)
 
 
 def _threads(threads):
@@ -81,13 +58,11 @@ def add_tets(
             surface, naming it and what the mesher could not recover; leave
             it out of *volumes* to keep it surface-only.
     """
-    from yamc._core import _conform_tet_meshes, _mesh_volume_rs
+    from yamc._core import _tet_mesh_solids
 
     threads = _threads(threads)
     names = self.volume_names
     vertices, triangles, tets, tet_ids, surface_ids = self._file_mesh()
-    vertices = [list(v) for v in vertices]
-    triangles = [list(t) for t in triangles]
     n_file_tris = len(triangles)
     has_tets = {v - 1 for v in tet_ids if v > 0}
 
@@ -104,125 +79,46 @@ def add_tets(
         if v in has_tets:
             raise ValueError(f"volume {name!r} already has tets")
         wanted.append(v)
+    wanted = sorted(set(wanted))
 
     tris_of = {
         v: [t for t in self.volume_triangle_indices(v) if t < n_file_tris]
         for v in set(wanted) | has_tets
     }
-    targets = {}
+    to_mesh = []
     for v in wanted:
         tel = target_edge_length
         if isinstance(tel, dict):
             tel = tel.get(names[v])
         if tel is None:
             tel = _default_tet_edge_length([vertices[i] for t in tris_of[v] for i in triangles[t]])
-        targets[v] = float(tel)
-    vertices, triangles, file_parent = _refine_for_tets(
+        to_mesh.append((names[v], tris_of[v], float(tel)))
+    tets_of = {v: [] for v in sorted(has_tets)}
+    for t, vid in zip(tets, tet_ids):
+        if vid > 0:
+            tets_of[vid - 1].append(t)
+
+    vertices, triangles, parent, solid_tets, conform, unmatched = _tet_mesh_solids(
         vertices,
         triangles,
         list(surface_ids),
-        [(tris_of[v], targets[v]) for v in wanted],
+        to_mesh,
+        [(tris_of[v], own) for v, own in tets_of.items()],
+        threads,
     )
-    pieces = {}
-    for t, p in enumerate(file_parent):
-        pieces.setdefault(p, []).append(t)
-    tris_of = {v: [t for p in ts for t in pieces.get(p, [])] for v, ts in tris_of.items()}
-
-    # Tet vertices are their own entities, apart from the surface's (as the
-    # file stores them): merged among the tet blocks by exact coordinate, so a
-    # shared surface meets bit-identically from both sides.
-    tet_vertex = {}
-    for t in tets:
-        for i in t:
-            tet_vertex.setdefault(tuple(vertices[i]), i)
-    solid_tets = {v: [] for v in tris_of}
-    for t, vid in zip(tets, tet_ids):
-        if vid > 0:
-            solid_tets[vid - 1].append(list(t))
-    for v in wanted:
-        boundary_verts, boundary_tris = _solid_boundary(
-            vertices, [triangles[t] for t in tris_of[v]]
+    if unmatched:
+        warnings.warn(
+            f"the tets do not match {unmatched} of the surface triangles, so those of volumes "
+            "that touch do not meet there. Another target_edge_length or a finer surface "
+            "mesh may let them",
+            stacklevel=2,
         )
-        try:
-            interior, new = _mesh_volume_rs(boundary_verts, boundary_tris, targets[v], threads)
-        except RuntimeError as e:
-            raise RuntimeError(
-                f"volume {names[v]!r} could not be tet-meshed: {e}. To keep the rest, "
-                f"leave {names[v]!r} out of the volumes to tet-mesh, so it is meshed "
-                "surface-only"
-            ) from e
-        index = []
-        for p in list(boundary_verts) + [list(p) for p in interior]:
-            key = (float(p[0]), float(p[1]), float(p[2]))
-            g = tet_vertex.get(key)
-            if g is None:
-                g = len(vertices)
-                tet_vertex[key] = g
-                vertices.append(list(key))
-            index.append(g)
-        solid_tets[v] = [[index[i] for i in t] for t in new]
-
-    # Repair: the surface in tet numbering, then back.
-    order = sorted({t for v in tris_of for t in tris_of[v]})
-    position = {t: k for k, t in enumerate(order)}
-    # (a surface vertex no tet uses keeps its own index)
-    surface = [[tet_vertex.get(tuple(vertices[i]), i) for i in triangles[t]] for t in order]
-    solids = sorted(solid_tets)
-    refined, parent, repaired, stats = _conform_tet_meshes(
-        vertices,
-        surface,
-        [([position[t] for t in tris_of[v]], solid_tets[v]) for v in solids],
-        # each triangle's surface, so a flat patch of one surface that a
-        # volume's tets triangulate their own way can take their triangles
-        [surface_ids[file_parent[t]] for t in order],
-    )
-
-    new_triangles = list(triangles)
-    triangle_parent = list(file_parent)
-    # A child corner that is a corner of its parent keeps the parent's own
-    # vertex; a child of a flat patch can take a corner of another triangle
-    # of the patch, which keeps that triangle's.
-    surface_vertex = {}
-    for par, src in enumerate(order):
-        for t, i in zip(surface[par], triangles[src]):
-            surface_vertex.setdefault(t, i)
-    seen = set()
-    for tri, par in zip(refined, parent):
-        src = order[par]
-        corner = dict(zip(surface[par], triangles[src]))
-        child = [corner.get(i, surface_vertex.get(i, i)) for i in tri]
-        if par not in seen:
-            seen.add(par)
-            new_triangles[src] = child
-        else:
-            new_triangles.append(child)
-            triangle_parent.append(file_parent[src])
-    # A triangle of a flat patch that none of the tets' triangles fell in is
-    # gone, the patch taken whole by theirs.
-    for src in sorted((order[par] for par in range(len(order)) if par not in seen), reverse=True):
-        del new_triangles[src]
-        del triangle_parent[src]
-    all_tets, tet_volumes = [], []
-    for v, (_own, t) in zip(solids, repaired):
-        all_tets += [list(x) for x in t]
-        tet_volumes += [v] * len(t)
-
-    geometry = self._with_tets(vertices, new_triangles, triangle_parent, all_tets, tet_volumes)
+    by_volume = sorted(zip(wanted + list(tets_of), solid_tets))
+    all_tets = [t for _, own in by_volume for t in own]
+    tet_volumes = [v for v, own in by_volume for _ in own]
+    geometry = self._with_tets(vertices, triangles, parent, all_tets, tet_volumes)
     report = dict(self.mesh_report or {})
-    report["conform"] = dict(
-        zip(
-            (
-                "edges_split",
-                "cones",
-                "surface_triangles_refined",
-                "conflicts",
-                "skipped_solids",
-                "reverted",
-                "patches_adopted",
-            ),
-            stats,
-        )
-    )
+    report["conform"] = conform | {"reverted": bool(conform["reverted"])}
     return geometry._with_report(report)
 
 

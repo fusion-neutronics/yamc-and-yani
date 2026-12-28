@@ -1030,8 +1030,8 @@ repaired to make the tets conformal.
 
 A volume the tet mesher cannot fill conformally is refused rather than
 returned with tets that leave its surface. Before refusing, the mesher tries
-again with the volume's long surface edges split finer, then with its
-interior points kept further from the surface. ``from_cadquery`` and
+again with the volume's surface refined. A surface it shares with another
+volume is refined for both, so their tets still meet. ``from_cadquery`` and
 ``add_tets`` then raise ``RuntimeError`` naming the volume, how many faces of
 its tets lie off its surface, and what the mesher could not recover (usually
 boundary edges along long, thin triangles or nearly coplanar faces, with

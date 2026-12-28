@@ -37,16 +37,18 @@ def _check(assembly, tags, edge, tmp_path):
         assembly, {}, material_tags=tags, tet_volumes=tags, target_edge_length=edge
     ).to_arrow(tmp_path / "m.arrow")
     iron = yamc.Material(composition={"Fe56": 1.0}, density=7.8)
-    mesh = yamc.MeshGeometry.from_arrow(str(tmp_path / "m.arrow"), {t: iron for t in tags})
+    _check_conformal(yamc.MeshGeometry.from_arrow(str(tmp_path / "m.arrow"), {t: iron for t in tags}))
 
-    vertices = mesh.vertices
+
+def _check_conformal(mesh):
+    vertices, triangles = mesh.vertices, mesh.triangles
     tets = np.array(mesh.tetrahedra)
     volume_ids = np.array(mesh.tet_volume_ids)
     all_tet_faces = _faces(vertices, tets, 4)
     for v, name in enumerate(mesh.volume_names):
         own = _faces(vertices, tets[volume_ids == v], 4)
         boundary = {f for f, n in own.items() if n == 1}
-        surface = set(_faces(vertices, [mesh.triangles[i] for i in mesh.volume_triangle_indices(v)], 3))
+        surface = set(_faces(vertices, [triangles[i] for i in mesh.volume_triangle_indices(v)], 3))
         assert boundary == surface, f"{name}: tet boundary faces differ from its surface"
         # tet volume equals the surface's
         a, b, c, d = (np.array(vertices)[tets[volume_ids == v][:, i]] for i in range(4))
@@ -84,18 +86,30 @@ def test_thin_pipe(tmp_path):
     _check(assembly, ["pipe"], 3.0, tmp_path)
 
 
-def test_a_solid_that_cannot_be_tet_meshed_is_named(monkeypatch):
-    """The tet mesher's refusal reaches the caller naming the solid, rather
-    than a mesh whose tets leave its surface."""
-    import yamc._core
+def test_thin_pipe_and_its_fluid(tmp_path):
+    """The pipe's facets are refined to mesh it, and its fluid has to be meshed
+    over the same ones for their tets to meet."""
+    assembly = cq.Assembly()
+    assembly.add(cq.Workplane("XY").circle(1.0).circle(0.9).extrude(15), name="pipe")
+    assembly.add(cq.Workplane("XY").circle(0.9).extrude(15), name="fluid")
+    _check(assembly, ["pipe", "fluid"], 3.0, tmp_path)
 
-    def refuse(*args):
-        raise RuntimeError("meshing failed: 6 of the 566 faces lie off its surface")
 
-    monkeypatch.setattr(yamc._core, "_mesh_volume_rs", refuse)
+def test_a_pipe_added_around_its_meshed_fluid():
+    """A volume meshed later meets the tets that are already there."""
+    assembly = cq.Assembly()
+    assembly.add(cq.Workplane("XY").circle(1.0).circle(0.9).extrude(5), name="pipe")
+    assembly.add(cq.Workplane("XY").circle(0.9).extrude(5), name="fluid")
+    surface = yamc.MeshGeometry.from_cadquery(assembly, {}, material_tags=["pipe", "fluid"])
+    both = surface.add_tets(["fluid"], 3.0).add_tets(["pipe"], 3.0)
+    _check_conformal(both)
+
+
+def test_a_solid_that_cannot_be_tet_meshed_is_named():
+    """The tet mesher's refusal reaches the caller naming the solid."""
     assembly = cq.Assembly()
     assembly.add(cq.Workplane("XY").box(4, 4, 4), name="a")
-    with pytest.raises(RuntimeError, match=r"volume 'a' could not be tet-meshed: meshing"):
+    with pytest.raises(RuntimeError, match=r"volume 'a' could not be tet-meshed: .*interior points"):
         yamc.MeshGeometry.from_cadquery(
-            assembly, {}, material_tags=["a"], tet_volumes=["a"], target_edge_length=1.0
+            assembly, {}, material_tags=["a"], tet_volumes=["a"], target_edge_length=1e-4
         )

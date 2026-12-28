@@ -119,25 +119,16 @@ def test_a_round_trip_keeps_the_tets(tmp_path):
     assert again.mesh_report is None
 
 
-def test_a_volume_that_cannot_be_tet_meshed_is_named(monkeypatch):
+def test_a_volume_that_cannot_be_tet_meshed_is_named():
     """A volume the tet mesher refuses raises an error naming it, so it can be
     left out and meshed surface-only, and the rest still tet-mesh."""
-    import yamc._core
-
     surface = _surface()
-    mesh_volume_rs = yamc._core._mesh_volume_rs
-
-    def refuse_the_box(vertices, triangles, target, threads):
-        if max(abs(c) for p in vertices for c in p) > 4.0:  # the box, not the sphere
-            raise RuntimeError("meshing failed: 6 of the 566 faces lie off its surface")
-        return mesh_volume_rs(vertices, triangles, target, threads)
-
-    monkeypatch.setattr(yamc._core, "_mesh_volume_rs", refuse_the_box)
-    with pytest.raises(RuntimeError, match="volume 'box' could not be tet-meshed: meshing failed"):
-        surface.add_tets(["sphere", "box"], target_edge_length=1.5)
+    sizes = {"sphere": 1.5, "box": 1e-4}
+    with pytest.raises(RuntimeError, match="volume 'box' could not be tet-meshed: .*interior"):
+        surface.add_tets(["sphere", "box"], sizes)
     with pytest.raises(RuntimeError, match="leave 'box' out of the volumes to tet-mesh"):
-        surface.add_tets(target_edge_length=1.5)
-    _assert_conformal(surface.add_tets(["sphere"], target_edge_length=1.5), {"sphere"})
+        surface.add_tets(target_edge_length=sizes)
+    _assert_conformal(surface.add_tets(["sphere"], sizes), {"sphere"})
 
 
 @pytest.mark.parametrize(

@@ -10970,22 +10970,6 @@ def _cad_mesh_to_arrow(path: typing.Optional[builtins.str], vertices: typing.Seq
             do not touch in the CAD, so the gap between them is kept.
     """
 
-def _conform_tet_meshes(vertices: typing.Sequence[typing.Sequence[builtins.float]], surface: typing.Sequence[typing.Sequence[builtins.int]], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], labels: typing.Optional[typing.Sequence[builtins.int]] = None) -> tuple[builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[tuple[builtins.list[builtins.int], builtins.list[builtins.list[builtins.int]]]], tuple[builtins.int, builtins.int, builtins.int, builtins.int, builtins.int, builtins.bool, builtins.int]]:
-    r"""
-    Make per-solid tet meshes conformal with each other and with their surface.
-    
-    ``vertices`` is the shared vertex array, ``surface`` the surface triangles
-    bounding the tet-meshed solids (over ``vertices``), and ``solids`` one
-    ``(surface triangle indices, tets)`` pair per solid. Returns the refined
-    surface triangles, the index in ``surface`` each came from, the solids with
-    their refined surface lists and repaired tets, and
-    ``(edges_split, cones, surface_triangles_refined, conflicts, skipped_solids,
-    reverted, patches_adopted)``. ``labels``, one per surface triangle (its CAD
-    face), lets a flat patch of one face that a solid's tets triangulate their
-    own way take that triangulation whole; a ``surface`` index can then be
-    missing from the returned origins, its triangle gone into the patch.
-    """
-
 def _create_test_reaction_product() -> ReactionProduct:
     r"""
     Test function to create a simple reaction product for testing
@@ -11035,17 +11019,6 @@ def _mesh_to_arrow(path: builtins.str, vertices: typing.Sequence[builtins.float]
     gap between them is kept rather than filled.
     """
 
-def _mesh_volume_rs(boundary_vertices: typing.Sequence[typing.Sequence[builtins.float]], boundary_triangles: typing.Sequence[typing.Sequence[builtins.int]], target_edge_length: builtins.float, threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]]]:
-    r"""
-    Tetrahedralize a solid from its conformal boundary surface mesh.
-    Returns `(interior_vertices, tetrahedra)`. Boundary vertices are
-    preserved exactly (tet indices `0..len(boundary_vertices)` reference them,
-    `>=` reference the returned interior vertices), and tets are pre-oriented
-    to positive volume - so no winding swap or face remapping is needed. The
-    work runs on ``threads`` threads, or on rayon's global pool when
-    ``threads`` is ``None`` (the default).
-    """
-
 def _reduce_mesh_tally_block(block_mean: typing.Sequence[builtins.float], block_std: typing.Optional[typing.Sequence[builtins.float]], n_parent: builtins.int, n_energy: builtins.int, n_mesh: builtins.int, parent_iter: typing.Sequence[typing.Optional[builtins.int]], energy_iter: typing.Sequence[typing.Optional[builtins.int]], vol: typing.Optional[typing.Sequence[builtins.float]] = None, scaling: builtins.float = 1.0, source: typing.Optional[typing.Any] = None, score_index: builtins.int = 0) -> builtins.list[tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]]:
     r"""
     Reduce one score block of a mesh tally over parent/energy bins.
@@ -11064,16 +11037,6 @@ def _reduce_mesh_tally_block(block_mean: typing.Sequence[builtins.float], block_
     
     Returns one `(mean, std, relative_error)` triple per combination, in the
     same parent-outer/energy-inner order the caller iterates.
-    """
-
-def _refine_tet_boundary(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], groups: typing.Sequence[builtins.int], solids: typing.Sequence[tuple[typing.Sequence[builtins.int], builtins.float]]) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int]]:
-    r"""
-    Split the long edges of the surface bounding the tet-meshed ``solids``
-    before they are meshed. Each solid is ``(its triangle indices, its target
-    edge length)``; ``groups`` labels each triangle's surface, and edges are
-    only flipped within one. Returns the new ``(vertices, triangles,
-    parent)``: the input vertices keep their indices, and ``parent`` is the
-    input triangle each output triangle takes its surface from.
     """
 
 def _solid_overlaps(vertices: typing.Sequence[typing.Sequence[builtins.float]], solids: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]], depth_tolerance: builtins.float, threads: typing.Optional[builtins.int] = None) -> builtins.list[tuple[builtins.int, builtins.int, builtins.float, builtins.float]]:
@@ -11099,6 +11062,21 @@ def _solid_overlaps(vertices: typing.Sequence[typing.Sequence[builtins.float]], 
         overlapping pair, ``max_depth`` the deepest penetration found and
         ``exposure`` an order-of-magnitude estimate of the fraction of
         isotropic tracks through the model that cross the overlap.
+    """
+
+def _tet_mesh_solids(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], labels: typing.Sequence[builtins.int], to_mesh: typing.Sequence[tuple[builtins.str, typing.Sequence[builtins.int], builtins.float]], meshed: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[builtins.list[builtins.list[builtins.int]]], builtins.dict[builtins.str, builtins.int], builtins.int]:
+    r"""
+    Fill the solids ``to_mesh`` of a surface with tets, conformal with each
+    other, with the tets of the solids already ``meshed`` and with the surface,
+    which is refined to match. ``labels`` gives each triangle's surface.
+    
+    Returns ``(vertices, triangles, parent, tets, conform, unmatched)``: the
+    input vertices keep their indices, ``parent`` is the input triangle each
+    triangle is part of, ``tets`` holds each solid's, those of ``to_mesh``
+    first, ``conform`` says what the repair did and ``unmatched`` is how many
+    triangles are not a face of the tets of every solid they bound. The work runs on
+    ``threads`` threads, or all of them when it is ``None``. A solid that
+    cannot be meshed raises an error naming it.
     """
 
 def available_nuclear_data_libraries() -> dict:
