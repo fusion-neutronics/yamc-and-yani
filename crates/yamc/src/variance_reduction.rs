@@ -1520,6 +1520,12 @@ impl WeightWindowBounds {
         if !(factor.is_finite() && factor > 0.0) {
             return None;
         }
+        self.scale(factor);
+        Some(factor)
+    }
+
+    /// Every window multiplied by `factor`.
+    pub(crate) fn scale(&mut self, factor: f64) {
         for (lower, upper) in self
             .lower_bounds
             .iter_mut()
@@ -1530,7 +1536,6 @@ impl WeightWindowBounds {
                 *upper *= factor;
             }
         }
-        Some(factor)
     }
 
     /// These windows carried to a model of `ratio` times their model's

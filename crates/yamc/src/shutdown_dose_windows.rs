@@ -31,7 +31,7 @@ use yamc_tallies::Tally;
 use crate::forward_importance::{ImportanceBins, ImportanceRequest};
 use crate::model::{Model, TransportSettings};
 use crate::shutdown_dose::{
-    check_inputs, configure, dose_model, DoseRunOptions, Layout, StagedRun, Step,
+    check_inputs, configure, dose_model, DosePlan, DoseRun, DoseRunOptions, Layout, StagedRun, Step,
 };
 use crate::variance_reduction::{WeightWindowBounds, WeightWindowGeneratorDeGVR};
 
@@ -425,17 +425,143 @@ pub fn generate_decay_photon_weight_windows(
 ) -> Result<DoseWindows, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
     let timer = crate::util::timer::Timer::start();
-    let left = || {
+    let left = |share: f64| {
         settings
             .max_runtime
-            .map(|t| (t - timer.elapsed_secs()).max(1.0))
+            .map(|t| (t - timer.elapsed_secs()).max(1.0) * share)
     };
     // The model's own windows, if any, are not used, as
     // [`Model::generate_weight_windows`] does not use them.
     let (mut machine, plan) = dose_model(model, configurations, sources, steps, tallies)?;
     machine.variance_reduction = Vec::new();
+    let windows_of = |fields, step_weights| DoseWindows {
+        fields,
+        step_weights,
+        step_configurations: plan.step_configurations(),
+        layouts: configurations.iter().map(saved_layout).collect(),
+        report: None,
+    };
 
-    // 1. Neutron flux windows, in the first stage's configuration.
+    // 1. Neutron flux windows, which the first passes run under in every
+    // stage.
+    let (flux, mut report) = neutron_flux_windows(model, configurations, &plan, settings)?;
+    let fields = plan.stage_configurations().into_iter();
+    let flux_windows = windows_of(
+        fields
+            .map(|configuration| DoseWindowField {
+                configuration,
+                window: flux.clone(),
+            })
+            .collect(),
+        Vec::new(),
+    );
+
+    // 2. The pilot: each step's dose per tally bin.
+    let pilot_histories = settings.total_particles.map(|n| (n / 4).max(1));
+    let pilot_settings = TransportSettings {
+        max_runtime: left(PILOT_SHARE),
+        total_particles: pilot_histories,
+        seed: pass_seed(settings.seed, 1),
+        ..settings.clone()
+    };
+    let (aim, pilot) = run_pilot(&machine, &plan, &flux_windows, &pilot_settings)?;
+    report["pilot"] = pilot;
+    report["step_weights"] = aim.step_weights.clone().into();
+
+    // 3. The importance pass: a first part under the flux windows, and the
+    // rest under windows from it, or under the flux windows too when it
+    // resolved no neutron importance to scale them by.
+    let photon_groups = WeightWindowGeneratorDeGVR::with_kept_edges(
+        WeightWindowGeneratorDeGVR::importance_energy_bins(ParticleType::Photon),
+        &machine.tally_energy_edges(ParticleType::Photon),
+    );
+    let (bins, direction_bins) = importance_fields(&plan, &flux, &photon_groups)?;
+    let pass = ImportancePass {
+        machine: &machine,
+        plan: &plan,
+        bins: &bins,
+        direction_bins,
+        aim: &aim,
+    };
+    let births = plan.stage_births(&machine, BIRTHS);
+    let stage_configurations: Vec<usize> = plan.stages.iter().map(|s| s.configuration).collect();
+    let windows_from = |tally: &ImportanceTally| {
+        windows_from_importance(
+            &bins,
+            tally,
+            &flux,
+            &stage_configurations,
+            &births,
+            FLUX_WINDOW_RATIO,
+        )
+    };
+    let histories = (settings.total_particles.zip(pilot_histories))
+        .map(|(n, pilot)| n.saturating_sub(pilot).max(1));
+    let first_histories = histories.map(|n| ((n as f64 * IMPORTANCE_FIRST_SHARE) as usize).max(1));
+    let (mut tally, mut first) = pass.run(
+        &flux_windows,
+        &TransportSettings {
+            max_runtime: left(IMPORTANCE_FIRST_SHARE),
+            total_particles: first_histories,
+            seed: pass_seed(settings.seed, 2),
+            ..settings.clone()
+        },
+    )?;
+    let interim = windows_from(&tally)
+        .ok()
+        .map(|(fields, ..)| windows_of(fields, aim.step_weights.clone()));
+    let (rest_tally, mut rest) = pass.run(
+        interim.as_ref().unwrap_or(&flux_windows),
+        &TransportSettings {
+            max_runtime: left(1.0),
+            total_particles: histories
+                .zip(first_histories)
+                .map(|(n, first)| n.saturating_sub(first).max(1)),
+            seed: pass_seed(settings.seed, 3),
+            ..settings.clone()
+        },
+    )?;
+    tally.merge(&rest_tally);
+
+    // 4. The windows.
+    let (mut fields, known_share, score_share, scale) = windows_from(&tally)?;
+    first["photon_copies"] = IMPORTANCE_PHOTON_COPIES.into();
+    first["known_share"] = known_share.into();
+    first["resolved_score_share"] = score_share.into();
+    rest["under_interim_windows"] = interim.is_some().into();
+    report["importance"] = first;
+    report["importance_rest"] = rest;
+    report["fields"] = fields.iter().map(field_report).collect();
+    report["source_scale"] = scale.into();
+    report["seconds"] = timer.elapsed_secs().into();
+    // On the grid, so a fixed seed gives the same windows on every call and
+    // on any number of threads (see `WeightWindowBounds::snap_to_grid`).
+    for f in &mut fields {
+        f.window.snap_to_grid();
+    }
+    let windows = DoseWindows {
+        report: Some(report),
+        ..windows_of(fields, aim.step_weights.clone())
+    };
+    windows.validate()?;
+    for f in crate::ww_diagnose::check_dose_generation(&windows) {
+        eprintln!("WARNING: {}", f.printed());
+    }
+    Ok(windows)
+}
+
+/// The upper bound over the lower one of the windows a generation makes.
+const FLUX_WINDOW_RATIO: f64 = 5.0;
+
+/// Neutron flux windows for the first stage's configuration, on the default
+/// window mesh in the groups an importance is estimated in, and the start of
+/// the generation's report.
+fn neutron_flux_windows(
+    model: &Model,
+    configurations: &[Layout],
+    plan: &DosePlan,
+    settings: &TransportSettings,
+) -> Result<(WeightWindowBounds, serde_json::Value), String> {
     let first = &plan.stages[0];
     let mut stand_in = configure(model, &[configurations[first.configuration].clone()])?;
     stand_in.sources = first.sources.clone();
@@ -444,18 +570,15 @@ pub fn generate_decay_photon_weight_windows(
     stand_in.variance_reduction = Vec::new();
     stand_in.use_decay_photons = false;
     stand_in.transport_secondary_photons = false;
-    let neutron_groups = WeightWindowGeneratorDeGVR::importance_energy_bins(ParticleType::Neutron);
-    let photon_groups = WeightWindowGeneratorDeGVR::with_kept_edges(
-        WeightWindowGeneratorDeGVR::importance_energy_bins(ParticleType::Photon),
-        &machine.tally_energy_edges(ParticleType::Photon),
-    );
     let mut generator = WeightWindowGeneratorDeGVR {
         mesh: yamc_tallies::RegularRectangularMesh::try_new([0.0; 3], [1.0; 3], [1, 1, 1])?,
-        energy_bins: Some(neutron_groups.clone()),
+        energy_bins: Some(WeightWindowGeneratorDeGVR::importance_energy_bins(
+            ParticleType::Neutron,
+        )),
         particles: vec![ParticleType::Neutron],
         photon_energy: None,
         density_reduction: None,
-        ratio: 5.0,
+        ratio: FLUX_WINDOW_RATIO,
         survival_factor: 3.0,
         max_split: 10,
         weight_floor: 1e-38,
@@ -464,126 +587,164 @@ pub fn generate_decay_photon_weight_windows(
         importance: false,
     };
     generator.mesh = stand_in.default_window_mesh(&generator)?;
-    let flux_settings = TransportSettings {
-        max_runtime: settings.max_runtime.map(|t| t * FLUX_SHARE),
-        ..settings.clone()
-    };
-    let (mut flux, flux_report) = stand_in.generate_weight_windows(
+    let (mut windows, made) = stand_in.generate_weight_windows(
         &generator,
-        &flux_settings,
+        &TransportSettings {
+            max_runtime: settings.max_runtime.map(|t| t * FLUX_SHARE),
+            ..settings.clone()
+        },
         Some(crate::variance_reduction::DEGVR_RELATIVE_ERROR),
     )?;
-    let flux = flux.remove(0);
-    let pass_windows = DoseWindows {
-        fields: plan
-            .stage_configurations()
-            .into_iter()
-            .map(|configuration| DoseWindowField {
-                configuration,
-                window: flux.clone(),
-            })
-            .collect(),
-        step_weights: Vec::new(),
-        step_configurations: plan.step_configurations(),
-        layouts: configurations.iter().map(saved_layout).collect(),
-        report: None,
-    };
+    let report = serde_json::json!({
+        "mesh_shape": generator.mesh.shape(),
+        "flux": {
+            "density_reduction": made.density_reduction,
+            "fiducial_histories": made.fiducial.n_histories,
+            "asymptotic_histories": made.asymptotic.n_histories,
+        },
+    });
+    Ok((windows.remove(0), report))
+}
 
-    // 2. The pilot: each step's dose per tally bin.
-    let pilot_settings = TransportSettings {
-        max_runtime: left().map(|t| t * PILOT_SHARE),
-        total_particles: settings.total_particles.map(|n| (n / 4).max(1)),
-        seed: pass_seed(settings.seed, 1),
-        ..settings.clone()
-    };
-    let mut pilot_model = machine.clone();
-    pilot_model.generation_pass = true;
+/// What a generation aims its windows at, from the pilot's doses.
+struct Aim {
+    /// See [`step_weights`].
+    step_weights: Vec<f64>,
+    /// See [`credit_weights`].
+    credit: Vec<Option<Vec<f64>>>,
+}
+
+/// Run `machine` through the schedule for each step's dose in every tally
+/// bin, and what they weigh the importance pass by, with a report entry.
+fn run_pilot(
+    machine: &Model,
+    plan: &DosePlan,
+    windows: &DoseWindows,
+    settings: &TransportSettings,
+) -> Result<(Aim, serde_json::Value), String> {
+    let mut pass = machine.clone();
+    pass.generation_pass = true;
     let mut out = None;
-    pilot_model.run_staged(
-        &pilot_settings,
+    pass.run_staged(
+        settings,
         StagedRun::ShutdownDose {
-            plan: &plan,
+            plan,
             options: DoseRunOptions {
-                windows: Some(&pass_windows),
+                windows: Some(windows),
                 generation: true,
                 ..Default::default()
             },
             out: &mut out,
         },
     )?;
-    let pilot = out.ok_or("the pilot run returned no statistics")?;
-    let pilot_secs = pilot_model.last_transport_secs.unwrap_or(0.0);
-    let pilot_counts = pilot_model.last_weight_window_counts;
-    let pilot_histories = pilot.per_tally.first().map_or(0, |t| t.n_histories);
-    let n_steps = steps.len();
-    let means: Vec<Vec<f64>> = pilot.per_tally.iter().map(|t| t.mean.clone()).collect();
-    let credit = credit_weights(&means);
+    let run = out.ok_or("the pilot run returned no statistics")?;
+    let means: Vec<Vec<f64>> = run.per_tally.iter().map(|t| t.mean.clone()).collect();
+    let configurations = plan.step_configurations();
     // On the grid, as the windows are (see `WeightWindowBounds::snap_to_grid`):
     // they scale a decay photon's weight against the photon windows, in the
     // importance pass and in a run.
-    let step_weights: Vec<f64> = step_weights(&means, n_steps, &plan.step_configurations())
-        .into_iter()
-        .map(crate::variance_reduction::snapped_to_grid)
-        .collect();
-    if credit.iter().all(|w| w.is_none()) {
+    let aim = Aim {
+        step_weights: step_weights(&means, configurations.len(), &configurations)
+            .into_iter()
+            .map(crate::variance_reduction::snapped_to_grid)
+            .collect(),
+        credit: credit_weights(&means),
+    };
+    if aim.credit.iter().all(|w| w.is_none()) {
         return Err(format!(
-            "the pilot run of {pilot_histories} histories scored nothing in any tally, so \
-             there is no dose to aim the windows at: give the generation more time"
+            "the pilot run of {} histories scored nothing in any tally, so there is no \
+             dose to aim the windows at: give the generation more time",
+            histories(&run)
         ));
     }
+    Ok((aim, pass_report(&pass, histories(&run))))
+}
 
-    // 3. The importance pass.
-    let field = |particle: ParticleType, groups: &[f64]| {
-        let nb = (groups.len() - 1) * flux.num_voxels();
+fn histories(run: &DoseRun) -> u64 {
+    run.per_tally.first().map_or(0, |t| t.n_histories)
+}
+
+/// The report entry of a generation's `pass` of `histories`, once run.
+fn pass_report(pass: &Model, histories: u64) -> serde_json::Value {
+    with_counts(
+        serde_json::json!({
+            "histories": histories,
+            "transport_time": pass.last_transport_secs.unwrap_or(0.0),
+        }),
+        pass.last_weight_window_counts.as_ref(),
+    )
+}
+
+/// The bins the importance pass credits, on `flux`'s mesh: a photon field per
+/// observation view in `photon_groups`, then a neutron field per stage
+/// configuration, and how many bins the photon fields have. They come first
+/// as only they keep sums by direction (see [`windows_from_importance`]).
+fn importance_fields(
+    plan: &DosePlan,
+    flux: &WeightWindowBounds,
+    photon_groups: &[f64],
+) -> Result<(ImportanceBins, usize), String> {
+    let field = |particle, groups: Option<Vec<f64>>| {
+        let nb = groups.as_ref().map_or(1, |g| g.len() - 1) * flux.num_voxels();
         WeightWindowBounds {
             particle,
-            energy_bins: Some(groups.to_vec()),
+            energy_bins: groups,
             lower_bounds: vec![0.0; nb],
             upper_bounds: vec![1.0; nb],
             ..flux.clone()
         }
     };
-    // The photon fields first: only their bins keep sums by direction (see
-    // `windows_from_importance`).
     let mut views: Vec<usize> = Vec::new();
     for c in plan.step_configurations() {
         if !views.contains(&c) {
             views.push(c);
         }
     }
-    let mut fields: Vec<(WeightWindowBounds, Option<u16>)> = views
-        .iter()
-        .map(|&c| (field(ParticleType::Photon, &photon_groups), Some(c as u16)))
-        .collect();
-    let direction_bins: usize = fields.iter().map(|(f, _)| f.lower_bounds.len()).sum();
-    fields.extend(plan.stage_configurations().into_iter().map(|c| {
-        (
-            field(ParticleType::Neutron, &neutron_groups),
-            Some(c as u16),
+    let photons = field(ParticleType::Photon, Some(photon_groups.to_vec()));
+    let neutrons = field(ParticleType::Neutron, flux.energy_bins.clone());
+    let direction_bins = views.len() * photons.lower_bounds.len();
+    let fields = (views.iter().map(|&c| (photons.clone(), Some(c as u16))))
+        .chain(
+            plan.stage_configurations()
+                .into_iter()
+                .map(|c| (neutrons.clone(), Some(c as u16))),
         )
-    }));
-    let bins = ImportanceBins::by_configuration(fields)?;
-    // One part of the pass under `windows`: its importances and its report
-    // entry (histories, time and what the windows did).
-    let run_part = |windows: &DoseWindows,
-                    part_settings: &TransportSettings|
-     -> Result<(ImportanceTally, serde_json::Value), String> {
-        let mut pass = machine.clone();
+        .collect();
+    Ok((ImportanceBins::by_configuration(fields)?, direction_bins))
+}
+
+/// A generation's importance pass, run in parts.
+struct ImportancePass<'a> {
+    machine: &'a Model,
+    plan: &'a DosePlan,
+    bins: &'a ImportanceBins,
+    direction_bins: usize,
+    aim: &'a Aim,
+}
+
+impl ImportancePass<'_> {
+    /// One part under `windows`: its importances and its report entry.
+    fn run(
+        &self,
+        windows: &DoseWindows,
+        settings: &TransportSettings,
+    ) -> Result<(ImportanceTally, serde_json::Value), String> {
+        let mut pass = self.machine.clone();
         pass.generation_pass = true;
         pass.importance_estimation = Some(ImportanceRequest {
-            bins: bins.clone(),
-            credit: vec![None; tallies.len()],
-            direction_bins,
+            bins: self.bins.clone(),
+            credit: vec![None; self.aim.credit.len()],
+            direction_bins: self.direction_bins,
         });
         let mut out = None;
         pass.run_staged(
-            part_settings,
+            settings,
             StagedRun::ShutdownDose {
-                plan: &plan,
+                plan: self.plan,
                 options: DoseRunOptions {
                     windows: Some(windows),
-                    step_weights: Some(step_weights.clone()),
-                    credit: Some(credit.clone()),
+                    step_weights: Some(self.aim.step_weights.clone()),
+                    credit: Some(self.aim.credit.clone()),
                     photon_copies: IMPORTANCE_PHOTON_COPIES,
                     generation: true,
                     data: None,
@@ -595,127 +756,21 @@ pub fn generate_decay_photon_weight_windows(
             .last_importance
             .take()
             .ok_or("the importance pass kept no importances")?;
-        let entry = with_counts(
-            serde_json::json!({
-                "histories": out
-                    .as_ref()
-                    .and_then(|o| o.per_tally.first())
-                    .map_or(0, |t| t.n_histories),
-                "transport_time": pass.last_transport_secs.unwrap_or(0.0),
-            }),
-            pass.last_weight_window_counts.as_ref(),
-        );
-        Ok((tally, entry))
-    };
-    let pass_histories = settings
-        .total_particles
-        .map(|n| (n - (n / 4).max(1)).max(1));
-    let first_histories =
-        pass_histories.map(|n| ((n as f64 * IMPORTANCE_FIRST_SHARE) as usize).max(1));
-    let (mut tally, mut first) = run_part(
-        &pass_windows,
-        &TransportSettings {
-            max_runtime: left().map(|t| t * IMPORTANCE_FIRST_SHARE),
-            total_particles: first_histories,
-            seed: pass_seed(settings.seed, 2),
-            ..settings.clone()
-        },
-    )?;
-    // The rest under windows from the first part, or under the flux windows
-    // when it resolved no neutron importance to scale them by.
-    let births = plan.stage_births(&machine, BIRTHS);
-    let stage_configurations: Vec<usize> = plan.stages.iter().map(|s| s.configuration).collect();
-    let interim = windows_from_importance(
-        &bins,
-        &tally,
-        &flux,
-        &stage_configurations,
-        &births,
-        generator.ratio,
-    )
-    .ok()
-    .map(|(fields, ..)| DoseWindows {
-        fields,
-        step_weights: step_weights.clone(),
-        step_configurations: plan.step_configurations(),
-        layouts: configurations.iter().map(saved_layout).collect(),
-        report: None,
-    });
-    let (rest_tally, mut rest) = run_part(
-        interim.as_ref().unwrap_or(&pass_windows),
-        &TransportSettings {
-            max_runtime: left(),
-            total_particles: pass_histories
-                .zip(first_histories)
-                .map(|(n, first)| n.saturating_sub(first).max(1)),
-            seed: pass_seed(settings.seed, 3),
-            ..settings.clone()
-        },
-    )?;
-    rest["under_interim_windows"] = interim.is_some().into();
-    tally.merge(&rest_tally);
+        Ok((tally, pass_report(&pass, out.as_ref().map_or(0, histories))))
+    }
+}
 
-    // 4. The windows.
-    let (mut fields, known_share, score_share, scale) = windows_from_importance(
-        &bins,
-        &tally,
-        &flux,
-        &stage_configurations,
-        &births,
-        generator.ratio,
-    )?;
-    first["photon_copies"] = IMPORTANCE_PHOTON_COPIES.into();
-    first["known_share"] = known_share.into();
-    first["resolved_score_share"] = score_share.into();
-    let report = serde_json::json!({
-        "mesh_shape": generator.mesh.shape(),
-        "flux": {
-            "density_reduction": flux_report.density_reduction,
-            "fiducial_histories": flux_report.fiducial.n_histories,
-            "asymptotic_histories": flux_report.asymptotic.n_histories,
+/// A field's report entry.
+fn field_report(f: &DoseWindowField) -> serde_json::Value {
+    let lobes = f.window.direction_lobes.as_ref();
+    serde_json::json!({
+        "particle": match f.window.particle {
+            ParticleType::Neutron => "neutron",
+            ParticleType::Photon => "photon",
         },
-        "pilot": with_counts(
-            serde_json::json!({"histories": pilot_histories, "transport_time": pilot_secs}),
-            pilot_counts.as_ref(),
-        ),
-        "importance": first,
-        "importance_rest": rest,
-        "fields": fields
-            .iter()
-            .map(|f| serde_json::json!({
-                "particle": match f.window.particle {
-                    ParticleType::Neutron => "neutron",
-                    ParticleType::Photon => "photon",
-                },
-                "layout": f.configuration,
-                "lobes": f
-                    .window
-                    .direction_lobes
-                    .as_ref()
-                    .map_or(0, |l| l.iter().filter(|x| x.is_some()).count()),
-            }))
-            .collect::<Vec<_>>(),
-        "source_scale": scale,
-        "step_weights": step_weights,
-        "seconds": timer.elapsed_secs(),
-    });
-    // On the grid, so a fixed seed gives the same windows on every call and
-    // on any number of threads (see `WeightWindowBounds::snap_to_grid`).
-    for f in &mut fields {
-        f.window.snap_to_grid();
-    }
-    let windows = DoseWindows {
-        fields,
-        step_weights,
-        step_configurations: plan.step_configurations(),
-        layouts: configurations.iter().map(saved_layout).collect(),
-        report: Some(report),
-    };
-    windows.validate()?;
-    for f in crate::ww_diagnose::check_dose_generation(&windows) {
-        eprintln!("WARNING: {}", f.printed());
-    }
-    Ok(windows)
+        "layout": f.configuration,
+        "lobes": lobes.map_or(0, |l| l.iter().filter(|x| x.is_some()).count()),
+    })
 }
 
 /// Per tally, the weight each folded bin's score is credited with: one over
