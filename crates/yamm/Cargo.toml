@@ -20,6 +20,8 @@
 # is not upstream, `refine_surface_to_edge_lengths` splits each facet apart, `volume/solids.rs`
 # splits all long surface edges first and carves before it clips, `volume/conform.rs`
 # repairs a tet with several refined faces, and segment recovery gives up sooner.
+# `recover_face_by_cavity` also keeps flat tets that upstream drops, and refuses a refill
+# whose outer faces are not the cavity's.
 # Otherwise it differs only in comments: transport-facing wording in volume/{mod,types}.rs
 # and this repo's ASCII/banner house style -- plus extra pinched-ring tests in
 # volume/boundary_recovery.rs. To re-sync, three-way merge each file with the
