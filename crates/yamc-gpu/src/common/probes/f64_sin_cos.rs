@@ -31,6 +31,7 @@
 //! --include-ignored`) once an upstream fix lands or on a different
 //! driver/runtime.
 
+use crate::common::launch::Buffer;
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -49,27 +50,25 @@ fn f64_sin_cos_kernel(input: &[f64], out_sin: &mut [f64], out_cos: &mut [f64]) {
 pub fn run_f64_sin_cos(ctx: &GpuContext, input: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let client = ctx.client();
     let n = input.len();
-    let byte_len = std::mem::size_of_val(input);
 
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let sin_handle = client.empty(byte_len);
-    let cos_handle = client.empty(byte_len);
+    let input_handle = Buffer::of(&client, input);
+    let sin_handle = Buffer::uninit::<f64>(&client, n);
+    let cos_handle = Buffer::uninit::<f64>(&client, n);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
 
-    launch!(
-        f64_sin_cos_kernel,
+    f64_sin_cos_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(sin_handle.clone(), n),
-        BufferArg::from_raw_parts(cos_handle.clone(), n),
+        input_handle.arg(),
+        sin_handle.arg(),
+        cos_handle.arg(),
     );
 
-    let sin_out: Vec<f64> = bytemuck::cast_slice(&client.read_one(sin_handle).unwrap()).to_vec();
-    let cos_out: Vec<f64> = bytemuck::cast_slice(&client.read_one(cos_handle).unwrap()).to_vec();
+    let sin_out: Vec<f64> = sin_handle.read(&client);
+    let cos_out: Vec<f64> = cos_handle.read(&client);
     (sin_out, cos_out)
 }
 

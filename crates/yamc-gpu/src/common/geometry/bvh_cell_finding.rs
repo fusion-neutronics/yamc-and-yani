@@ -67,6 +67,8 @@
 use crate::common::geometry::birth::birth_step;
 use crate::common::geometry::region_eval::{region_contains, region_contains_cpu};
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 use yamc_geo::Bvh;
@@ -345,9 +347,9 @@ pub fn run_bvh_cell_finding(
     let n = positions.len() / 3;
 
     let client = ctx.client();
-    let pos_h = client.create_from_slice(bytemuck::cast_slice(positions));
-    let aabbs_h = client.create_from_slice(bytemuck::cast_slice(bvh_aabbs));
-    let meta_h = client.create_from_slice(bytemuck::cast_slice(bvh_meta));
+    let pos_h = Buffer::of(&client, positions);
+    let aabbs_h = Buffer::of(&client, bvh_aabbs);
+    let meta_h = Buffer::of(&client, bvh_meta);
     // cubecl rejects zero-sized buffers; pad a single sentinel u32
     // for empty prim/unbounded lists. The kernel guards on
     // `n_prims > 0` and `n_unbounded > 0` so the padding is never
@@ -362,37 +364,36 @@ pub fn run_bvh_cell_finding(
     } else {
         unbounded_indices
     };
-    let prim_h = client.create_from_slice(bytemuck::cast_slice(prim_data));
-    let unb_h = client.create_from_slice(bytemuck::cast_slice(unbounded_data));
-    let cell_h = client.create_from_slice(bytemuck::cast_slice(cell_aabbs));
+    let prim_h = Buffer::of(&client, prim_data);
+    let unb_h = Buffer::of(&client, unbounded_data);
+    let cell_h = Buffer::of(&client, cell_aabbs);
     // No region programs, so a cell is its box: the search alone is under test.
     let region = vec![0u32; cell_aabbs.len() / 6 + 1];
     let (types, params) = ([0u32], [0.0f64; 10]);
-    let region_h = client.create_from_slice(bytemuck::cast_slice(&region));
-    let types_h = client.create_from_slice(bytemuck::cast_slice(&types));
-    let params_h = client.create_from_slice(bytemuck::cast_slice(&params));
-    let out_h = client.empty(n * core::mem::size_of::<u32>());
+    let region_h = Buffer::of(&client, &region);
+    let types_h = Buffer::of(&client, &types);
+    let params_h = Buffer::of(&client, &params);
+    let out_h = Buffer::uninit::<u32>(&client, n);
 
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
 
-    launch!(
-        bvh_cell_finding_kernel,
+    bvh_cell_finding_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(pos_h, positions.len()),
-        BufferArg::from_raw_parts(aabbs_h, bvh_aabbs.len()),
-        BufferArg::from_raw_parts(meta_h, bvh_meta.len()),
-        BufferArg::from_raw_parts(prim_h, prim_data.len()),
-        BufferArg::from_raw_parts(unb_h, unbounded_data.len()),
-        BufferArg::from_raw_parts(cell_h, cell_aabbs.len()),
-        BufferArg::from_raw_parts(region_h, region.len()),
-        BufferArg::from_raw_parts(types_h, types.len()),
-        BufferArg::from_raw_parts(params_h, params.len()),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        pos_h.arg(),
+        aabbs_h.arg(),
+        meta_h.arg(),
+        prim_h.arg(),
+        unb_h.arg(),
+        cell_h.arg(),
+        region_h.arg(),
+        types_h.arg(),
+        params_h.arg(),
+        out_h.arg(),
     );
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 /// Single-point BVH lookup, used by the CPU mirrors of the

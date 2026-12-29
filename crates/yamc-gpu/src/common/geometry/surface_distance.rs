@@ -20,21 +20,25 @@
 //! `torus_distance`. Quadric and cone both reduce to a quadratic and
 //! share [`quadratic_smallest_positive()`] for root selection.
 //!
-//! Sphere, plane and cylinder are deliberately *not* centralized here:
-//! their intersection math is a few lines and stays inlined at each
-//! dispatch site (the hottest arms). Only the heavier shapes -- the
-//! quartic tori and the quadric/cone quadratic -- are shared, since
-//! duplicating their solvers across four kernels is the real cost.
+//! `surface_distance()` picks the arm for a surface's kind.
 //!
 //! Each `#[cube]` function has a hand-mirrored `_cpu` twin (same
 //! algorithm in plain Rust) so the rayon CPU transport path produces
 //! bit-comparable results, following the established pattern in
 //! `poly_solve`.
 
+use super::boundary_distance::{
+    SURFACE_CONE, SURFACE_CYLINDER, SURFACE_PARAM_STRIDE, SURFACE_PLANE, SURFACE_QUADRIC,
+    SURFACE_SPHERE, SURFACE_XTORUS, SURFACE_YTORUS, SURFACE_ZTORUS,
+};
+#[cfg(test)]
+use crate::common::launch::Buffer;
+use crate::common::launch::Geometry;
 use crate::common::poly_solve::{
     quadratic_root_max, quadratic_root_max_cpu, quadratic_root_min, quadratic_root_min_cpu,
     quartic_factors, quartic_factors_cpu, NO_ROOT,
 };
+use crate::neutron::transport::REGION_CROSS_EPS;
 use cubecl::prelude::*;
 
 /// Distance returned when a surface is not hit forward. Crate-internal;
@@ -547,6 +551,372 @@ pub fn cone_smallest_positive_cpu(
     }
 }
 
+/// Distance along a ray to surface `s`, or `MISS`. `on_surface` says that the
+/// ray starts on it, having just crossed it.
+#[allow(clippy::too_many_arguments)]
+#[cube]
+pub fn surface_distance(
+    surface_types: &[u32],
+    surface_params: &[f64],
+    s: u32,
+    on_surface: bool,
+    px: f64,
+    py: f64,
+    pz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+) -> f64 {
+    let surface_type = surface_types[s as usize];
+    let base = s as usize * SURFACE_PARAM_STRIDE;
+    let p0 = surface_params[base];
+    let p1 = surface_params[base + 1];
+    let p2 = surface_params[base + 2];
+    let p3 = surface_params[base + 3];
+    let p4 = surface_params[base + 4];
+    let p5 = surface_params[base + 5];
+    let p6 = surface_params[base + 6];
+    let p7 = surface_params[base + 7];
+    let p8 = surface_params[base + 8];
+    let p9 = surface_params[base + 9];
+    // A torus just crossed treats that crossing as exact.
+    let mut torus_offset = p3 * 0.0 - 1.0; // runtime-typed -1 (see rt_zero)
+    if on_surface {
+        torus_offset = REGION_CROSS_EPS;
+    }
+    let mut hit = 1e30_f64;
+    if surface_type == SURFACE_SPHERE {
+        let qx = px - p0;
+        let qy = py - p1;
+        let qz = pz - p2;
+        let b = 2.0 * (qx * dx + qy * dy + qz * dz);
+        let cc = qx * qx + qy * qy + qz * qz - p3 * p3;
+        let disc = b * b - 4.0 * cc;
+        if disc >= 0.0 {
+            let sqrt_disc = disc.sqrt();
+            let t1 = (-b - sqrt_disc) * 0.5;
+            let t2 = (-b + sqrt_disc) * 0.5;
+            if t2 > 1e-12 {
+                hit = t2;
+            }
+            if t1 > 1e-12 {
+                hit = t1;
+            }
+        }
+    }
+    if surface_type == SURFACE_PLANE {
+        // plane
+        let n_dot_d = p0 * dx + p1 * dy + p2 * dz;
+        if n_dot_d != 0.0 {
+            let n_dot_p = p0 * px + p1 * py + p2 * pz;
+            let t = (p3 - n_dot_p) / n_dot_d;
+            // Skip surfaces we're sitting on (within 1e-12)
+            // so a particle that just crossed the surface
+            // doesn't immediately re-cross it.
+            if t > 1e-12 {
+                hit = t;
+            }
+        }
+    }
+    if surface_type == SURFACE_CYLINDER {
+        // cylinder: p0..p2 origin, p3 radius, p4..p6 axis
+        let qx = px - p0;
+        let qy = py - p1;
+        let qz = pz - p2;
+        let q_dot_a = qx * p4 + qy * p5 + qz * p6;
+        let mx = qx - q_dot_a * p4;
+        let my = qy - q_dot_a * p5;
+        let mz = qz - q_dot_a * p6;
+        let d_dot_a = dx * p4 + dy * p5 + dz * p6;
+        let dxp = dx - d_dot_a * p4;
+        let dyp = dy - d_dot_a * p5;
+        let dzp = dz - d_dot_a * p6;
+        let a_q = dxp * dxp + dyp * dyp + dzp * dzp;
+        let b_q = 2.0 * (dxp * mx + dyp * my + dzp * mz);
+        let c_q = mx * mx + my * my + mz * mz - p3 * p3;
+        if a_q > 0.0 {
+            let disc = b_q * b_q - 4.0 * a_q * c_q;
+            if disc >= 0.0 {
+                let sqrt_disc = disc.sqrt();
+                let inv_2a = 0.5 / a_q;
+                let t1 = (-b_q - sqrt_disc) * inv_2a;
+                let t2 = (-b_q + sqrt_disc) * inv_2a;
+                if t2 > 1e-12 {
+                    hit = t2;
+                }
+                if t1 > 1e-12 {
+                    hit = t1;
+                }
+            }
+        }
+    }
+    if surface_type == SURFACE_ZTORUS {
+        // ZTorus: p0..p2 centre, p3 = a (major), p4 = b
+        // (axial minor), p5 = c (radial minor). Axial coord
+        // is z; transverse pair is (x, y).
+        hit = torus_smallest_positive(
+            px - p0,
+            py - p1,
+            pz - p2,
+            dx,
+            dy,
+            dz,
+            p3,
+            p4,
+            p5,
+            torus_offset,
+        );
+    }
+    if surface_type == SURFACE_XTORUS {
+        // XTorus: axial coord is x; transverse pair is (y, z).
+        hit = torus_smallest_positive(
+            py - p1,
+            pz - p2,
+            px - p0,
+            dy,
+            dz,
+            dx,
+            p3,
+            p4,
+            p5,
+            torus_offset,
+        );
+    }
+    if surface_type == SURFACE_YTORUS {
+        // YTorus: axial coord is y; transverse pair is (x, z).
+        hit = torus_smallest_positive(
+            px - p0,
+            pz - p2,
+            py - p1,
+            dx,
+            dz,
+            dy,
+            p3,
+            p4,
+            p5,
+            torus_offset,
+        );
+    }
+    if surface_type == SURFACE_QUADRIC {
+        // Quadric: p0..p9 = a, b, c, d, e, f, g, h, j, k.
+        hit = quadric_smallest_positive(
+            px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9,
+        );
+    }
+    if surface_type == SURFACE_CONE {
+        // Cone: p0..p2 apex, p3..p5 unit axis, p6 = tan²θ,
+        // p7 = sheet (0 both nappes, ±1 one).
+        hit = cone_smallest_positive(px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7);
+    }
+    hit
+}
+
+/// CPU twin of [`surface_distance()`].
+#[allow(clippy::too_many_arguments)]
+pub fn surface_distance_cpu(
+    surface_types: &[u32],
+    surface_params: &[f64],
+    s: u32,
+    on_surface: bool,
+    px: f64,
+    py: f64,
+    pz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+) -> f64 {
+    let surface_type = surface_types[s as usize];
+    let base = s as usize * SURFACE_PARAM_STRIDE;
+    let p0 = surface_params[base];
+    let p1 = surface_params[base + 1];
+    let p2 = surface_params[base + 2];
+    let p3 = surface_params[base + 3];
+    let p4 = surface_params[base + 4];
+    let p5 = surface_params[base + 5];
+    let p6 = surface_params[base + 6];
+    let p7 = surface_params[base + 7];
+    let p8 = surface_params[base + 8];
+    let p9 = surface_params[base + 9];
+    // A torus just crossed treats that crossing as exact.
+    let torus_offset = if on_surface { REGION_CROSS_EPS } else { -1.0 };
+    let mut hit = 1e30_f64;
+    if surface_type == SURFACE_SPHERE {
+        let qx = px - p0;
+        let qy = py - p1;
+        let qz = pz - p2;
+        let b = 2.0 * (qx * dx + qy * dy + qz * dz);
+        let cc = qx * qx + qy * qy + qz * qz - p3 * p3;
+        let disc = b * b - 4.0 * cc;
+        if disc >= 0.0 {
+            let sqrt_disc = disc.sqrt();
+            let t1 = (-b - sqrt_disc) * 0.5;
+            let t2 = (-b + sqrt_disc) * 0.5;
+            if t2 > 1e-12 {
+                hit = t2;
+            }
+            if t1 > 1e-12 {
+                hit = t1;
+            }
+        }
+    }
+    if surface_type == SURFACE_PLANE {
+        // plane
+        let n_dot_d = p0 * dx + p1 * dy + p2 * dz;
+        if n_dot_d != 0.0 {
+            let n_dot_p = p0 * px + p1 * py + p2 * pz;
+            let t = (p3 - n_dot_p) / n_dot_d;
+            // Skip surfaces we're sitting on (within 1e-12)
+            // so a particle that just crossed the surface
+            // doesn't immediately re-cross it.
+            if t > 1e-12 {
+                hit = t;
+            }
+        }
+    }
+    if surface_type == SURFACE_CYLINDER {
+        // cylinder: p0..p2 origin, p3 radius, p4..p6 axis
+        let qx = px - p0;
+        let qy = py - p1;
+        let qz = pz - p2;
+        let q_dot_a = qx * p4 + qy * p5 + qz * p6;
+        let mx = qx - q_dot_a * p4;
+        let my = qy - q_dot_a * p5;
+        let mz = qz - q_dot_a * p6;
+        let d_dot_a = dx * p4 + dy * p5 + dz * p6;
+        let dxp = dx - d_dot_a * p4;
+        let dyp = dy - d_dot_a * p5;
+        let dzp = dz - d_dot_a * p6;
+        let a_q = dxp * dxp + dyp * dyp + dzp * dzp;
+        let b_q = 2.0 * (dxp * mx + dyp * my + dzp * mz);
+        let c_q = mx * mx + my * my + mz * mz - p3 * p3;
+        if a_q > 0.0 {
+            let disc = b_q * b_q - 4.0 * a_q * c_q;
+            if disc >= 0.0 {
+                let sqrt_disc = disc.sqrt();
+                let inv_2a = 0.5 / a_q;
+                let t1 = (-b_q - sqrt_disc) * inv_2a;
+                let t2 = (-b_q + sqrt_disc) * inv_2a;
+                if t2 > 1e-12 {
+                    hit = t2;
+                }
+                if t1 > 1e-12 {
+                    hit = t1;
+                }
+            }
+        }
+    }
+    if surface_type == SURFACE_ZTORUS {
+        // ZTorus: p0..p2 centre, p3 = a (major), p4 = b
+        // (axial minor), p5 = c (radial minor). Axial coord
+        // is z; transverse pair is (x, y).
+        hit = torus_smallest_positive_cpu(
+            px - p0,
+            py - p1,
+            pz - p2,
+            dx,
+            dy,
+            dz,
+            p3,
+            p4,
+            p5,
+            torus_offset,
+        );
+    }
+    if surface_type == SURFACE_XTORUS {
+        // XTorus: axial coord is x; transverse pair is (y, z).
+        hit = torus_smallest_positive_cpu(
+            py - p1,
+            pz - p2,
+            px - p0,
+            dy,
+            dz,
+            dx,
+            p3,
+            p4,
+            p5,
+            torus_offset,
+        );
+    }
+    if surface_type == SURFACE_YTORUS {
+        // YTorus: axial coord is y; transverse pair is (x, z).
+        hit = torus_smallest_positive_cpu(
+            px - p0,
+            pz - p2,
+            py - p1,
+            dx,
+            dz,
+            dy,
+            p3,
+            p4,
+            p5,
+            torus_offset,
+        );
+    }
+    if surface_type == SURFACE_QUADRIC {
+        // Quadric: p0..p9 = a, b, c, d, e, f, g, h, j, k.
+        hit = quadric_smallest_positive_cpu(
+            px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9,
+        );
+    }
+    if surface_type == SURFACE_CONE {
+        // Cone: p0..p2 apex, p3..p5 unit axis, p6 = tan²θ,
+        // p7 = sheet (0 both nappes, ±1 one).
+        hit = cone_smallest_positive_cpu(px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7);
+    }
+    hit
+}
+
+/// The surface a ray reaches first.
+#[derive(CubeType)]
+pub struct NearestSurface {
+    pub distance: f64,
+    pub surface: u32,
+}
+
+/// The first of `cell`'s surfaces a ray reaches. `on_surface` is the one just
+/// crossed, `u32::MAX` for none.
+#[allow(clippy::too_many_arguments)]
+#[cube]
+pub(crate) fn nearest_surface(
+    geometry: &Geometry,
+    n_cells: u32,
+    cell: u32,
+    on_surface: u32,
+    px: f64,
+    py: f64,
+    pz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+) -> NearestSurface {
+    let mut distance = 1e30_f64;
+    let mut surface = 0u32;
+    let header = n_cells + 1u32;
+    let mut k = geometry.cell_surfaces[cell as usize];
+    let end = geometry.cell_surfaces[(cell + 1u32) as usize];
+    while k < end {
+        let s = geometry.cell_surfaces[(header + k) as usize];
+        let hit = surface_distance(
+            &geometry.surface_types,
+            &geometry.surface_params,
+            s,
+            on_surface == s,
+            px,
+            py,
+            pz,
+            dx,
+            dy,
+            dz,
+        );
+        if hit < distance {
+            distance = hit;
+            surface = s;
+        }
+        k += 1u32;
+    }
+    NearestSurface { distance, surface }
+}
+
 /// Test kernel: `torus_smallest_positive` per thread. `cases` is
 /// stride-10 `[t1, t2, ax, dt1, dt2, dax, a, b, c, on_surface_offset]`.
 #[cfg(test)]
@@ -577,19 +947,18 @@ pub fn run_torus_distance(ctx: &crate::GpuContext, cases: &[f64]) -> Vec<f64> {
     assert!(cases.len().is_multiple_of(10));
     let n = cases.len() / 10;
     let client = ctx.client();
-    let cases_h = client.create_from_slice(bytemuck::cast_slice(cases));
-    let out_h = client.empty(n * core::mem::size_of::<f64>());
+    let cases_h = Buffer::of(&client, cases);
+    let out_h = Buffer::uninit::<f64>(&client, n);
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        torus_distance_kernel,
+    torus_distance_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(cases_h, cases.len()),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        cases_h.arg(),
+        out_h.arg(),
     );
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 // ----------------------------- Tests -----------------------------

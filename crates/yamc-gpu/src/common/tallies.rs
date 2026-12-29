@@ -65,9 +65,10 @@ pub const CURRENT_BELOW: u32 = 1;
 /// above, as the CPU's `CurrentScore::contribution` has it).
 pub const CURRENT_NET: u32 = 2;
 
-/// `is_collision[t]` of a track-length entry, scored per step. A
-/// collision-estimator entry, scored per collision, has 1.
+/// `is_collision[t]` of a track-length entry, scored per step.
 pub const ESTIMATOR_TRACK_LENGTH: u32 = 0;
+/// `is_collision[t]` of a collision-estimator entry, scored per collision.
+pub const ESTIMATOR_COLLISION: u32 = 1;
 /// `is_collision[t]` of a surface-current entry, scored per surface crossing.
 /// Neither the per-step block (`== 0`) nor the collision loop (`== 1`) runs
 /// for it, and every cell maps to `NOT_IN_TALLY` besides.

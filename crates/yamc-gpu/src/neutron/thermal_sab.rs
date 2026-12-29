@@ -14,6 +14,8 @@
 use super::thermal_inputs::{
     SAB_ELASTIC_COHERENT, SAB_ELASTIC_INCOHERENT, SAB_ELASTIC_MIXED, SAB_NONE,
 };
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use cubecl::prelude::*;
 
 /// The result of [`sample_bound()`]: `bound == 1` when the table scattered the
@@ -651,32 +653,24 @@ mod tests {
         }
         let n = e_in.len();
         let client = ctx.client();
-        let h = |v: &[u8]| client.create_from_slice(v);
-        let out_f = client.empty(2 * n * 8);
-        let out_u = client.empty(3 * n * 4);
-        launch!(
-            sample_bound_kernel,
+        let out_f = Buffer::uninit::<f64>(&client, 2 * n);
+        let out_u = Buffer::uninit::<u32>(&client, 3 * n);
+        sample_bound_kernel::launch(
             &client,
             CubeCount::Static(n.div_ceil(64) as u32, 1, 1),
             CubeDim::new_1d(64),
-            BufferArg::from_raw_parts(
-                h(bytemuck::cast_slice(&inputs.sab_u32)),
-                inputs.sab_u32.len(),
-            ),
-            BufferArg::from_raw_parts(
-                h(bytemuck::cast_slice(&inputs.sab_f64)),
-                inputs.sab_f64.len(),
-            ),
-            BufferArg::from_raw_parts(h(bytemuck::cast_slice(&inputs.sab_mu)), inputs.sab_mu.len(),),
-            BufferArg::from_raw_parts(h(bytemuck::cast_slice(&slab)), n),
-            BufferArg::from_raw_parts(h(bytemuck::cast_slice(&e_in)), n),
-            BufferArg::from_raw_parts(h(bytemuck::cast_slice(&sigma_el)), n),
-            BufferArg::from_raw_parts(h(bytemuck::cast_slice(&seeds)), n),
-            BufferArg::from_raw_parts(out_f.clone(), 2 * n),
-            BufferArg::from_raw_parts(out_u.clone(), 3 * n),
+            Buffer::of(&client, &inputs.sab_u32).arg(),
+            Buffer::of(&client, &inputs.sab_f64).arg(),
+            Buffer::of(&client, &inputs.sab_mu).arg(),
+            Buffer::of(&client, &slab).arg(),
+            Buffer::of(&client, &e_in).arg(),
+            Buffer::of(&client, &sigma_el).arg(),
+            Buffer::of(&client, &seeds).arg(),
+            out_f.arg(),
+            out_u.arg(),
         );
-        let gf: Vec<f64> = bytemuck::cast_slice(&client.read_one(out_f).unwrap()).to_vec();
-        let gu: Vec<u32> = bytemuck::cast_slice(&client.read_one(out_u).unwrap()).to_vec();
+        let gf: Vec<f64> = out_f.read(&client);
+        let gu: Vec<u32> = out_u.read(&client);
 
         let (mut bound, mut free) = (0, 0);
         for i in 0..n {

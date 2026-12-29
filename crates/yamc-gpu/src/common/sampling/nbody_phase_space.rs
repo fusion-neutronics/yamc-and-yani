@@ -33,6 +33,8 @@
 //! ~1e-9 relative for `e_out` and ~1e-9 absolute for `mu`, while the PCG `state` and the `e_valid` / `mu_valid` flags stay
 //! bit-for-bit (`gpu_nbody_phase_space_matches_flat`).
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use crate::common::polyfills::{cos_f64, ln_f64};
 use cubecl::prelude::*;
 
@@ -321,41 +323,40 @@ mod tests {
         }
 
         let client = ctx.client();
-        let e_h = client.create_from_slice(bytemuck::cast_slice(&energy));
-        let tm_h = client.create_from_slice(bytemuck::cast_slice(&target_mass));
-        let q_h = client.create_from_slice(bytemuck::cast_slice(&q));
-        let nb_h = client.create_from_slice(bytemuck::cast_slice(&n_bodies));
-        let ap_h = client.create_from_slice(bytemuck::cast_slice(&total_mass));
-        let s_h = client.create_from_slice(bytemuck::cast_slice(&seeds));
-        let oe_h = client.empty(n * core::mem::size_of::<f64>());
-        let omu_h = client.empty(n * core::mem::size_of::<f64>());
-        let oev_h = client.empty(n * core::mem::size_of::<u32>());
-        let omv_h = client.empty(n * core::mem::size_of::<u32>());
-        let os_h = client.empty(n * core::mem::size_of::<u64>());
+        let e_h = Buffer::of(&client, &energy);
+        let tm_h = Buffer::of(&client, &target_mass);
+        let q_h = Buffer::of(&client, &q);
+        let nb_h = Buffer::of(&client, &n_bodies);
+        let ap_h = Buffer::of(&client, &total_mass);
+        let s_h = Buffer::of(&client, &seeds);
+        let oe_h = Buffer::uninit::<f64>(&client, n);
+        let omu_h = Buffer::uninit::<f64>(&client, n);
+        let oev_h = Buffer::uninit::<u32>(&client, n);
+        let omv_h = Buffer::uninit::<u32>(&client, n);
+        let os_h = Buffer::uninit::<u64>(&client, n);
         const WG: u32 = 64;
         let groups = (n as u32).div_ceil(WG);
-        launch!(
-            nbody_test_kernel,
+        nbody_test_kernel::launch(
             &client,
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(e_h, energy.len()),
-            BufferArg::from_raw_parts(tm_h, target_mass.len()),
-            BufferArg::from_raw_parts(q_h, q.len()),
-            BufferArg::from_raw_parts(nb_h, n_bodies.len()),
-            BufferArg::from_raw_parts(ap_h, total_mass.len()),
-            BufferArg::from_raw_parts(s_h, seeds.len()),
-            BufferArg::from_raw_parts(oe_h.clone(), n),
-            BufferArg::from_raw_parts(omu_h.clone(), n),
-            BufferArg::from_raw_parts(oev_h.clone(), n),
-            BufferArg::from_raw_parts(omv_h.clone(), n),
-            BufferArg::from_raw_parts(os_h.clone(), n),
+            e_h.arg(),
+            tm_h.arg(),
+            q_h.arg(),
+            nb_h.arg(),
+            ap_h.arg(),
+            s_h.arg(),
+            oe_h.arg(),
+            omu_h.arg(),
+            oev_h.arg(),
+            omv_h.arg(),
+            os_h.arg(),
         );
-        let gpu_e = bytemuck::cast_slice::<u8, f64>(&client.read_one(oe_h).unwrap()).to_vec();
-        let gpu_mu = bytemuck::cast_slice::<u8, f64>(&client.read_one(omu_h).unwrap()).to_vec();
-        let gpu_ev = bytemuck::cast_slice::<u8, u32>(&client.read_one(oev_h).unwrap()).to_vec();
-        let gpu_mv = bytemuck::cast_slice::<u8, u32>(&client.read_one(omv_h).unwrap()).to_vec();
-        let gpu_state = bytemuck::cast_slice::<u8, u64>(&client.read_one(os_h).unwrap()).to_vec();
+        let gpu_e = oe_h.read::<f64>(&client);
+        let gpu_mu = omu_h.read::<f64>(&client);
+        let gpu_ev = oev_h.read::<u32>(&client);
+        let gpu_mv = omv_h.read::<u32>(&client);
+        let gpu_state = os_h.read::<u64>(&client);
 
         for i in 0..n {
             assert_eq!(

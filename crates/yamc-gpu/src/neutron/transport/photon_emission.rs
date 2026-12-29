@@ -26,7 +26,7 @@
 //!
 //! and `sample_photon_product` is given `prod_base` so its walk runs over
 //! `[prod_base, prod_base + n_product)`. Every other per-product index
-//! (`prod_eout_kind`, the `pa_*` rows at `global_p * AE`) is naturally global
+//! (`prod_eout_kind`, the `angle` rows at `global_p * AE`) is naturally global
 //! once the product index itself is global.
 //!
 //! # Coupled-off default
@@ -36,6 +36,7 @@
 //! ZERO bank records, so a coupled-off launch is byte-identical to a
 //! neutron-only run. Existing callers pass this.
 
+use crate::neutron::transport_inputs::AngleInputs;
 use crate::neutron::xs::photon_production::GpuPhotonProductionXs;
 
 /// Flat, material-major coupled neutron->photon production buffers + the
@@ -72,19 +73,11 @@ pub struct CoupledPhotonInputs {
     pub prod_dist_slot: Vec<u32>,
 
     /// Per-product angular table (tight CSR), concatenated across
-    /// materials. `pa_ae_offset` (one per global product) is the GLOBAL ae-row
-    /// base into the tight per-row arrays; `pa_mu_offset` (one per global
+    /// materials. `angle.ae_offset` (one per global product) is the GLOBAL ae-row
+    /// base into the tight per-row arrays; `angle.mu_offset` (one per global
     /// ae-row) is the GLOBAL mu-point base into the tight per-point arrays.
     /// Both are rewritten global on concatenation.
-    pub pa_n_energies: Vec<u32>,
-    pub pa_ae_offset: Vec<u32>,
-    pub pa_mu_offset: Vec<u32>,
-    pub pa_energy_grid: Vec<f64>,
-    pub pa_n_mu: Vec<u32>,
-    pub pa_mu: Vec<f64>,
-    pub pa_cdf: Vec<f64>,
-    pub pa_pdf: Vec<f64>,
-    pub pa_interp: Vec<u32>,
+    pub angle: AngleInputs,
 
     /// Per-continuous-slot outgoing-energy table (tight CSR),
     /// concatenated across materials. `ct_ae_offset` (one per global continuous
@@ -141,18 +134,14 @@ impl CoupledPhotonInputs {
             prod_awr: vec![0.0],
             prod_dist_slot: vec![0u32],
             // Tight CSR: one isotropic-empty product (n_energies
-            // 0) at ae-row base 0; no rows, so `pa_mu_offset` and the per-row /
+            // 0) at ae-row base 0; no rows, so `angle.mu_offset` and the per-row /
             // per-point arrays are empty (host pads a sentinel). Kernel reads
             // none of it (emission is gated on `coupled_enabled[0] == 1`).
-            pa_n_energies: vec![0u32; 1],
-            pa_ae_offset: vec![0u32],
-            pa_mu_offset: Vec::new(),
-            pa_energy_grid: Vec::new(),
-            pa_n_mu: Vec::new(),
-            pa_mu: Vec::new(),
-            pa_cdf: Vec::new(),
-            pa_pdf: Vec::new(),
-            pa_interp: Vec::new(),
+            angle: AngleInputs {
+                n_energies: vec![0],
+                ae_offset: vec![0],
+                ..Default::default()
+            },
             // Tight CSR offsets describing this dummy slot: the single
             // continuous slot starts at ae-row 0, and its one row is one
             // point wide. Kernel reads none of it.
@@ -202,15 +191,7 @@ impl CoupledPhotonInputs {
             prod_primary_flag: Vec::new(),
             prod_awr: Vec::new(),
             prod_dist_slot: Vec::new(),
-            pa_n_energies: Vec::new(),
-            pa_ae_offset: Vec::new(),
-            pa_mu_offset: Vec::new(),
-            pa_energy_grid: Vec::new(),
-            pa_n_mu: Vec::new(),
-            pa_mu: Vec::new(),
-            pa_cdf: Vec::new(),
-            pa_pdf: Vec::new(),
-            pa_interp: Vec::new(),
+            angle: AngleInputs::default(),
             ct_ae_offset: Vec::new(),
             ct_x_offset: Vec::new(),
             ct_energy_grid: Vec::new(),
@@ -269,21 +250,21 @@ impl CoupledPhotonInputs {
             // running ae-row count, and its mu-point offsets by the running
             // mu-point count (both captured BEFORE extending), mirroring the
             // `ct_*` family above.
-            let pa_ae_row_base = out.pa_n_mu.len() as u32;
-            let pa_mu_point_base = out.pa_mu.len() as u32;
+            let pa_ae_row_base = out.angle.n_mu.len() as u32;
+            let pa_mu_point_base = out.angle.mu.len() as u32;
             for &a in &t.pa_ae_offset {
-                out.pa_ae_offset.push(a + pa_ae_row_base);
+                out.angle.ae_offset.push(a + pa_ae_row_base);
             }
             for &m in &t.pa_mu_offset {
-                out.pa_mu_offset.push(m + pa_mu_point_base);
+                out.angle.mu_offset.push(m + pa_mu_point_base);
             }
-            out.pa_n_energies.extend_from_slice(&t.pa_n_energies);
-            out.pa_energy_grid.extend_from_slice(&t.pa_energy_grid);
-            out.pa_n_mu.extend_from_slice(&t.pa_n_mu);
-            out.pa_mu.extend_from_slice(&t.pa_mu);
-            out.pa_cdf.extend_from_slice(&t.pa_cdf);
-            out.pa_pdf.extend_from_slice(&t.pa_pdf);
-            out.pa_interp.extend_from_slice(&t.pa_interp);
+            out.angle.n_energies.extend_from_slice(&t.pa_n_energies);
+            out.angle.energy_grid.extend_from_slice(&t.pa_energy_grid);
+            out.angle.n_mu.extend_from_slice(&t.pa_n_mu);
+            out.angle.mu.extend_from_slice(&t.pa_mu);
+            out.angle.cdf.extend_from_slice(&t.pa_cdf);
+            out.angle.pdf.extend_from_slice(&t.pa_pdf);
+            out.angle.interp.extend_from_slice(&t.pa_interp);
 
             // Per-continuous-slot eout table (tight CSR). The CSR
             // bases are rewritten GLOBAL: each material's ae-row offsets shift

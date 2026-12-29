@@ -55,6 +55,7 @@
 //!    vs native, but works everywhere.
 //! 3. Wait for / contribute to a Mesa NIR or cubecl-spirv fix.
 
+use crate::common::launch::Buffer;
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -80,21 +81,20 @@ fn f64_exp_ln_kernel(input: &[f64], out_exp: &mut [f64], out_ln: &mut [f64]) {
 pub fn run_f64_sqrt(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
+    let input_handle = Buffer::of(&client, input);
+    let output_handle = Buffer::uninit::<f64>(&client, input.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
 
-    launch!(
-        f64_sqrt_kernel,
+    f64_sqrt_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
+        input_handle.arg(),
+        output_handle.arg(),
     );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
+    output_handle.read(&client)
 }
 
 /// Run `exp` and `ln` over the input array on the GPU. **Currently
@@ -102,26 +102,24 @@ pub fn run_f64_sqrt(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
 pub fn run_f64_exp_ln(ctx: &GpuContext, input: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let client = ctx.client();
     let n = input.len();
-    let byte_len = std::mem::size_of_val(input);
 
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let exp_handle = client.empty(byte_len);
-    let ln_handle = client.empty(byte_len);
+    let input_handle = Buffer::of(&client, input);
+    let exp_handle = Buffer::uninit::<f64>(&client, n);
+    let ln_handle = Buffer::uninit::<f64>(&client, n);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
 
-    launch!(
-        f64_exp_ln_kernel,
+    f64_exp_ln_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(exp_handle.clone(), n),
-        BufferArg::from_raw_parts(ln_handle.clone(), n),
+        input_handle.arg(),
+        exp_handle.arg(),
+        ln_handle.arg(),
     );
-    let exp_out: Vec<f64> = bytemuck::cast_slice(&client.read_one(exp_handle).unwrap()).to_vec();
-    let ln_out: Vec<f64> = bytemuck::cast_slice(&client.read_one(ln_handle).unwrap()).to_vec();
+    let exp_out: Vec<f64> = exp_handle.read(&client);
+    let ln_out: Vec<f64> = ln_handle.read(&client);
     (exp_out, ln_out)
 }
 

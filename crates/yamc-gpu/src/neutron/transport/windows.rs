@@ -4,7 +4,9 @@
 //! `neutron::variance_reduction`, whose module docs give the buffer's layout;
 //! `gpu_window_bounds_match_the_cpu_twin` compares the two on real hardware.
 
-use super::kernel::rect_mesh_bin_at_kernel;
+#[cfg(test)]
+use crate::common::launch::Buffer;
+use crate::common::mesh_scoring::rect_mesh_bin_at_kernel;
 use crate::common::polyfills::exp_f64;
 #[cfg(test)]
 use crate::GpuContext;
@@ -610,39 +612,37 @@ mod tests {
     fn run(ctx: &GpuContext, vr: &[f64], particles: &[f64]) -> Vec<f64> {
         let n = particles.len() / 7;
         let client = ctx.client();
-        let vr_h = client.create_from_slice(bytemuck::cast_slice(vr));
-        let p_h = client.create_from_slice(bytemuck::cast_slice(particles));
-        let out_h = client.empty(3 * n * core::mem::size_of::<f64>());
+        let vr_h = Buffer::of(&client, vr);
+        let p_h = Buffer::of(&client, particles);
+        let out_h = Buffer::uninit::<f64>(&client, 3 * n);
         const WG: u32 = 64;
-        launch!(
-            window_bounds_test_kernel,
+        window_bounds_test_kernel::launch(
             &client,
             CubeCount::Static((n as u32).div_ceil(WG), 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(vr_h, vr.len()),
-            BufferArg::from_raw_parts(p_h, particles.len()),
-            BufferArg::from_raw_parts(out_h.clone(), 3 * n),
+            vr_h.arg(),
+            p_h.arg(),
+            out_h.arg(),
         );
-        bytemuck::cast_slice::<u8, f64>(&client.read_one(out_h).unwrap()).to_vec()
+        out_h.read(&client)
     }
 
     fn run_stops(ctx: &GpuContext, vr: &[f64], flights: &[f64]) -> Vec<f64> {
         let n = flights.len() / 10;
         let client = ctx.client();
-        let vr_h = client.create_from_slice(bytemuck::cast_slice(vr));
-        let f_h = client.create_from_slice(bytemuck::cast_slice(flights));
-        let out_h = client.empty(2 * n * core::mem::size_of::<f64>());
+        let vr_h = Buffer::of(&client, vr);
+        let f_h = Buffer::of(&client, flights);
+        let out_h = Buffer::uninit::<f64>(&client, 2 * n);
         const WG: u32 = 64;
-        launch!(
-            window_stop_test_kernel,
+        window_stop_test_kernel::launch(
             &client,
             CubeCount::Static((n as u32).div_ceil(WG), 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(vr_h, vr.len()),
-            BufferArg::from_raw_parts(f_h, flights.len()),
-            BufferArg::from_raw_parts(out_h.clone(), 2 * n),
+            vr_h.arg(),
+            f_h.arg(),
+            out_h.arg(),
         );
-        bytemuck::cast_slice::<u8, f64>(&client.read_one(out_h).unwrap()).to_vec()
+        out_h.read(&client)
     }
 
     /// Interpolated windows falling over many decades, with a lobe in some

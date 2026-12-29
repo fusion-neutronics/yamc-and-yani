@@ -18,6 +18,7 @@
 //! If yes, fixed-point tally accumulation is viable. If no, the tallies
 //! need per-thread tally buffers + a reduction kernel.
 
+use crate::common::launch::Buffer;
 use crate::GpuContext;
 use cubecl::ir::features::AtomicUsage;
 use cubecl::ir::{ElemType, Type, UIntKind};
@@ -52,21 +53,19 @@ pub fn run_atomic_u64_add_probe(ctx: &GpuContext, n_threads: u32, initial: u64) 
     );
     let client = ctx.client();
     let initial_slice = [initial];
-    let acc_handle = client.create_from_slice(bytemuck::cast_slice(&initial_slice));
+    let acc_handle = Buffer::of(&client, &initial_slice);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = n_threads / WORKGROUP_SIZE;
 
-    launch!(
-        atomic_u64_add_kernel,
+    atomic_u64_add_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(acc_handle.clone(), 1),
+        acc_handle.arg(),
     );
 
-    let bytes = client.read_one(acc_handle).unwrap();
-    bytemuck::cast_slice::<u8, u64>(&bytes)[0]
+    acc_handle.read::<u64>(&client)[0]
 }
 
 // ----------------------------- Tests -----------------------------

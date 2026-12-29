@@ -33,6 +33,8 @@
 // `x - x` is that runtime zero.
 #![allow(clippy::eq_op)]
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use cubecl::prelude::*;
 
 /// `f64::MAX^(1/4)` divided by the golden ratio: the quartic rescaling
@@ -1068,19 +1070,18 @@ pub fn run_quartic_roots(ctx: &GpuContext, coeffs: &[f64]) -> Vec<[f64; 4]> {
     assert!(coeffs.len().is_multiple_of(4));
     let n = coeffs.len() / 4;
     let client = ctx.client();
-    let coeffs_h = client.create_from_slice(bytemuck::cast_slice(coeffs));
-    let roots_h = client.empty(std::mem::size_of_val(coeffs));
+    let coeffs_h = Buffer::of(&client, coeffs);
+    let roots_h = Buffer::uninit::<f64>(&client, coeffs.len());
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        quartic_roots_kernel,
+    quartic_roots_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(coeffs_h, coeffs.len()),
-        BufferArg::from_raw_parts(roots_h.clone(), coeffs.len()),
+        coeffs_h.arg(),
+        roots_h.arg(),
     );
-    let flat: Vec<f64> = bytemuck::cast_slice(&client.read_one(roots_h).unwrap()).to_vec();
+    let flat: Vec<f64> = roots_h.read(&client);
     flat.as_chunks::<4>().0.to_vec()
 }
 

@@ -146,7 +146,7 @@ impl<T: Tracker> Walk<'_, T> {
     /// Both the analog and the survival-biased split run on the shared PCG
     /// stream. `xi2` partitions the *struck* nuclide's (sigma_e, sigma_a,
     /// sigma_i, sigma_f) -- the GPU twin's branch on the selected nuclide's
-    /// partials (yamc-gpu shared.rs) -- then `xi3` seeds the scatter angle and a
+    /// partials (yamc-gpu `transport::twin`) -- then `xi3` seeds the scatter angle and a
     /// per-MT `xi_mt` (drawn in [`Self::scatter_inelastic`]) selects the
     /// constituent. URR rides the band the flight sampled against, which
     /// `reaction_partials` applies.
@@ -204,7 +204,7 @@ impl<T: Tracker> Walk<'_, T> {
             .map(|smooth| {
                 CollisionChannels::new([p.sigma_e, p.sigma_a, p.sigma_i, p.sigma_f], smooth)
             });
-        // Analog: the denominator is the full total, mirroring shared.rs
+        // Analog: the denominator is the full total, mirroring the twin
         // (sel_denom == sigma_t). Survival biasing narrows it to the scatter
         // cross section, which makes the absorption and fission arms
         // unreachable -- the survivor always scatters.

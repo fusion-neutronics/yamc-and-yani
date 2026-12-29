@@ -7,6 +7,8 @@
 //! cubecl-spirv (see `common::probes::f64_arith`), and the constants of the
 //! CPU function, so both backends locate a birth the same way.
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use cubecl::prelude::*;
 use yamc_geo::birth::{BIRTH_NUDGE, BIRTH_STEP_ULPS, MAX_BIRTH_STEP};
 
@@ -86,19 +88,18 @@ mod tests {
         let client = ctx.client();
         let n = rows.len();
         let flat: Vec<f64> = rows.iter().flatten().copied().collect();
-        let in_h = client.create_from_slice(bytemuck::cast_slice(&flat));
-        let out_h = client.empty(n * std::mem::size_of::<f64>());
+        let in_h = Buffer::of(&client, &flat);
+        let out_h = Buffer::uninit::<f64>(&client, n);
         const WORKGROUP_SIZE: u32 = 64;
         let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-        launch!(
-            birth_step_kernel,
+        birth_step_kernel::launch(
             &client,
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WORKGROUP_SIZE),
-            BufferArg::from_raw_parts(in_h, flat.len()),
-            BufferArg::from_raw_parts(out_h.clone(), n),
+            in_h.arg(),
+            out_h.arg(),
         );
-        bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+        out_h.read(&client)
     }
 
     fn unit(u: [f64; 3]) -> [f64; 3] {

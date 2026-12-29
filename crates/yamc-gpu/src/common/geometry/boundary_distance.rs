@@ -60,10 +60,9 @@
 //!   surface in the set."
 
 #[cfg(test)]
-use crate::common::geometry::surface_distance::{
-    cone_smallest_positive, cone_smallest_positive_cpu, quadric_smallest_positive,
-    quadric_smallest_positive_cpu, torus_smallest_positive, torus_smallest_positive_cpu,
-};
+use crate::common::geometry::surface_distance::{surface_distance, surface_distance_cpu};
+#[cfg(test)]
+use crate::common::launch::Buffer;
 #[cfg(test)]
 use crate::GpuContext;
 #[cfg(test)]
@@ -114,116 +113,18 @@ fn boundary_distance_kernel(
     let mut min_dist = 1e30_f64;
     let mut s = 0u32;
     while s < n_surfaces {
-        let stype = surface_types[s as usize];
-        let base = (s * 10u32) as usize;
-        let p0 = surface_params[base];
-        let p1 = surface_params[base + 1];
-        let p2 = surface_params[base + 2];
-        let p3 = surface_params[base + 3];
-        let p4 = surface_params[base + 4];
-        let p5 = surface_params[base + 5];
-        let p6 = surface_params[base + 6];
-        let p7 = surface_params[base + 7];
-        let p8 = surface_params[base + 8];
-        let p9 = surface_params[base + 9];
-
-        let mut hit = 1e30_f64;
-
-        if stype == SURFACE_SPHERE {
-            // p0..p2 = centre, p3 = radius. Quadratic
-            // |P + tD - C|² = R²; smallest positive root.
-            let qx = px - p0;
-            let qy = py - p1;
-            let qz = pz - p2;
-            let b = 2.0 * (qx * dx + qy * dy + qz * dz);
-            let c = qx * qx + qy * qy + qz * qz - p3 * p3;
-            let disc = b * b - 4.0 * c;
-            if disc >= 0.0 {
-                let sqrt_disc = disc.sqrt();
-                let t1 = (-b - sqrt_disc) * 0.5;
-                let t2 = (-b + sqrt_disc) * 0.5;
-                if t2 > 1e-12 {
-                    hit = t2;
-                }
-                if t1 > 1e-12 {
-                    hit = t1;
-                }
-            }
-        }
-        if stype == SURFACE_PLANE {
-            // p0..p2 = unit normal, p3 = offset.
-            // t = (d - n·P) / (n·D), only if n·D != 0 and t > 0.
-            let n_dot_d = p0 * dx + p1 * dy + p2 * dz;
-            if n_dot_d != 0.0 {
-                let n_dot_p = p0 * px + p1 * py + p2 * pz;
-                let t = (p3 - n_dot_p) / n_dot_d;
-                if t > 1e-12 {
-                    hit = t;
-                }
-            }
-        }
-        if stype == SURFACE_ZTORUS {
-            // p0..p2 = centre, p3 = a (major), p4 = b (axial
-            // minor), p5 = c (radial minor). Axial coordinate is z;
-            // transverse pair is (x, y).
-            hit = torus_smallest_positive(px - p0, py - p1, pz - p2, dx, dy, dz, p3, p4, p5, -1.0);
-        }
-        if stype == SURFACE_XTORUS {
-            // Axial coordinate is x; transverse pair is (y, z).
-            hit = torus_smallest_positive(py - p1, pz - p2, px - p0, dy, dz, dx, p3, p4, p5, -1.0);
-        }
-        if stype == SURFACE_YTORUS {
-            // Axial coordinate is y; transverse pair is (x, z).
-            hit = torus_smallest_positive(px - p0, pz - p2, py - p1, dx, dz, dy, p3, p4, p5, -1.0);
-        }
-        if stype == SURFACE_QUADRIC {
-            // p0..p9 = a, b, c, d, e, f, g, h, j, k.
-            hit = quadric_smallest_positive(
-                px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9,
-            );
-        }
-        if stype == SURFACE_CONE {
-            // p0..p2 = apex, p3..p5 = unit axis, p6 = tan²θ, p7 = sheet
-            // (0 both nappes, ±1 one).
-            hit = cone_smallest_positive(px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7);
-        }
-        if stype == SURFACE_CYLINDER {
-            // p0..p2 = origin O, p3 = radius r, p4..p6 = unit axis a.
-            // q = P − O; q⊥ = q − (q·a)a; D⊥ = D − (D·a)a.
-            let qx = px - p0;
-            let qy = py - p1;
-            let qz = pz - p2;
-            let q_dot_a = qx * p4 + qy * p5 + qz * p6;
-            let mx = qx - q_dot_a * p4;
-            let my = qy - q_dot_a * p5;
-            let mz = qz - q_dot_a * p6;
-            let d_dot_a = dx * p4 + dy * p5 + dz * p6;
-            let dxp = dx - d_dot_a * p4;
-            let dyp = dy - d_dot_a * p5;
-            let dzp = dz - d_dot_a * p6;
-            let a_q = dxp * dxp + dyp * dyp + dzp * dzp;
-            let b_q = 2.0 * (dxp * mx + dyp * my + dzp * mz);
-            let c_q = mx * mx + my * my + mz * mz - p3 * p3;
-            // a_q ≈ 0 means the ray is parallel to the cylinder
-            // axis: it either runs forever inside or never enters,
-            // both of which we report as MISS.
-            if a_q > 0.0 {
-                let disc = b_q * b_q - 4.0 * a_q * c_q;
-                if disc >= 0.0 {
-                    let sqrt_disc = disc.sqrt();
-                    let inv_2a = 0.5 / a_q;
-                    let t1 = (-b_q - sqrt_disc) * inv_2a;
-                    let t2 = (-b_q + sqrt_disc) * inv_2a;
-                    if t2 > 1e-12 {
-                        hit = t2;
-                    }
-                    if t1 > 1e-12 {
-                        hit = t1;
-                    }
-                }
-            }
-        }
-
+        let hit = surface_distance(
+            surface_types,
+            surface_params,
+            s,
+            false,
+            px,
+            py,
+            pz,
+            dx,
+            dy,
+            dz,
+        );
         if hit < min_dist {
             min_dist = hit;
         }
@@ -253,28 +154,27 @@ pub fn run_boundary_distance(
     let n = positions.len() / 3;
 
     let client = ctx.client();
-    let positions_h = client.create_from_slice(bytemuck::cast_slice(positions));
-    let dirs_h = client.create_from_slice(bytemuck::cast_slice(directions));
-    let types_h = client.create_from_slice(bytemuck::cast_slice(surface_types));
-    let params_h = client.create_from_slice(bytemuck::cast_slice(surface_params));
-    let out_h = client.empty(n * core::mem::size_of::<f64>());
+    let positions_h = Buffer::of(&client, positions);
+    let dirs_h = Buffer::of(&client, directions);
+    let types_h = Buffer::of(&client, surface_types);
+    let params_h = Buffer::of(&client, surface_params);
+    let out_h = Buffer::uninit::<f64>(&client, n);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        boundary_distance_kernel,
+    boundary_distance_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(positions_h, positions.len()),
-        BufferArg::from_raw_parts(dirs_h, directions.len()),
-        BufferArg::from_raw_parts(types_h, surface_types.len()),
-        BufferArg::from_raw_parts(params_h, surface_params.len()),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        positions_h.arg(),
+        dirs_h.arg(),
+        types_h.arg(),
+        params_h.arg(),
+        out_h.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 /// CPU equivalent of `run_boundary_distance`. Same algorithm.
@@ -297,125 +197,19 @@ pub fn run_boundary_distance_cpu(
         let dz = directions[i3 + 2];
 
         let mut min_dist = MISS_SENTINEL;
-        for (s, &stype) in surface_types.iter().enumerate() {
-            let base = s * SURFACE_PARAM_STRIDE;
-            let p0 = surface_params[base];
-            let p1 = surface_params[base + 1];
-            let p2 = surface_params[base + 2];
-            let p3 = surface_params[base + 3];
-            let p4 = surface_params[base + 4];
-            let p5 = surface_params[base + 5];
-            let p6 = surface_params[base + 6];
-            let p7 = surface_params[base + 7];
-            let p8 = surface_params[base + 8];
-            let p9 = surface_params[base + 9];
-
-            let mut hit = MISS_SENTINEL;
-            if stype == SURFACE_SPHERE {
-                let qx = px - p0;
-                let qy = py - p1;
-                let qz = pz - p2;
-                let b = 2.0 * (qx * dx + qy * dy + qz * dz);
-                let c = qx * qx + qy * qy + qz * qz - p3 * p3;
-                let disc = b * b - 4.0 * c;
-                if disc >= 0.0 {
-                    let sqrt_disc = disc.sqrt();
-                    let t1 = (-b - sqrt_disc) * 0.5;
-                    let t2 = (-b + sqrt_disc) * 0.5;
-                    if t2 > 1e-12 {
-                        hit = t2;
-                    }
-                    if t1 > 1e-12 {
-                        hit = t1;
-                    }
-                }
-            } else if stype == SURFACE_PLANE {
-                let n_dot_d = p0 * dx + p1 * dy + p2 * dz;
-                if n_dot_d != 0.0 {
-                    let n_dot_p = p0 * px + p1 * py + p2 * pz;
-                    let t = (p3 - n_dot_p) / n_dot_d;
-                    if t > 1e-12 {
-                        hit = t;
-                    }
-                }
-            } else if stype == SURFACE_CYLINDER {
-                let qx = px - p0;
-                let qy = py - p1;
-                let qz = pz - p2;
-                let q_dot_a = qx * p4 + qy * p5 + qz * p6;
-                let mx = qx - q_dot_a * p4;
-                let my = qy - q_dot_a * p5;
-                let mz = qz - q_dot_a * p6;
-                let d_dot_a = dx * p4 + dy * p5 + dz * p6;
-                let dxp = dx - d_dot_a * p4;
-                let dyp = dy - d_dot_a * p5;
-                let dzp = dz - d_dot_a * p6;
-                let a_q = dxp * dxp + dyp * dyp + dzp * dzp;
-                let b_q = 2.0 * (dxp * mx + dyp * my + dzp * mz);
-                let c_q = mx * mx + my * my + mz * mz - p3 * p3;
-                if a_q > 0.0 {
-                    let disc = b_q * b_q - 4.0 * a_q * c_q;
-                    if disc >= 0.0 {
-                        let sqrt_disc = disc.sqrt();
-                        let inv_2a = 0.5 / a_q;
-                        let t1 = (-b_q - sqrt_disc) * inv_2a;
-                        let t2 = (-b_q + sqrt_disc) * inv_2a;
-                        if t2 > 1e-12 {
-                            hit = t2;
-                        }
-                        if t1 > 1e-12 {
-                            hit = t1;
-                        }
-                    }
-                }
-            } else if stype == SURFACE_ZTORUS {
-                hit = torus_smallest_positive_cpu(
-                    px - p0,
-                    py - p1,
-                    pz - p2,
-                    dx,
-                    dy,
-                    dz,
-                    p3,
-                    p4,
-                    p5,
-                    -1.0,
-                );
-            } else if stype == SURFACE_XTORUS {
-                hit = torus_smallest_positive_cpu(
-                    py - p1,
-                    pz - p2,
-                    px - p0,
-                    dy,
-                    dz,
-                    dx,
-                    p3,
-                    p4,
-                    p5,
-                    -1.0,
-                );
-            } else if stype == SURFACE_YTORUS {
-                hit = torus_smallest_positive_cpu(
-                    px - p0,
-                    pz - p2,
-                    py - p1,
-                    dx,
-                    dz,
-                    dy,
-                    p3,
-                    p4,
-                    p5,
-                    -1.0,
-                );
-            } else if stype == SURFACE_QUADRIC {
-                hit = quadric_smallest_positive_cpu(
-                    px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9,
-                );
-            } else if stype == SURFACE_CONE {
-                hit = cone_smallest_positive_cpu(
-                    px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7,
-                );
-            }
+        for s in 0..surface_types.len() as u32 {
+            let hit = surface_distance_cpu(
+                surface_types,
+                surface_params,
+                s,
+                false,
+                px,
+                py,
+                pz,
+                dx,
+                dy,
+                dz,
+            );
             if hit < min_dist {
                 min_dist = hit;
             }

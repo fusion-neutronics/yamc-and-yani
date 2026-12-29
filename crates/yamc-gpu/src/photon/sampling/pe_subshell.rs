@@ -11,6 +11,8 @@
 //! (no rejection loop), so the extraction is byte-identical.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_out;
 use crate::common::polyfills::exp_f64;
@@ -157,33 +159,32 @@ pub fn run_pe_subshell(
 ) -> Vec<u32> {
     let client = ctx.client();
     let n = seeds.len();
-    let seeds_handle = client.create_from_slice(bytemuck::cast_slice(seeds));
+    let seeds_handle = Buffer::of(&client, seeds);
     assert!(
         xs_log_two_rows.len().is_multiple_of(2) && ar_ns as usize <= xs_log_two_rows.len() / 2,
         "xs_log_two_rows holds two rows of at least ar_ns subshells"
     );
     let shell_stride = (xs_log_two_rows.len() / 2) as u32;
-    let ns_handle = client.create_from_slice(bytemuck::cast_slice(&[ar_ns, shell_stride]));
-    let frac_handle = client.create_from_slice(bytemuck::cast_slice(&[frac]));
-    let xs_handle = client.create_from_slice(bytemuck::cast_slice(xs_log_two_rows));
-    let out_handle = client.empty(std::mem::size_of_val(seeds));
+    let ns_handle = Buffer::of(&client, &[ar_ns, shell_stride]);
+    let frac_handle = Buffer::of(&client, &[frac]);
+    let xs_handle = Buffer::of(&client, xs_log_two_rows);
+    let out_handle = Buffer::uninit::<u32>(&client, seeds.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        pe_subshell_kernel,
+    pe_subshell_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(seeds_handle, n),
-        BufferArg::from_raw_parts(ns_handle, 2),
-        BufferArg::from_raw_parts(frac_handle, 1),
-        BufferArg::from_raw_parts(xs_handle, xs_log_two_rows.len()),
-        BufferArg::from_raw_parts(out_handle.clone(), n),
+        seeds_handle.arg(),
+        ns_handle.arg(),
+        frac_handle.arg(),
+        xs_handle.arg(),
+        out_handle.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_handle).unwrap()).to_vec()
+    out_handle.read(&client)
 }
 
 #[cfg(test)]

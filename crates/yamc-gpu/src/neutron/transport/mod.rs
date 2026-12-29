@@ -1,77 +1,33 @@
-//! Multi-cell multi-step transport on the GPU.
+//! Neutron transport on the GPU, one history to a thread.
 //!
-//! The composition of every previous kernel into one launch. Per
-//! particle, per step:
-//!
-//! 1. **Find the current cell** via linear AABB scan.
-//!    If outside all cells, mark the particle escaped and break.
-//! 2. **XS lookup at the particle's energy** via log-energy binary
-//!    search + linear interpolation. All cells share
-//!    the same single-material XS arrays in this first cut.
-//! 3. **Sample free flight** `d_xs = -ln(ξ₁) / Σ_t`.
-//! 4. **Distance to nearest surface** `d_boundary` via the same
-//!    sphere/plane scan as `boundary_distance`.
-//! 5. **`d = min(d_xs, d_boundary)`** -- the actual transport step.
-//! 6. **Score per-cell tally**: `track_length × Σ_a` into the
-//!    accumulator slot for the current cell, fixed-point u64 atomic add.
-//! 7. **Move the particle** by `d` along its direction.
-//! 8. **If `d_xs` won**: collision. Sample MT (`collision_sampling`).
-//!    Absorb (alive = 0) or elastic-scatter (energy + lab cosine +
-//!    Marsaglia rejection + 3D direction rotation, same as
-//!    `multi_step.rs`).
-//! 9. **Else**: surface crossing. Position is on the surface; the
-//!    next iteration's cell-finding will pick the new cell.
-//!
-//! The kernel terminates when the particle is absorbed, escapes the
-//! geometry, or reaches `MAX_STEPS`.
-//!
-//! # Scope of this first cut
-//!
-//! - **Per-cell materials supported.** Each cell maps to a material
-//!   index via `cell_to_material`; the material's XS arrays and
-//!   `target_mass` are looked up from per-material flat buffers.
-//!   The energy grid is shared across materials (typical in yamc:
-//!   one master grid covers every nuclide's range).
-//! - **Linear cell scan + linear surface scan.** O(N_cells +
-//!   N_surfaces) per particle per step. Fine for tests with ≤16
-//!   cells; production with thousands of cells needs BVH traversal
-//!   and/or per-cell surface lists.
-//! - **No surface sense / no exclude-the-just-crossed-surface trick.**
-//!   The next step's cell-finding handles ambiguity at AABB
-//!   boundaries (inclusive `>=`/`<=` gives deterministic lower-index
-//!   selection). Standard MC techniques like `d + ε` nudges aren't
-//!   used -- the test geometry doesn't need them.
-//! - **No multi-bin energy tally.** One slot per cell, scoring
-//!   `track_length × Σ_a`. Combining cell × energy is a flat-buffer
-//!   indexing change.
+//! [`kernel`] is the loop: find the cell, read the cross sections, fly to the
+//! next collision or surface, score, then collide or cross. Its stages are the
+//! `#[cube]` functions of the modules beside it. [`host`] uploads the inputs,
+//! launches the kernel and reads its outputs back, and [`twin`] is the same
+//! transport in plain Rust, which the tests hold the kernel to.
 
+use crate::common::scoring::PERHIST_K;
 use crate::common::tallies::TalliesPack;
-use crate::neutron::xs::MT_INELASTIC_COUNT;
 use crate::GpuContext;
 
-mod cpu;
+mod cross_sections;
 mod decay_photon_emission;
-mod dispatch;
+mod elastic;
+mod emission;
+mod fission;
 mod host;
+mod inelastic;
 mod kernel;
 mod photon_emission;
 pub(crate) mod roulette;
-mod shared;
+mod scoring;
+mod tables;
+mod twin;
 mod urr_perturb;
+mod validate;
 pub(crate) mod windows;
 
 pub(super) use kernel::multi_cell_transport_kernel;
-pub use kernel::PERHIST_K;
-// Shared #[cube] scoring helpers, reused by the photon kernel: mesh binning
-// and the energy-function evaluator. The
-// latter is species-agnostic -- it reads a tabulated curve at the particle's
-// energy -- so both kernels call the same one rather than each carrying a copy
-// of the spline evaluation.
-pub(crate) use kernel::{
-    cyl_mesh_bin_at_kernel, cyl_mesh_score_src_acc, energy_function_weight_kernel,
-    mesh_rect_score_src_acc, rect_mesh_bin_at_kernel,
-};
-
 /// Exact per-history global-spill capacity for the batch-free variance path.
 ///
 /// A history touches at most ONE flat tally bin per tally per transport step: it
@@ -115,7 +71,6 @@ pub use crate::neutron::variance_reduction::VarianceReductionInputs;
 pub use crate::neutron::xs::{
     COL_PERMT_I_START, COL_PERMT_N_STORED, COL_PERMT_VALUE_OFFSET, PERMT_META_COLS,
 };
-pub use cpu::run_multi_cell_transport_cpu;
 pub use decay_photon_emission::{
     decay_spectrum_span, DecayPhotonInputs, MaterialDecayTable, DECAY_COUNT_MASK, DECAY_META_COLS,
     DECAY_SPECTRUM_HISTOGRAM, DECAY_SPECTRUM_LINEAR_LINEAR, DECAY_SPECTRUM_LINES,
@@ -123,7 +78,9 @@ pub use decay_photon_emission::{
 };
 pub use host::run_multi_cell_transport;
 pub use photon_emission::{CoupledPhotonInputs, PhotonBankResult};
-pub use shared::{CollisionRecord, PendDrain, PEND_SLOTS, PEND_SLOTS_U32};
+pub use twin::{
+    run_multi_cell_transport_cpu, CollisionRecord, PendDrain, PEND_SLOTS, PEND_SLOTS_U32,
+};
 
 /// A vacuum surface's boundary discriminant, transmission being 0. Matches the yamc-geo
 /// `BoundaryType` enum order so callers can `as u32` straight from
@@ -162,30 +119,6 @@ pub const FISSION_WEIGHT_CAP: f64 = 1000.0;
 /// Matches the `eps = 1e-8` the CPU `Cell::distance_to_surface` /
 /// `Region::is_exit_surface` use for the cell handoff.
 pub const REGION_CROSS_EPS: f64 = 1e-8;
-
-/// Storage-buffer descriptor binding count for the
-/// `multi_cell_transport_kernel` `#[cube]` function. Each `&[T]`
-/// parameter consumes one binding in a single descriptor set on
-/// the cubecl-spirv backend, so the per-stage descriptor budget
-/// the driver advertises (`max_storage_buffers_per_shader_stage`)
-/// must be at least this large.
-///
-/// Driver behaviour past the limit is silent: bindings get aliased
-/// or zeroed and the kernel reads garbage where it expects valid
-/// data -- easy to mistake for a physics bug. We hit this exact
-/// failure mode going from 78 to 91 bindings while adding
-/// inelastic distributions; a 1 eV free-gas Pb208 sphere dropped
-/// from GPU/CPU = 0.96 to 0.37 because the elastic-scatter path
-/// was reading garbage from a shifted descriptor binding.
-///
-/// Updating this value: when the kernel signature gains or loses
-/// `&[T]` arguments, edit this constant in lockstep -- the
-/// `cargo test` suite has a sanity check that the constant equals
-/// the actual count.
-// NOTE: this counts the kernel's READ-ONLY `&[T]` slice parameters only, which
-// is what the lockstep test in `tests.rs` checks; `&mut [T]` outputs (including
-// the lost-particle `lost_count` / `lost_f64` pair) are not included.
-pub const KERNEL_STORAGE_BUFFER_COUNT: u32 = 193;
 
 /// Compile-time cap on the number of secondary photons banked per neutron
 /// collision (coupled neutron->photon production). cubecl needs a bounded
@@ -395,7 +328,7 @@ pub struct MultiCellResult {
     /// the CPU's abort.
     pub lost: crate::common::lost_particles::LostParticleResult,
     /// (n,xn) secondaries produced while the thread already held
-    /// [`shared::PEND_SLOTS`] of them. On the kernel these
+    /// [`PEND_SLOTS`] of them. On the kernel these
     /// are appended to the device particle bank as `PTYPE_NEUTRON` records for
     /// the host to drain in a later pass; on the CPU mirrors they are
     /// transported in-thread and this is a pure diagnostic. Either way nothing
@@ -403,14 +336,14 @@ pub struct MultiCellResult {
     /// history.
     pub n_spilled_secondaries: u64,
     /// Deepest the in-thread pending-secondary stack got across this launch's
-    /// histories, i.e. how many of the [`shared::PEND_SLOTS`] register slots
+    /// histories, i.e. how many of the [`PEND_SLOTS`] register slots
     /// were actually used. CPU mirrors only (the kernel does not report it);
     /// zero from the GPU host path.
     pub max_pend_depth: u32,
     /// Histogram of the UNCAPPED peak depth per history: `pend_depth_hist[d]`
     /// is how many histories would have needed `d` in-thread slots to hold
     /// every secondary they queued, counting the pushes past
-    /// [`shared::PEND_SLOTS`] that the kernel spills. So the bins above
+    /// [`PEND_SLOTS`] that the kernel spills. So the bins above
     /// `PEND_SLOTS` are exactly the histories that spill, and by how much,
     /// while `max_pend_depth` above is the capped register-slot figure. The
     /// rate alone cannot say whether a deeper stack or the bank drain is the
@@ -484,435 +417,6 @@ pub(crate) fn unpack_tally_outputs(bits: &[u64], tallies: &TalliesPack) -> Vec<V
         out.push(f);
     }
     out
-}
-
-/// Binary search the log-space bin edges for the bin containing
-/// `log_e`. Mirror of the GPU kernel's bin lookup. Bin `k` covers
-/// `(edges[k], edges[k + 1]]` -- a value exactly AT an interior edge
-/// scores into the LOWER bin, matching the CPU
-/// `EnergyFilter::get_bin` convention `bins[i] < E <= bins[i+1]`.
-/// Returns `None` for energies outside the filter range
-/// (`log_e < edges[0]` or `log_e > edges[n_bins]`), so out-of-range
-/// flux is dropped rather than piled into the first/last bin -- this
-/// matches `EnergyFilter::get_bin`, which returns `None` outside range.
-/// The first bin is lower-edge inclusive (`log_e == edges[0]` -> bin 0).
-#[inline]
-pub(super) fn log_edges_bin(edges: &[f64], log_e: f64) -> Option<usize> {
-    let n_bins = edges.len() - 1;
-    if log_e < edges[0] || log_e > edges[n_bins] {
-        return None;
-    }
-    let mut lo = 0usize;
-    let mut hi = n_bins;
-    while lo + 1 < hi {
-        let mid = (lo + hi) / 2;
-        if log_e <= edges[mid] {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    Some(lo)
-}
-
-/// Per-step multi-tally accumulator (mirror of the GPU kernel's
-/// inner tally loop). Walks every tally, looks up the cell-bin
-/// for `cell`, skips if `NOT_IN_TALLY`, binary-searches the
-/// tally's `log_edges` slice for the energy bin, picks the score
-/// factor (1.0 / σ_t / σ_a) by `score_kind`, and atomic-adds the
-/// fixed-point bits into `tally_acc[out_offset + cell_bin * n_bins +
-/// bin_e]`. The CPU twin sums one such buffer per chunk of histories.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(super) fn accumulate_tallies(
-    tallies: &TalliesPack,
-    cell: usize,
-    n_cells: usize,
-    log_e: f64,
-    // Linear energy, carried alongside `log_e` for the energy-function filter,
-    // whose spline is tabulated in linear E. Recovering it as
-    // `exp(log_e)` would not be bit-identical to the CPU's own value.
-    energy: f64,
-    d: f64,
-    weight: f64,
-    sigma_t: f64,
-    sigma_a: f64,
-    sigma_f: f64,
-    mat_idx: usize,
-    n_grid: usize,
-    idx_lo: usize,
-    idx_hi: usize,
-    frac: f64,
-    xs_score_per_mt: &[f64],
-    n_score_mts: usize,
-    urr: UrrScore<'_>,
-    // Segment endpoints and direction for mesh (voxel) tallies:
-    // `r0` is the step start, `r1 = r0 + d*dir` the end, `dir` the unit
-    // direction. Ignored by non-mesh tallies.
-    r0: [f64; 3],
-    r1: [f64; 3],
-    dir: [f64; 3],
-    tally_acc: &mut [u64],
-) {
-    use crate::common::tallies::{rect_mesh_crossings, MESH_NONE, NOT_IN_TALLY};
-    let n_tallies = tallies.n_tallies() as usize;
-    for t in 0..n_tallies {
-        // Collision-estimator tallies are scored at collision sites by
-        // `accumulate_collision_tallies`, not per step -- skip them here
-        // so they never get both contributions (mirrors the GPU kernel's
-        // `is_collision[t] == 0` gate on the per-step block).
-        if tallies.is_collision[t] != crate::common::tallies::ESTIMATOR_TRACK_LENGTH {
-            continue;
-        }
-        let cell_bin = tallies.cell_to_bin[t * n_cells + cell];
-        if cell_bin == NOT_IN_TALLY {
-            continue;
-        }
-        let n_bins = tallies.n_bins_per_tally[t] as usize;
-        let edges_off = tallies.edges_offsets[t] as usize;
-        let edges = &tallies.log_edges[edges_off..edges_off + n_bins + 1];
-        let bin_e = match log_edges_bin(edges, log_e) {
-            Some(b) => b,
-            None => continue,
-        };
-        let score = tally_score_factor(
-            tallies,
-            t,
-            sigma_t,
-            sigma_a,
-            sigma_f,
-            mat_idx,
-            n_grid,
-            idx_lo,
-            idx_hi,
-            frac,
-            xs_score_per_mt,
-            n_score_mts,
-            urr,
-        );
-        // Energy-function weighting. Off the table means the CPU
-        // drops the whole event, so this is a `continue`, not a zero score.
-        let score = match apply_energy_function(tallies, t, energy, score) {
-            Some(s) => s,
-            None => continue,
-        };
-        let scale = tallies.fixed_point_scales[t];
-        let out_off = tallies.out_offsets[t] as usize;
-        let n_mesh = tallies.n_mesh_per_tally[t] as usize;
-        // Cell x energy composite; mesh (voxel) is the innermost dimension
-        // (stride 1), so the flat slot is `out_off + ce * n_mesh + voxel`.
-        let ce = cell_bin as usize * n_bins + bin_e;
-        if tallies.mesh_kind[t] == MESH_NONE {
-            let contrib = d * score * weight;
-            let scaled = crate::common::tallies::round_fixed_point_bits(contrib, scale) as i64;
-            let idx = out_off + ce * n_mesh; // n_mesh == 1, voxel == 0
-            tally_acc[idx] = tally_acc[idx].wrapping_add(scaled as u64);
-        } else {
-            // Track-length mesh tally: fan the step across every voxel it
-            // crosses, weighting each by its in-voxel length fraction. Only
-            // rectangular row-major meshes reach here (validate_tallies gate).
-            let m0 = tallies.mesh_params_offsets[t] as usize;
-            let m1 = tallies.mesh_params_offsets[t + 1] as usize;
-            let params = &tallies.mesh_params[m0..m1];
-            let base = out_off + ce * n_mesh;
-            rect_mesh_crossings(params, r0, r1, dir, |voxel, lf| {
-                let contrib = d * lf * score * weight;
-                let scaled = crate::common::tallies::round_fixed_point_bits(contrib, scale) as i64;
-                let idx = base + voxel as usize;
-                tally_acc[idx] = tally_acc[idx].wrapping_add(scaled as u64);
-            });
-        }
-    }
-}
-
-/// Multiply tally `t`'s energy-function weight into `score`, or `None` when
-/// `energy` falls outside the table and the whole scoring event is dropped.
-/// A tally with no `EnergyFunctionFilter` has an empty offset
-/// range and passes `score` straight through, which is the common case.
-///
-/// Twin of the kernel's `ef_in_range` block. `None` is deliberately distinct
-/// from `Some(0.0)`: the CPU `return`s on an out-of-range energy, so the
-/// contribution never reaches the accumulator at all.
-#[inline]
-fn apply_energy_function(tallies: &TalliesPack, t: usize, energy: f64, score: f64) -> Option<f64> {
-    let lo = tallies.efunc_offsets[t] as usize;
-    let hi = tallies.efunc_offsets[t + 1] as usize;
-    if hi <= lo {
-        return Some(score);
-    }
-    crate::common::tallies::energy_function_weight(&tallies.efunc_params, lo, energy)
-        .map(|w| score * w)
-}
-
-/// Per-tally score-factor (1.0 / σ_t / σ_a+σ_f / per-MT σ), shared by
-/// the per-step track-length accumulator and the per-collision
-/// estimator. Mirrors the kernel's `score` selection by `score_kind`.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-fn tally_score_factor(
-    tallies: &TalliesPack,
-    t: usize,
-    sigma_t: f64,
-    sigma_a: f64,
-    sigma_f: f64,
-    mat_idx: usize,
-    n_grid: usize,
-    idx_lo: usize,
-    idx_hi: usize,
-    frac: f64,
-    xs_score_per_mt: &[f64],
-    n_score_mts: usize,
-    urr: UrrScore<'_>,
-) -> f64 {
-    use crate::common::tallies::{SCORE_ABSORPTION, SCORE_PER_MT, SCORE_TOTAL};
-    match tallies.score_kinds[t] {
-        SCORE_TOTAL => sigma_t,
-        // ENDF MT 27 (neutron disappearance) = σ_a + σ_f. See the
-        // matching comment in the cube kernel's SCORE_ABSORPTION
-        // branch for why fission is added back here.
-        SCORE_ABSORPTION => sigma_a + sigma_f,
-        SCORE_PER_MT => {
-            // URR self-shielding correlation: inside the URR window the smooth
-            // `xs_score_per_mt` value is uncorrelated with the band that
-            // perturbed the transport macro, which biases the score. Score each
-            // URR-perturbed reaction with the macro the step actually used.
-            // Twin of the kernel's `if urr_fired` substitution.
-            let key = tallies.score_urr_key[t];
-            if urr.fired && key == 0 {
-                match tallies.score_mt[t] {
-                    27 => return sigma_a + sigma_f,
-                    2 => return urr.sigma_elastic,
-                    18 => return sigma_f,
-                    _ => {}
-                }
-            }
-            let slot = tallies.score_data[t] as usize;
-            let off = mat_idx * n_score_mts * n_grid + slot * n_grid;
-            let xs_lo = xs_score_per_mt[off + idx_lo];
-            let xs_hi = xs_score_per_mt[off + idx_hi];
-            let smooth = xs_lo + (xs_hi - xs_lo) * frac;
-            // Capture is the smooth MT 102 plus what the bands moved, rather
-            // than the perturbed disappearance: the material's disappearance
-            // carries every nuclide's (n,p) and (n,alpha) too.
-            if urr.fired && key != 0 {
-                return (smooth + urr.nuclide_delta(key, tallies.score_mt[t])).max(0.0);
-            }
-            if urr.fired && tallies.score_mt[t] == 102 {
-                return (smooth + urr.capture_delta).max(0.0);
-            }
-            smooth
-        }
-        _ => 1.0,
-    }
-}
-
-/// URR-perturbed macros a step actually transported with, for the score
-/// substitution above. `fired == false` (the [`Default`]) is a no-op.
-#[derive(Clone, Copy, Default)]
-pub(super) struct UrrScore<'a> {
-    pub fired: bool,
-    /// Added to the smooth MT 102, not used in its place. See
-    /// `super::urr_perturb::UrrPerturbation::capture_delta`.
-    pub capture_delta: f64,
-    pub sigma_elastic: f64,
-    /// See `super::urr_perturb::UrrPerturbation::slab_deltas`.
-    slab_deltas: &'a [(u32, urr_perturb::Partials)],
-}
-
-impl UrrScore<'_> {
-    /// What the sampled band moved MT `mt` of the nuclide with stream key
-    /// `key`; zero outside its table. Twin of `urr_nuclide_score_delta`.
-    fn nuclide_delta(&self, key: u32, mt: u32) -> f64 {
-        let Some((_, d)) = self.slab_deltas.iter().find(|(k, _)| *k == key) else {
-            return 0.0;
-        };
-        match mt {
-            1 => d.elastic + d.absorption + d.inelastic + d.fission,
-            2 => d.elastic,
-            18 => d.fission,
-            27 => d.absorption + d.fission,
-            102 => d.absorption,
-            _ => 0.0,
-        }
-    }
-}
-
-/// Surface-crossing accumulator (mirror of the GPU kernel's crossing block
-/// under `surface_tallies`). Called once per surface crossing, before the
-/// vacuum kill, with the particle ON surface `surface` and the flight's
-/// energy, weight and direction: each surface-current entry naming that
-/// surface adds the weight (signed for `current-net`) into its
-/// `surface bin x energy bin` slot, as the CPU's `score_surface_crossing` does.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(super) fn accumulate_surface_tallies(
-    tallies: &TalliesPack,
-    surface_types: &[u32],
-    surface_params: &[f64],
-    surface: usize,
-    position: [f64; 3],
-    direction: [f64; 3],
-    log_e: f64,
-    energy: f64,
-    weight: f64,
-    tally_acc: &mut [u64],
-) {
-    use crate::common::geometry::region_eval::surface_crossing_mu_cpu;
-    use crate::common::tallies::{
-        CURRENT_ABOVE, CURRENT_BELOW, CURRENT_NET, ESTIMATOR_SURFACE, NOT_IN_TALLY,
-    };
-    if !tallies.has_surface_tallies() {
-        return;
-    }
-    let n_surfaces = surface_types.len();
-    let mut mu = None;
-    for t in 0..tallies.n_tallies() as usize {
-        if tallies.is_collision[t] != ESTIMATOR_SURFACE {
-            continue;
-        }
-        let surface_bin = tallies.surface_to_bin[t * n_surfaces + surface];
-        if surface_bin == NOT_IN_TALLY {
-            continue;
-        }
-        let mu = *mu.get_or_insert_with(|| {
-            surface_crossing_mu_cpu(
-                surface_types,
-                surface_params,
-                surface as u32,
-                position[0],
-                position[1],
-                position[2],
-                direction[0],
-                direction[1],
-                direction[2],
-            )
-        });
-        let n_bins = tallies.n_bins_per_tally[t] as usize;
-        let edges_off = tallies.edges_offsets[t] as usize;
-        let edges = &tallies.log_edges[edges_off..edges_off + n_bins + 1];
-        let Some(bin_e) = log_edges_bin(edges, log_e) else {
-            continue;
-        };
-        let above = mu >= 0.0;
-        let value = match tallies.score_data[t] {
-            CURRENT_ABOVE if above => weight,
-            CURRENT_BELOW if !above => weight,
-            CURRENT_NET => {
-                if above {
-                    weight
-                } else {
-                    -weight
-                }
-            }
-            _ => continue,
-        };
-        let Some(value) = apply_energy_function(tallies, t, energy, value) else {
-            continue;
-        };
-        let scaled =
-            crate::common::tallies::round_fixed_point_bits(value, tallies.fixed_point_scales[t]);
-        let idx = tallies.out_offsets[t] as usize + surface_bin as usize * n_bins + bin_e;
-        tally_acc[idx] = tally_acc[idx].wrapping_add(scaled);
-    }
-}
-
-/// Per-collision multi-tally accumulator (mirror of the GPU kernel's
-/// collision-site scoring loop). Called once per real collision for
-/// `is_collision[t] == 1` tallies: the collision-density flux
-/// estimator scores `weight × score_xs / Σ_t` into the cell/energy
-/// bin at the collision point. Track-length tallies are skipped here
-/// (they accumulate per step in `accumulate_tallies`).
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(super) fn accumulate_collision_tallies(
-    tallies: &TalliesPack,
-    cell: usize,
-    n_cells: usize,
-    log_e: f64,
-    // Linear incident energy, for the energy-function filter.
-    energy: f64,
-    weight: f64,
-    sigma_t: f64,
-    sigma_a: f64,
-    sigma_f: f64,
-    mat_idx: usize,
-    n_grid: usize,
-    idx_lo: usize,
-    idx_hi: usize,
-    frac: f64,
-    xs_score_per_mt: &[f64],
-    n_score_mts: usize,
-    urr: UrrScore<'_>,
-    // Collision point for mesh (voxel) tallies: the voxel
-    // containing this point receives the whole collision-estimator score.
-    // Ignored by non-mesh tallies.
-    pos: [f64; 3],
-    tally_acc: &mut [u64],
-) {
-    use crate::common::tallies::{rect_mesh_bin_at, MESH_NONE, NOT_IN_TALLY};
-    if sigma_t <= 0.0 {
-        return;
-    }
-    let n_tallies = tallies.n_tallies() as usize;
-    for t in 0..n_tallies {
-        if tallies.is_collision[t] == 0 {
-            continue;
-        }
-        let cell_bin = tallies.cell_to_bin[t * n_cells + cell];
-        if cell_bin == NOT_IN_TALLY {
-            continue;
-        }
-        let n_bins = tallies.n_bins_per_tally[t] as usize;
-        let edges_off = tallies.edges_offsets[t] as usize;
-        let edges = &tallies.log_edges[edges_off..edges_off + n_bins + 1];
-        let bin_e = match log_edges_bin(edges, log_e) {
-            Some(b) => b,
-            None => continue,
-        };
-        // Mesh (voxel) bin at the collision point, matching the CPU
-        // `score_collision`'s `get_bin(position)`. A collision outside the
-        // mesh is not scored (the CPU drops it).
-        let n_mesh = tallies.n_mesh_per_tally[t] as usize;
-        let voxel = if tallies.mesh_kind[t] == MESH_NONE {
-            0
-        } else {
-            let m0 = tallies.mesh_params_offsets[t] as usize;
-            let m1 = tallies.mesh_params_offsets[t + 1] as usize;
-            match rect_mesh_bin_at(&tallies.mesh_params[m0..m1], pos) {
-                Some(v) => v as usize,
-                None => continue,
-            }
-        };
-        let score = tally_score_factor(
-            tallies,
-            t,
-            sigma_t,
-            sigma_a,
-            sigma_f,
-            mat_idx,
-            n_grid,
-            idx_lo,
-            idx_hi,
-            frac,
-            xs_score_per_mt,
-            n_score_mts,
-            urr,
-        );
-        // Energy-function weighting; off the table drops the event.
-        let score = match apply_energy_function(tallies, t, energy, score) {
-            Some(s) => s,
-            None => continue,
-        };
-        // Collision-density estimator: weight × score_xs / Σ_t, once
-        // per collision (vs the per-step track_length × score_xs ×
-        // weight in `accumulate_tallies`).
-        let contrib = score * weight / sigma_t;
-        let scale = tallies.fixed_point_scales[t];
-        let scaled = crate::common::tallies::round_fixed_point_bits(contrib, scale) as i64;
-        let out_off = tallies.out_offsets[t] as usize;
-        let idx = out_off + (cell_bin as usize * n_bins + bin_e) * n_mesh + voxel;
-        tally_acc[idx] = tally_acc[idx].wrapping_add(scaled as u64);
-    }
 }
 
 // ----------------------------- Tests -----------------------------

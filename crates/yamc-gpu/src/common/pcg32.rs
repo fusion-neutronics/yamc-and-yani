@@ -9,6 +9,8 @@
 //! [`crate::common::rng::GpuRng`] reference. A mismatch means cubecl's codegen,
 //! the SPIR-V driver, or the Rust impl have drifted.
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use crate::common::rng::{
     PCG_INCR, PCG_MULT, SECONDARY_SEED_GOLDEN, SECONDARY_SEED_MIX_A, SECONDARY_SEED_MIX_B,
 };
@@ -120,6 +122,14 @@ pub fn draw_uniform(state: u64) -> UniformDraw {
     }
 }
 
+/// A uniform random number of the stream `rng`, which it advances.
+#[cube]
+pub fn draw(rng: &RuntimeCell<u64>) -> f64 {
+    let d = draw_uniform(rng.read());
+    rng.store(d.state);
+    d.xi
+}
+
 /// CPU twin of [`pcg_next()`] (wrapping 64-bit arithmetic). Returns `(rand, state)`.
 pub fn pcg_next_cpu(state: u64) -> (u32, u64) {
     let rand = yamc_rng::pcg_xsh_rr(state);
@@ -154,22 +164,21 @@ fn draw_uniform_kernel(seeds: &[u32], out_xi: &mut [f64], out_state: &mut [u64])
 pub fn run_draw_uniform(ctx: &GpuContext, seeds: &[u32]) -> (Vec<f64>, Vec<u64>) {
     let client = ctx.client();
     let n = seeds.len();
-    let seed_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let xi_h = client.empty(n * core::mem::size_of::<f64>());
-    let st_h = client.empty(n * core::mem::size_of::<u64>());
+    let seed_h = Buffer::of(&client, seeds);
+    let xi_h = Buffer::uninit::<f64>(&client, n);
+    let st_h = Buffer::uninit::<u64>(&client, n);
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        draw_uniform_kernel,
+    draw_uniform_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(seed_h, n),
-        BufferArg::from_raw_parts(xi_h.clone(), n),
-        BufferArg::from_raw_parts(st_h.clone(), n),
+        seed_h.arg(),
+        xi_h.arg(),
+        st_h.arg(),
     );
-    let xi = bytemuck::cast_slice::<u8, f64>(&client.read_one(xi_h).unwrap()).to_vec();
-    let st = bytemuck::cast_slice::<u8, u64>(&client.read_one(st_h).unwrap()).to_vec();
+    let xi = xi_h.read::<f64>(&client);
+    let st = st_h.read::<u64>(&client);
     (xi, st)
 }
 
@@ -194,21 +203,20 @@ pub fn run_secondary_seed(ctx: &GpuContext, parents: &[u32], ordinals: &[u32]) -
     assert_eq!(parents.len(), ordinals.len());
     let client = ctx.client();
     let n = parents.len();
-    let parent_h = client.create_from_slice(bytemuck::cast_slice(parents));
-    let ord_h = client.create_from_slice(bytemuck::cast_slice(ordinals));
-    let out_h = client.empty(n * core::mem::size_of::<u32>());
+    let parent_h = Buffer::of(&client, parents);
+    let ord_h = Buffer::of(&client, ordinals);
+    let out_h = Buffer::uninit::<u32>(&client, n);
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        secondary_seed_kernel,
+    secondary_seed_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(parent_h, n),
-        BufferArg::from_raw_parts(ord_h, n),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        parent_h.arg(),
+        ord_h.arg(),
+        out_h.arg(),
     );
-    bytemuck::cast_slice::<u8, u32>(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 /// Per-thread driver: read seed, run `samples_per_thread` PCG iterations,
@@ -251,8 +259,8 @@ pub fn run_pcg32_validation(ctx: &GpuContext, seeds: &[u32], samples_per_thread:
     let n_threads = seeds.len();
     let total_outputs = n_threads * samples_per_thread as usize;
 
-    let seed_handle = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let output_handle = client.empty(total_outputs * core::mem::size_of::<u32>());
+    let seed_handle = Buffer::of(&client, seeds);
+    let output_handle = Buffer::uninit::<u32>(&client, total_outputs);
 
     // 64 threads per workgroup is a safe default -- meets the SPIR-V
     // 1024-invocation cap with room to spare and matches NVIDIA/AMD
@@ -260,18 +268,16 @@ pub fn run_pcg32_validation(ctx: &GpuContext, seeds: &[u32], samples_per_thread:
     const WORKGROUP_SIZE: u32 = 64;
     let groups = n_threads.div_ceil(WORKGROUP_SIZE as usize) as u32;
 
-    launch!(
-        pcg32_kernel,
+    pcg32_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(seed_handle, n_threads),
-        BufferArg::from_raw_parts(output_handle.clone(), total_outputs),
+        seed_handle.arg(),
+        output_handle.arg(),
         samples_per_thread,
     );
 
-    let bytes = client.read_one(output_handle).unwrap();
-    bytemuck::cast_slice(&bytes).to_vec()
+    output_handle.read(&client)
 }
 
 // ----------------------------- Tests -----------------------------

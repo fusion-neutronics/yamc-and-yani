@@ -31,6 +31,7 @@
 //! here means f64 codegen has a real bug (much more than 1 ulp off, or
 //! producing NaN/inf where CPU doesn't), not just FMA contraction.
 
+use crate::common::launch::Buffer;
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -66,23 +67,21 @@ pub fn run_f64_arith(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
     let client = ctx.client();
     let n = input.len();
 
-    let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-    let output_handle = client.empty(std::mem::size_of_val(input));
+    let input_handle = Buffer::of(&client, input);
+    let output_handle = Buffer::uninit::<f64>(&client, input.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
 
-    launch!(
-        f64_arith_kernel,
+    f64_arith_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(input_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
+        input_handle.arg(),
+        output_handle.arg(),
     );
 
-    let bytes = client.read_one(output_handle).unwrap();
-    bytemuck::cast_slice(&bytes).to_vec()
+    output_handle.read(&client)
 }
 
 // ----------------------------- Tests -----------------------------

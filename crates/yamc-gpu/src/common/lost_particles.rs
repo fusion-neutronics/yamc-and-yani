@@ -27,9 +27,7 @@
 //! The last cell index is carried as an `f64` in the record rather than in
 //! a parallel `&mut [u32]`: cell indices are small integers and therefore
 //! exact in `f64`, and the kernels are close enough to the per-stage
-//! storage-buffer descriptor budget (see
-//! `crate::neutron::transport::KERNEL_STORAGE_BUFFER_COUNT`) that one
-//! binding is worth saving.
+//! storage-buffer descriptor budget that one binding is worth saving.
 
 use cubecl::prelude::*;
 

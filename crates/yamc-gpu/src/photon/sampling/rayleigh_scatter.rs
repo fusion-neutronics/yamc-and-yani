@@ -12,6 +12,8 @@
 //! only `mu` is produced.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
@@ -192,28 +194,27 @@ pub fn run_rayleigh(
     assert_eq!(x2.len(), cdf.len());
     let client = ctx.client();
     let n = seeds.len();
-    let seeds_handle = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let energies_handle = client.create_from_slice(bytemuck::cast_slice(energies));
-    let x2_handle = client.create_from_slice(bytemuck::cast_slice(x2));
-    let cdf_handle = client.create_from_slice(bytemuck::cast_slice(cdf));
-    let out_mu_handle = client.empty(std::mem::size_of_val(energies));
+    let seeds_handle = Buffer::of(&client, seeds);
+    let energies_handle = Buffer::of(&client, energies);
+    let x2_handle = Buffer::of(&client, x2);
+    let cdf_handle = Buffer::of(&client, cdf);
+    let out_mu_handle = Buffer::uninit::<f64>(&client, energies.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        rayleigh_kernel,
+    rayleigh_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(seeds_handle, n),
-        BufferArg::from_raw_parts(energies_handle, n),
-        BufferArg::from_raw_parts(x2_handle, x2.len()),
-        BufferArg::from_raw_parts(cdf_handle, cdf.len()),
-        BufferArg::from_raw_parts(out_mu_handle.clone(), n),
+        seeds_handle.arg(),
+        energies_handle.arg(),
+        x2_handle.arg(),
+        cdf_handle.arg(),
+        out_mu_handle.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_mu_handle).unwrap()).to_vec()
+    out_mu_handle.read(&client)
 }
 
 #[cfg(test)]

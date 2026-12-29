@@ -150,7 +150,7 @@ pub fn rotate_direction<R: rand::Rng>(
 /// the shared per-particle PCG `state`.
 ///
 /// Bit-identical to the GPU twin: the CM outgoing energy uses the same
-/// closed-form Q formula (yamc-gpu shared.rs `e_cm = mass_ratio*(E_in - threshold)`,
+/// closed-form Q formula (yamc-gpu `transport::twin` `e_cm = mass_ratio*(E_in - threshold)`,
 /// `threshold = (A+1)/A*|Q|`, `mass_ratio = (A/(A+1))^2`); the CM scattering
 /// cosine is drawn from the SAME `elastic_mu_cm` flat sampler the GPU reuses for
 /// the inelastic angle (with `xi3` as the isotropic fallback); the lab transform
@@ -176,7 +176,7 @@ pub fn sample_level_inelastic(
     mu_offset: &[u32],
     state: &mut u64,
 ) -> Option<(f64, f64)> {
-    // Closed-form-Q CM outgoing energy (verbatim from yamc-gpu shared.rs).
+    // Closed-form-Q CM outgoing energy (verbatim from yamc-gpu `transport::twin`).
     let abs_q = q_value.abs();
     let threshold = (awr + 1.0) / awr * abs_q;
     let mass_ratio = (awr / (awr + 1.0)).powi(2);

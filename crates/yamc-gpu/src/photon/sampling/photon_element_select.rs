@@ -25,6 +25,8 @@
 //! caller is responsible for the skip.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -175,28 +177,27 @@ pub fn run_photon_element_select(
 ) -> Vec<u32> {
     let client = ctx.client();
     let n = seeds.len();
-    let xs_h = client.create_from_slice(bytemuck::cast_slice(xs_flat));
-    let off_h = client.create_from_slice(bytemuck::cast_slice(offsets));
-    let cnt_h = client.create_from_slice(bytemuck::cast_slice(counts));
-    let seeds_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let out_h = client.empty(std::mem::size_of_val(seeds));
+    let xs_h = Buffer::of(&client, xs_flat);
+    let off_h = Buffer::of(&client, offsets);
+    let cnt_h = Buffer::of(&client, counts);
+    let seeds_h = Buffer::of(&client, seeds);
+    let out_h = Buffer::uninit::<u32>(&client, seeds.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        photon_element_select_kernel,
+    photon_element_select_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(xs_h, xs_flat.len()),
-        BufferArg::from_raw_parts(off_h, offsets.len()),
-        BufferArg::from_raw_parts(cnt_h, counts.len()),
-        BufferArg::from_raw_parts(seeds_h, n),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        xs_h.arg(),
+        off_h.arg(),
+        cnt_h.arg(),
+        seeds_h.arg(),
+        out_h.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 #[cfg(test)]

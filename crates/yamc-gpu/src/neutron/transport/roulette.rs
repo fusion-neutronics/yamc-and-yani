@@ -11,12 +11,14 @@
 //!
 //! `weight_cutoff_roulette` is the single `#[cube]` source of the
 //! decision arithmetic, shared by the transport kernel and its CPU twin
-//! (`shared.rs`); [`weight_cutoff_roulette_cpu`] is its exact CPU mirror.
+//! (`twin`); [`weight_cutoff_roulette_cpu`] is its exact CPU mirror.
 //! `gpu_weight_cutoff_roulette_matches_cpu` pins the GPU result to the CPU
 //! twin bit-for-bit on real hardware (the helper is pure f64
 //! compare/divide/select -- no FMA, no transcendentals -- so equality is
 //! exact, not within a tolerance).
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 #[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
@@ -77,23 +79,22 @@ fn run_weight_cutoff_roulette(
     assert_eq!(survives.len(), n);
     assert_eq!(xis.len(), n);
     let client = ctx.client();
-    let w_h = client.create_from_slice(bytemuck::cast_slice(weights));
-    let s_h = client.create_from_slice(bytemuck::cast_slice(survives));
-    let x_h = client.create_from_slice(bytemuck::cast_slice(xis));
-    let out_h = client.empty(core::mem::size_of_val(weights));
+    let w_h = Buffer::of(&client, weights);
+    let s_h = Buffer::of(&client, survives);
+    let x_h = Buffer::of(&client, xis);
+    let out_h = Buffer::uninit::<f64>(&client, weights.len());
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        weight_cutoff_roulette_kernel,
+    weight_cutoff_roulette_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(w_h, n),
-        BufferArg::from_raw_parts(s_h, n),
-        BufferArg::from_raw_parts(x_h, n),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        w_h.arg(),
+        s_h.arg(),
+        x_h.arg(),
+        out_h.arg(),
     );
-    bytemuck::cast_slice::<u8, f64>(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 // ----------------------------- Tests -----------------------------

@@ -16,6 +16,8 @@ pub mod launch;
 #[cfg(not(target_os = "macos"))]
 pub mod lost_particles;
 #[cfg(not(target_os = "macos"))]
+pub(crate) mod mesh_scoring;
+#[cfg(not(target_os = "macos"))]
 pub mod particle_bank;
 #[cfg(not(target_os = "macos"))]
 pub mod pcg32;

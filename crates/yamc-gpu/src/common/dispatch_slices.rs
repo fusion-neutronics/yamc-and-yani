@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[cfg(not(target_os = "macos"))]
-use super::launch::Buffer;
+use super::launch::{Buffer, PausedLaunch};
 
 /// Wall time each dispatch aims for, half the strictest watchdog (Windows'
 /// 2 s TDR).
@@ -373,6 +373,10 @@ impl PausedState {
             f64s: Buffer::uninit::<f64>(client, threads * layout.f64s),
             u32s: Buffer::uninit::<u32>(client, threads * layout.u32s),
         }
+    }
+
+    pub(crate) fn args(&self) -> PausedLaunch {
+        PausedLaunch::new(self.f64s.arg(), self.u32s.arg())
     }
 
     /// Give `relay`'s idle threads the split copies that wait in this state,

@@ -1,40 +1,10 @@
-//! GPU photon transport kernel.
+//! The photon transport kernel: one history from its source to its end, a step
+//! at a time, with the secondary photons its collisions make (`collision.rs`).
+//! The geometry, the scoring and the weight windows are the neutron kernel's.
 //!
-//! Mirrors the neutron `multi_cell_transport` kernel in shape -- same
-//! BVH cell-finding, same surface-distance + tally infrastructure --
-//! but with photon physics:
-//!
-//! - Macroscopic XS lookup on per-material `(total, coherent,
-//!   incoherent, photoelectric, pair)` arrays, plus a per-material
-//!   heating / KERMA array for `Score::Heating` / `Score::HeatingLocal`
-//!   tallies (MT 301 / 901). No per-MT machinery.
-//! - Reaction-type sampling among the four channels.
-//! - Compton (incoherent) → Klein-Nishina via Kahn's rejection
-//!   method, filtered against the bound-electron incoherent form
-//!   factor `S(x, Z)`, with Doppler broadening of the scattered-photon
-//!   energy from the per-shell `J(p_z)` Compton profiles -- matches
-//!   the CPU `compton_scatter` + `compton_doppler` samplers.
-//! - Rayleigh (coherent) → inverse-CDF sample on the per-material
-//!   integrated coherent form factor `F(x², Z)`, then
-//!   `μ = 1 − 2·x² / x²_max` with a Klein-Nishina-style angular
-//!   acceptance `0.5·(1 + μ²)`.
-//! - Photoelectric → full atomic-relaxation cascade: sample the
-//!   absorbing subshell, then emit fluorescent X-rays and Auger
-//!   electrons, every one of the latter fed to TTB -- matches the CPU
-//!   `sample_photoelectric_subshell` + `atomic_relaxation` chain.
-//! - Pair production → sample the e⁻/e⁺ energies and angles, run TTB
-//!   bremsstrahlung on each, and emit two 511 keV annihilation
-//!   photons.
-//! - Heating / KERMA → all charged-particle kinetic energy is
-//!   deposited locally (no electron transport), scored as
-//!   `Σ_heating × track_length × weight` from the per-material heating
-//!   array -- a table + arithmetic match to the CPU track-length
-//!   photon-heating estimate `calculate_photon_xs().heating`.
-//!
-//! Still out of scope (the CPU pipeline handles these): TTB on the
-//! Auger electrons of the *Compton* relaxation cascade (the
-//! photoelectric cascade TTBs all of them), and explicit
-//! secondary-electron transport.
+//! The kinetic energy of charged particles is deposited where they are made,
+//! less the bremsstrahlung they give; that of the Auger electrons of a Compton
+//! scatter is deposited whole.
 //!
 //! ## Reproducibility
 //!
@@ -45,32 +15,28 @@
 //! execution ordering. Use the CPU path (`compute="cpu"`) when exact
 //! run-to-run reproducibility is required.
 
-use crate::common::geometry::bvh_cell_finding::find_cell;
-use crate::common::geometry::surface_distance::{
-    cone_smallest_positive, quadric_smallest_positive, torus_smallest_positive,
+use super::collision::{
+    compton, no_secondaries, pair_production, pause_secondaries, photoelectric,
+    rayleigh_scattering, resume_secondaries, Incoming,
 };
-use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
-use crate::common::scoring::{add_to_history, score_surface_crossing};
+use super::scoring::{score_deposit, score_flight, StepXs};
+use super::tables::*;
+use crate::common::geometry::bvh_cell_finding::find_cell;
+use crate::common::geometry::surface_distance::nearest_surface;
+use crate::common::launch::{Ends, Geometry, Lost, Paused, Scores, Tallies};
+use crate::common::polyfills::ln_f64;
+use crate::common::scoring::{
+    flush_history, new_history, pause_history, resume_history, score_surface_crossing, PERHIST_K,
+};
 use crate::neutron::transport::roulette::weight_cutoff_roulette;
 use crate::neutron::transport::windows::{
     crossing_acts_kernel, next_window_stop_kernel, window_bin_kernel, window_bounds_kernel,
     window_decision_kernel, WW_DUE_COLLISION, WW_DUE_STOP, WW_DUE_SURFACE,
 };
-use crate::neutron::transport::{
-    cyl_mesh_bin_at_kernel, cyl_mesh_score_src_acc, energy_function_weight_kernel,
-    mesh_rect_score_src_acc, rect_mesh_bin_at_kernel, BOUNDARY_VACUUM, PERHIST_K, REGION_CROSS_EPS,
-};
+use crate::neutron::transport::{BOUNDARY_VACUUM, REGION_CROSS_EPS};
 use crate::neutron::variance_reduction::{WW_SPLIT_COPIES_PER_HISTORY, WW_STACK, WW_STACK_U32};
-use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
-use crate::photon::sampling::compton_doppler::compton_doppler_sample;
-use crate::photon::sampling::compton_scatter::compton_kahn_propose;
-use crate::photon::sampling::incoherent_sf::incoherent_s_at;
-use crate::photon::sampling::pe_subshell::sample_pe_subshell;
 use crate::photon::sampling::photon_element_select::select_photon_element;
 use crate::photon::sampling::photon_select::select_photon_reaction;
-use crate::photon::sampling::rayleigh_scatter::rayleigh_propose;
-use crate::photon::sampling::sauter_direction::sample_sauter_direction;
-use crate::photon::ttb_energy::bank_ttb_photons;
 use cubecl::prelude::*;
 
 /// `m_e · c²` in eV (CODATA 510 998.95 eV) -- used to convert photon energy
@@ -83,15 +49,6 @@ pub const MASS_ELECTRON_EV: f64 = 0.510_998_950_00e6;
 /// `h · c` in eV·angstrom -- used in the Rayleigh momentum-transfer
 /// parameter `x = (m_e/hc) · α · sin(θ/2)`.
 pub const PLANCK_C_EVA: f64 = 12_398.419_843_320_026;
-
-/// Sanity-test target: number of read-only `&[...]` slice parameters in the
-/// `multi_cell_photon_transport_kernel` signature (excludes the `&mut [...]`
-/// outputs, matching the neutron `KERNEL_STORAGE_BUFFER_COUNT` convention).
-/// Gates the launcher boundary against silent descriptor-aliasing: binding
-/// more storage buffers than the adapter advertises aliases bindings and
-/// produces garbage reads that look like physics bugs. Kept in lockstep with
-/// the kernel signature by `photon_kernel_storage_buffer_count_matches_signature`.
-pub const PHOTON_KERNEL_STORAGE_BUFFER_COUNT: u32 = 89;
 
 /// `run_params` slot holding the model's `photon_cutoff_energy` in eV.
 /// One buffer carries the per-run scalars so adding another costs a slot
@@ -181,228 +138,22 @@ pub(super) const PAUSED_LAYOUT: crate::common::dispatch_slices::PausedLayout =
 )]
 #[cube(launch)]
 pub(super) fn multi_cell_photon_transport_kernel(
-    seeds: &[u32],
+    source: PhotonSourceTables,
     // This dispatch's slice of the launch, `[start, end)` histories (see
     // `crate::common::dispatch_slices`). When `resumable`: the steps a thread
     // may take, then for each thread its history (`u32::MAX` for none) and
     // whether that history is paused rather than new.
     launch_range: &mut [u32],
-    energies: &[f64],
-    // Per-particle initial statistical weight (one f64 per source
-    // particle, same indexing as `energies`). Banked coupled photons
-    // carry the emitting neutron's weight, which is NOT always 1.0 (the
-    // neutron kernel scales weight by fixed MT 16/17 (n,2n)/(n,3n) yields
-    // and by nu_bar for fission). The kernel multiplies this weight into
-    // every tally score site. Fresh-source photons pass all-1.0 so the
-    // factor is a no-op (byte-identical to the pre-weight kernel).
-    weights: &[f64],
-    // Per-particle N1S parent-nuclide id (one u32 per source particle, same
-    // indexing as `energies`). Read once into a per-thread register so every
-    // secondary (fluorescence / Auger TTB / annihilation / brem) the photon
-    // spawns inherits it -- they all score into the same parent-nuclide bin.
-    // `0` (no parent) for prompt / fresh-source photons.
-    parent_in: &[u32],
-    positions: &[f64],
-    directions: &[f64],
-    cell_aabbs: &[f64],
-    cell_to_material: &[u32],
-    bvh_aabbs: &[f64],
-    bvh_meta: &[u32],
-    bvh_prim_indices: &[u32],
-    bvh_unbounded: &[u32],
-    surface_types: &[u32],
-    surface_params: &[f64],
-    surface_boundaries: &[u32],
-    // Per-cell CSG region program (photon cell-find must disambiguate
-    // nested / overlapping AABBs with the exact region test, like the neutron
-    // kernel; without it a photon far from the source is mis-assigned to an
-    // inner cell whose bounding box still contains the point).
-    region_program: &[u32],
-    // Per-cell surface lists (see `cell_surfaces`). The boundary-distance
-    // step solves only the surfaces of the photon's cell.
-    cell_surfaces: &[u32],
-    log_energy_grid: &[f64],
-    // Per-material macroscopic photon XS, flat `[n_materials × n_grid]`.
-    xs_total_per_material: &[f64],
-    xs_coherent_per_material: &[f64],
-    xs_incoherent_per_material: &[f64],
-    xs_photoelectric_per_material: &[f64],
-    xs_pair_per_material: &[f64],
-    // Per-material macroscopic photon heating / KERMA XS, flat
-    // `[n_materials × n_grid]`. Same density-weighted aggregation and
-    // linear interpolation as the component XS above; the kernel scores
-    // `Score::Heating` / `Score::HeatingLocal` photon tallies (MT 301 /
-    // 901) from this array, mirroring the CPU track-length photon-heating
-    // estimate `Σ_heating × track_length × weight`.
-    heating_xs_per_material: &[f64],
-    // Per-material Rayleigh integrated coherent form factor.
-    // `rayleigh_x2[mat * MAX_RAYLEIGH_FF + j]` is the `x²` axis (in
-    // ENDF units -- `(m_e/hc)² · α² · sin²(θ/2)` scaled the same way
-    // as the CPU `coherent_int_form_factor`).
-    // `rayleigh_cdf[…]` is the integrated form-factor `F(x², Z)`.
-    // `rayleigh_n_points[mat]` is the count of valid points.
-    rayleigh_x2: &[f64],
-    rayleigh_cdf: &[f64],
-    rayleigh_n_points: &[u32],
-    // Tally pack -- same layout as the neutron kernel. Photon
-    // tallies exercise `SCORE_FLUX`, `SCORE_TOTAL`, and
-    // `SCORE_PER_MT` for the four photon-component MTs (502
-    // coherent, 504 incoherent, 522 photoelectric, 516 pair).
-    // `tally_score_data[t]` carries the MT number directly for
-    // SCORE_PER_MT tallies on the photon path -- the kernel
-    // switches on the MT to read from the already-resident
-    // per-component XS arrays (no separate xs_score_per_mt
-    // buffer; data-piggybacking refinement of A).
-    tally_score_kinds: &[u32],
-    tally_cell_to_bin: &[u32],
-    tally_n_cells: &[u32],
-    tally_edges_offsets: &[u32],
-    tally_n_bins: &[u32],
-    tally_log_edges: &[f64],
-    tally_out_offsets: &[u32],
-    tally_score_data: &[u32],
-    tally_fixed_point_scales: &[f64],
-    // Per-tally estimator flag. `1` = collision estimator (score
-    // `weight × score_xs / Σ_t` once per real collision), `0` =
-    // track-length (the per-step `d × score_xs × weight` path). The
-    // per-step block is gated on `== 0` and the collision
-    // branch runs a parallel loop for `== 1`, so a tally never gets
-    // both contributions. Length `n_tallies`.
-    tally_is_collision: &[u32],
-    // N1S `parent_nuclides` tally dimension. `tally_n_parent[t]` is the number
-    // of parent-nuclide bins (1 = no parent filter, the parent dimension
-    // collapses). `tally_parent_ids[tally_parent_offsets[t] ..
-    // tally_parent_offsets[t+1]]` are the filter's resolved parent ids in bin
-    // order; the kernel maps a photon's `parent_in` id to a bin by linear scan
-    // (matching the CPU `ParentNuclideFilter::get_bin`). A photon whose parent
-    // id is not in the range is NOT scored into that tally. Flat output index:
-    // `out_off + (cell_bin * n_parent + parent_bin) * n_bins + energy_bin`.
-    tally_n_parent: &[u32],
-    tally_parent_offsets: &[u32],
-    tally_parent_ids: &[u32],
-    // Mesh (voxel) tally dimension. `tally_n_mesh[t]` is the voxel
-    // bin count (1 = no MeshFilter -> collapses, byte-identical). Mesh is the
-    // INNERMOST flat dimension, so the full index is `out_off +
-    // ((cell_bin * n_parent + parent_bin) * n_bins + e) * n_mesh + voxel`. Only
-    // rectangular row-major meshes reach the kernel (validate_tallies gate); the
-    // descriptor is packed in `tally_mesh_params[tally_mesh_params_offsets[t]..]`.
-    // Only consumed in `mesh_direct` launches (mesh models route through the
-    // per-source-direct variance path).
-    tally_n_mesh: &[u32],
-    tally_mesh_kind: &[u32],
-    tally_mesh_params_offsets: &[u32],
-    tally_mesh_params: &[f64],
-    // Energy-function weighting, the photon twin of the neutron
-    // kernel's pair. `tally_efunc_offsets[t]..[t+1]` is tally `t`'s
-    // `[n_points, energy[n], coeffs[4*(n-1)]]` table; an EMPTY range means no
-    // `energy_function=` / `dose_coefficients=` filter. Multiplies the score
-    // and drops the event when the photon energy is off the table.
-    tally_efunc_offsets: &[u32],
-    tally_efunc_params: &[f64],
-    // Surface-current entries: the photon twin of the neutron kernel's
-    // `tally_surface_to_bin`, `[n_tallies × n_surfaces]`, read only when
-    // `surface_tallies` is on.
-    tally_surface_to_bin: &[u32],
-    // Thick-target bremsstrahlung (TTB) tables. Populated when the
-    // model has `electron_treatment == Ttb` and every material has
-    // a `Bremsstrahlung` pack from CPU `init_bremsstrahlung`. When
-    // `ttb_has_data[mat] == 0`, the TTB sampler is skipped for that
-    // material (kernel reads the buffers but the per-material flag
-    // gates whether the sample is consumed). All log-space (mirrors
-    // CPU: `ttb_e_grid_log` is `ln(E)` for electron energy, both
-    // PDF/CDF entries are values at those grid points). `n_ttb_e` is
-    // the grid length (cached because `Array::len()` is not free in
-    // cubecl-spirv).
-    ttb_e_grid_log: &[f64],
-    ttb_electron_pdf: &[f64],
-    ttb_electron_cdf: &[f64],
-    ttb_electron_yield: &[f64],
-    ttb_has_data: &[u32],
-    // Compton Doppler-broadening tables (yamc-element's
-    // `compton_doppler` sampler ported to GPU). Per-material:
-    // shell occupancy `dop_electron_pdf[m * MAX_SHELLS + s]`,
-    // binding energies `dop_binding_energy[...]`, J(p_z) profile
-    // and CDF on a shared pz grid, plus the log-linear tail slope and
-    // the negative-branch mass per shell. `dop_has_data[m]`
-    // gates whether the kernel applies Doppler -- otherwise falls back
-    // to free Klein-Nishina E_out.
-    dop_pz_grid: &[f64],
-    dop_electron_pdf: &[f64],
-    dop_binding_energy: &[f64],
-    dop_profile_pdf: &[f64],
-    dop_profile_cdf: &[f64],
-    dop_tail_slope: &[f64],
-    dop_negative_mass: &[f64],
-    dop_n_shells: &[u32],
-    dop_has_data: &[u32],
-    // Compton-profile shell -> constituent atomic-relaxation subshells, letting
-    // the incoherent branch relax the shell a Compton event ionizes (banking its
-    // fluorescence) like the photoelectric branch. A Compton (n, l) shell maps to
-    // up to DOP_MAX_RELAX (n, l, j) subshells; the kernel picks one weighted by
-    // `dop_subshell_w0`. `dop_subshell_idx` is flat `[n_slab * DOP_MAX_SHELLS *
-    // DOP_MAX_RELAX]` (u32::MAX pad); `dop_subshell_w0`/`dop_subshell_cnt` are flat
-    // `[n_slab * DOP_MAX_SHELLS]` (cnt = 0 means no relaxation counterpart).
-    dop_subshell_idx: &[u32],
-    dop_subshell_w0: &[f64],
-    dop_subshell_cnt: &[u32],
-    // Incoherent (bound-electron Compton) form-factor S(x, Z) per
-    // material. The kernel's Kahn loop rejects free-electron
-    // Klein-Nishina samples with probability `1 - S(x)/S(x_max)`,
-    // biasing the accepted (μ, α_out) distribution toward
-    // larger-momentum-transfer events -- matches CPU's
-    // `compton_scatter` rejection step. `iff_has_data[m] == 0`
-    // → kernel skips rejection and uses pure free-electron Kahn.
-    iff_x: &[f64],
-    iff_s: &[f64],
-    iff_n_points: &[u32],
-    iff_has_data: &[u32],
-    // Atomic-relaxation tables: per-subshell PE cross sections +
-    // fluorescence / Auger transition CDFs. Used by the photoelectric
-    // branch to sample which subshell absorbs the photon and emit
-    // either a fluorescent X-ray (pushed onto the per-thread stack)
-    // or an Auger electron (fed to TTB alongside the photoelectron).
-    // `ar_has_data[m] == 0` → kernel falls back to K-shell guess with
-    // no relaxation cascade.
-    ar_has_data: &[u32],
-    ar_n_shells: &[u32],
-    ar_binding_energy: &[f64],
-    ar_pe_subshell_xs_log: &[f64],
-    ar_n_trans: &[u32],
-    ar_trans_primary: &[u32],
-    ar_trans_secondary: &[u32],
-    ar_trans_energy: &[f64],
-    ar_trans_cum_prob: &[f64],
-    // Positron TTB tables (electron tables already present above).
-    // Used by the pair-production branch to TTB the positron half
-    // of the e+/e- pair before annihilation. Mirrors the electron
-    // tables in shape: `[n_materials × n_ttb_e × n_ttb_e]` for the
-    // PDF/CDF slabs and `[n_materials × n_ttb_e]` for the yield.
-    ttb_positron_pdf: &[f64],
-    ttb_positron_cdf: &[f64],
-    ttb_positron_yield: &[f64],
-    // Pair-production element constants (dominant-element only).
-    // `pair_has_data[m] == 0` flags materials whose dominant Z is
-    // out of the screening-radius table -- the kernel falls back to killing
-    // the photon. `r_z` is the PENELOPE-2011 reduced screening radius; `a =
-    // Z / alpha`; `c` is the precomputed Coulomb correction (Z-only,
-    // host-side).
-    pair_has_data: &[u32],
-    pair_r_z: &[f64],
-    pair_a: &[f64],
-    pair_c: &[f64],
-    // Per-collision element-selection inputs. `elem_macro_total` is
-    // the per-(element-slab, energy) macroscopic-total weight table, flat
-    // `[n_slab x n_grid]`, element-major within a material and concatenated
-    // material-major. `mat_elem_meta` is stride-2 `[offset, count]` per
-    // material: the element-slab base and element count. At a collision the
-    // kernel samples the interacting element by macro-XS contribution (mirroring
-    // CPU `Material::sample_element`), computes its slab index `elem_off +
-    // local`, and indexes that element's Rayleigh / Doppler / IFF / AR / pair
-    // slab. `count == 1` -> the element is trivially `elem_off`; the selection
-    // draw is SKIPPED so the RNG stream stays byte-identical to the
-    // single-dominant-element path.
-    elem_macro_total: &[f64],
-    mat_elem_meta: &[u32],
+    geometry: Geometry,
+    materials: PhotonMaterials,
+    rayleigh: Rayleigh,
+    tallies: Tallies,
+    parents: ParentBins,
+    ttb: ThickTarget,
+    dop: DopplerProfiles,
+    iff: IncoherentFormFactors,
+    ar: AtomicRelaxation,
+    pair: PairProduction,
     // Per-run scalars the kernel needs at runtime, packed into one binding so
     // future additions do not each cost a descriptor. Slot layout:
     //   0 = `photon_cutoff_energy` (eV): photons at or below this are killed at
@@ -412,38 +163,10 @@ pub(super) fn multi_cell_photon_transport_kernel(
     // Photon weight windows, packed as `neutron::variance_reduction` packs a
     // neutron's (only its window part is read here).
     vr_params: &[f64],
-    out_alive: &mut [u32],
-    out_n_steps: &mut [u32],
-    out_final_energy: &mut [f64],
-    tally_out: &mut [Atomic<u64>],
-    // Per-(history, tally) total score: row
-    // `pos`, one f64 per tally entry, summed over the tally's bins at
-    // the `PerHistory` history-end flush with a plain add (each thread owns its
-    // row). The host folds the rows into the per-history aggregate moments the
-    // convergence targets are defined on. A size-1 dummy in the other modes.
-    hist_tally_total: &mut [f64],
-    // Batch-free per-history / per-source variance, mirroring
-    // the neutron kernel. `spill_bin`/`spill_val` are the per-history overflow list
-    // (a thread touching more than `PERHIST_K` distinct bins owns
-    // `[pos * spill_cap ..)`). `source_idx[i]` is the source PARTICLE this
-    // photon descends from (identity for a photon source, the emitting neutron's
-    // index for a drained secondary/decay photon), used to scatter this history's
-    // per-bin sum into `src_acc[source_idx * total_bins + bin]` in `PerSource` mode.
-    // All are size-1 dummies when off. The photon kernel never banks across a launch
-    // (cascades are in-thread), so it needs no `bank_source_idx` output.
-    spill_bin: &mut [u32],
-    spill_val: &mut [f64],
-    source_idx: &[u32],
-    src_acc: &mut [Atomic<u64>],
-    // Lost-particle diagnostics, same contract as the neutron
-    // kernel: `lost_count[0]` counts every history that ended in no cell and
-    // `lost_f64` keeps the first `lost_f64.len() / LOST_F64_STRIDE` records.
-    lost_count: &mut [Atomic<u64>],
-    lost_f64: &mut [f64],
-    // Each thread's paused history (`PAUSE_F64S` and `PAUSE_U32S` words), when
-    // `resumable`; size-1 dummies otherwise.
-    paused_f: &mut [f64],
-    paused_u: &mut [u32],
+    mut ends: Ends,
+    mut scores: Scores,
+    mut lost: Lost,
+    mut paused: Paused,
     #[comptime] max_steps: u32,
     // When true (PerHistory or PerSource), accumulate each history's per-bin total
     // in a thread-private touched-list (+ global spill) and flush at history end
@@ -451,14 +174,14 @@ pub(super) fn multi_cell_photon_transport_kernel(
     #[comptime] per_history_var: bool,
     // Per-history spill capacity (`total_out_len - PERHIST_K`, clamped `>= 0`).
     #[comptime] spill_cap: u32,
-    // PerSource: flush targets `src_acc` keyed by `source_idx` instead of the
-    // sum/sum_sq blocks of `tally_out`. Implies `per_history_var`.
+    // PerSource: flush targets `scores.src_acc` keyed by `scores.source_idx` instead of the
+    // sum/sum_sq blocks of `scores.tally_out`. Implies `per_history_var`.
     #[comptime] per_source_var: bool,
-    // `src_acc` row stride (= `total_out_len`).
+    // `scores.src_acc` row stride (= `total_out_len`).
     #[comptime] total_bins: u32,
     // Mesh-tally variance path. When true, each tally contribution
     // (each voxel crossing of a track-length mesh tally, or a single bin for a
-    // non-mesh tally) is atomic-added DIRECTLY into `src_acc[source_idx*
+    // non-mesh tally) is atomic-added DIRECTLY into `scores.src_acc[scores.source_idx*
     // total_bins + flat_idx]`, bypassing the touched-list (no O(distinct^2)
     // dedup for a many-voxel mesh step). Set together with the per-source host
     // layout; `spill_cap` is 0 so the history-end flush is a no-op. Mirrors the
@@ -480,7 +203,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
     let mut end = launch_range[1] as usize;
     let mut resumed = 0u32;
     if resumable {
-        end = seeds.len();
+        end = source.seeds.len();
         pos = end;
         let entry = 1 + 2 * ABSOLUTE_POS;
         if entry + 1 < launch_range.len() {
@@ -491,40 +214,40 @@ pub(super) fn multi_cell_photon_transport_kernel(
         }
     }
     let pos = pos;
-    if pos >= end || pos >= seeds.len() {
+    if pos >= end || pos >= source.seeds.len() {
         terminate!();
     }
     // More than one thread may fly parts of one history, and any of them may
     // find it did not finish.
     if resumable && resumed == 0u32 {
-        out_alive[pos] = 0u32;
+        ends.alive[pos] = 0u32;
     }
 
     let i3 = pos * 3;
-    let mut energy = energies[pos];
-    let mut px = positions[i3];
-    let mut py = positions[i3 + 1];
-    let mut pz = positions[i3 + 2];
-    let mut dx = directions[i3];
-    let mut dy = directions[i3 + 1];
-    let mut dz = directions[i3 + 2];
-    let mut state = crate::common::pcg32::expand_seed(seeds[pos]);
+    let mut energy = source.energies[pos];
+    let mut px = source.positions[i3];
+    let mut py = source.positions[i3 + 1];
+    let mut pz = source.positions[i3 + 2];
+    let mut dx = source.directions[i3];
+    let mut dy = source.directions[i3 + 1];
+    let mut dz = source.directions[i3 + 2];
+    let mut state = crate::common::pcg32::expand_seed(source.seeds[pos]);
 
     // Per-particle statistical weight (mirrors the neutron kernel's
     // `weight`). Multiplied into every tally score. Only weight windows
     // change it during transport; each secondary of a cascade is queued with
     // the weight of the photon that made it. Fresh sources pass 1.0, making
     // the factor a no-op.
-    let mut weight = weights[pos];
+    let mut weight = source.weights[pos];
 
     // N1S parent-nuclide id for this primary, read once. `0` for prompt /
     // fresh-source photons -- the parent dimension collapses.
-    let parent_id = parent_in[pos];
+    let parent_id = source.parents[pos];
     // Parent-nuclide id of the particle CURRENTLY in transport, for N1S
     // `parent_nuclides` flux attribution. The primary photon (and its in-place
     // coherent/incoherent scatters) keeps `parent_id`; every transport-born
-    // SECONDARY (fluorescence / Auger / annihilation / brem, drained from the
-    // cascade stack below) is a fresh photon with NO radionuclide parent -- the
+    // SECONDARY (fluorescence, annihilation, bremsstrahlung, off the
+    // stack below) is a fresh photon with NO radionuclide parent -- the
     // CPU reference does not attribute these to the source nuclide, so
     // they must not be binned into the parent's flux (attributing
     // them over-predicted the N1S irradiation-phase photon flux by ~2% in the
@@ -535,55 +258,25 @@ pub(super) fn multi_cell_photon_transport_kernel(
     let mut alive = 1u32;
     let mut n_steps = 0u32;
 
-    let n_cells: u32 = (cell_aabbs.len() / 6) as u32;
-    let n_tallies: u32 = tally_score_kinds.len() as u32;
-    let n_bvh_nodes: u32 = (bvh_aabbs.len() / 6) as u32;
-    let n_bvh_unbounded: u32 = bvh_unbounded.len() as u32;
-    let n_ttb_e: u32 = ttb_e_grid_log.len() as u32;
+    let n_cells: u32 = (geometry.cell_aabbs.len() / 6) as u32;
+    let n_tallies: u32 = tallies.score_kinds.len() as u32;
+    let n_bvh_nodes: u32 = (geometry.bvh_aabbs.len() / 6) as u32;
+    let n_bvh_unbounded: u32 = geometry.bvh_unbounded.len() as u32;
 
-    // Batch-free per-history variance: thread-private
-    // touched-list (`th_bin`/`th_val`) + spill, mirroring the neutron kernel.
-    // Declared UNCONDITIONALLY (a conditional `Array::new` trips a cubecl codegen
-    // quirk); only read/written when `per_history_var`. `my_source_idx` is the
-    // source particle this history descends from; `src_base` its `src_acc` row.
-    let mut th_bin = Array::<u32>::new(PERHIST_K as usize);
-    let mut th_val = Array::<f64>::new(PERHIST_K as usize);
-    let mut th_count = 0u32;
-    let mut spill_count = 0u32;
+    // The history's own totals, and where they go at its end.
     let mut spill_base = pos * spill_cap as usize;
     if resumable {
         spill_base = ABSOLUTE_POS * spill_cap as usize;
     }
     let mut my_source_idx = 0u32;
     if per_source_var || mesh_direct {
-        my_source_idx = source_idx[pos];
+        my_source_idx = scores.source_idx[pos];
     }
     let src_base = my_source_idx as usize * total_bins as usize;
+    let mut history = new_history(spill_base, src_base);
 
-    // Per-thread bremsstrahlung secondary stack. When the primary
-    // photon Compton-scatters, we sample N TTB photons from the
-    // recoil electron's kinetic energy and push them here. After the
-    // primary leaves the geometry (alive=0), the stack is drained:
-    // pop the top, set it as the new primary, and continue the
-    // transport loop. Capacity is fixed at `PHOTON_CASCADE_STACK_CAP`;
-    // overflow on push silently drops extras.
-    //
-    // `current_depth` and the parallel `stack_depth` array cap
-    // cascade depth at 3 -- only photons whose depth is
-    // strictly less than the cap get TTB-sampled on their next
-    // Compton scatter. Without this, the cascade is unbounded and
-    // GPU over-counts low-E flux dramatically (broomstick coherent
-    // ~20× CPU).
-    let mut stack_size = 0u32;
-    let mut stack_e = Array::<f64>::new(16usize);
-    let mut stack_dx = Array::<f64>::new(16usize);
-    let mut stack_dy = Array::<f64>::new(16usize);
-    let mut stack_dz = Array::<f64>::new(16usize);
-    let mut stack_px = Array::<f64>::new(16usize);
-    let mut stack_py = Array::<f64>::new(16usize);
-    let mut stack_pz = Array::<f64>::new(16usize);
-    let mut stack_depth = Array::<u32>::new(16usize);
-    let mut stack_w = Array::<f64>::new(16usize);
+    // The secondary photons still to fly, and the generation of this one.
+    let mut stack = no_secondaries();
     let mut current_depth = 0u32;
 
     // Weight-window split copies still to fly. The copies of one split differ
@@ -608,7 +301,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
     let mut ww_w = Array::<f64>::new(WW_STACK);
     // The seed this photon's stream started from and how many copies it has
     // split off, which key each copy's stream.
-    let mut walk_seed = seeds[pos];
+    let mut walk_seed = source.seeds[pos];
     let mut walk_copies = 0u32;
     // Split copies this history holds, against its budget, and the window
     // check due at the start of the next step (see the neutron kernel).
@@ -620,23 +313,10 @@ pub(super) fn multi_cell_photon_transport_kernel(
     }
     let mut ww_due_bin = 0u32;
 
-    // Atomic-relaxation vacancy stack, shared by the photoelectric and Compton
-    // cascades below. Declared unconditionally (never inside an `if`) alongside
-    // the emission stacks: a *conditional* `Array::new` is suspected of
-    // triggering a cubecl-SPIRV/RADV codegen quirk. Size 8 >= the CPU
-    // `MAX_STACK_SIZE` (7), so the GPU follows the full primary + secondary
-    // vacancy tree exactly like CPU `atomic_relaxation`.
-    let mut ar_holes = Array::<u32>::new(8usize);
-
     // Model photon cutoff. Read once: it is a per-run scalar, and
     // every cutoff site below uses this value rather than a literal, so
     // `photon_cutoff_energy` behaves the same on both backends.
     let photon_cutoff = run_params[PHOTON_PARAM_CUTOFF];
-    // The atomic-relaxation tables' strides, sized on the host from the
-    // packed elements so no subshell or transition is dropped.
-    let ar_shell_stride = run_params[PHOTON_PARAM_AR_SHELL_STRIDE] as u32;
-    let ar_trans_stride = run_params[PHOTON_PARAM_AR_TRANS_STRIDE] as u32;
-
     // Cell of the previous step, for the lost-particle record.
     // u32 sentinel `4_294_967_295` = "none yet" (a photon born outside every
     // cell); widened to f64 at the single record site.
@@ -644,7 +324,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
 
     let mut step = 0u32;
     let mut keep_going = 1u32;
-    // Surface the photon has just crossed (and sits 1e-9 cm past),
+    // Surface the photon has just crossed (and sits `REGION_CROSS_EPS` past),
     // u32::MAX for none: its torus distance treats that crossing as an
     // exact root.
     let mut on_surface = 4_294_967_295u32;
@@ -652,70 +332,48 @@ pub(super) fn multi_cell_photon_transport_kernel(
         // The words in the order the pause below wrote them.
         let pf = ABSOLUTE_POS * PAUSE_F64S;
         let pu = ABSOLUTE_POS * PAUSE_U32S;
-        energy = paused_f[pf + 0];
-        px = paused_f[pf + 1];
-        py = paused_f[pf + 2];
-        pz = paused_f[pf + 3];
-        dx = paused_f[pf + 4];
-        dy = paused_f[pf + 5];
-        dz = paused_f[pf + 6];
-        weight = paused_f[pf + 7];
-        state = ((paused_u[pu + 1] as u64) << 32) | (paused_u[pu] as u64);
-        n_steps = paused_u[pu + 2];
-        current_parent = paused_u[pu + 3];
-        th_count = paused_u[pu + 4];
-        spill_count = paused_u[pu + 5];
-        stack_size = paused_u[pu + 6];
-        current_depth = paused_u[pu + 7];
-        ww_n = paused_u[pu + 8];
-        walk_seed = paused_u[pu + 9];
-        walk_copies = paused_u[pu + 10];
-        ww_splits = paused_u[pu + 11];
-        ww_made = paused_u[pu + 12];
-        ww_due = paused_u[pu + 13];
-        ww_due_bin = paused_u[pu + 14];
-        last_cell = paused_u[pu + 15];
-        step = paused_u[pu + 16];
-        on_surface = paused_u[pu + 17];
-        alive = paused_u[pu + 18];
-        let mut i = 0u32;
-        while i < stack_size {
-            let e = i as usize;
-            stack_e[e] = paused_f[pf + 8 + e];
-            stack_dx[e] = paused_f[pf + 24 + e];
-            stack_dy[e] = paused_f[pf + 40 + e];
-            stack_dz[e] = paused_f[pf + 56 + e];
-            stack_px[e] = paused_f[pf + 72 + e];
-            stack_py[e] = paused_f[pf + 88 + e];
-            stack_pz[e] = paused_f[pf + 104 + e];
-            stack_w[e] = paused_f[pf + 120 + e];
-            stack_depth[e] = paused_u[pu + 19 + e];
-            i += 1u32;
-        }
+        energy = paused.f64s[pf + 0];
+        px = paused.f64s[pf + 1];
+        py = paused.f64s[pf + 2];
+        pz = paused.f64s[pf + 3];
+        dx = paused.f64s[pf + 4];
+        dy = paused.f64s[pf + 5];
+        dz = paused.f64s[pf + 6];
+        weight = paused.f64s[pf + 7];
+        state = ((paused.u32s[pu + 1] as u64) << 32) | (paused.u32s[pu] as u64);
+        n_steps = paused.u32s[pu + 2];
+        current_parent = paused.u32s[pu + 3];
+        resume_history(&mut history, &paused, pu + 4, pu + 131, pf + 264);
+        resume_secondaries(&mut stack, &paused, pu + 6, pu + 19, pf + 8);
+        current_depth = paused.u32s[pu + 7];
+        ww_n = paused.u32s[pu + 8];
+        walk_seed = paused.u32s[pu + 9];
+        walk_copies = paused.u32s[pu + 10];
+        ww_splits = paused.u32s[pu + 11];
+        ww_made = paused.u32s[pu + 12];
+        ww_due = paused.u32s[pu + 13];
+        ww_due_bin = paused.u32s[pu + 14];
+        last_cell = paused.u32s[pu + 15];
+        step = paused.u32s[pu + 16];
+        on_surface = paused.u32s[pu + 17];
+        alive = paused.u32s[pu + 18];
         let mut i = 0u32;
         while i < ww_n {
             let e = i as usize;
-            ww_e[e] = paused_f[pf + 136 + e];
-            ww_px[e] = paused_f[pf + 152 + e];
-            ww_py[e] = paused_f[pf + 168 + e];
-            ww_pz[e] = paused_f[pf + 184 + e];
-            ww_dx[e] = paused_f[pf + 200 + e];
-            ww_dy[e] = paused_f[pf + 216 + e];
-            ww_dz[e] = paused_f[pf + 232 + e];
-            ww_w[e] = paused_f[pf + 248 + e];
-            ww_left[e] = paused_u[pu + 35 + e];
-            ww_seed[e] = paused_u[pu + 51 + e];
-            ww_first[e] = paused_u[pu + 67 + e];
-            ww_surface[e] = paused_u[pu + 83 + e];
-            ww_depth[e] = paused_u[pu + 99 + e];
-            ww_parent[e] = paused_u[pu + 115 + e];
-            i += 1u32;
-        }
-        let mut i = 0u32;
-        while i < th_count {
-            let e = i as usize;
-            th_val[e] = paused_f[pf + 264 + e];
-            th_bin[e] = paused_u[pu + 131 + e];
+            ww_e[e] = paused.f64s[pf + 136 + e];
+            ww_px[e] = paused.f64s[pf + 152 + e];
+            ww_py[e] = paused.f64s[pf + 168 + e];
+            ww_pz[e] = paused.f64s[pf + 184 + e];
+            ww_dx[e] = paused.f64s[pf + 200 + e];
+            ww_dy[e] = paused.f64s[pf + 216 + e];
+            ww_dz[e] = paused.f64s[pf + 232 + e];
+            ww_w[e] = paused.f64s[pf + 248 + e];
+            ww_left[e] = paused.u32s[pu + 35 + e];
+            ww_seed[e] = paused.u32s[pu + 51 + e];
+            ww_first[e] = paused.u32s[pu + 67 + e];
+            ww_surface[e] = paused.u32s[pu + 83 + e];
+            ww_depth[e] = paused.u32s[pu + 99 + e];
+            ww_parent[e] = paused.u32s[pu + 115 + e];
             i += 1u32;
         }
     }
@@ -741,17 +399,19 @@ pub(super) fn multi_cell_photon_transport_kernel(
         // thread is done -- set `keep_going = 0` so the while loop
         // exits cleanly (so we still get the output writes below).
         if alive == 0u32 {
-            if stack_size > 0u32 {
-                stack_size -= 1u32;
-                energy = stack_e[stack_size as usize];
-                dx = stack_dx[stack_size as usize];
-                dy = stack_dy[stack_size as usize];
-                dz = stack_dz[stack_size as usize];
-                px = stack_px[stack_size as usize];
-                py = stack_py[stack_size as usize];
-                pz = stack_pz[stack_size as usize];
-                current_depth = stack_depth[stack_size as usize];
-                weight = stack_w[stack_size as usize];
+            let waiting = stack.len.read();
+            if waiting > 0u32 {
+                let top = (waiting - 1u32) as usize;
+                stack.len.store(waiting - 1u32);
+                energy = stack.energy[top];
+                dx = stack.dx[top];
+                dy = stack.dy[top];
+                dz = stack.dz[top];
+                px = stack.px[top];
+                py = stack.py[top];
+                pz = stack.pz[top];
+                current_depth = stack.depth[top];
+                weight = stack.weight[top];
                 ww_due = 0u32;
                 alive = 1u32;
                 // Transport-born secondary: drop the N1S parent attribution so
@@ -806,7 +466,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
             // pre-filter, then the exact CSG `region_contains` test disambiguates
             // nested / overlapping cells (an inner cell's bounding cube can still
             // contain a point that geometrically belongs to an outer cell).
-            let n_cells: u32 = (cell_aabbs.len() / 6) as u32;
+            let n_cells: u32 = (geometry.cell_aabbs.len() / 6) as u32;
             // A photon with no cell yet (`last_cell` unset: a source photon)
             // is located a birth step along its flight first, then at the
             // point itself, as the CPU's `GeometryKind::find_cell_index_along`
@@ -821,16 +481,16 @@ pub(super) fn multi_cell_photon_transport_kernel(
                 dz,
                 last_cell,
                 n_bvh_nodes,
-                bvh_aabbs,
-                bvh_meta,
-                bvh_prim_indices,
+                &geometry.bvh_aabbs,
+                &geometry.bvh_meta,
+                &geometry.bvh_prim_indices,
                 n_bvh_unbounded,
-                bvh_unbounded,
-                cell_aabbs,
+                &geometry.bvh_unbounded,
+                &geometry.cell_aabbs,
                 n_cells,
-                region_program,
-                surface_types,
-                surface_params,
+                &geometry.region_program,
+                &geometry.surface_types,
+                &geometry.surface_params,
             );
 
             // Weight windows, checked before the photon flies on from a
@@ -844,8 +504,9 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     bin = window_bin_kernel(vr_params, px, py, pz, energy);
                 }
                 // A void's cross sections are all zero.
-                let row = cell_to_material[cell as usize] * (log_energy_grid.len() as u32);
-                let may_split = xs_total_per_material[row as usize] > 0.0;
+                let row = geometry.cell_to_material[cell as usize]
+                    * (materials.log_energy_grid.len() as u32);
+                let may_split = materials.total[row as usize] > 0.0;
                 if bin != 4_294_967_295u32 {
                     let w = window_bounds_kernel(vr_params, bin, px, py, pz, dx, dy, dz);
                     if w.lower >= 0.0
@@ -901,8 +562,8 @@ pub(super) fn multi_cell_photon_transport_kernel(
                 // crossing block kills at the surface), so this only fires on a
                 // genuine gap in the geometry.
                 crate::common::lost_particles::record_lost(
-                    lost_count,
-                    lost_f64,
+                    &mut lost.count,
+                    &mut lost.f64s,
                     px,
                     py,
                     pz,
@@ -915,8 +576,8 @@ pub(super) fn multi_cell_photon_transport_kernel(
                 alive = 0u32;
             } else if alive == 1u32 {
                 last_cell = cell;
-                let mat_idx = cell_to_material[cell as usize];
-                let n_grid: u32 = log_energy_grid.len() as u32;
+                let mat_idx = geometry.cell_to_material[cell as usize];
+                let n_grid: u32 = materials.log_energy_grid.len() as u32;
                 let mat_offset: u32 = mat_idx * n_grid;
 
                 // 2. XS lookup at current energy.
@@ -926,7 +587,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
                 let mut iter = 0u32;
                 while iter < 32u32 && lo < hi {
                     let mid: u32 = (lo + hi) / 2u32;
-                    if log_energy_grid[mid as usize] < log_e {
+                    if materials.log_energy_grid[mid as usize] < log_e {
                         lo = mid + 1u32;
                     } else {
                         hi = mid;
@@ -941,31 +602,31 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     idx_hi = n_grid - 1u32;
                 }
                 let idx_lo: u32 = idx_hi - 1u32;
-                let x_lo = log_energy_grid[idx_lo as usize];
-                let x_hi = log_energy_grid[idx_hi as usize];
+                let x_lo = materials.log_energy_grid[idx_lo as usize];
+                let x_hi = materials.log_energy_grid[idx_hi as usize];
                 let frac = (log_e - x_lo) / (x_hi - x_lo);
-                let xt_lo = xs_total_per_material[(mat_offset + idx_lo) as usize];
-                let xt_hi = xs_total_per_material[(mat_offset + idx_hi) as usize];
+                let xt_lo = materials.total[(mat_offset + idx_lo) as usize];
+                let xt_hi = materials.total[(mat_offset + idx_hi) as usize];
                 let sigma_t = xt_lo + (xt_hi - xt_lo) * frac;
-                let xc_lo = xs_coherent_per_material[(mat_offset + idx_lo) as usize];
-                let xc_hi = xs_coherent_per_material[(mat_offset + idx_hi) as usize];
+                let xc_lo = materials.coherent[(mat_offset + idx_lo) as usize];
+                let xc_hi = materials.coherent[(mat_offset + idx_hi) as usize];
                 let sigma_coh = xc_lo + (xc_hi - xc_lo) * frac;
-                let xi_lo = xs_incoherent_per_material[(mat_offset + idx_lo) as usize];
-                let xi_hi = xs_incoherent_per_material[(mat_offset + idx_hi) as usize];
+                let xi_lo = materials.incoherent[(mat_offset + idx_lo) as usize];
+                let xi_hi = materials.incoherent[(mat_offset + idx_hi) as usize];
                 let sigma_inc = xi_lo + (xi_hi - xi_lo) * frac;
-                let xph_lo = xs_photoelectric_per_material[(mat_offset + idx_lo) as usize];
-                let xph_hi = xs_photoelectric_per_material[(mat_offset + idx_hi) as usize];
+                let xph_lo = materials.photoelectric[(mat_offset + idx_lo) as usize];
+                let xph_hi = materials.photoelectric[(mat_offset + idx_hi) as usize];
                 let sigma_photo = xph_lo + (xph_hi - xph_lo) * frac;
-                let xp_lo = xs_pair_per_material[(mat_offset + idx_lo) as usize];
-                let xp_hi = xs_pair_per_material[(mat_offset + idx_hi) as usize];
+                let xp_lo = materials.pair[(mat_offset + idx_lo) as usize];
+                let xp_hi = materials.pair[(mat_offset + idx_hi) as usize];
                 let sigma_pair = xp_lo + (xp_hi - xp_lo) * frac;
                 // Macroscopic photon heating / KERMA XS, interpolated the
                 // SAME linear way as the component XS. The host array is
                 // built from the density-weighted per-element
                 // `ElementMicroXS.heating`, so this is an arithmetic match to
                 // the CPU `calculate_photon_xs().heating`.
-                let xh_lo = heating_xs_per_material[(mat_offset + idx_lo) as usize];
-                let xh_hi = heating_xs_per_material[(mat_offset + idx_hi) as usize];
+                let xh_lo = materials.heating[(mat_offset + idx_lo) as usize];
+                let xh_hi = materials.heating[(mat_offset + idx_hi) as usize];
                 let sigma_heating = xh_lo + (xh_hi - xh_lo) * frac;
 
                 // 3. Free-flight sample.
@@ -977,156 +638,11 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     d_xs = -ln_f64(xi1) / sigma_t;
                 }
 
-                // 4. Distance to the nearest surface of this cell (its list in
-                // `cell_surfaces`). All eight surface kinds
-                // (sphere, plane, cylinder, X/Y/Z tori, quadric, cone) --
-                // same surface_types discriminants and stride-10 layout
-                // as the neutron kernel.
-                let mut d_boundary = 1e30_f64;
-                let mut winner_surface = 0u32;
-                let cs_header = n_cells + 1u32;
-                let mut cs_k = cell_surfaces[cell as usize];
-                let cs_end = cell_surfaces[(cell + 1u32) as usize];
-                while cs_k < cs_end {
-                    let s = cell_surfaces[(cs_header + cs_k) as usize];
-                    let stype = surface_types[s as usize];
-                    let sb = (s * 10u32) as usize;
-                    let p0 = surface_params[sb];
-                    let p1 = surface_params[sb + 1];
-                    let p2 = surface_params[sb + 2];
-                    let p3 = surface_params[sb + 3];
-                    let p4 = surface_params[sb + 4];
-                    let p5 = surface_params[sb + 5];
-                    let p6 = surface_params[sb + 6];
-                    let p7 = surface_params[sb + 7];
-                    let p8 = surface_params[sb + 8];
-                    let p9 = surface_params[sb + 9];
-                    let mut torus_offset = p3 * 0.0 - 1.0; // runtime-typed -1 (see rt_zero)
-                    if on_surface == s {
-                        torus_offset = 1e-9_f64;
-                    }
-                    let mut hit = 1e30_f64;
-                    if stype == 0u32 {
-                        // sphere
-                        let qx = px - p0;
-                        let qy = py - p1;
-                        let qz = pz - p2;
-                        let b = 2.0 * (qx * dx + qy * dy + qz * dz);
-                        let cc = qx * qx + qy * qy + qz * qz - p3 * p3;
-                        let disc = b * b - 4.0 * cc;
-                        if disc >= 0.0 {
-                            let sqrt_disc = disc.sqrt();
-                            let t1 = (-b - sqrt_disc) * 0.5;
-                            let t2 = (-b + sqrt_disc) * 0.5;
-                            if t2 > 1e-12 {
-                                hit = t2;
-                            }
-                            if t1 > 1e-12 {
-                                hit = t1;
-                            }
-                        }
-                    } else if stype == 1u32 {
-                        // plane: a x + b y + c z = d (params p0..p3)
-                        let denom = p0 * dx + p1 * dy + p2 * dz;
-                        if denom.abs() > 1e-30 {
-                            let t = (p3 - (p0 * px + p1 * py + p2 * pz)) / denom;
-                            if t > 1e-12 {
-                                hit = t;
-                            }
-                        }
-                    } else if stype == 2u32 {
-                        // cylinder: origin (p0,p1,p2), radius p3, axis (p4,p5,p6)
-                        let qx = px - p0;
-                        let qy = py - p1;
-                        let qz = pz - p2;
-                        let ax = p4;
-                        let ay = p5;
-                        let az = p6;
-                        let dr_x = dx - (dx * ax + dy * ay + dz * az) * ax;
-                        let dr_y = dy - (dx * ax + dy * ay + dz * az) * ay;
-                        let dr_z = dz - (dx * ax + dy * ay + dz * az) * az;
-                        let qr_x = qx - (qx * ax + qy * ay + qz * az) * ax;
-                        let qr_y = qy - (qx * ax + qy * ay + qz * az) * ay;
-                        let qr_z = qz - (qx * ax + qy * ay + qz * az) * az;
-                        let a = dr_x * dr_x + dr_y * dr_y + dr_z * dr_z;
-                        let bb = 2.0 * (qr_x * dr_x + qr_y * dr_y + qr_z * dr_z);
-                        let c = qr_x * qr_x + qr_y * qr_y + qr_z * qr_z - p3 * p3;
-                        if a > 1e-30 {
-                            let disc = bb * bb - 4.0 * a * c;
-                            if disc >= 0.0 {
-                                let sqrt_disc = disc.sqrt();
-                                let t1 = (-bb - sqrt_disc) / (2.0 * a);
-                                let t2 = (-bb + sqrt_disc) / (2.0 * a);
-                                if t2 > 1e-12 {
-                                    hit = t2;
-                                }
-                                if t1 > 1e-12 {
-                                    hit = t1;
-                                }
-                            }
-                        }
-                    } else if stype == 3u32 {
-                        // ZTorus: axial coord is z; transverse pair is
-                        // (x, y). The shared helper applies the c/b
-                        // elliptical scaling.
-                        hit = torus_smallest_positive(
-                            px - p0,
-                            py - p1,
-                            pz - p2,
-                            dx,
-                            dy,
-                            dz,
-                            p3,
-                            p4,
-                            p5,
-                            torus_offset,
-                        );
-                    } else if stype == 4u32 {
-                        // XTorus: axial coord is x; transverse pair (y, z).
-                        hit = torus_smallest_positive(
-                            py - p1,
-                            pz - p2,
-                            px - p0,
-                            dy,
-                            dz,
-                            dx,
-                            p3,
-                            p4,
-                            p5,
-                            torus_offset,
-                        );
-                    } else if stype == 5u32 {
-                        // YTorus: axial coord is y; transverse pair (x, z).
-                        hit = torus_smallest_positive(
-                            px - p0,
-                            pz - p2,
-                            py - p1,
-                            dx,
-                            dz,
-                            dy,
-                            p3,
-                            p4,
-                            p5,
-                            torus_offset,
-                        );
-                    } else if stype == 6u32 {
-                        // Quadric: p0..p9 = a, b, c, d, e, f, g, h, j, k.
-                        hit = quadric_smallest_positive(
-                            px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9,
-                        );
-                    } else if stype == 7u32 {
-                        // Cone: p0..p2 apex, p3..p5 unit axis, p6 = tan²θ,
-                        // p7 = sheet (0 both nappes, ±1 one).
-                        hit = cone_smallest_positive(
-                            px, py, pz, dx, dy, dz, p0, p1, p2, p3, p4, p5, p6, p7,
-                        );
-                    }
-                    if hit < d_boundary {
-                        d_boundary = hit;
-                        winner_surface = s;
-                    }
-                    cs_k += 1u32;
-                }
+                // 4. Distance to the nearest surface of this cell.
+                let nearest =
+                    nearest_surface(&geometry, n_cells, cell, on_surface, px, py, pz, dx, dy, dz);
+                let d_boundary = nearest.distance;
+                let winner_surface = nearest.surface;
 
                 // 5. Min(d_xs, d_boundary).
                 let collide_first = d_xs < d_boundary;
@@ -1165,214 +681,38 @@ pub(super) fn multi_cell_photon_transport_kernel(
                 }
                 let collide_first = collide_first && !window_stop;
 
-                // 6. Tally accumulation. Same pack layout as the neutron
-                // kernel, but only `SCORE_FLUX` and `SCORE_TOTAL` are
-                // meaningful for photons here.
-                let mut t = 0u32;
-                while t < n_tallies {
-                    let cell_bin = tally_cell_to_bin[(t * n_cells + cell) as usize];
-                    // Collision-estimator tallies (is_collision == 1) score at
-                    // the collision site below, NOT per step -- skip them here
-                    // so they never get both contributions.
-                    let in_tally = cell_bin != 4_294_967_295u32;
-                    let track_length_tally = tally_is_collision[t as usize] == 0u32;
-                    // N1S parent-nuclide bin. n_parent == 1 -> bin 0, always
-                    // scores (byte-identical to no parent dimension). n_parent
-                    // > 1 -> scan the filter's resolved ids for this photon's
-                    // parent; if not found, skip (parent_ok = false).
-                    let n_parent = tally_n_parent[t as usize];
-                    let mut parent_bin = 0u32;
-                    let mut parent_ok = true;
-                    if n_parent > 1u32 {
-                        parent_ok = false;
-                        let p_off = tally_parent_offsets[t as usize];
-                        let mut pi = 0u32;
-                        while pi < n_parent {
-                            if !parent_ok
-                                && tally_parent_ids[(p_off + pi) as usize] == current_parent
-                            {
-                                parent_bin = pi;
-                                parent_ok = true;
-                            }
-                            pi += 1u32;
-                        }
-                    }
-                    if in_tally && track_length_tally && parent_ok {
-                        let n_bins = tally_n_bins[t as usize];
-                        let edges_off = tally_edges_offsets[t as usize];
-                        // Out-of-range guard: energies outside the filter
-                        // range are dropped, not piled into the first/last
-                        // bin (matches CPU `EnergyFilter::get_bin` -> None).
-                        let lo_edge = tally_log_edges[edges_off as usize];
-                        let hi_edge = tally_log_edges[(edges_off + n_bins) as usize];
-                        let in_range = log_e >= lo_edge && log_e <= hi_edge;
-                        let mut lo2 = 0u32;
-                        let mut hi2 = n_bins;
-                        let mut iter2 = 0u32;
-                        while iter2 < 16u32 && lo2 + 1u32 < hi2 {
-                            let mid: u32 = (lo2 + hi2) / 2u32;
-                            let mid_edge = tally_log_edges[(edges_off + mid) as usize];
-                            // `<=` so a particle exactly AT an interior edge
-                            // scores into the LOWER bin -- matches the CPU
-                            // `EnergyFilter::get_bin` convention
-                            // `bins[i] < E <= bins[i+1]`. With `<`, a discrete
-                            // source line sitting exactly on a group boundary
-                            // (e.g. 1 MeV on CCFE-24) lands one bin high and
-                            // the plotted spectrum peak shifts/scales wrongly.
-                            if log_e <= mid_edge {
-                                hi2 = mid;
-                            } else {
-                                lo2 = mid;
-                            }
-                            iter2 += 1u32;
-                        }
-                        let mut bin = lo2;
-                        if bin >= n_bins {
-                            bin = n_bins - 1u32;
-                        }
-                        let kind = tally_score_kinds[t as usize];
-                        let mut score = 1.0; // SCORE_FLUX = 0
-                        if kind == 1u32 {
-                            score = sigma_t; // SCORE_TOTAL
-                        } else if kind == 3u32 {
-                            // SCORE_PER_MT -- photon path puts the MT
-                            // number directly into score_data and the
-                            // kernel switches on it to read the
-                            // already-resident per-component XS. Unknown
-                            // MTs yield zero so a tally accidentally
-                            // wired to a neutron MT contributes nothing.
-                            let mt = tally_score_data[t as usize];
-                            let mut s_mt = 0.0;
-                            if mt == 502u32 {
-                                s_mt = sigma_coh;
-                            } else if mt == 504u32 {
-                                s_mt = sigma_inc;
-                            } else if mt == 522u32 {
-                                s_mt = sigma_photo;
-                            } else if mt == 516u32 {
-                                s_mt = sigma_pair;
-                            } else if mt == 301u32 || mt == 901u32 {
-                                // Heating (301) and heating-local (901):
-                                // photons deposit all charged-particle KE
-                                // locally (no electron transport), so the CPU
-                                // scores BOTH from the same
-                                // `calculate_photon_xs().heating` KERMA value.
-                                s_mt = sigma_heating;
-                            }
-                            score = s_mt;
-                        }
-                        // Energy-function weighting. Applied to
-                        // `score` so the mesh DDA helpers, which take it by
-                        // value, inherit it. Off the table drops the whole
-                        // event (CPU `get_weight() == None` -> `return`), hence
-                        // the AND into `in_range` rather than a zero score.
-                        let ef_lo = tally_efunc_offsets[t as usize];
-                        let ef_hi = tally_efunc_offsets[(t + 1u32) as usize];
-                        let mut ef_in_range = true;
-                        if ef_hi > ef_lo {
-                            let n_ef = tally_efunc_params[ef_lo as usize] as u32;
-                            let e_first = tally_efunc_params[(ef_lo + 2u32) as usize];
-                            let e_last = tally_efunc_params[(ef_lo + n_ef + 1u32) as usize];
-                            if energy < e_first || energy > e_last {
-                                ef_in_range = false;
-                            } else {
-                                score = score
-                                    * energy_function_weight_kernel(
-                                        tally_efunc_params,
-                                        ef_lo,
-                                        energy,
-                                    );
-                            }
-                        }
-                        let contrib = d * score * weight;
-                        let scale = tally_fixed_point_scales[t as usize];
-                        let scaled = (contrib * scale + 0.5) as i64;
-                        let bits = u64::reinterpret(scaled);
-                        let n_t_cells = tally_n_cells[t as usize];
-                        let out_off = tally_out_offsets[t as usize];
-                        // Stride order cell -> parent -> energy -> mesh (mesh
-                        // innermost, matches the CPU 7D layout). n_parent == 1 and
-                        // n_mesh == 1 collapse to `cell_bin * n_bins + bin`.
-                        let cpe = (cell_bin * n_parent + parent_bin) * n_bins + bin;
-                        let tally_idx = out_off + cpe;
-                        let _ = n_t_cells;
-                        if in_range && ef_in_range {
-                            if mesh_direct {
-                                // Mesh models accumulate straight into
-                                // the per-source accumulator (no touched-list). A
-                                // mesh tally fans the track-length step across the
-                                // voxels it crosses; a non-mesh tally writes its bin.
-                                if tally_mesh_kind[t as usize] == 0u32 {
-                                    src_acc[src_base + tally_idx as usize].fetch_add(bits);
-                                } else {
-                                    let n_mesh = tally_n_mesh[t as usize];
-                                    let base = out_off + cpe * n_mesh;
-                                    let mo = tally_mesh_params_offsets[t as usize];
-                                    // Cylindrical (kind 3) vs rectangular (1/2)
-                                    // voxel walk.
-                                    if tally_mesh_kind[t as usize] == 3u32 {
-                                        cyl_mesh_score_src_acc(
-                                            tally_mesh_params,
-                                            mo,
-                                            px,
-                                            py,
-                                            pz,
-                                            dx,
-                                            dy,
-                                            dz,
-                                            d,
-                                            score,
-                                            weight,
-                                            base,
-                                            src_base as u32,
-                                            scale,
-                                            src_acc,
-                                        );
-                                    } else {
-                                        mesh_rect_score_src_acc(
-                                            tally_mesh_params,
-                                            mo,
-                                            px,
-                                            py,
-                                            pz,
-                                            dx,
-                                            dy,
-                                            dz,
-                                            d,
-                                            score,
-                                            weight,
-                                            base,
-                                            src_base as u32,
-                                            scale,
-                                            src_acc,
-                                        );
-                                    }
-                                }
-                            } else if per_history_var {
-                                // Batch-free per-history variance: accumulate
-                                // this history's per-bin PHYSICAL total in the touched-list
-                                // (dedup on tally_idx), spilling past PERHIST_K. Flushed at
-                                // history end.
-                                let touched = add_to_history(
-                                    &mut th_bin,
-                                    &mut th_val,
-                                    spill_bin,
-                                    spill_val,
-                                    spill_base,
-                                    th_count,
-                                    spill_count,
-                                    tally_idx,
-                                    contrib,
-                                );
-                                th_count = touched.listed;
-                                spill_count = touched.spilled;
-                            } else {
-                                tally_out[tally_idx as usize].fetch_add(bits);
-                            }
-                        }
-                    }
-                    t += 1u32;
-                }
+                // 6. Score the flight.
+                let xs = StepXs {
+                    total: sigma_t,
+                    coherent: sigma_coh,
+                    incoherent: sigma_inc,
+                    photoelectric: sigma_photo,
+                    pair: sigma_pair,
+                    heating: sigma_heating,
+                };
+                score_flight(
+                    &tallies,
+                    &parents,
+                    &xs,
+                    n_cells,
+                    cell,
+                    current_parent,
+                    px,
+                    py,
+                    pz,
+                    dx,
+                    dy,
+                    dz,
+                    d,
+                    energy,
+                    log_e,
+                    weight,
+                    &mut scores,
+                    &mut history,
+                    false,
+                    mesh_direct,
+                    per_history_var,
+                );
 
                 // 7. Move particle.
                 px += dx * d;
@@ -1382,185 +722,30 @@ pub(super) fn multi_cell_photon_transport_kernel(
 
                 if collide_first {
                     ww_due = WW_DUE_COLLISION;
-                    // 8a. Collision-estimator tallies. The collision-density
-                    // flux estimator scores `weight × score_xs / Σ_t` once
-                    // per real collision (vs the per-step
-                    // `d × score_xs × weight` track-length path above). Same
-                    // energy-bin / score-factor / atomic-add path -- only the
-                    // effective distance changes from `d` to `1 / Σ_t`, and
-                    // only `is_collision == 1` tallies fire. Σ_t > 0 holds
-                    // (the distance was sampled against it).
-                    let inv_sigma_t = 1.0 / sigma_t;
-                    let mut tc = 0u32;
-                    while tc < n_tallies {
-                        let cell_bin_c = tally_cell_to_bin[(tc * n_cells + cell) as usize];
-                        let in_tally_c = cell_bin_c != 4_294_967_295u32;
-                        let collision_tally = tally_is_collision[tc as usize] == 1u32;
-                        // N1S parent-nuclide bin (same scan as the track-length
-                        // block above).
-                        let n_parent_c = tally_n_parent[tc as usize];
-                        let mut parent_bin_c = 0u32;
-                        let mut parent_ok_c = true;
-                        if n_parent_c > 1u32 {
-                            parent_ok_c = false;
-                            let p_off_c = tally_parent_offsets[tc as usize];
-                            let mut pic = 0u32;
-                            while pic < n_parent_c {
-                                if !parent_ok_c
-                                    && tally_parent_ids[(p_off_c + pic) as usize] == current_parent
-                                {
-                                    parent_bin_c = pic;
-                                    parent_ok_c = true;
-                                }
-                                pic += 1u32;
-                            }
-                        }
-                        if in_tally_c && collision_tally && parent_ok_c {
-                            let n_bins_c = tally_n_bins[tc as usize];
-                            let edges_off_c = tally_edges_offsets[tc as usize];
-                            // Out-of-range guard (see per-step block above).
-                            let lo_edge_c = tally_log_edges[edges_off_c as usize];
-                            let hi_edge_c = tally_log_edges[(edges_off_c + n_bins_c) as usize];
-                            let in_range_c = log_e >= lo_edge_c && log_e <= hi_edge_c;
-                            let mut lo_c = 0u32;
-                            let mut hi_c = n_bins_c;
-                            let mut iter_c = 0u32;
-                            while iter_c < 16u32 && lo_c + 1u32 < hi_c {
-                                let mid_c: u32 = (lo_c + hi_c) / 2u32;
-                                let mid_edge_c = tally_log_edges[(edges_off_c + mid_c) as usize];
-                                if log_e <= mid_edge_c {
-                                    hi_c = mid_c;
-                                } else {
-                                    lo_c = mid_c;
-                                }
-                                iter_c += 1u32;
-                            }
-                            let mut bin_c = lo_c;
-                            if bin_c >= n_bins_c {
-                                bin_c = n_bins_c - 1u32;
-                            }
-                            // Same score factor as the per-step block.
-                            let kind_c = tally_score_kinds[tc as usize];
-                            let mut score_c = 1.0; // SCORE_FLUX
-                                                   // Photon heating / heating-local (MT 301 / 901) is
-                                                   // NOT a collision-density (σ_heating/Σ_t) score on
-                                                   // the collision estimator: the CPU instead deposits
-                                                   // the ANALOG energy `E_in - E_out - banked_secondary
-                                                   // _photon_energy` per real collision (see
-                                                   // `score_photon_collision` in
-                                                   // `crates/yamc/src/transport/mod.rs`). The KERMA
-                                                   // table and the analog deposit differ by ~1% for Fe
-                                                   // at 1.25 MeV, so scoring KERMA here ran the GPU
-                                                   // collision heating ~0.96% high vs the CPU.
-                                                   // Skip heating here; the analog deposit is
-                                                   // scored in block 8c after the collision physics.
-                            let mut is_heating_c = false;
-                            if kind_c == 1u32 {
-                                score_c = sigma_t; // SCORE_TOTAL
-                            } else if kind_c == 3u32 {
-                                let mt_c = tally_score_data[tc as usize];
-                                let mut s_mt_c = 0.0;
-                                if mt_c == 502u32 {
-                                    s_mt_c = sigma_coh;
-                                } else if mt_c == 504u32 {
-                                    s_mt_c = sigma_inc;
-                                } else if mt_c == 522u32 {
-                                    s_mt_c = sigma_photo;
-                                } else if mt_c == 516u32 {
-                                    s_mt_c = sigma_pair;
-                                } else if mt_c == 301u32 || mt_c == 901u32 {
-                                    is_heating_c = true;
-                                }
-                                score_c = s_mt_c;
-                            }
-                            // Energy-function weighting, same rule
-                            // as the per-step block. Heating is excluded from
-                            // this block entirely (`is_heating_c`) and picked up
-                            // by the analog deposit in 8c, which applies the
-                            // gate but not the weight -- see the note there.
-                            let ef_lo_c = tally_efunc_offsets[tc as usize];
-                            let ef_hi_c = tally_efunc_offsets[(tc + 1u32) as usize];
-                            let mut ef_in_range_c = true;
-                            if ef_hi_c > ef_lo_c {
-                                let n_ef_c = tally_efunc_params[ef_lo_c as usize] as u32;
-                                let e_first_c = tally_efunc_params[(ef_lo_c + 2u32) as usize];
-                                let e_last_c =
-                                    tally_efunc_params[(ef_lo_c + n_ef_c + 1u32) as usize];
-                                if energy < e_first_c || energy > e_last_c {
-                                    ef_in_range_c = false;
-                                } else {
-                                    score_c = score_c
-                                        * energy_function_weight_kernel(
-                                            tally_efunc_params,
-                                            ef_lo_c,
-                                            energy,
-                                        );
-                                }
-                            }
-                            let contrib_c = score_c * weight * inv_sigma_t;
-                            let scale_c = tally_fixed_point_scales[tc as usize];
-                            let scaled_c = (contrib_c * scale_c + 0.5) as i64;
-                            let bits_c = u64::reinterpret(scaled_c);
-                            let out_off_c = tally_out_offsets[tc as usize];
-                            let cpe_c = (cell_bin_c * n_parent_c + parent_bin_c) * n_bins_c + bin_c;
-                            let tally_idx_c = out_off_c + cpe_c;
-                            if in_range_c && !is_heating_c && ef_in_range_c {
-                                if mesh_direct {
-                                    // The collision-estimator score lands
-                                    // in the single voxel holding the interaction
-                                    // point (px,py,pz after the block-7 move). A
-                                    // non-mesh tally writes its single composite bin.
-                                    if tally_mesh_kind[tc as usize] == 0u32 {
-                                        src_acc[src_base + tally_idx_c as usize].fetch_add(bits_c);
-                                    } else {
-                                        let n_mesh_c = tally_n_mesh[tc as usize];
-                                        let mo_c = tally_mesh_params_offsets[tc as usize];
-                                        // Cylindrical (kind 3) vs rectangular
-                                        // (1/2) point binning.
-                                        let voxel_c = if tally_mesh_kind[tc as usize] == 3u32 {
-                                            cyl_mesh_bin_at_kernel(
-                                                tally_mesh_params,
-                                                mo_c,
-                                                px,
-                                                py,
-                                                pz,
-                                            )
-                                        } else {
-                                            rect_mesh_bin_at_kernel(
-                                                tally_mesh_params,
-                                                mo_c,
-                                                px,
-                                                py,
-                                                pz,
-                                            )
-                                        };
-                                        if voxel_c != 4_294_967_295u32 {
-                                            let base_c = out_off_c + cpe_c * n_mesh_c;
-                                            src_acc[src_base + (base_c + voxel_c) as usize]
-                                                .fetch_add(bits_c);
-                                        }
-                                    }
-                                } else if per_history_var {
-                                    let touched = add_to_history(
-                                        &mut th_bin,
-                                        &mut th_val,
-                                        spill_bin,
-                                        spill_val,
-                                        spill_base,
-                                        th_count,
-                                        spill_count,
-                                        tally_idx_c,
-                                        contrib_c,
-                                    );
-                                    th_count = touched.listed;
-                                    spill_count = touched.spilled;
-                                } else {
-                                    tally_out[tally_idx_c as usize].fetch_add(bits_c);
-                                }
-                            }
-                        }
-                        tc += 1u32;
-                    }
+                    // 8a. Score the collision.
+                    score_flight(
+                        &tallies,
+                        &parents,
+                        &xs,
+                        n_cells,
+                        cell,
+                        current_parent,
+                        px,
+                        py,
+                        pz,
+                        dx,
+                        dy,
+                        dz,
+                        d,
+                        energy,
+                        log_e,
+                        weight,
+                        &mut scores,
+                        &mut history,
+                        true,
+                        mesh_direct,
+                        per_history_var,
+                    );
 
                     // Analog photon-heating bookkeeping. The CPU
                     // collision estimator scores photon heating as the analog
@@ -1570,13 +755,13 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     // current cascade-stack top NOW, before the physics below
                     // mutates `energy` and pushes secondaries. Every secondary
                     // this collision emits (fluorescence, Auger/recoil/pair TTB,
-                    // 511 keV annihilation) is pushed onto `stack_e` between
-                    // `heat_stack_start` and the post-physics `stack_size`, so
+                    // 511 keV annihilation) is pushed onto the stack from
+                    // `heat_stack_start` on, so
                     // summing that slice gives the banked secondary energy. A
                     // secondary dropped on stack overflow is (physically
                     // correctly) left as local deposit. Scored in block 8c.
                     let heat_e_in = energy;
-                    let heat_stack_start = stack_size;
+                    let heat_stack_start = stack.len.read();
 
                     // 7b. Per-collision element selection. Mirror
                     // CPU `Material::sample_element`: pick the interacting
@@ -1591,8 +776,8 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     // element (`count == 1`) the draw is skipped -- `elem_slab`
                     // is trivially `elem_off`, no random is consumed, and the
                     // RNG stream stays byte-identical to the single-element path.
-                    let elem_off = mat_elem_meta[(mat_idx * 2u32) as usize];
-                    let elem_count = mat_elem_meta[(mat_idx * 2u32 + 1u32) as usize];
+                    let elem_off = materials.elem_meta[(mat_idx * 2u32) as usize];
+                    let elem_count = materials.elem_meta[(mat_idx * 2u32 + 1u32) as usize];
                     let mut elem_slab = elem_off;
                     if elem_count > 1u32 {
                         let sel = select_photon_element(
@@ -1603,7 +788,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
                             idx_lo,
                             idx_hi,
                             frac,
-                            elem_macro_total,
+                            &materials.elem_total,
                         );
                         state = sel.state;
                         elem_slab = elem_off + sel.local;
@@ -1621,1353 +806,44 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     let rxn_kind =
                         select_photon_reaction(cutoff, sigma_coh, sigma_inc, sigma_photo);
 
+                    let photon = Incoming {
+                        energy,
+                        px,
+                        py,
+                        pz,
+                        dx,
+                        dy,
+                        dz,
+                        weight,
+                        depth: current_depth,
+                        mat_idx,
+                        element: elem_slab,
+                        cutoff: photon_cutoff,
+                        rng: RuntimeCell::<u64>::new(state),
+                    };
                     if rxn_kind == 2u32 {
-                        // Photoelectric absorption -- sample which
-                        // subshell absorbs the photon; compute
-                        // photoelectron KE = E - E_binding; run the
-                        // full atomic-relaxation cascade, emitting a
-                        // fluorescent X-ray per radiative transition
-                        // and TTB-radiating the Auger electron of
-                        // every non-radiative one; then TTB the
-                        // photoelectron. Mirrors CPU's
-                        // `sample_photoelectric_subshell` +
-                        // `atomic_relaxation` + `bank_ttb_photons`
-                        // chain.
-
-                        // ---- 1. Sample subshell. Two-pass: total →
-                        // cumulative comparison. Matches CPU's
-                        // `sample_photoelectric_subshell` semantics
-                        // (skip below-threshold shells where
-                        // `cross_sections[i_grid][s] == 0.0`, then
-                        // cumulative compare on the per-element
-                        // microscopic PE XS).
-                        // Sample which subshell photo-absorbs via the shared
-                        // `sample_pe_subshell` helper -- single source of truth,
-                        // unit-tested against the CPU
-                        // `sample_photoelectric_subshell`. Byte-identical (same
-                        // one draw, same two-pass cumulative).
-                        // Atomic-relaxation tables are keyed by the
-                        // per-collision-selected element slab.
-                        let mut sampled_shell = 0u32;
-                        let ar_has = ar_has_data[elem_slab as usize];
-                        let ar_ns = ar_n_shells[elem_slab as usize];
-                        let mat_pe_off = elem_slab * n_grid;
-                        if ar_has == 1u32 && ar_ns > 0u32 {
-                            let s = sample_pe_subshell(
-                                state,
-                                ar_ns,
-                                mat_pe_off,
-                                idx_lo,
-                                idx_hi,
-                                frac,
-                                ar_shell_stride,
-                                ar_pe_subshell_xs_log,
-                            );
-                            state = s.state;
-                            sampled_shell = s.shell;
-                        }
-
-                        // ---- 2. Binding energy for the sampled
-                        // subshell. Mirror the CPU photoelectric path
-                        // exactly: the photoelectron KE is `E - binding`
-                        // where `binding = element.shells[i_shell]
-                        // .binding_energy` (CPU `photon_photoelectric`,
-                        // `yamc-element/src/photon.rs:326`). When the
-                        // element has no atomic-relaxation data the CPU
-                        // shells carry binding = 0, so the photoelectron
-                        // keeps the full photon energy and TTB-radiates
-                        // the whole brem tail. Falling back to Doppler's
-                        // K-shell binding here would rob the GPU
-                        // photoelectron of most of its KE for AR-less
-                        // downloaded data (e.g. fendl-3.2d Pb, K-binding ~88
-                        // keV), under-producing the low-energy
-                        // bremsstrahlung continuum vs the CPU.
-                        let e_b_k = if ar_has == 1u32 && ar_ns > 0u32 {
-                            ar_binding_energy
-                                [(elem_slab * ar_shell_stride + sampled_shell) as usize]
-                        } else {
-                            energy * 0.0_f64
-                        };
-
-                        // ---- 3. Multi-hop atomic relaxation cascade over the
-                        // whole vacancy tree, mirroring CPU `atomic_relaxation`
-                        // (crates/yamc-element/src/photon.rs:1104). `ar_holes`
-                        // (declared unconditionally with the emission stacks;
-                        // size 8 >= CPU MAX_STACK_SIZE=7) is the pending-vacancy
-                        // stack. Each pop samples one transition and pushes the
-                        // primary vacancy always, plus the secondary (Auger)
-                        // vacancy for a non-radiative transition -- so deep
-                        // high-Z cascades and Auger-branch fluorescence are
-                        // followed down to the photon cutoff: a vacancy bound
-                        // below it is dropped with its subtree, and a
-                        // transition below it samples no direction.
-                        // Radiative -> push fluorescent X-ray;
-                        // a shell with no transitions emits a photon at its
-                        // binding energy. Non-radiative -> the
-                        // Auger electron's KE and direction land in
-                        // `auger_ke` / `auger_d*` and are TTB'd by the block at
-                        // the bottom of the same hop, so every Auger of the
-                        // cascade radiates, not just the first.
-                        // `cascade_iter` bounds the loop trip count for SPIRV.
-                        //
-                        // `auger_ke` / `auger_d*` are hop-local in effect but
-                        // declared outside the loop: cubecl needs the binding to
-                        // outlive the loop body it is assigned in. The direction
-                        // is the per-hop isotropic one, matching CPU
-                        // `atomic_relaxation`, which hands each Auger its own
-                        // `isotropic_direction` to `bank_ttb_photons`.
-                        let mut auger_ke = energy * 0.0_f64;
-                        let mut auger_dx = dx * 0.0_f64;
-                        let mut auger_dy = dy * 0.0_f64;
-                        let mut auger_dz = dz * 0.0_f64 + 1.0_f64;
-                        let mut n_holes = 0u32;
-                        if ar_has == 1u32 {
-                            ar_holes[0] = sampled_shell;
-                            n_holes = 1u32;
-                        }
-                        let mut cascade_iter = 0u32;
-                        while n_holes > 0u32 && cascade_iter < 64u32 {
-                            cascade_iter += 1u32;
-                            // Clear the Auger slot for this hop. Only a
-                            // non-radiative transition refills it; anything else
-                            // leaves KE 0, which the TTB guard below rejects.
-                            auger_ke = energy * 0.0_f64;
-                            n_holes -= 1u32;
-                            let i_hole = ar_holes[n_holes as usize];
-                            if i_hole != 4_294_967_295u32 && i_hole < ar_ns {
-                                let ns_idx = elem_slab * ar_shell_stride + i_hole;
-                                let n_trans_s = ar_n_trans[ns_idx as usize];
-                                let be_hole = ar_binding_energy[ns_idx as usize];
-                                // Follow only what transport can see, as the CPU cascade
-                                // does: a vacancy bound below the photon cutoff is dropped
-                                // with all it would cascade into, and a transition below
-                                // the cutoff opens its vacancies but samples no direction
-                                // and emits nothing. `emit` is 1 when this hop emits
-                                // `emit_e`, an Auger electron when `emit_auger` is 1.
-                                let mut emit = 0u32;
-                                let mut emit_auger = 0u32;
-                                let mut emit_e = energy * 0.0_f64;
-                                if be_hole >= photon_cutoff {
-                                    if n_trans_s > 0u32 {
-                                        let t_off = ns_idx * ar_trans_stride;
-                                        let rt = sample_relax_transition(
-                                            state,
-                                            t_off,
-                                            n_trans_s,
-                                            ar_trans_cum_prob,
-                                            ar_trans_primary,
-                                            ar_trans_secondary,
-                                            ar_trans_energy,
-                                        );
-                                        state = rt.state;
-                                        let primary = rt.primary;
-                                        let secondary = rt.secondary;
-                                        let e_trans = rt.energy;
-                                        // The electron that filled the hole leaves a vacancy.
-                                        if primary != 4_294_967_295u32
-                                            && primary < ar_ns
-                                            && n_holes < 8u32
-                                        {
-                                            ar_holes[n_holes as usize] = primary;
-                                            n_holes += 1u32;
-                                        }
-                                        if secondary != 4_294_967_295u32 {
-                                            // Non-radiative: the Auger electron's vacancy
-                                            // cascades too, and the electron goes to the TTB
-                                            // pass at the bottom of this hop.
-                                            emit_auger = 1u32;
-                                            if secondary < ar_ns && n_holes < 8u32 {
-                                                ar_holes[n_holes as usize] = secondary;
-                                                n_holes += 1u32;
-                                            }
-                                        }
-                                        if e_trans >= photon_cutoff {
-                                            emit = 1u32;
-                                            emit_e = e_trans;
-                                        }
-                                    } else {
-                                        // No transition data: a photon at the shell's binding
-                                        // energy (CPU `atomic_relaxation`).
-                                        emit = 1u32;
-                                        emit_e = be_hole;
-                                    }
-                                }
-                                if emit == 1u32 {
-                                    // One isotropic direction per emission.
-                                    let d_mu_iso = crate::common::pcg32::pcg_next(state);
-                                    let r_mu_iso = d_mu_iso.rand;
-                                    state = d_mu_iso.state;
-                                    let xi_mu_iso = (r_mu_iso as f64 + 1.0_f64)
-                                        * (1.0_f64 / 4_294_967_297.0_f64);
-                                    let mu_iso = 2.0_f64 * xi_mu_iso - 1.0_f64;
-                                    let d_ph_iso = crate::common::pcg32::pcg_next(state);
-                                    let r_ph_iso = d_ph_iso.rand;
-                                    state = d_ph_iso.state;
-                                    let xi_ph_iso = (r_ph_iso as f64 + 1.0_f64)
-                                        * (1.0_f64 / 4_294_967_297.0_f64);
-                                    let phi_iso = xi_ph_iso * std::f64::consts::TAU;
-                                    let sin_th_iso =
-                                        (1.0_f64 - mu_iso * mu_iso).max(0.0_f64).sqrt();
-                                    let iso_dx = sin_th_iso * cos_f64(phi_iso);
-                                    let iso_dy = sin_th_iso * sin_f64(phi_iso);
-                                    let iso_dz = mu_iso;
-                                    if emit_auger == 1u32 {
-                                        auger_ke = emit_e;
-                                        auger_dx = iso_dx;
-                                        auger_dy = iso_dy;
-                                        auger_dz = iso_dz;
-                                    } else if emit_e > photon_cutoff
-                                        && stack_size < PHOTON_CASCADE_STACK_CAP
-                                    {
-                                        stack_e[stack_size as usize] = emit_e;
-                                        stack_dx[stack_size as usize] = iso_dx;
-                                        stack_dy[stack_size as usize] = iso_dy;
-                                        stack_dz[stack_size as usize] = iso_dz;
-                                        stack_px[stack_size as usize] = px;
-                                        stack_py[stack_size as usize] = py;
-                                        stack_pz[stack_size as usize] = pz;
-                                        stack_depth[stack_size as usize] = current_depth + 1u32;
-                                        stack_w[stack_size as usize] = weight;
-                                        stack_size += 1u32;
-                                    }
-                                }
-                            }
-
-                            // ---- TTB on this hop's Auger electron. Runs once per
-                            // cascade hop, inside the loop, so *every* Auger of the
-                            // cascade radiates -- matching CPU `photon_photoelectric`,
-                            // which loops `bank_ttb_photons` over the whole
-                            // `auger_electrons` vector
-                            // (crates/yamc/src/transport/photon.rs:375). `auger_ke` is
-                            // zeroed at the top of each hop, so hops that took a
-                            // radiative transition (or no transition at all) fall
-                            // through the cutoff guard with nothing to radiate.
-                            let electron_ke = auger_ke;
-                            if electron_ke > photon_cutoff
-                                && ttb_has_data[mat_idx as usize] == 1u32
-                                && n_ttb_e >= 2u32
-                                && current_depth < 3u32
-                            {
-                                let banked = bank_ttb_photons(
-                                    state,
-                                    electron_ke,
-                                    photon_cutoff,
-                                    mat_idx,
-                                    n_ttb_e,
-                                    ttb_e_grid_log,
-                                    ttb_electron_yield,
-                                    ttb_electron_pdf,
-                                    ttb_electron_cdf,
-                                    px,
-                                    py,
-                                    pz,
-                                    auger_dx,
-                                    auger_dy,
-                                    auger_dz,
-                                    weight,
-                                    current_depth,
-                                    &mut stack_e,
-                                    &mut stack_dx,
-                                    &mut stack_dy,
-                                    &mut stack_dz,
-                                    &mut stack_px,
-                                    &mut stack_py,
-                                    &mut stack_pz,
-                                    &mut stack_depth,
-                                    &mut stack_w,
-                                    stack_size,
-                                );
-                                state = banked.state;
-                                stack_size = banked.stack_size;
-                            }
-                        }
-
-                        // ---- 4. TTB pass on the photoelectron.
-                        let electron_ke = (energy - e_b_k).max(0.0_f64);
-                        // Cap cascade at depth 3 -- primary + two
-                        // generations of cascade photons trigger
-                        // TTB. Bounds the cascade so per-thread
-                        // stack (capacity 4) cannot overflow and
-                        // low-E flux does not grow unboundedly.
-                        if electron_ke > photon_cutoff
-                            && ttb_has_data[mat_idx as usize] == 1u32
-                            && n_ttb_e >= 2u32
-                            && current_depth < 3u32
-                        {
-                            // Photoelectron direction, non-relativistic Sauter
-                            // distribution (Sauter, Ann. Phys. 11, 454-488,
-                            // 1931; sampled per Kaltiaisenaho, Comput. Phys.
-                            // Commun. 252, 107143, 2020, Eqns 3.19-3.20), about
-                            // the photon's direction `dx/dy/dz` as on the CPU
-                            // (`photon_photoelectric`). The brem photons inherit
-                            // it. A polar axis fixed in the lab would aim this
-                            // brem along it whatever way the photon was going.
-                            //
-                            // Sampled by the shared `sample_sauter_direction`
-                            // probe, the single source of truth, unit-tested
-                            // against the CPU sampler it mirrors.
-                            let pe = sample_sauter_direction(state, electron_ke, dx, dy, dz);
-                            state = pe.state;
-                            let pe_dx = pe.dx;
-                            let pe_dy = pe.dy;
-                            let pe_dz = pe.dz;
-
-                            let banked = bank_ttb_photons(
-                                state,
-                                electron_ke,
-                                photon_cutoff,
-                                mat_idx,
-                                n_ttb_e,
-                                ttb_e_grid_log,
-                                ttb_electron_yield,
-                                ttb_electron_pdf,
-                                ttb_electron_cdf,
-                                px,
-                                py,
-                                pz,
-                                pe_dx,
-                                pe_dy,
-                                pe_dz,
-                                weight,
-                                current_depth,
-                                &mut stack_e,
-                                &mut stack_dx,
-                                &mut stack_dy,
-                                &mut stack_dz,
-                                &mut stack_px,
-                                &mut stack_py,
-                                &mut stack_pz,
-                                &mut stack_depth,
-                                &mut stack_w,
-                                stack_size,
-                            );
-                            state = banked.state;
-                            stack_size = banked.stack_size;
-                        }
-                        // ----------- end TTB sampling -----------
-                        // ----------- end photoelectric branch -----------
-
+                        photoelectric(
+                            &photon, &ar, &ttb, run_params, n_grid, idx_lo, idx_hi, frac,
+                            &mut stack,
+                        );
                         alive = 0u32;
                     } else if rxn_kind == 3u32 {
-                        // Pair production. Sample the electron + positron
-                        // energies / angles using PENELOPE-2011's
-                        // compose-rejection formulation (mirrors CPU
-                        // `PhotonInteraction::pair_production`). Push two
-                        // 511 keV annihilation photons onto the cascade
-                        // stack with isotropic + reverse directions. The
-                        // e+/e- kinetic energies go to the two inline TTB
-                        // blocks below. Pair-production constants are keyed
-                        // by the per-collision-selected element slab.
-                        let pair_has = pair_has_data[elem_slab as usize];
-                        let alpha_pp = energy / MASS_ELECTRON_EV;
-                        // Pair-production threshold check: the
-                        // reaction sampler can choose this branch
-                        // only because `sigma_pair > 0` at the
-                        // current energy, but if the dominant
-                        // element's pair data is unusable we just absorb the
-                        // photon.
-                        if pair_has == 1u32 && alpha_pp > 2.0_f64 {
-                            let r_z = pair_r_z[elem_slab as usize];
-                            let c_coul = pair_c[elem_slab as usize];
-                            let a_born = pair_a[elem_slab as usize];
-
-                            // Low-energy correction: closed-form
-                            // polynomial in q and a from PENELOPE.
-                            let q_lo = (2.0_f64 / alpha_pp).sqrt();
-                            let q2 = q_lo * q_lo;
-                            let q3 = q2 * q_lo;
-                            let q4 = q2 * q2;
-                            let a2 = a_born * a_born;
-                            let f_corr = q_lo * (-0.1774_f64 - 12.10_f64 * a_born + 11.18_f64 * a2)
-                                + q2 * (8.523_f64 + 73.26_f64 * a_born - 44.41_f64 * a2)
-                                + q3 * (-13.52_f64 - 121.1_f64 * a_born + 96.41_f64 * a2)
-                                + q4 * (8.946_f64 + 62.05_f64 * a_born - 63.41_f64 * a2);
-
-                            // phi_i(1/2) bounding values.
-                            let b_half = 2.0_f64 * r_z / alpha_pp;
-                            // atan polyfill -- Taylor expansion of
-                            // atan around 0, with the range-reduction
-                            // identity atan(x) = π/2 sign(x) -
-                            // atan(1/x) for |x| > 1. Only used twice
-                            // per event (once for phi_i_max, once
-                            // inside the rejection loop), so the
-                            // ~20-term Horner cost is amortised. The
-                            // existing `.cos()` / `.sin()` calls in
-                            // this kernel work on the user's driver,
-                            // but `.atan()` isn't validated -- the
-                            // polyfill keeps the kernel portable.
-                            // `b_half` is bounded below by 2 r_z /
-                            // alpha_max; for our verification suite
-                            // (alpha ≤ ~30 MeV / 0.511 MeV) and
-                            // Z ≤ 98, b_half ∈ [~1.5, ~120], so
-                            // 1/b_half ∈ [~0.008, ~0.67] -- well
-                            // within the polyfill's |x| ≤ 1 regime.
-                            let x_inv = 1.0_f64 / b_half;
-                            // 12-term Horner Taylor for atan on
-                            // |x| ≤ 1. Accuracy: ~1e-6 at x=1, much
-                            // better near 0. Sufficient given MC
-                            // noise.
-                            let x2 = x_inv * x_inv;
-                            let h11 = 1.0_f64 / 23.0_f64;
-                            let h10 = -1.0_f64 / 21.0_f64 + x2 * h11;
-                            let h9 = 1.0_f64 / 19.0_f64 + x2 * h10;
-                            let h8 = -1.0_f64 / 17.0_f64 + x2 * h9;
-                            let h7 = 1.0_f64 / 15.0_f64 + x2 * h8;
-                            let h6 = -1.0_f64 / 13.0_f64 + x2 * h7;
-                            let h5 = 1.0_f64 / 11.0_f64 + x2 * h6;
-                            let h4 = -1.0_f64 / 9.0_f64 + x2 * h5;
-                            let h3 = 1.0_f64 / 7.0_f64 + x2 * h4;
-                            let h2 = -1.0_f64 / 5.0_f64 + x2 * h3;
-                            let h1 = 1.0_f64 / 3.0_f64 + x2 * h2;
-                            let atan_inv_b = x_inv * (1.0_f64 - x2 * h1);
-
-                            let b2_half = b_half * b_half;
-                            let t1m = 2.0_f64 * ln_f64(1.0_f64 + b2_half);
-                            let t2m = b_half * atan_inv_b;
-                            let t3m = b2_half
-                                * (4.0_f64
-                                    - 4.0_f64 * t2m
-                                    - 3.0_f64 * ln_f64(1.0_f64 + 1.0_f64 / b2_half));
-                            let t4_c = 4.0_f64 * ln_f64(r_z) - 4.0_f64 * c_coul + f_corr;
-                            let phi1_max = 7.0_f64 / 3.0_f64 - t1m - 6.0_f64 * t2m - t3m + t4_c;
-                            let phi2_max =
-                                11.0_f64 / 6.0_f64 - t1m - 3.0_f64 * t2m + 0.5_f64 * t3m + t4_c;
-
-                            let inv_alpha = 1.0_f64 / alpha_pp;
-                            let half_minus_inv = 0.5_f64 - inv_alpha;
-                            let u1 = 2.0_f64 / 3.0_f64 * half_minus_inv * half_minus_inv * phi1_max;
-                            let u2 = phi2_max;
-                            let mix = u1 / (u1 + u2);
-
-                            // Bounded rejection loop (32 iters max).
-                            // Average acceptance rate is high; in
-                            // practice <10 iters suffice. If we
-                            // exhaust the budget we keep the last
-                            // trial -- accepts MC bias rather than
-                            // hanging the kernel.
-                            let mut e_pair = alpha_pp * 0.0_f64 + 0.5_f64;
-                            let mut accepted = 0u32;
-                            let mut pp_iter = 0u32;
-                            while pp_iter < 32u32 && accepted == 0u32 {
-                                // Two RNG draws per iteration.
-                                let d_pp1 = crate::common::pcg32::pcg_next(state);
-                                let r_pp1 = d_pp1.rand;
-                                state = d_pp1.state;
-                                let rn = (r_pp1 as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-
-                                let d_pp2 = crate::common::pcg32::pcg_next(state);
-                                let r_pp2 = d_pp2.rand;
-                                state = d_pp2.state;
-                                let xi_pi =
-                                    (r_pp2 as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-
-                                let mut e_trial = alpha_pp * 0.0_f64 + 0.5_f64;
-                                let mut from_pi1 = 0u32;
-                                if xi_pi < mix {
-                                    from_pi1 = 1u32;
-                                    // pi_1 inverse transform: e = 1/2 ±
-                                    // (1/2 - 1/α) · cbrt(±(2 rn - 1))
-                                    if rn >= 0.5_f64 {
-                                        let arg = 2.0_f64 * rn - 1.0_f64;
-                                        // cbrt(arg) for arg in [0, 1]
-                                        // via exp(ln(arg)/3). Guard
-                                        // arg == 0 by short-circuit.
-                                        let cb = if arg > 0.0_f64 {
-                                            exp_f64(ln_f64(arg) / 3.0_f64)
-                                        } else {
-                                            arg * 0.0_f64
-                                        };
-                                        e_trial = 0.5_f64 + half_minus_inv * cb;
-                                    } else {
-                                        let arg = 1.0_f64 - 2.0_f64 * rn;
-                                        let cb = if arg > 0.0_f64 {
-                                            exp_f64(ln_f64(arg) / 3.0_f64)
-                                        } else {
-                                            arg * 0.0_f64
-                                        };
-                                        e_trial = 0.5_f64 - half_minus_inv * cb;
-                                    }
-                                } else {
-                                    // pi_2: uniform on [1/α, 1 - 1/α].
-                                    e_trial = inv_alpha + half_minus_inv * 2.0_f64 * rn;
-                                }
-
-                                // Compute phi_i(e_trial).
-                                let e_one_e = e_trial * (1.0_f64 - e_trial);
-                                // Guard against pathological e_trial
-                                // ~ 0 or ~ 1 -- would blow up b.
-                                if e_one_e <= 0.0_f64 {
-                                    pp_iter += 1u32;
-                                } else {
-                                    let b_e = r_z / (2.0_f64 * alpha_pp * e_one_e);
-                                    let x_inv_e = 1.0_f64 / b_e;
-                                    let x2_e = x_inv_e * x_inv_e;
-                                    let h11e = 1.0_f64 / 23.0_f64;
-                                    let h10e = -1.0_f64 / 21.0_f64 + x2_e * h11e;
-                                    let h9e = 1.0_f64 / 19.0_f64 + x2_e * h10e;
-                                    let h8e = -1.0_f64 / 17.0_f64 + x2_e * h9e;
-                                    let h7e = 1.0_f64 / 15.0_f64 + x2_e * h8e;
-                                    let h6e = -1.0_f64 / 13.0_f64 + x2_e * h7e;
-                                    let h5e = 1.0_f64 / 11.0_f64 + x2_e * h6e;
-                                    let h4e = -1.0_f64 / 9.0_f64 + x2_e * h5e;
-                                    let h3e = 1.0_f64 / 7.0_f64 + x2_e * h4e;
-                                    let h2e = -1.0_f64 / 5.0_f64 + x2_e * h3e;
-                                    let h1e = 1.0_f64 / 3.0_f64 + x2_e * h2e;
-                                    let atan_inv_be = x_inv_e * (1.0_f64 - x2_e * h1e);
-                                    let b2_e = b_e * b_e;
-                                    let t1e = 2.0_f64 * ln_f64(1.0_f64 + b2_e);
-                                    let t2e = b_e * atan_inv_be;
-                                    let t3e = b2_e
-                                        * (4.0_f64
-                                            - 4.0_f64 * t2e
-                                            - 3.0_f64 * ln_f64(1.0_f64 + 1.0_f64 / b2_e));
-
-                                    let d_acc = crate::common::pcg32::pcg_next(state);
-                                    let r_acc = d_acc.rand;
-                                    state = d_acc.state;
-                                    let xi_acc =
-                                        (r_acc as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-
-                                    if from_pi1 == 1u32 {
-                                        let phi1 =
-                                            7.0_f64 / 3.0_f64 - t1e - 6.0_f64 * t2e - t3e + t4_c;
-                                        if xi_acc <= phi1 / phi1_max {
-                                            e_pair = e_trial;
-                                            accepted = 1u32;
-                                        }
-                                    } else {
-                                        let phi2 = 11.0_f64 / 6.0_f64 - t1e - 3.0_f64 * t2e
-                                            + 0.5_f64 * t3e
-                                            + t4_c;
-                                        if xi_acc <= phi2 / phi2_max {
-                                            e_pair = e_trial;
-                                            accepted = 1u32;
-                                        }
-                                    }
-                                    pp_iter += 1u32;
-                                }
-                            }
-
-                            // Kinetic energies of e- and e+.
-                            let e_electron =
-                                (alpha_pp * e_pair - 1.0_f64).max(0.0_f64) * MASS_ELECTRON_EV;
-                            let e_positron = (alpha_pp * (1.0_f64 - e_pair) - 1.0_f64).max(0.0_f64)
-                                * MASS_ELECTRON_EV;
-
-                            // Sample electron / positron scattering
-                            // mu via the CPU's inverse-transform
-                            // `mu = (rn + β) / (rn β + 1)` with
-                            // rn ∈ [-1, 1] and β the relativistic
-                            // velocity ratio.
-                            let beta_e_num =
-                                (e_electron * (e_electron + 2.0_f64 * MASS_ELECTRON_EV)).sqrt();
-                            let beta_e = beta_e_num / (e_electron + MASS_ELECTRON_EV);
-                            let d_mue = crate::common::pcg32::pcg_next(state);
-                            let r_mue = d_mue.rand;
-                            state = d_mue.state;
-                            let xi_mue = (r_mue as f64) * (1.0_f64 / 4_294_967_295.0_f64);
-                            let rn_e = 2.0_f64 * xi_mue - 1.0_f64;
-                            let mu_e = (rn_e + beta_e) / (rn_e * beta_e + 1.0_f64);
-
-                            let beta_p_num =
-                                (e_positron * (e_positron + 2.0_f64 * MASS_ELECTRON_EV)).sqrt();
-                            let beta_p = beta_p_num / (e_positron + MASS_ELECTRON_EV);
-                            let d_mup = crate::common::pcg32::pcg_next(state);
-                            let r_mup = d_mup.rand;
-                            state = d_mup.state;
-                            let xi_mup = (r_mup as f64) * (1.0_f64 / 4_294_967_295.0_f64);
-                            let rn_p = 2.0_f64 * xi_mup - 1.0_f64;
-                            let mu_p = (rn_p + beta_p) / (rn_p * beta_p + 1.0_f64);
-
-                            // Save the primary photon direction so
-                            // both TTB blocks can rotate from it.
-                            // After the second TTB the photon is
-                            // killed (alive = 0), so no need to
-                            // restore. The annihilation code below
-                            // samples an isotropic direction
-                            // independent of dx/dy/dz anyway.
-                            let orig_dx = dx;
-                            let orig_dy = dy;
-                            let orig_dz = dz;
-
-                            // ---- electron direction + TTB ----
-                            {
-                                // Sample azimuth and rotate primary
-                                // direction by (mu_e, phi_e). Same
-                                // formula as the Compton branch's
-                                // rotation, with the polar-axis
-                                // fallback.
-                                let d_phe = crate::common::pcg32::pcg_next(state);
-                                let r_phe = d_phe.rand;
-                                state = d_phe.state;
-                                let xi_phe =
-                                    (r_phe as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-                                let phi_e = xi_phe * std::f64::consts::TAU;
-                                let cos_phi_e = cos_f64(phi_e);
-                                let sin_phi_e = sin_f64(phi_e);
-                                let sqrt_1_mue2 = (1.0_f64 - mu_e * mu_e).max(0.0_f64).sqrt();
-                                let denom_dz_e = (1.0_f64 - orig_dz * orig_dz).max(0.0_f64).sqrt();
-                                let mut nex = orig_dx * 0.0_f64;
-                                let mut ney = orig_dy * 0.0_f64;
-                                let mut nez = orig_dz * 0.0_f64;
-                                if denom_dz_e > 1e-12_f64 {
-                                    nex = mu_e * orig_dx
-                                        + sqrt_1_mue2
-                                            * (orig_dx * orig_dz * cos_phi_e - orig_dy * sin_phi_e)
-                                            / denom_dz_e;
-                                    ney = mu_e * orig_dy
-                                        + sqrt_1_mue2
-                                            * (orig_dy * orig_dz * cos_phi_e + orig_dx * sin_phi_e)
-                                            / denom_dz_e;
-                                    nez = mu_e * orig_dz - sqrt_1_mue2 * denom_dz_e * cos_phi_e;
-                                } else {
-                                    nex = sqrt_1_mue2 * cos_phi_e;
-                                    ney = sqrt_1_mue2 * sin_phi_e;
-                                    let mut sgn = 1.0_f64;
-                                    if orig_dz < 0.0_f64 {
-                                        sgn = 0.0_f64 - 1.0_f64;
-                                    }
-                                    nez = mu_e * sgn;
-                                }
-                                let nrm_e = (nex * nex + ney * ney + nez * nez).sqrt();
-                                if nrm_e > 0.0_f64 {
-                                    dx = nex / nrm_e;
-                                    dy = ney / nrm_e;
-                                    dz = nez / nrm_e;
-                                }
-
-                                // Inline electron TTB (mirrors the
-                                // Auger-TTB pattern -- no `while`
-                                // wrapper over electron sources to
-                                // dodge cubecl loop-doubling).
-                                let electron_ke = e_electron;
-                                if electron_ke > photon_cutoff
-                                    && ttb_has_data[mat_idx as usize] == 1u32
-                                    && n_ttb_e >= 2u32
-                                    && current_depth < 3u32
-                                {
-                                    let banked = bank_ttb_photons(
-                                        state,
-                                        electron_ke,
-                                        photon_cutoff,
-                                        mat_idx,
-                                        n_ttb_e,
-                                        ttb_e_grid_log,
-                                        ttb_electron_yield,
-                                        ttb_electron_pdf,
-                                        ttb_electron_cdf,
-                                        px,
-                                        py,
-                                        pz,
-                                        dx,
-                                        dy,
-                                        dz,
-                                        weight,
-                                        current_depth,
-                                        &mut stack_e,
-                                        &mut stack_dx,
-                                        &mut stack_dy,
-                                        &mut stack_dz,
-                                        &mut stack_px,
-                                        &mut stack_py,
-                                        &mut stack_pz,
-                                        &mut stack_depth,
-                                        &mut stack_w,
-                                        stack_size,
-                                    );
-                                    state = banked.state;
-                                    stack_size = banked.stack_size;
-                                }
-                            }
-                            // ---- end electron TTB ----
-
-                            // ---- positron direction + TTB ----
-                            {
-                                let d_php = crate::common::pcg32::pcg_next(state);
-                                let r_php = d_php.rand;
-                                state = d_php.state;
-                                let xi_php =
-                                    (r_php as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-                                let phi_p = xi_php * std::f64::consts::TAU;
-                                let cos_phi_p = cos_f64(phi_p);
-                                let sin_phi_p = sin_f64(phi_p);
-                                let sqrt_1_mup2 = (1.0_f64 - mu_p * mu_p).max(0.0_f64).sqrt();
-                                let denom_dz_p = (1.0_f64 - orig_dz * orig_dz).max(0.0_f64).sqrt();
-                                let mut npx_ = orig_dx * 0.0_f64;
-                                let mut npy_ = orig_dy * 0.0_f64;
-                                let mut npz_ = orig_dz * 0.0_f64;
-                                if denom_dz_p > 1e-12_f64 {
-                                    npx_ = mu_p * orig_dx
-                                        + sqrt_1_mup2
-                                            * (orig_dx * orig_dz * cos_phi_p - orig_dy * sin_phi_p)
-                                            / denom_dz_p;
-                                    npy_ = mu_p * orig_dy
-                                        + sqrt_1_mup2
-                                            * (orig_dy * orig_dz * cos_phi_p + orig_dx * sin_phi_p)
-                                            / denom_dz_p;
-                                    npz_ = mu_p * orig_dz - sqrt_1_mup2 * denom_dz_p * cos_phi_p;
-                                } else {
-                                    npx_ = sqrt_1_mup2 * cos_phi_p;
-                                    npy_ = sqrt_1_mup2 * sin_phi_p;
-                                    let mut sgn = 1.0_f64;
-                                    if orig_dz < 0.0_f64 {
-                                        sgn = 0.0_f64 - 1.0_f64;
-                                    }
-                                    npz_ = mu_p * sgn;
-                                }
-                                let nrm_p = (npx_ * npx_ + npy_ * npy_ + npz_ * npz_).sqrt();
-                                if nrm_p > 0.0_f64 {
-                                    dx = npx_ / nrm_p;
-                                    dy = npy_ / nrm_p;
-                                    dz = npz_ / nrm_p;
-                                }
-
-                                // Inline positron TTB -- same structure
-                                // as the electron block above but
-                                // reads the `ttb_positron_*` tables.
-                                let electron_ke = e_positron;
-                                if electron_ke > photon_cutoff
-                                    && ttb_has_data[mat_idx as usize] == 1u32
-                                    && n_ttb_e >= 2u32
-                                    && current_depth < 3u32
-                                {
-                                    let banked = bank_ttb_photons(
-                                        state,
-                                        electron_ke,
-                                        photon_cutoff,
-                                        mat_idx,
-                                        n_ttb_e,
-                                        ttb_e_grid_log,
-                                        ttb_positron_yield,
-                                        ttb_positron_pdf,
-                                        ttb_positron_cdf,
-                                        px,
-                                        py,
-                                        pz,
-                                        dx,
-                                        dy,
-                                        dz,
-                                        weight,
-                                        current_depth,
-                                        &mut stack_e,
-                                        &mut stack_dx,
-                                        &mut stack_dy,
-                                        &mut stack_dz,
-                                        &mut stack_px,
-                                        &mut stack_py,
-                                        &mut stack_pz,
-                                        &mut stack_depth,
-                                        &mut stack_w,
-                                        stack_size,
-                                    );
-                                    state = banked.state;
-                                    stack_size = banked.stack_size;
-                                }
-                            }
-                            // ---- end positron TTB ----
-                        }
-
-                        // Emit two 511 keV annihilation photons
-                        // back-to-back. (Secondary emission like this is
-                        // why the kernel is not bit-reproducible run-to-run
-                        // -- see the "Reproducibility" note at the module
-                        // head.) Direction is sampled isotropic
-                        // -- the e+ slows to ~rest before annihilating
-                        // (a CPU approximation we mirror here). The
-                        // pair has space for two pushes if the stack
-                        // has room; otherwise they're dropped, same
-                        // soft cap as the rest of the cascade.
-                        {
-                            let d_th = crate::common::pcg32::pcg_next(state);
-                            let r_th = d_th.rand;
-                            state = d_th.state;
-                            let xi_mu_ann =
-                                (r_th as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-                            let mu_ann = 2.0_f64 * xi_mu_ann - 1.0_f64;
-
-                            let d_ph = crate::common::pcg32::pcg_next(state);
-                            let r_ph = d_ph.rand;
-                            state = d_ph.state;
-                            let xi_ph_ann =
-                                (r_ph as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-                            let phi_ann = xi_ph_ann * std::f64::consts::TAU;
-                            let sin_phi_ann = sin_f64(phi_ann);
-                            let cos_phi_ann = cos_f64(phi_ann);
-                            let sin_th_ann = (1.0_f64 - mu_ann * mu_ann).max(0.0_f64).sqrt();
-                            let ann_dx = sin_th_ann * cos_phi_ann;
-                            let ann_dy = sin_th_ann * sin_phi_ann;
-                            let ann_dz = mu_ann;
-
-                            // First annihilation photon.
-                            if stack_size < PHOTON_CASCADE_STACK_CAP {
-                                stack_e[stack_size as usize] = MASS_ELECTRON_EV;
-                                stack_dx[stack_size as usize] = ann_dx;
-                                stack_dy[stack_size as usize] = ann_dy;
-                                stack_dz[stack_size as usize] = ann_dz;
-                                stack_px[stack_size as usize] = px;
-                                stack_py[stack_size as usize] = py;
-                                stack_pz[stack_size as usize] = pz;
-                                stack_depth[stack_size as usize] = current_depth + 1u32;
-                                stack_w[stack_size as usize] = weight;
-                                stack_size += 1u32;
-                            }
-                            // Second annihilation photon, opposite direction.
-                            if stack_size < PHOTON_CASCADE_STACK_CAP {
-                                stack_e[stack_size as usize] = MASS_ELECTRON_EV;
-                                stack_dx[stack_size as usize] = 0.0_f64 - ann_dx;
-                                stack_dy[stack_size as usize] = 0.0_f64 - ann_dy;
-                                stack_dz[stack_size as usize] = 0.0_f64 - ann_dz;
-                                stack_px[stack_size as usize] = px;
-                                stack_py[stack_size as usize] = py;
-                                stack_pz[stack_size as usize] = pz;
-                                stack_depth[stack_size as usize] = current_depth + 1u32;
-                                stack_w[stack_size as usize] = weight;
-                                stack_size += 1u32;
-                            }
-                        }
-
+                        pair_production(&photon, &pair, &ttb, &mut stack);
                         alive = 0u32;
                     } else if rxn_kind == 1u32 {
-                        // Compton (incoherent) -- Kahn's method for
-                        // Klein-Nishina. Loop with up to 32 iterations.
-                        // Save incident energy so we can compute the
-                        // recoil-electron kinetic energy after sampling
-                        // for the TTB photon-secondary loop below.
-                        let e_in_compton = energy;
-                        let alpha = energy / MASS_ELECTRON_EV;
-                        let mut alpha_out = alpha;
-                        let mut mu = 1.0_f64;
-                        let mut accepted = 0u32;
-                        let mut k_iter = 0u32;
-
-                        // Pre-compute S(x_max, Z) once for this Compton
-                        // event. x_max = (m_e/hc) · α corresponds to
-                        // μ = -1 (back-scatter, max momentum transfer).
-                        // The kernel evaluates the Tabulated1D linearly
-                        // -- matches CPU `Tabulated1D::evaluate` for
-                        // the lin-lin interpolation that ENDF/B incoherent
-                        // form factors use.
-                        // Incoherent form factor keyed by the per-collision-
-                        // selected element slab.
-                        let iff_n_pts = iff_n_points[elem_slab as usize];
-                        let iff_has = iff_has_data[elem_slab as usize];
-                        let iff_off = elem_slab * IFF_MAX_POINTS;
-                        let x_max_iff = MASS_ELECTRON_EV / PLANCK_C_EVA * alpha;
-                        // S(x_max) via the shared `incoherent_s_at` lookup
-                        // (single source of truth, unit-tested against the CPU
-                        // `incoherent_form_factor.evaluate`). The `else` arm is
-                        // a runtime-1.0 sentinel; `iff_has == 0` makes the
-                        // rejection below skip regardless.
-                        let s_max_iff = if iff_has == 1u32 && iff_n_pts >= 2u32 {
-                            incoherent_s_at(x_max_iff, iff_off, iff_n_pts, iff_x, iff_s)
-                        } else {
-                            x_max_iff * 0.0_f64 + 1.0_f64
-                        };
-
-                        while k_iter < 32u32 && accepted == 0u32 {
-                            // One free-electron Klein-Nishina proposal via the
-                            // shared `compton_kahn_propose` helper -- the
-                            // single source of truth, unit-tested against the
-                            // CPU `klein_nishina` in `compton_scatter.rs`. One
-                            // call is one rejection iteration: 3 draws, one
-                            // branch, one accept test.
-                            let p = compton_kahn_propose(state, alpha);
-                            state = p.state;
-                            if p.accepted == 1u32 {
-                                alpha_out = p.alpha_out;
-                                mu = p.mu;
-                                accepted = 1u32;
-                            }
-                            // Form-factor rejection -- when a Kahn
-                            // sample was accepted above and the
-                            // material has S(x, Z) tables loaded,
-                            // multiply the acceptance with
-                            // S(x_μ)/S(x_max). Implemented as a
-                            // post-accept rejection: re-enter the
-                            // loop (fresh Kahn sample) on reject.
-                            if accepted == 1u32
-                                && iff_has == 1u32
-                                && iff_n_pts >= 2u32
-                                && s_max_iff > 0.0_f64
-                            {
-                                // Momentum transfer at the sampled μ.
-                                // mu can be slightly outside [-1, 1]
-                                // due to numerical roundoff in the
-                                // Kahn formulas; clamp via .max(0.0).
-                                let one_minus_mu_iff = (1.0 - mu).max(0.0);
-                                let x_iff = MASS_ELECTRON_EV / PLANCK_C_EVA
-                                    * alpha
-                                    * (0.5 * one_minus_mu_iff).sqrt();
-                                // S(x) via the shared `incoherent_s_at` lookup.
-                                let s_at_x =
-                                    incoherent_s_at(x_iff, iff_off, iff_n_pts, iff_x, iff_s);
-                                let d_xi_ff = crate::common::pcg32::draw_uniform(state);
-                                state = d_xi_ff.state;
-                                let xi_ff = d_xi_ff.xi;
-                                if xi_ff >= s_at_x / s_max_iff {
-                                    // Form factor rejects: continue
-                                    // Kahn loop.
-                                    accepted = 0u32;
-                                }
-                            }
-                            k_iter += 1u32;
-                        }
-                        if accepted == 1u32 {
-                            if mu < -1.0 {
-                                mu = -1.0;
-                            }
-                            if mu > 1.0 {
-                                mu = 1.0;
-                            }
-                            // Sample one phi shared between photon (rotated
-                            // by phi+π) and the kinematic electron direction
-                            // (rotated by phi). Matches CPU exactly
-                            // (model.rs:466-497).
-                            let d_phi = crate::common::pcg32::draw_uniform(state);
-                            state = d_phi.state;
-                            let xi_phi = d_phi.xi;
-                            let phi = xi_phi * std::f64::consts::TAU;
-                            let phi_photon = phi + std::f64::consts::PI;
-                            let cos_phi = cos_f64(phi_photon);
-                            let sin_phi = sin_f64(phi_photon);
-                            let sqrt_1_mu2 = (1.0 - mu * mu).max(0.0).sqrt();
-                            // Save pre-scatter direction so the Compton recoil
-                            // TTB below can rotate it by (mu_electron, phi)
-                            // for the brem photons (CPU model.rs:481-487
-                            // / 558-560: brem inherits the electron's
-                            // momentum direction, not the scattered photon's).
-                            let dx_in_compton = dx;
-                            let dy_in_compton = dy;
-                            let dz_in_compton = dz;
-                            // Kinematic mu_electron from energy-momentum
-                            // conservation. alpha_out here is the KN value
-                            // (pre-Doppler) -- matches CPU's mu_electron at
-                            // model.rs:472-479. Stored for the recoil TTB
-                            // direction rotation below.
-                            let denom_kine = (alpha * alpha + alpha_out * alpha_out
-                                - 2.0 * alpha * alpha_out * mu)
-                                .max(0.0_f64)
-                                .sqrt();
-                            let mu_electron_compton = if denom_kine > 1e-30_f64 {
-                                let cosp = (alpha - alpha_out * mu) / denom_kine;
-                                cosp.max(0.0_f64 - 1.0_f64).min(1.0_f64)
-                            } else {
-                                alpha * 0.0_f64 + 1.0_f64
-                            };
-                            // Rotate photon direction by (mu, phi + π) --
-                            // CPU uses the π offset so the photon and
-                            // electron straddle the incoming axis (momentum
-                            // conservation lives in the plane containing
-                            // both).
-                            let dz_abs_sq = dz * dz;
-                            let denom_dz = (1.0 - dz_abs_sq).max(0.0).sqrt();
-                            let mut new_dx = 0.0_f64;
-                            let mut new_dy = 0.0_f64;
-                            let mut new_dz = 0.0_f64;
-                            if denom_dz > 1e-12 {
-                                new_dx = mu * dx
-                                    + sqrt_1_mu2 * (dx * dz * cos_phi - dy * sin_phi) / denom_dz;
-                                new_dy = mu * dy
-                                    + sqrt_1_mu2 * (dy * dz * cos_phi + dx * sin_phi) / denom_dz;
-                                new_dz = mu * dz - sqrt_1_mu2 * denom_dz * cos_phi;
-                            } else {
-                                // Polar-axis fallback.
-                                new_dx = sqrt_1_mu2 * cos_phi;
-                                new_dy = sqrt_1_mu2 * sin_phi;
-                                let mut sign_dz = 1.0_f64;
-                                if dz < 0.0 {
-                                    sign_dz = -1.0;
-                                }
-                                new_dz = mu * sign_dz;
-                            }
-                            // Renormalise to guard against drift.
-                            let nrm = (new_dx * new_dx + new_dy * new_dy + new_dz * new_dz).sqrt();
-                            if nrm > 0.0 {
-                                dx = new_dx / nrm;
-                                dy = new_dy / nrm;
-                                dz = new_dz / nrm;
-                            }
-                            // Rotate incoming direction by
-                            // (mu_electron, phi) to get the electron
-                            // direction the brem cascade inherits.
-                            let cos_phi_e = cos_f64(phi);
-                            let sin_phi_e = sin_f64(phi);
-                            let sqrt_1_me2 = (1.0 - mu_electron_compton * mu_electron_compton)
-                                .max(0.0)
-                                .sqrt();
-                            let denom_dz_e = (1.0 - dz_in_compton * dz_in_compton).max(0.0).sqrt();
-                            let mut e_dx_compton = dx_in_compton * 0.0_f64;
-                            let mut e_dy_compton = dy_in_compton * 0.0_f64;
-                            let mut e_dz_compton = dz_in_compton * 0.0_f64;
-                            if denom_dz_e > 1e-12 {
-                                e_dx_compton = mu_electron_compton * dx_in_compton
-                                    + sqrt_1_me2
-                                        * (dx_in_compton * dz_in_compton * cos_phi_e
-                                            - dy_in_compton * sin_phi_e)
-                                        / denom_dz_e;
-                                e_dy_compton = mu_electron_compton * dy_in_compton
-                                    + sqrt_1_me2
-                                        * (dy_in_compton * dz_in_compton * cos_phi_e
-                                            + dx_in_compton * sin_phi_e)
-                                        / denom_dz_e;
-                                e_dz_compton = mu_electron_compton * dz_in_compton
-                                    - sqrt_1_me2 * denom_dz_e * cos_phi_e;
-                            } else {
-                                e_dx_compton = sqrt_1_me2 * cos_phi_e;
-                                e_dy_compton = sqrt_1_me2 * sin_phi_e;
-                                let mut sign_dz = 1.0_f64;
-                                if dz_in_compton < 0.0_f64 {
-                                    sign_dz = 0.0_f64 - 1.0_f64;
-                                }
-                                e_dz_compton = mu_electron_compton * sign_dz;
-                            }
-                            let nrm_e = (e_dx_compton * e_dx_compton
-                                + e_dy_compton * e_dy_compton
-                                + e_dz_compton * e_dz_compton)
-                                .sqrt();
-                            if nrm_e > 0.0_f64 {
-                                e_dx_compton = e_dx_compton / nrm_e;
-                                e_dy_compton = e_dy_compton / nrm_e;
-                                e_dz_compton = e_dz_compton / nrm_e;
-                            }
-
-                            // ---------- Compton Doppler broadening ----------
-                            // Shared `compton_doppler_sample` helper -- single
-                            // source of truth, tested against the CPU
-                            // `compton_doppler` distribution. Same algorithm
-                            // (Kaltiaisenaho); returns
-                            // e_out_kn when no shell is accessible.
-                            let e_out_kn = alpha_out * MASS_ELECTRON_EV;
-                            // Doppler profiles keyed by the per-collision-
-                            // selected element slab.
-                            let ds = compton_doppler_sample(
-                                state,
-                                e_in_compton,
-                                mu,
-                                e_out_kn,
-                                elem_slab,
-                                dop_n_shells,
-                                dop_has_data,
-                                dop_pz_grid,
-                                dop_electron_pdf,
-                                dop_binding_energy,
-                                dop_profile_pdf,
-                                dop_profile_cdf,
-                                dop_tail_slope,
-                                dop_negative_mass,
-                            );
-                            state = ds.state;
-                            let e_out_final = ds.e_out;
-
-                            // Atomic relaxation of the Compton-ionized shell.
-                            // The event ionizes the shell sampled from
-                            // `dop_electron_pdf` (returned as `ds.shell`); the
-                            // atom relaxes and emits fluorescence x-rays that
-                            // must be banked + transported, exactly as the CPU
-                            // `photon_incoherent` does
-                            // (crates/yamc/src/transport/photon.rs). Without
-                            // this the GPU low-energy photon spectrum was
-                            // missing Compton-ionization fluorescence lines.
-                            // Mirrors the photoelectric branch's
-                            // register-based hole0..hole3 cascade (NOT an
-                            // Array -- avoids the RADV codegen quirk noted
-                            // there) and reuses the SHARED cascade stack.
-                            // Auger-electron TTB is a soft secondary and is
-                            // deferred; the radiative x-rays are the
-                            // spectrum-defining signal. No incident-energy
-                            // guard: the CPU relaxes on every Compton event
-                            // (its `energy + binding` argument defeats the
-                            // relaxation guard), so the GPU does too.
-                            {
-                                let ar_has = ar_has_data[elem_slab as usize];
-                                let ar_ns = ar_n_shells[elem_slab as usize];
-                                if ds.shell < DOP_MAX_SHELLS && ar_has == 1u32 {
-                                    // The ionized Compton (n, l) shell maps to one
-                                    // or two (n, l, j) subshells; sample which one
-                                    // took the vacancy, weighted by occupancy
-                                    // (`dop_subshell_w0`), matching the CPU.
-                                    let dop_base = (elem_slab * DOP_MAX_SHELLS + ds.shell) as usize;
-                                    let relax_cnt = dop_subshell_cnt[dop_base];
-                                    let mut i_relax = 4_294_967_295u32;
-                                    if relax_cnt > 0u32 {
-                                        let mut slot = 0u32;
-                                        if relax_cnt >= 2u32 {
-                                            let d_relax = crate::common::pcg32::pcg_next(state);
-                                            state = d_relax.state;
-                                            let xi_relax = (d_relax.rand as f64 + 1.0_f64)
-                                                * (1.0_f64 / 4_294_967_297.0_f64);
-                                            if xi_relax >= dop_subshell_w0[dop_base] {
-                                                slot = 1u32;
-                                            }
-                                        }
-                                        i_relax = dop_subshell_idx
-                                            [(dop_base as u32 * DOP_MAX_RELAX + slot) as usize];
-                                    }
-                                    if i_relax != 4_294_967_295u32 && i_relax < ar_ns {
-                                        // Full vacancy-tree cascade, mirroring CPU
-                                        // `atomic_relaxation` and the photoelectric
-                                        // branch: the `ar_holes` stack follows both
-                                        // primary and secondary (Auger) vacancies,
-                                        // emitting every fluorescent x-ray + the
-                                        // no-transition binding-energy photon. The
-                                        // Auger *electron's* TTB is deferred on the
-                                        // Compton branch (soft secondary), but the
-                                        // Auger vacancy's own fluorescence cascade
-                                        // is followed. `cascade_iter` bounds the
-                                        // loop trip count for SPIRV.
-                                        ar_holes[0] = i_relax;
-                                        let mut n_holes = 1u32;
-                                        let mut cascade_iter = 0u32;
-                                        while n_holes > 0u32 && cascade_iter < 64u32 {
-                                            cascade_iter += 1u32;
-                                            n_holes -= 1u32;
-                                            let i_hole = ar_holes[n_holes as usize];
-                                            if i_hole != 4_294_967_295u32 && i_hole < ar_ns {
-                                                let ns_idx = elem_slab * ar_shell_stride + i_hole;
-                                                let n_trans_s = ar_n_trans[ns_idx as usize];
-                                                let be_hole = ar_binding_energy[ns_idx as usize];
-                                                // Only what transport can see, as in
-                                                // the photoelectric branch: `emit` is
-                                                // 1 when this hop emits a photon of
-                                                // `emit_e`.
-                                                let mut emit = 0u32;
-                                                let mut emit_e = energy * 0.0_f64;
-                                                if be_hole >= photon_cutoff {
-                                                    if n_trans_s > 0u32 {
-                                                        let t_off = ns_idx * ar_trans_stride;
-                                                        let rt = sample_relax_transition(
-                                                            state,
-                                                            t_off,
-                                                            n_trans_s,
-                                                            ar_trans_cum_prob,
-                                                            ar_trans_primary,
-                                                            ar_trans_secondary,
-                                                            ar_trans_energy,
-                                                        );
-                                                        state = rt.state;
-                                                        let primary = rt.primary;
-                                                        let secondary = rt.secondary;
-                                                        let e_trans = rt.energy;
-                                                        // The electron that filled the hole
-                                                        // leaves a vacancy.
-                                                        if primary != 4_294_967_295u32
-                                                            && primary < ar_ns
-                                                            && n_holes < 8u32
-                                                        {
-                                                            ar_holes[n_holes as usize] = primary;
-                                                            n_holes += 1u32;
-                                                        }
-                                                        if secondary == 4_294_967_295u32 {
-                                                            // Radiative: a fluorescent x-ray.
-                                                            if e_trans >= photon_cutoff {
-                                                                emit = 1u32;
-                                                                emit_e = e_trans;
-                                                            }
-                                                        } else if secondary < ar_ns
-                                                            && n_holes < 8u32
-                                                        {
-                                                            // Non-radiative: follow the
-                                                            // Auger vacancy's cascade.
-                                                            ar_holes[n_holes as usize] = secondary;
-                                                            n_holes += 1u32;
-                                                        }
-                                                    } else {
-                                                        // No transition data: a photon at
-                                                        // the shell's binding energy (CPU
-                                                        // `atomic_relaxation`).
-                                                        emit = 1u32;
-                                                        emit_e = be_hole;
-                                                    }
-                                                }
-                                                if emit == 1u32 {
-                                                    // One isotropic direction per emission.
-                                                    let d_mu_iso =
-                                                        crate::common::pcg32::pcg_next(state);
-                                                    let r_mu_iso = d_mu_iso.rand;
-                                                    state = d_mu_iso.state;
-                                                    let xi_mu_iso = (r_mu_iso as f64 + 1.0_f64)
-                                                        * (1.0_f64 / 4_294_967_297.0_f64);
-                                                    let mu_iso = 2.0_f64 * xi_mu_iso - 1.0_f64;
-                                                    let d_ph_iso =
-                                                        crate::common::pcg32::pcg_next(state);
-                                                    let r_ph_iso = d_ph_iso.rand;
-                                                    state = d_ph_iso.state;
-                                                    let xi_ph_iso = (r_ph_iso as f64 + 1.0_f64)
-                                                        * (1.0_f64 / 4_294_967_297.0_f64);
-                                                    let phi_iso = xi_ph_iso * std::f64::consts::TAU;
-                                                    let sin_th_iso = (1.0_f64 - mu_iso * mu_iso)
-                                                        .max(0.0_f64)
-                                                        .sqrt();
-                                                    let iso_dx = sin_th_iso * cos_f64(phi_iso);
-                                                    let iso_dy = sin_th_iso * sin_f64(phi_iso);
-                                                    let iso_dz = mu_iso;
-                                                    if emit_e > photon_cutoff
-                                                        && stack_size < PHOTON_CASCADE_STACK_CAP
-                                                    {
-                                                        stack_e[stack_size as usize] = emit_e;
-                                                        stack_dx[stack_size as usize] = iso_dx;
-                                                        stack_dy[stack_size as usize] = iso_dy;
-                                                        stack_dz[stack_size as usize] = iso_dz;
-                                                        stack_px[stack_size as usize] = px;
-                                                        stack_py[stack_size as usize] = py;
-                                                        stack_pz[stack_size as usize] = pz;
-                                                        stack_depth[stack_size as usize] =
-                                                            current_depth + 1u32;
-                                                        stack_w[stack_size as usize] = weight;
-                                                        stack_size += 1u32;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Commit the scattered photon energy.
-                            // Without this assignment the photon
-                            // continues at its pre-collision energy
-                            // (analog Compton "scatter" with no
-                            // energy loss). Symptom: σ_coh / σ_pe
-                            // tallies, both of which rise sharply at
-                            // lower photon energies, undershoot CPU
-                            // by 3-10× because GPU photons never
-                            // visit the low-E regime even though the
-                            // Klein-Nishina + Doppler branch computed
-                            // the correct E_out into `e_out_final`.
-                            energy = e_out_final;
-
-                            // -------- TTB sampling (Compton recoil) --------
-                            // Convert the recoil electron's kinetic energy
-                            // to bremsstrahlung photons, queued onto the
-                            // per-thread stack. They take the recoil
-                            // electron's direction and the collision
-                            // position. Mirrors the logic in
-                            // `yamc/src/bremsstrahlung.rs::thick_target_bremsstrahlung`.
-                            let electron_ke = e_in_compton - energy;
-                            // Cap cascade at depth 3 -- primary + two
-                            // generations of cascade photons trigger
-                            // TTB. Bounds the cascade so per-thread
-                            // stack (capacity 4) cannot overflow and
-                            // low-E flux does not grow unboundedly.
-                            if electron_ke > photon_cutoff
-                                && ttb_has_data[mat_idx as usize] == 1u32
-                                && n_ttb_e >= 2u32
-                                && current_depth < 3u32
-                            {
-                                let banked = bank_ttb_photons(
-                                    state,
-                                    electron_ke,
-                                    photon_cutoff,
-                                    mat_idx,
-                                    n_ttb_e,
-                                    ttb_e_grid_log,
-                                    ttb_electron_yield,
-                                    ttb_electron_pdf,
-                                    ttb_electron_cdf,
-                                    px,
-                                    py,
-                                    pz,
-                                    e_dx_compton,
-                                    e_dy_compton,
-                                    e_dz_compton,
-                                    weight,
-                                    current_depth,
-                                    &mut stack_e,
-                                    &mut stack_dx,
-                                    &mut stack_dy,
-                                    &mut stack_dz,
-                                    &mut stack_px,
-                                    &mut stack_py,
-                                    &mut stack_pz,
-                                    &mut stack_depth,
-                                    &mut stack_w,
-                                    stack_size,
-                                );
-                                state = banked.state;
-                                stack_size = banked.stack_size;
-                            }
-                            // ----------- end TTB sampling -----------
-                        } else {
-                            // Rejection sampler timed out -- terminate.
-                            alive = 0u32;
-                        }
+                        let out = compton(&photon, &iff, &dop, &ar, &ttb, run_params, &mut stack);
+                        energy = out.energy;
+                        dx = out.dx;
+                        dy = out.dy;
+                        dz = out.dz;
+                        alive = out.alive;
                     } else {
-                        // Rayleigh (coherent) -- inverse CDF on the
-                        // integrated coherent form factor. Then
-                        // μ = 1 − 2·x²/x²_max, with a Klein-Nishina-
-                        // style angular acceptance 0.5·(1+μ²). Form factor
-                        // keyed by the per-collision-selected element slab.
-                        let n_ff = rayleigh_n_points[elem_slab as usize];
-                        let max_ff_rt = 64u32;
-                        let ff_off = elem_slab * max_ff_rt;
-                        let mut accepted = 0u32;
-                        let mut mu = 1.0_f64;
-                        let mut k_iter = 0u32;
-                        while k_iter < 32u32 && accepted == 0u32 && n_ff >= 2u32 {
-                            // One Rayleigh angle proposal via the shared
-                            // `rayleigh_propose` helper -- single source of
-                            // truth, unit-tested against the CPU
-                            // `rayleigh_scatter`. One call is one
-                            // rejection iteration (2 draws).
-                            let p = rayleigh_propose(
-                                state,
-                                energy,
-                                ff_off,
-                                n_ff,
-                                max_ff_rt,
-                                rayleigh_x2,
-                                rayleigh_cdf,
-                            );
-                            state = p.state;
-                            if p.accepted == 1u32 {
-                                mu = p.mu;
-                                accepted = 1u32;
-                            }
-                            k_iter += 1u32;
-                        }
-                        if accepted == 1u32 {
-                            // Rotate direction by (mu, phi) -- same as
-                            // the Compton path.
-                            let d_phi = crate::common::pcg32::draw_uniform(state);
-                            state = d_phi.state;
-                            let xi_phi = d_phi.xi;
-                            let phi = xi_phi * std::f64::consts::TAU;
-                            let cos_phi = cos_f64(phi);
-                            let sin_phi = sin_f64(phi);
-                            let sqrt_1_mu2 = (1.0 - mu * mu).max(0.0).sqrt();
-                            let dz_abs_sq = dz * dz;
-                            let denom_dz = (1.0 - dz_abs_sq).max(0.0).sqrt();
-                            let mut new_dx = 0.0_f64;
-                            let mut new_dy = 0.0_f64;
-                            let mut new_dz = 0.0_f64;
-                            if denom_dz > 1e-12 {
-                                new_dx = mu * dx
-                                    + sqrt_1_mu2 * (dx * dz * cos_phi - dy * sin_phi) / denom_dz;
-                                new_dy = mu * dy
-                                    + sqrt_1_mu2 * (dy * dz * cos_phi + dx * sin_phi) / denom_dz;
-                                new_dz = mu * dz - sqrt_1_mu2 * denom_dz * cos_phi;
-                            } else {
-                                new_dx = sqrt_1_mu2 * cos_phi;
-                                new_dy = sqrt_1_mu2 * sin_phi;
-                                let mut sign_dz = 1.0_f64;
-                                if dz < 0.0 {
-                                    sign_dz = -1.0;
-                                }
-                                new_dz = mu * sign_dz;
-                            }
-                            let nrm = (new_dx * new_dx + new_dy * new_dy + new_dz * new_dz).sqrt();
-                            if nrm > 0.0 {
-                                dx = new_dx / nrm;
-                                dy = new_dy / nrm;
-                                dz = new_dz / nrm;
-                            }
-                        }
-                        // Rayleigh: photon energy unchanged regardless
-                        // of accept/reject (rejection-timeout case keeps
-                        // the photon alive at its current direction --
-                        // equivalent to a small bias toward forward-
-                        // scattering, but exceedingly rare).
+                        let out = rayleigh_scattering(&photon, &rayleigh);
+                        dx = out.dx;
+                        dy = out.dy;
+                        dz = out.dz;
                     }
+                    state = photon.rng.read();
 
                     // 8c. Analog photon-heating deposit for collision-estimator
                     // tallies. Mirrors the CPU's post-collision
@@ -2984,8 +860,8 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     // like the CPU. Same cell/parent/energy binning as 8a.
                     let mut banked_secondary_e = 0.0_f64;
                     let mut bs = heat_stack_start;
-                    while bs < stack_size {
-                        banked_secondary_e += stack_e[bs as usize];
+                    while bs < stack.len.read() {
+                        banked_secondary_e += stack.energy[bs as usize];
                         bs += 1u32;
                     }
                     let mut e_out_heat = 0.0_f64;
@@ -2995,166 +871,23 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     let heat_deposit = (heat_e_in - e_out_heat - banked_secondary_e) * weight;
                     if heat_deposit != 0.0_f64 {
                         let log_e_heat = ln_f64(heat_e_in);
-                        let mut th = 0u32;
-                        while th < n_tallies {
-                            let cell_bin_h = tally_cell_to_bin[(th * n_cells + cell) as usize];
-                            let in_tally_h = cell_bin_h != 4_294_967_295u32;
-                            let collision_tally_h = tally_is_collision[th as usize] == 1u32;
-                            // Heating / heating-local (MT 301 / 901) only.
-                            let mut is_heating_h = false;
-                            if tally_score_kinds[th as usize] == 3u32 {
-                                let mt_h = tally_score_data[th as usize];
-                                if mt_h == 301u32 || mt_h == 901u32 {
-                                    is_heating_h = true;
-                                }
-                            }
-                            // N1S parent-nuclide bin (same scan as block 8a).
-                            let n_parent_h = tally_n_parent[th as usize];
-                            let mut parent_bin_h = 0u32;
-                            let mut parent_ok_h = true;
-                            if n_parent_h > 1u32 {
-                                parent_ok_h = false;
-                                let p_off_h = tally_parent_offsets[th as usize];
-                                let mut pih = 0u32;
-                                while pih < n_parent_h {
-                                    if !parent_ok_h
-                                        && tally_parent_ids[(p_off_h + pih) as usize] == parent_id
-                                    {
-                                        parent_bin_h = pih;
-                                        parent_ok_h = true;
-                                    }
-                                    pih += 1u32;
-                                }
-                            }
-                            if in_tally_h && collision_tally_h && is_heating_h && parent_ok_h {
-                                let n_bins_h = tally_n_bins[th as usize];
-                                let edges_off_h = tally_edges_offsets[th as usize];
-                                let lo_edge_h = tally_log_edges[edges_off_h as usize];
-                                let hi_edge_h = tally_log_edges[(edges_off_h + n_bins_h) as usize];
-                                let in_range_h = log_e_heat >= lo_edge_h && log_e_heat <= hi_edge_h;
-                                let mut lo_h = 0u32;
-                                let mut hi_h = n_bins_h;
-                                let mut iter_h = 0u32;
-                                while iter_h < 16u32 && lo_h + 1u32 < hi_h {
-                                    let mid_h: u32 = (lo_h + hi_h) / 2u32;
-                                    let mid_edge_h =
-                                        tally_log_edges[(edges_off_h + mid_h) as usize];
-                                    if log_e_heat <= mid_edge_h {
-                                        hi_h = mid_h;
-                                    } else {
-                                        lo_h = mid_h;
-                                    }
-                                    iter_h += 1u32;
-                                }
-                                let mut bin_h = lo_h;
-                                if bin_h >= n_bins_h {
-                                    bin_h = n_bins_h - 1u32;
-                                }
-                                // Energy function applied as both a gate and a
-                                // weight, matching the CPU's
-                                // `photon_heat_score_ev × ef_weight` arm in
-                                // `Tally::score_collision`.
-                                //
-                                // The analog deposit takes the energy function
-                                // but NOT weight/Sigma_t: it is already an eV
-                                // value. Off the table drops the whole event
-                                // (CPU `get_weight() == None` -> `return`),
-                                // hence the AND into `in_range_h` rather than a
-                                // zero score.
-                                //
-                                // `heat_e_in` is the pre-collision photon
-                                // energy, which is the same E the CPU passes to
-                                // `score_collision` and the same E the energy
-                                // filter binned on.
-                                let ef_lo_h = tally_efunc_offsets[th as usize];
-                                let ef_hi_h = tally_efunc_offsets[(th + 1u32) as usize];
-                                let mut ef_in_range_h = true;
-                                let mut ef_weight_h = 1.0f64;
-                                if ef_hi_h > ef_lo_h {
-                                    let n_ef_h = tally_efunc_params[ef_lo_h as usize] as u32;
-                                    let e_first_h = tally_efunc_params[(ef_lo_h + 2u32) as usize];
-                                    let e_last_h =
-                                        tally_efunc_params[(ef_lo_h + n_ef_h + 1u32) as usize];
-                                    if heat_e_in < e_first_h || heat_e_in > e_last_h {
-                                        ef_in_range_h = false;
-                                    } else {
-                                        ef_weight_h = energy_function_weight_kernel(
-                                            tally_efunc_params,
-                                            ef_lo_h,
-                                            heat_e_in,
-                                        );
-                                    }
-                                }
-                                // Weighted once, here, so every accumulation
-                                // path below scores the same value: the
-                                // fixed-point atomic path AND the per-history
-                                // variance path, which accumulates the raw f64
-                                // rather than `bits_h` and would otherwise drop
-                                // the weighting.
-                                let heat_scored_h = heat_deposit * ef_weight_h;
-                                let scale_h = tally_fixed_point_scales[th as usize];
-                                let scaled_h = (heat_scored_h * scale_h + 0.5) as i64;
-                                let bits_h = u64::reinterpret(scaled_h);
-                                let out_off_h = tally_out_offsets[th as usize];
-                                let cpe_h =
-                                    (cell_bin_h * n_parent_h + parent_bin_h) * n_bins_h + bin_h;
-                                let tally_idx_h = out_off_h + cpe_h;
-                                if in_range_h && ef_in_range_h {
-                                    if mesh_direct {
-                                        // The analog heating deposit lands
-                                        // in the voxel holding the collision point.
-                                        if tally_mesh_kind[th as usize] == 0u32 {
-                                            src_acc[src_base + tally_idx_h as usize]
-                                                .fetch_add(bits_h);
-                                        } else {
-                                            let n_mesh_h = tally_n_mesh[th as usize];
-                                            let mo_h = tally_mesh_params_offsets[th as usize];
-                                            // Cylindrical (kind 3) vs rectangular
-                                            // (1/2) point binning.
-                                            let voxel_h = if tally_mesh_kind[th as usize] == 3u32 {
-                                                cyl_mesh_bin_at_kernel(
-                                                    tally_mesh_params,
-                                                    mo_h,
-                                                    px,
-                                                    py,
-                                                    pz,
-                                                )
-                                            } else {
-                                                rect_mesh_bin_at_kernel(
-                                                    tally_mesh_params,
-                                                    mo_h,
-                                                    px,
-                                                    py,
-                                                    pz,
-                                                )
-                                            };
-                                            if voxel_h != 4_294_967_295u32 {
-                                                let base_h = out_off_h + cpe_h * n_mesh_h;
-                                                src_acc[src_base + (base_h + voxel_h) as usize]
-                                                    .fetch_add(bits_h);
-                                            }
-                                        }
-                                    } else if per_history_var {
-                                        let touched = add_to_history(
-                                            &mut th_bin,
-                                            &mut th_val,
-                                            spill_bin,
-                                            spill_val,
-                                            spill_base,
-                                            th_count,
-                                            spill_count,
-                                            tally_idx_h,
-                                            heat_scored_h,
-                                        );
-                                        th_count = touched.listed;
-                                        spill_count = touched.spilled;
-                                    } else {
-                                        tally_out[tally_idx_h as usize].fetch_add(bits_h);
-                                    }
-                                }
-                            }
-                            th += 1u32;
-                        }
+                        score_deposit(
+                            &tallies,
+                            &parents,
+                            n_cells,
+                            cell,
+                            parent_id,
+                            px,
+                            py,
+                            pz,
+                            heat_e_in,
+                            log_e_heat,
+                            heat_deposit,
+                            &mut scores,
+                            &mut history,
+                            mesh_direct,
+                            per_history_var,
+                        );
                     }
                 } else if !window_stop {
                     // Surface currents score the crossing BEFORE the vacuum kill,
@@ -3166,8 +899,9 @@ pub(super) fn multi_cell_photon_transport_kernel(
                     // the CPU scores with. One crossing per step, so an entry
                     // touches at most one bin per step (the spill bound holds).
                     if surface_tallies {
-                        let touched = score_surface_crossing(
-                            n_tallies,
+                        score_surface_crossing(
+                            &geometry,
+                            &tallies,
                             winner_surface,
                             px,
                             py,
@@ -3178,43 +912,21 @@ pub(super) fn multi_cell_photon_transport_kernel(
                             energy,
                             log_e,
                             weight,
-                            surface_types,
-                            surface_params,
-                            tally_surface_to_bin,
-                            tally_is_collision,
-                            tally_n_bins,
-                            tally_edges_offsets,
-                            tally_log_edges,
-                            tally_score_data,
-                            tally_efunc_offsets,
-                            tally_efunc_params,
-                            tally_fixed_point_scales,
-                            tally_out_offsets,
-                            tally_out,
+                            &mut scores,
+                            &mut history,
                             mesh_direct,
-                            src_acc,
-                            src_base,
                             per_history_var,
-                            &mut th_bin,
-                            &mut th_val,
-                            spill_bin,
-                            spill_val,
-                            spill_base,
-                            th_count,
-                            spill_count,
                         );
-                        th_count = touched.listed;
-                        spill_count = touched.spilled;
                     }
                     // Surface crossing. Apply boundary semantics.
-                    let boundary = surface_boundaries[winner_surface as usize];
+                    let boundary = geometry.surface_boundaries[winner_surface as usize];
                     if boundary == BOUNDARY_VACUUM {
                         alive = 0u32;
                     }
                     // Nudge across so we don't re-find the same surface.
-                    px += dx * 1e-9_f64;
-                    py += dy * 1e-9_f64;
-                    pz += dz * 1e-9_f64;
+                    px += dx * REGION_CROSS_EPS;
+                    py += dy * REGION_CROSS_EPS;
+                    pz += dz * REGION_CROSS_EPS;
                     on_surface = winner_surface;
                     if ww_crossing != 0.0 {
                         ww_due = WW_DUE_SURFACE;
@@ -3231,205 +943,68 @@ pub(super) fn multi_cell_photon_transport_kernel(
         // Out of steps for this dispatch: keep everything the loop carries.
         let pf = ABSOLUTE_POS * PAUSE_F64S;
         let pu = ABSOLUTE_POS * PAUSE_U32S;
-        paused_f[pf + 0] = energy;
-        paused_f[pf + 1] = px;
-        paused_f[pf + 2] = py;
-        paused_f[pf + 3] = pz;
-        paused_f[pf + 4] = dx;
-        paused_f[pf + 5] = dy;
-        paused_f[pf + 6] = dz;
-        paused_f[pf + 7] = weight;
-        paused_u[pu] = (state & 0xFFFF_FFFF) as u32;
-        paused_u[pu + 1] = (state >> 32) as u32;
-        paused_u[pu + 2] = n_steps;
-        paused_u[pu + 3] = current_parent;
-        paused_u[pu + 4] = th_count;
-        paused_u[pu + 5] = spill_count;
-        paused_u[pu + 6] = stack_size;
-        paused_u[pu + 7] = current_depth;
-        paused_u[pu + 8] = ww_n;
-        paused_u[pu + 9] = walk_seed;
-        paused_u[pu + 10] = walk_copies;
-        paused_u[pu + 11] = ww_splits;
-        paused_u[pu + 12] = ww_made;
-        paused_u[pu + 13] = ww_due;
-        paused_u[pu + 14] = ww_due_bin;
-        paused_u[pu + 15] = last_cell;
-        paused_u[pu + 16] = step;
-        paused_u[pu + 17] = on_surface;
-        paused_u[pu + 18] = alive;
-        let mut i = 0u32;
-        while i < stack_size {
-            let e = i as usize;
-            paused_f[pf + 8 + e] = stack_e[e];
-            paused_f[pf + 24 + e] = stack_dx[e];
-            paused_f[pf + 40 + e] = stack_dy[e];
-            paused_f[pf + 56 + e] = stack_dz[e];
-            paused_f[pf + 72 + e] = stack_px[e];
-            paused_f[pf + 88 + e] = stack_py[e];
-            paused_f[pf + 104 + e] = stack_pz[e];
-            paused_f[pf + 120 + e] = stack_w[e];
-            paused_u[pu + 19 + e] = stack_depth[e];
-            i += 1u32;
-        }
+        paused.f64s[pf + 0] = energy;
+        paused.f64s[pf + 1] = px;
+        paused.f64s[pf + 2] = py;
+        paused.f64s[pf + 3] = pz;
+        paused.f64s[pf + 4] = dx;
+        paused.f64s[pf + 5] = dy;
+        paused.f64s[pf + 6] = dz;
+        paused.f64s[pf + 7] = weight;
+        paused.u32s[pu] = (state & 0xFFFF_FFFF) as u32;
+        paused.u32s[pu + 1] = (state >> 32) as u32;
+        paused.u32s[pu + 2] = n_steps;
+        paused.u32s[pu + 3] = current_parent;
+        pause_history(&history, &mut paused, pu + 4, pu + 131, pf + 264);
+        pause_secondaries(&stack, &mut paused, pu + 6, pu + 19, pf + 8);
+        paused.u32s[pu + 7] = current_depth;
+        paused.u32s[pu + 8] = ww_n;
+        paused.u32s[pu + 9] = walk_seed;
+        paused.u32s[pu + 10] = walk_copies;
+        paused.u32s[pu + 11] = ww_splits;
+        paused.u32s[pu + 12] = ww_made;
+        paused.u32s[pu + 13] = ww_due;
+        paused.u32s[pu + 14] = ww_due_bin;
+        paused.u32s[pu + 15] = last_cell;
+        paused.u32s[pu + 16] = step;
+        paused.u32s[pu + 17] = on_surface;
+        paused.u32s[pu + 18] = alive;
         let mut i = 0u32;
         while i < ww_n {
             let e = i as usize;
-            paused_f[pf + 136 + e] = ww_e[e];
-            paused_f[pf + 152 + e] = ww_px[e];
-            paused_f[pf + 168 + e] = ww_py[e];
-            paused_f[pf + 184 + e] = ww_pz[e];
-            paused_f[pf + 200 + e] = ww_dx[e];
-            paused_f[pf + 216 + e] = ww_dy[e];
-            paused_f[pf + 232 + e] = ww_dz[e];
-            paused_f[pf + 248 + e] = ww_w[e];
-            paused_u[pu + 35 + e] = ww_left[e];
-            paused_u[pu + 51 + e] = ww_seed[e];
-            paused_u[pu + 67 + e] = ww_first[e];
-            paused_u[pu + 83 + e] = ww_surface[e];
-            paused_u[pu + 99 + e] = ww_depth[e];
-            paused_u[pu + 115 + e] = ww_parent[e];
-            i += 1u32;
-        }
-        let mut i = 0u32;
-        while i < th_count {
-            let e = i as usize;
-            paused_f[pf + 264 + e] = th_val[e];
-            paused_u[pu + 131 + e] = th_bin[e];
+            paused.f64s[pf + 136 + e] = ww_e[e];
+            paused.f64s[pf + 152 + e] = ww_px[e];
+            paused.f64s[pf + 168 + e] = ww_py[e];
+            paused.f64s[pf + 184 + e] = ww_pz[e];
+            paused.f64s[pf + 200 + e] = ww_dx[e];
+            paused.f64s[pf + 216 + e] = ww_dy[e];
+            paused.f64s[pf + 232 + e] = ww_dz[e];
+            paused.f64s[pf + 248 + e] = ww_w[e];
+            paused.u32s[pu + 35 + e] = ww_left[e];
+            paused.u32s[pu + 51 + e] = ww_seed[e];
+            paused.u32s[pu + 67 + e] = ww_first[e];
+            paused.u32s[pu + 83 + e] = ww_surface[e];
+            paused.u32s[pu + 99 + e] = ww_depth[e];
+            paused.u32s[pu + 115 + e] = ww_parent[e];
             i += 1u32;
         }
         launch_range[2 + 2 * ABSOLUTE_POS] = crate::common::dispatch_slices::THREAD_PAUSED;
         terminate!();
     }
 
-    // Batch-free per-history / per-source variance flush,
-    // mirroring the neutron kernel. PerHistory: per-bin `sum` (first block of
-    // `tally_out`) + `sum_sq` (two-word second and third blocks,
-    // `crate::common::sum_sq::flush_square`). PerSource: per-bin `sum` into this
-    // history's source row of `src_acc` (`sum_sq` done host-side per source). The
-    // owning tally `t` is recovered from the flat bin index via
-    // `tally_out_offsets`.
     if per_history_var {
-        // Touched-list (registers).
-        let mut j = 0u32;
-        while j < th_count {
-            let idx = th_bin[j as usize];
-            let x = th_val[j as usize];
-            let mut t = 0u32;
-            let mut tt = 0u32;
-            while tt < n_tallies {
-                if idx >= tally_out_offsets[tt as usize] {
-                    t = tt;
-                }
-                tt += 1u32;
-            }
-            let s = tally_fixed_point_scales[t as usize];
-            let sx = x * s;
-            let sbits = if sx >= 0.0 {
-                (sx + 0.5) as i64
-            } else {
-                -((-sx + 0.5) as i64)
-            };
-            if per_source_var {
-                src_acc[src_base + idx as usize].fetch_add(u64::reinterpret(sbits));
-            } else {
-                let hrow = pos * n_tallies as usize + t as usize;
-                hist_tally_total[hrow] = hist_tally_total[hrow] + x;
-                tally_out[idx as usize].fetch_add(u64::reinterpret(sbits));
-                crate::common::sum_sq::flush_square(tally_out, idx, x, s);
-            }
-            j += 1u32;
-        }
-        // Spill (per-history global overflow, exact for any distinct-bin count).
-        let mut k = 0u32;
-        while k < spill_count {
-            let idx = spill_bin[spill_base + k as usize];
-            let x = spill_val[spill_base + k as usize];
-            let mut t = 0u32;
-            let mut tt = 0u32;
-            while tt < n_tallies {
-                if idx >= tally_out_offsets[tt as usize] {
-                    t = tt;
-                }
-                tt += 1u32;
-            }
-            let s = tally_fixed_point_scales[t as usize];
-            let sx = x * s;
-            let sbits = if sx >= 0.0 {
-                (sx + 0.5) as i64
-            } else {
-                -((-sx + 0.5) as i64)
-            };
-            if per_source_var {
-                src_acc[src_base + idx as usize].fetch_add(u64::reinterpret(sbits));
-            } else {
-                let hrow = pos * n_tallies as usize + t as usize;
-                hist_tally_total[hrow] = hist_tally_total[hrow] + x;
-                tally_out[idx as usize].fetch_add(u64::reinterpret(sbits));
-                crate::common::sum_sq::flush_square(tally_out, idx, x, s);
-            }
-            k += 1u32;
-        }
+        flush_history(&history, &tallies, &mut scores, pos, per_source_var);
     }
 
     // Queued secondaries the cap left untransported are a truncation of this
     // history too (the step budget is shared by the primary and its stack),
     // so report them as "did not finish" for the dispatch's cap check.
-    if stack_size > 0u32 || ww_n > 0u32 {
+    if stack.len.read() > 0u32 || ww_n > 0u32 {
         alive = 1u32;
     }
     if !resumable || alive == 1u32 {
-        out_alive[pos] = alive;
+        ends.alive[pos] = alive;
     }
-    out_n_steps[pos] = n_steps;
-    out_final_energy[pos] = energy;
-    let _ = exp_f64(0.0);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Sanity: `PHOTON_KERNEL_STORAGE_BUFFER_COUNT` must match the actual number
-    /// of read-only `&[...]` slice parameters in the
-    /// `multi_cell_photon_transport_kernel` `#[cube]` signature. If it drifts,
-    /// the descriptor-budget guard at the launcher boundary under-checks and the
-    /// kernel can bind more storage buffers than the adapter advertises --
-    /// silently aliasing bindings into garbage reads that look like physics bugs.
-    /// Mirrors the neutron `kernel_storage_buffer_count_matches_signature`; we
-    /// grep the source because the `#[cube]` macro hides the signature from
-    /// introspection. Immutable `&[` params are the read storage buffers; the
-    /// `&mut [` outputs do not contain `&[` and are excluded by convention.
-    #[test]
-    fn photon_kernel_storage_buffer_count_matches_signature() {
-        let src = include_str!("kernel.rs");
-        let mut in_kernel = false;
-        let mut count = 0u32;
-        for line in src.lines() {
-            if line.trim_start().starts_with("#[cube(launch)]") {
-                in_kernel = true;
-                continue;
-            }
-            if in_kernel {
-                if line.starts_with(") {") || line.starts_with(")\u{a0}{") {
-                    break;
-                }
-                let trimmed = line.trim_start();
-                if trimmed.starts_with("//") || trimmed.starts_with("///") {
-                    continue;
-                }
-                if line.contains("&[") {
-                    count += 1;
-                }
-            }
-        }
-        assert_eq!(
-            count, PHOTON_KERNEL_STORAGE_BUFFER_COUNT,
-            "found {count} `&[...]` slice parameters in the photon kernel \
-             signature, but PHOTON_KERNEL_STORAGE_BUFFER_COUNT is set to \
-             {PHOTON_KERNEL_STORAGE_BUFFER_COUNT}. Update the constant in \
-             lockstep with kernel-signature changes -- it gates the GPU \
-             descriptor-budget guard at the launcher boundary."
-        );
-    }
+    ends.n_steps[pos] = n_steps;
+    ends.final_energy[pos] = energy;
 }
