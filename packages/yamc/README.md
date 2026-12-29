@@ -19,44 +19,6 @@ downloads yamc itself and the nuclear data your materials need.
 pip install yamc
 ```
 
-```python
-import yamc
-
-# pick a neutron data library, downloaded on demand
-yamc.neutron_cross_section_data = "endf-b8.1"
-
-# make your own or use inbuilt material definitions
-steel = yamc.materials.pnnl.material("Steel, Stainless 316")
-breeder = yamc.Material(
-    composition={"Li": yamc.enriched(2.0, target="Li6", percent=60.0), "Si": 1.0, "O": 4.0},
-    density=2.4,
-)
-
-# build the geometry from surfaces and cells
-first_wall = yamc.Sphere(radius=100.0)
-blanket = yamc.Sphere(radius=101.0)
-outer = yamc.Sphere(radius=150.0, boundary="vacuum")
-plasma_cell = yamc.Cell(region=first_wall.below)
-wall_cell = yamc.Cell(region=first_wall.above & blanket.below, material=steel)
-blanket_cell = yamc.Cell(region=blanket.above & outer.below, material=breeder)
-geometry = yamc.Geometry([plasma_cell, wall_cell, blanket_cell])
-
-# a 14.06 MeV D-T fusion neutron point source
-source = yamc.NeutronSource(energy=14.06e6)
-
-# score tritium production in the blanket and heating in each cell
-tbr = yamc.Tally(scores=["H3-production"], cells=blanket_cell)
-heating = yamc.Tally(scores=["heating"], cells=[wall_cell, blanket_cell])
-
-# run on every CPU core until every tally bin passes its statistical checks
-model = yamc.Model(geometry=geometry, source=source, tallies=[tbr, heating])
-results = model.simulate_transport()
-
-# every result carries its statistical uncertainty
-print("TBR", results[tbr].mean, "+/-", results[tbr].standard_deviation)
-print("heating", results[heating].mean, "eV per source neutron")
-```
-
 ## What it solves
 
 Continuous-energy neutron and photon transport over CSG, CAD or mesh geometry,

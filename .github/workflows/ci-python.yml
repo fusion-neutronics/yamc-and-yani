@@ -11,8 +11,8 @@ on:
   # PR's branch is tested before it is retargeted at main.
   pull_request:
     # The docs sites under docs/yamc and docs/yani are built here against the
-    # wheels this run builds, and check_examples.py reads the package READMEs,
-    # so only the root README, the developer guide and the licences are prose
+    # wheels this run builds, and each package README ships in its wheel, so
+    # only the root README, the developer guide and the licences are prose
     # that nothing builds. Releases are not filtered.
     paths-ignore: ['*.md', 'docs/developer/**', 'LICENSE*']
   release:
