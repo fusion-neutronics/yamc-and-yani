@@ -462,7 +462,7 @@ fn delaunize_cavity(
                     recover_edge_by_flips(&mut dt, u, v);
                 }
             }
-            let _ = recover_face_by_diagonal_swap(&mut dt, rf[0], rf[1], rf[2], true)
+            let _ = recover_face_by_ring_flip(&mut dt, rf[0], rf[1], rf[2])
                 || recover_face_by_edge_flips(&mut dt, rf[0], rf[1], rf[2]);
         }
         if all_present {

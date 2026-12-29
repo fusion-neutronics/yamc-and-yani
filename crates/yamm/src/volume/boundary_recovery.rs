@@ -250,7 +250,7 @@ fn face_crosses_constraint(
 /// Eligibility guard for a candidate flip.
 ///
 /// `new_edge` is `Some((u, v))` for a 2-3 flip (the new shared edge);
-/// `new_face` is `Some([a, b, c])` for a 3-2 / 2-2 flip (the new shared
+/// `new_face` is `Some([a, b, c])` for a 3-2 flip (the new shared
 /// face). Returns `false` if the new element crosses the active constraint in
 /// its interior, `true` otherwise. `Constraint::None` is always eligible.
 fn check_flip_eligibility(
@@ -282,9 +282,8 @@ fn check_flip_eligibility(
 /// - Adjacency is symmetric (if tet A says neighbor on face F is tet B,
 ///   then B says its neighbor on the corresponding face is A)
 ///
-/// Issues are logged to stderr rather than panicking, since flip-based
-/// boundary recovery can leave transient adjacency inconsistencies that
-/// do not affect correctness of the final mesh.
+/// Issues are logged to stderr rather than panicking: recovery should leave
+/// none, but the final mesh is checked on its own and may still be right.
 #[cfg(debug_assertions)]
 fn debug_validate_tets(tets: &Delaunay3D) {
     let mut neg_vol_count = 0usize;
@@ -1179,181 +1178,6 @@ pub fn flip_3_to_2(
     Some([n1, n2])
 }
 
-/// Perform a 2-to-2 flip: swap the shared diagonal of a coplanar quad.
-///
-/// Given two tets T1 and T2 sharing triangular face F = (f0, f1, f2), with
-/// apices d (of T1) and e (of T2), the five-vertex region {f0,f1,f2,d,e} is a
-/// pyramid over a planar quadrilateral base whenever exactly one edge
-/// (f_i, f_j) of the shared face is coplanar with both apices d and e (i.e.
-/// `orient_3d(f_i, f_j, d, e) == 0`). In that case the base quad is split on
-/// the diagonal (f_i, f_j); swapping it to the diagonal (d, e) replaces the two
-/// tets with
-///   (f_k, f_i, d, e) and (f_k, f_j, d, e)
-/// (where f_k is the third shared-face vertex), which now share face
-/// (f_k, d, e). This is the degenerate limit of a 2-3 flip in which the third
-/// candidate tet (f_i, f_j, d, e) is flat - exactly the operation a cube's
-/// boundary quad needs when the Delaunay picked the opposite diagonal.
-///
-/// This is **transactional** and guarded by `constraint`: all new tets are
-/// validated for non-zero orientation and the new edge (d, e) + new face
-/// (f_k, d, e) are checked against the active constraint BEFORE any old tet is
-/// freed. On any rejection it is a true no-op returning `None`.
-///
-/// Returns the indices of the 2 new tets, or `None` if the configuration is
-/// not a coplanar-quad diagonal swap or the flip is constraint-ineligible.
-pub fn flip_2_to_2(
-    tets: &mut Delaunay3D,
-    t1: usize,
-    t2: usize,
-    constraint: &Constraint,
-) -> Option<[usize; 2]> {
-    if is_hull_tet(&tets.tets[t1]) || is_hull_tet(&tets.tets[t2]) {
-        return None;
-    }
-    let (fi1, fi2) = delaunay3d::shared_face_indices(&tets.tets[t1], &tets.tets[t2])?;
-
-    let shared_face = delaunay3d::opposite_face(tets.tets[t1].verts, fi1);
-    let f = [shared_face[0], shared_face[1], shared_face[2]];
-    let d = tets.tets[t1].verts[fi1]; // apex of T1 opposite F
-    let e = tets.tets[t2].verts[fi2]; // apex of T2 opposite F
-
-    let vd = tets.vertices[d];
-    let ve = tets.vertices[e];
-
-    // ── VALIDATION PHASE (no mutation) ──
-    // Identify the coplanar base diagonal: the unique shared-face edge (f_i,f_j)
-    // for which f_i, f_j, d, e are coplanar. The remaining vertex is f_k.
-    let edge_pairs = [(0usize, 1usize, 2usize), (1, 2, 0), (2, 0, 1)];
-    let mut chosen: Option<(usize, usize, usize)> = None; // (f_i, f_j, f_k)
-    for &(i, j, k) in &edge_pairs {
-        let o = orient_3d(tets.vertices[f[i]], tets.vertices[f[j]], vd, ve);
-        if o == 0.0 {
-            if chosen.is_some() {
-                // More than one coplanar edge ⇒ the whole region is degenerate;
-                // not a clean 2-2 diagonal swap.
-                return None;
-            }
-            chosen = Some((f[i], f[j], f[k]));
-        }
-    }
-    let (f_i, f_j, f_k) = chosen?;
-
-    // TOPOLOGICAL VALIDITY: the new diagonal (d, e)
-    // must NOT already exist as a mesh edge. If it does, the two new tets we are
-    // about to create would coincide with / overlap an existing tet (a
-    // non-simplicial result), so reject as a no-op. Without this guard the swap
-    // can silently introduce overlapping tets (carve then overshoots).
-    if edge_exists_in_tets(tets, d, e) {
-        return None;
-    }
-
-    // Candidate new tets share the new face (f_k, d, e) and the new edge (d, e).
-    let candidate_verts: [[usize; 4]; 2] = [[f_k, f_i, d, e], [f_k, f_j, d, e]];
-    let mut oriented = [[0usize; 4]; 2];
-    for (idx, nv) in candidate_verts.iter().enumerate() {
-        let mut v = *nv;
-        let o = orient_3d(
-            tets.vertices[v[0]],
-            tets.vertices[v[1]],
-            tets.vertices[v[2]],
-            tets.vertices[v[3]],
-        );
-        if o < 0.0 {
-            v.swap(0, 1);
-        } else if o == 0.0 {
-            return None; // degenerate candidate → reject
-        }
-        oriented[idx] = v;
-    }
-
-    // Constraint guard: protect the active constraint against the new interior
-    // edge (d, e) and the new interior face (f_k, d, e).
-    if !check_flip_eligibility(tets, Some((d, e)), Some([f_k, d, e]), constraint) {
-        return None;
-    }
-
-    // Gather external adjacency for the 4 non-shared faces of T1 and T2.
-    let mut ext_links: Vec<(usize, [usize; 3])> = Vec::with_capacity(4);
-    for fi in 0..4 {
-        if fi == fi1 {
-            continue;
-        }
-        ext_links.push((
-            tets.tets[t1].adj[fi],
-            delaunay3d::opposite_face(tets.tets[t1].verts, fi),
-        ));
-    }
-    for fi in 0..4 {
-        if fi == fi2 {
-            continue;
-        }
-        ext_links.push((
-            tets.tets[t2].adj[fi],
-            delaunay3d::opposite_face(tets.tets[t2].verts, fi),
-        ));
-    }
-
-    // TRANSACTIONAL VOLUME GUARD (see flip_volume_ok): the candidate tets must
-    // tile the same finite volume as the tets they replace - reject otherwise.
-    {
-        let vo = flipvol_of(tets, &[t1, t2]);
-        let vn = flipvol_of_candidates(tets, &oriented);
-        if !flip_volume_ok(vo, vn) {
-            return None;
-        }
-    }
-    // ── COMMIT PHASE ──
-    tets.free_tet(t1);
-    tets.free_tet(t2);
-
-    let n1 = tets.alloc_tet(Tet {
-        verts: oriented[0],
-        adj: [usize::MAX; 4],
-    });
-    let n2 = tets.alloc_tet(Tet {
-        verts: oriented[1],
-        adj: [usize::MAX; 4],
-    });
-
-    // Link the two new tets via their shared face (f_k, d, e).
-    if let Some((s1, s2)) = delaunay3d::shared_face_indices(&tets.tets[n1], &tets.tets[n2]) {
-        tets.tets[n1].adj[s1] = n2;
-        tets.tets[n2].adj[s2] = n1;
-    }
-
-    // Restore external adjacency.
-    let new_tets = [n1, n2];
-    for (neighbor, face) in &ext_links {
-        if *neighbor == usize::MAX || !tets.is_live(*neighbor) {
-            continue;
-        }
-        for &ni in &new_tets {
-            let mut linked = false;
-            for fi in 0..4 {
-                let nf = delaunay3d::opposite_face(tets.tets[ni].verts, fi);
-                if delaunay3d::faces_match(&nf, face) {
-                    tets.tets[ni].adj[fi] = *neighbor;
-                    for nfi in 0..4 {
-                        let neighbor_face =
-                            delaunay3d::opposite_face(tets.tets[*neighbor].verts, nfi);
-                        if delaunay3d::faces_match(&neighbor_face, face) {
-                            tets.tets[*neighbor].adj[nfi] = ni;
-                            break;
-                        }
-                    }
-                    linked = true;
-                    break;
-                }
-            }
-            if linked {
-                break;
-            }
-        }
-    }
-
-    Some([n1, n2])
-}
-
 /// The two vertices of tet `ti` other than the edge (p, q). Returns `None` if
 /// the tet does not actually contain both p and q.
 fn tet_ring_apices(tets: &Delaunay3D, ti: usize, p: usize, q: usize) -> Option<[usize; 2]> {
@@ -2150,37 +1974,23 @@ fn relink_external(
 /// leaks. Returns true iff (a, b, c) exists afterwards. A failed flip is a
 /// no-op (transactional), so this never regresses the mesh.
 fn recover_face_by_ring_flip(tets: &mut Delaunay3D, a: usize, b: usize, c: usize) -> bool {
+    if face_exists_in_tets(tets, a, b, c) {
+        return true;
+    }
     let face = [a, b, c];
-    // Deterministically ordered candidate wrong-diagonal edges (w, x):
-    //   - w is one of the three wanted-face vertices (the "third" vertex, not on
-    //     the wanted diagonal),
-    //   - x is the 4th quad corner: a neighbor of w connected by an edge whose
-    //     4-tet ring's opposite diagonal is exactly the other two face vertices.
-    // We try each (w → wanted diagonal = the other two face verts).
+    // The wrong diagonals: edges from a face vertex w that cross the opposite
+    // side of the face, so that the two are the diagonals of a planar quad.
     let mut candidates: Vec<(usize, usize)> = Vec::new();
-    for &w in &face {
-        let diag: Vec<usize> = face.iter().copied().filter(|&v| v != w).collect();
-        let (d0, d1) = (diag[0], diag[1]);
-        // The wrong diagonal starts at w and goes to some 4th corner x. Find x
-        // by scanning edges (w, x) that currently exist with a 4-tet ring whose
-        // opposite link diagonal is (d0, d1).
-        for x in 0..tets.vertices.len() {
-            if x == a || x == b || x == c {
-                continue;
-            }
-            if !edge_exists_in_tets(tets, w, x) {
-                continue;
-            }
-            // Quick geometric filter: the wanted diagonal (d0,d1) and the wrong
-            // diagonal (w,x) must cross in their interior (they are the two
-            // diagonals of the same planar quad).
-            if !segments_cross_interior(&tets.vertices, [d0, d1], [w, x]) {
-                continue;
-            }
-            candidates.push((w.min(x), w.max(x)));
-        }
-        // Dedup per-w handled by the global sort+dedup below.
-        let _ = (d0, d1);
+    for [w, d0, d1] in [[a, b, c], [b, c, a], [c, a, b]] {
+        let mut ends: Vec<usize> = tets_incident_to_vertex(tets, w)
+            .into_iter()
+            .flat_map(|t| tets.tets[t].verts)
+            .filter(|x| !face.contains(x))
+            .collect();
+        ends.sort_unstable();
+        ends.dedup();
+        ends.retain(|&x| segments_cross_interior(&tets.vertices, [d0, d1], [w, x]));
+        candidates.extend(ends.into_iter().map(|x| (w.min(x), w.max(x))));
     }
     candidates.sort();
     candidates.dedup();
@@ -2199,154 +2009,9 @@ fn recover_face_by_ring_flip(tets: &mut Delaunay3D, a: usize, b: usize, c: usize
     false
 }
 
-/// Recover a missing boundary face (a, b, c) when it is blocked by the WRONG
-/// diagonal of a coplanar quad - the classic cube-face failure.
-///
-/// The two tets that carry the wrong diagonal share an interior face
-/// F = (g, h, m): the off-plane apex `m` plus one endpoint of the wrong base
-/// diagonal (one of g, h). Their apices opposite F are `d` and `e`, the two
-/// vertices of the coplanar base that are NOT on the wrong diagonal. A 2-2
-/// diagonal swap of these two tets exchanges the wrong base diagonal for the
-/// new diagonal (d, e), and the new tet (f_k, f_i, d, e) carries the wanted
-/// boundary triangle.
-///
-/// The wanted face (a, b, c) is exactly that new boundary triangle when:
-///   * both apices d and e belong to {a, b, c} (they become the new diagonal,
-///     which is an edge of the wanted triangle), and
-///   * the third wanted vertex is a shared-face vertex (a wrong-diagonal
-///     endpoint), and
-///   * all of {a, b, c} lie in the coplanar base plane.
-///
-/// [`flip_2_to_2`] re-validates the coplanar-quad condition exactly and only
-/// commits if it holds.
-///
-/// Returns true iff the face exists after the swap. Boundary vertices are
-/// never moved. Determinism: candidate pairs are tried in an order keyed on
-/// the (sorted) new diagonal then the sorted shared-face vertices, so the
-/// outcome is independent of the order tets occupy in the arena (and hence of
-/// the input point ordering).
-///
-/// `use_ring_flip`: when true, first try the hull-aware wrong-diagonal EDGE
-/// flip ([`recover_face_by_ring_flip`]). This is required by the CONFORMING
-/// carve path so the hull adopts the wanted diagonal too (otherwise the carve
-/// flood leaks). The LEGACY filter path passes `false`: it discards exterior
-/// tets by an inside-test rather than carving, so it does not need the hull
-/// kept consistent - and applying the edge flip there changes which tets the
-/// downstream overlap-removal/filter sees, perturbing volumes on curved models.
-fn recover_face_by_diagonal_swap(
-    tets: &mut Delaunay3D,
-    a: usize,
-    b: usize,
-    c: usize,
-    use_ring_flip: bool,
-) -> bool {
-    if face_exists_in_tets(tets, a, b, c) {
-        return true;
-    }
-
-    // First try the HULL-AWARE ring flip: when the boundary quad's wrong
-    // diagonal is shared by a 4-tet ring spanning the interior AND the hull
-    // (the cube-face case - 2 interior + 2 hull tets), a plain 2-2 swap only
-    // fixes the interior pair and leaves the hull on the old diagonal (the
-    // carve then leaks). Flipping the wrong-diagonal EDGE with `remove_edge_by_flips` makes
-    // both the interior and the hull adopt the wanted diagonal.
-    if use_ring_flip && recover_face_by_ring_flip(tets, a, b, c) {
-        return true;
-    }
-
-    let face = [a, b, c];
-
-    // Gather candidate (t1, t2) pairs together with a deterministic sort key:
-    // (sorted new diagonal (d,e), sorted shared face F).
-    let mut candidates: Vec<([usize; 2], [usize; 3], usize, usize)> = Vec::new();
-
-    // Every qualifying t1 contains apex d ∈ {a,b,c}, and its partner t2
-    // contains apex e ∈ {a,b,c} - BOTH pair members lie in the vertex stars of
-    // the wanted face, so it suffices to iterate the star union (O(degree) via
-    // the index; full scan when inactive). The `t2 <= t1` skip still
-    // deduplicates pairs because both members are iterated.
-    let star_t1: Vec<usize> = if tets.index_active() {
-        let mut v: Vec<usize> = [a, b, c]
-            .iter()
-            .flat_map(|&t| tets.incident_tets(t).iter().map(|&x| x as usize))
-            .collect();
-        v.sort_unstable();
-        v.dedup();
-        v
-    } else {
-        (0..tets.tets.len()).collect()
-    };
-    for t1 in star_t1 {
-        if !tets.is_live(t1) || is_hull_tet(&tets.tets[t1]) {
-            continue;
-        }
-        let v1 = tets.tets[t1].verts;
-        for fi1 in 0..4 {
-            let t2 = tets.tets[t1].adj[fi1];
-            if t2 == usize::MAX || t2 <= t1 || !tets.is_live(t2) || is_hull_tet(&tets.tets[t2]) {
-                continue; // each unordered pair considered once (t1 < t2)
-            }
-            let f = delaunay3d::opposite_face(v1, fi1);
-            // Apex of T1 opposite the shared face F.
-            let d = v1[fi1];
-            // Apex of T2 opposite F.
-            let fi2 = match delaunay3d::shared_face_indices(&tets.tets[t1], &tets.tets[t2]) {
-                Some((_, fj)) => fj,
-                None => continue,
-            };
-            let e = tets.tets[t2].verts[fi2];
-
-            // Both apices must be wanted-face vertices (they become the new
-            // diagonal = an edge of the wanted triangle).
-            if !face.contains(&d) || !face.contains(&e) || d == e {
-                continue;
-            }
-            // The third wanted vertex must be a shared-face vertex (a
-            // wrong-diagonal endpoint). flip_2_to_2 re-checks coplanarity of
-            // the base quad exactly and only commits if it holds.
-            let w = *face.iter().find(|&&x| x != d && x != e).unwrap();
-            if !f.contains(&w) {
-                continue;
-            }
-
-            let mut diag = [d, e];
-            diag.sort();
-            let mut sf = f;
-            sf.sort();
-            candidates.push((diag, sf, t1, t2));
-        }
-    }
-
-    if candidates.is_empty() {
-        return false;
-    }
-
-    // Deterministic ordering independent of arena layout / input ordering.
-    candidates.sort();
-    candidates.dedup();
-
-    // Guard the swap with the wanted face as the active constraint so the new
-    // interior elements cannot pierce a boundary face. (The new edge/face only
-    // touch (a,b,c) at shared vertices, so an eligible swap is never blocked
-    // by its own target.)
-    for (_diag, _sf, t1, t2) in candidates {
-        if !tets.is_live(t1) || !tets.is_live(t2) {
-            continue;
-        }
-        if flip_2_to_2(tets, t1, t2, &Constraint::Face(face)).is_some()
-            && face_exists_in_tets(tets, a, b, c)
-        {
-            return true;
-        }
-    }
-
-    false
-}
-
 /// General flip-based boundary FACET recovery (blueprint step 2b).
 ///
-/// The coplanar-quad recovery ([`recover_face_by_diagonal_swap`] /
-/// [`recover_face_by_ring_flip`]) only handles the case where the wanted facet
+/// The coplanar-quad recovery ([`recover_face_by_ring_flip`]) only handles the case where the wanted facet
 /// and the obstructing edge are the two diagonals of a single planar quad. On
 /// CURVED surfaces (Cone, Capsule, Hemisphere, TruncatedCone), thin/annular
 /// walls (Pipe, ThinWalledCylinder) and non-convex solids (LShaped) a missing
@@ -3293,11 +2958,9 @@ pub fn recover_faces(
         if face_exists_in_tets(tets, a, b, c) {
             continue;
         }
-        // Cheap, exact coplanar-quad diagonal swap first (the cube case);
+        // Cheap, exact coplanar-quad diagonal flip first (the cube case);
         // fall back to full cavity re-triangulation only if that does not apply.
-        // Legacy filter path: no hull-aware ring flip (see use_ring_flip docs).
-        if recover_face_by_diagonal_swap(tets, a, b, c, false)
-            || recover_face_by_cavity(tets, a, b, c, &walls)
+        if recover_face_by_ring_flip(tets, a, b, c) || recover_face_by_cavity(tets, a, b, c, &walls)
         {
             recovered += 1;
         } else {
@@ -3343,12 +3006,10 @@ pub fn recover_faces_no_bail(
         if face_exists_in_tets(tets, a, b, c) {
             continue;
         }
-        // Coplanar-quad diagonal swap first (the cube case), then the general
+        // Coplanar-quad diagonal flip first (the cube case), then the general
         // piercing-edge flip recovery (curved / thin / non-convex facets), then
         // cavity re-triangulation as a last resort.
-        // Conforming carve path: enable the hull-aware ring flip so the hull
-        // adopts the wanted diagonal too (otherwise the carve flood leaks).
-        if recover_face_by_diagonal_swap(tets, a, b, c, true)
+        if recover_face_by_ring_flip(tets, a, b, c)
             || recover_face_by_edge_flips(tets, a, b, c)
             || recover_face_by_cavity(tets, a, b, c, &walls)
         {
@@ -4037,9 +3698,8 @@ pub fn recover_facets_with_steiner(tets: &mut Delaunay3D, cur_faces: &mut Vec<[u
             final_faces.push(f);
             continue;
         }
-        // Flip-based recovery (diagonal swap / ring flip / piercing-edge flips).
-        if (recover_face_by_diagonal_swap(tets, a, b, c, true)
-            || recover_face_by_edge_flips(tets, a, b, c))
+        // Flip-based recovery (ring flip / piercing-edge flips).
+        if (recover_face_by_ring_flip(tets, a, b, c) || recover_face_by_edge_flips(tets, a, b, c))
             && face_exists_in_tets(tets, a, b, c)
         {
             final_faces.push(f);
@@ -4809,7 +4469,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // P0/P1 tests: transactional flips + constraint guard + 2-2 diagonal swap
+    // P0/P1 tests: transactional flips + constraint guard + quad diagonal flip
     // -----------------------------------------------------------------------
 
     /// Count live finite (non-hull) tets.
@@ -5249,7 +4909,7 @@ mod tests {
         let m = missing[0];
         let mate = quad_mate(&tris, m);
         assert!(
-            recover_face_by_diagonal_swap(&mut dt, m[0], m[1], m[2], true),
+            recover_face_by_ring_flip(&mut dt, m[0], m[1], m[2]),
             "diagonal-swap recovery should restore missing triangle {m:?}"
         );
         assert!(
@@ -5318,10 +4978,8 @@ mod tests {
         //     different insertion order yields a *different but equally valid*
         //     Delaunay triangulation. In some orderings a wanted boundary quad's
         //     wrong diagonal is shared by a 3-tet RING (an interior edge with
-        //     three incident tets), not by exactly two tets. A 2-2 flip cannot
-        //     swap such a diagonal - that requires the edge-star reducer
-        //     (remove_edge_by_flips) scheduled for the next phase (P2/P3). We document this
-        //     here rather than asserting full cross-ordering closure, which is
+        //     three incident tets), which the ring flip does not take. We document
+        //     this here rather than asserting full cross-ordering closure, which is
         //     out of scope for P0/P1. The canonical-ordering cube DOES reach
         //     failed==0 (see test_cube_quad_diagonal_swap_milestone).
 
@@ -5374,9 +5032,55 @@ mod tests {
         if pf != 0 {
             eprintln!(
                 "cad-to-dagmc-mesher: NOTE: permuted cube leaves {pf} face(s) for the \
-                 next-phase edge-star reducer (3-tet-ring diagonals are not 2-2-swappable). \
+                 next-phase edge-star reducer (the ring flip needs four tets). \
                  This is expected at P0/P1."
             );
+        }
+    }
+
+    /// Boxes whose faces are grids of squares, each cut along either diagonal:
+    /// flipping a wrong diagonal must keep the tets on both sides linked.
+    #[test]
+    fn recovering_box_faces_leaves_no_broken_link() {
+        let mut state = 7;
+        for [nx, ny, nz] in [[1, 1, 1], [2, 1, 1], [2, 2, 1], [3, 2, 2]] {
+            let size = [nx, ny, nz];
+            let mut points = Vec::new();
+            let mut ids: HashMap<[usize; 3], usize> = HashMap::default();
+            let mut faces = Vec::new();
+            for axis in 0..3 {
+                let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+                for (side, i, j) in (0..2 * size[u] * size[w])
+                    .map(|k| (k % 2 * size[axis], k / 2 % size[u], k / 2 / size[u]))
+                {
+                    let quad = [[0, 0], [1, 0], [1, 1], [0, 1]].map(|[di, dj]| {
+                        let mut p = [0; 3];
+                        (p[axis], p[u], p[w]) = (side, i + di, j + dj);
+                        *ids.entry(p).or_insert_with(|| {
+                            points.push(p.map(|x| x as f64));
+                            points.len() - 1
+                        })
+                    });
+                    let k = (lcg(&mut state) >> 40) as usize % 2;
+                    faces.push([quad[k], quad[k + 1], quad[k + 2]]);
+                    faces.push([quad[k], quad[k + 2], quad[(k + 3) % 4]]);
+                }
+            }
+            let mut dt = Delaunay3D::new(&points);
+            let wrong = |dt: &Delaunay3D| {
+                let missing = |f: &&[usize; 3]| !face_exists_in_tets(dt, f[0], f[1], f[2]);
+                faces.iter().filter(missing).count()
+            };
+            let before = wrong(&dt);
+            for f in &faces {
+                recover_face_by_ring_flip(&mut dt, f[0], f[1], f[2]);
+            }
+            assert!(wrong(&dt) < before, "{size:?}");
+            for i in (0..dt.tets.len()).filter(|&i| dt.is_live(i)) {
+                for nb in dt.tets[i].adj {
+                    assert!(dt.is_live(nb) && dt.tets[nb].adj.contains(&i));
+                }
+            }
         }
     }
 
@@ -5717,11 +5421,9 @@ mod tests {
                         false
                     }
                 } else if choose == 1 {
-                    if t2 != usize::MAX && dt.is_live(t2) && !dt.tets[t2].is_hull() {
-                        flip_2_to_2(&mut dt, t1, t2, &Constraint::None).is_some()
-                    } else {
-                        false
-                    }
+                    let v = dt.tets[t1].verts;
+                    remove_edge_by_flips(&mut dt, v[fi], v[(fi + 1) % 4], &Constraint::None)
+                        .is_some()
                 } else {
                     let v = dt.tets[t1].verts;
                     let ei = (lcg(&mut s) % 6) as usize;
