@@ -308,13 +308,43 @@ def _solid_tags(assembly, material_tags):
     return tags
 
 
-def _step_of(assembly):
-    """The assembly written as STEP by cadquery."""
+def _faces_in(step):
+    """The number of faces in STEP text."""
+    return step.count(b"ADVANCED_FACE(")
+
+
+def _step_of(export):
+    """The STEP text that *export*, a method of a cadquery assembly or shape, writes."""
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "assembly.step")
-        assembly.export(path)
+        export(path)
         with open(path, "rb") as f:
             return f.read()
+
+
+def _check_no_lost_faces(assembly, step):
+    """Refuse an assembly that lost faces on the way to *step*, naming the parts.
+
+    cadquery's STEP writer leaves out, without a word, every face with a curve it cannot write.
+    """
+    parts = {}
+    for shape, name, _, color in assembly:
+        # cadquery writes a shape once per color, however many parts share it.
+        key = frozenset(shape.Faces()), color and color.toTuple()
+        parts.setdefault(key, (name.rsplit("/", 1)[-1], shape))
+    if _faces_in(step) >= sum(len(faces) for faces, _ in parts):
+        return
+    lost = []
+    for (faces, _), (name, shape) in parts.items():
+        missing = len(faces) - _faces_in(_step_of(shape.exportStep))
+        if missing > 0:
+            lost.append(f"{name!r} ({missing} of {len(faces)} faces)")
+    if lost:
+        raise ValueError(
+            f"cadquery's STEP export lost faces of {', '.join(lost)}. It cannot write "
+            "offset curves, such as offset2D makes from a spline. Turn them into splines before "
+            "adding the part to the assembly: shape = shape.toSplines(9, 1e-6)"
+        )
 
 
 def _mesh_geometry_from_cadquery(
@@ -329,9 +359,11 @@ def _mesh_geometry_from_cadquery(
     since cadquery's STEP writer drops the material of a part made by a boolean or a fillet.
     """
     tags = _solid_tags(assembly, material_tags)
+    step = _step_of(assembly.export)
+    _check_no_lost_faces(assembly, step)
     # cadquery writes the numbers the assembly was drawn with as millimetres.
     return _mesh_geometry_from_step(
-        _step_of(assembly),
+        step,
         materials,
         material_tags=tags,
         cm_per_unit=cm_per_unit,

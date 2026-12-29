@@ -987,6 +987,10 @@ every face once with the yamm mesher, optionally fills volumes with tetrahedra
 with the yamm tet mesher, and returns the geometry, ready for transport. The
 materials are keyed by the assembly's part names.
 
+CadQuery's STEP export loses faces with an offset curve for an edge, such as
+``offset2D`` makes from a spline. YAMC names the part and refuses it: use
+``shape.toSplines(9, 1e-6)`` in its place.
+
 <!-- doctest: skip -->
 ```python
 import yamc

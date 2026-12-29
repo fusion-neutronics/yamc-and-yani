@@ -12,7 +12,7 @@ import re
 import pytest
 
 import yamc
-from yamc.cad import MeshFidelityError, OverlappingSolidsError
+from yamc.cad import MeshFidelityError, OverlappingSolidsError, _springrep
 
 cq = pytest.importorskip("cadquery")
 
@@ -172,6 +172,51 @@ def test_overlapping_solids_are_refused():
     assembly = cq.Assembly().add(box, name="a").add(box, name="b", loc=cq.Location((5, 0, 0)))
     with pytest.raises(OverlappingSolidsError, match=r"solid 1 \('a'\) and solid 2 \('b'\)"):
         yamc.MeshGeometry.from_cadquery(assembly, {"a": _steel()})
+
+
+def _offset_spline():
+    """A prism whose outline is an offset spline, a curve STEP has no writer for."""
+    points = [(0, 0), (10, 2), (14, 9), (6, 13), (-3, 7)]
+    outline = cq.Workplane().spline(points, periodic=True).close()
+    return outline.offset2D(-1).extrude(5).val()
+
+
+def test_a_part_with_offset_curves_is_whole_or_refused_by_name(tmp_path):
+    blade = _offset_spline()
+    assembly = cq.Assembly().add(cq.Workplane().box(1, 1, 1), name="box")
+    assembly.add(blade, name="blade", loc=cq.Location((20, 0, 0)))
+    assembly.add(cq.Assembly(name="sub").add(blade, name="again", loc=cq.Location((60, 0, 0))))
+    with open(_step(assembly, tmp_path), "rb") as f:
+        whole = f.read().count(b"ADVANCED_FACE(") == 6 + 9
+    if whole:  # a cadquery that writes offset curves
+        geometry = yamc.MeshGeometry.from_cadquery(assembly, {})
+        assert len(geometry.exterior_surface_ids()) == 6 + 9 + 9
+    else:
+        lost = r"lost faces of 'blade' \(9 of 9 faces\)\. .*toSplines"
+        with pytest.raises(ValueError, match=lost):
+            yamc.MeshGeometry.from_cadquery(assembly, {})
+
+
+def test_the_advice_for_lost_faces_works():
+    shape = _offset_spline()
+    geometry = yamc.MeshGeometry.from_cadquery(
+        cq.Assembly().add(shape.toSplines(9, 1e-6), name="blade"), {}
+    )
+    assert len(geometry.exterior_surface_ids()) == 9
+
+
+def test_a_shape_used_many_times_is_exported_once(monkeypatch):
+    written = []
+    monkeypatch.setattr(
+        _springrep, "_step_of", lambda export, f=_springrep._step_of: written.append(1) or f(export)
+    )
+    pin = cq.Workplane().circle(1).extrude(2)
+    assembly = cq.Assembly()
+    for k in range(3):
+        assembly.add(pin, name=f"pin{k}", loc=cq.Location((5 * k, 0, 0)))
+    geometry = yamc.MeshGeometry.from_cadquery(assembly, {})
+    assert len(geometry.exterior_surface_ids()) == 9
+    assert len(written) == 1
 
 
 def test_exterior_boundary_tag():
