@@ -10,6 +10,7 @@ use crate::common::scoring::PERHIST_K;
 use crate::common::tallies::TalliesPack;
 use crate::GpuContext;
 
+mod collision;
 mod cross_sections;
 mod decay_photon_emission;
 mod elastic;
@@ -18,6 +19,7 @@ mod fission;
 mod host;
 mod inelastic;
 mod kernel;
+mod pending;
 mod photon_emission;
 pub(crate) mod roulette;
 mod scoring;

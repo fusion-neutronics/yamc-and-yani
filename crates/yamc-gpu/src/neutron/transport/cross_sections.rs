@@ -4,8 +4,10 @@
 use cubecl::prelude::*;
 
 use super::tables::*;
+use crate::common::pcg32::draw;
 use crate::common::polyfills::exp_f64;
 use crate::common::urr::{urr_slab_partials, UrrSlabPartials};
+use crate::common::walk::Walk;
 
 /// The two points of a grid around an energy, and how far between them it is.
 #[derive(CubeType)]
@@ -338,6 +340,47 @@ pub(super) fn struck_nuclide(
         absorption,
         inelastic,
         fission,
+    }
+}
+
+/// Whether a material is a void, whose cross sections are all zero, down to its
+/// grid's first point.
+#[cube]
+pub(super) fn is_void(materials: &Materials, mat_idx: u32) -> bool {
+    let row = materials.fine_meta[(mat_idx * 3u32) as usize] as usize;
+    materials.elastic[row] + materials.absorption[row] <= 0.0
+}
+
+/// The random number that picks the bands of the unresolved resonances, held
+/// until the energy changes, as the CPU's `Particle` holds it: a nuclide keeps
+/// one resonance realisation across surfaces and voids. One a step would
+/// overpredict transmitted flux by about 30%.
+#[derive(CubeType)]
+pub(super) struct Band {
+    pub xi: RuntimeCell<f64>,
+    /// The energy it was drawn at.
+    pub energy: RuntimeCell<f64>,
+    /// 0 before the walk's first.
+    pub held: RuntimeCell<u32>,
+}
+
+#[cube]
+pub(super) fn no_band() -> Band {
+    Band {
+        xi: RuntimeCell::<f64>::new(0.0),
+        energy: RuntimeCell::<f64>::new(0.0),
+        held: RuntimeCell::<u32>::new(0u32),
+    }
+}
+
+/// Draw the band of a walk in a probability table, unless it holds one.
+#[cube]
+pub(super) fn hold_band(band: &Band, walk: &Walk) {
+    let energy = walk.energy.read();
+    if band.held.read() == 0u32 || band.energy.read() != energy {
+        band.xi.store(draw(&walk.rng));
+        band.energy.store(energy);
+        band.held.store(1u32);
     }
 }
 

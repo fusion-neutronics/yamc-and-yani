@@ -3,19 +3,23 @@
 
 use cubecl::prelude::*;
 
+use super::cross_sections::{GridPoint, StepXs};
 use super::tables::*;
 use super::{
     DOP_MAX_RELAX, DOP_MAX_SHELLS, IFF_MAX_POINTS, MASS_ELECTRON_EV, PHOTON_CASCADE_STACK_CAP,
-    PHOTON_PARAM_AR_SHELL_STRIDE, PHOTON_PARAM_AR_TRANS_STRIDE, PLANCK_C_EVA,
+    PHOTON_PARAM_AR_SHELL_STRIDE, PHOTON_PARAM_AR_TRANS_STRIDE, PHOTON_PARAM_CUTOFF, PLANCK_C_EVA,
 };
 use crate::common::launch::Paused;
 use crate::common::pcg32::{draw, pcg_next};
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
+use crate::common::walk::{turn, Walk};
 use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
 use crate::photon::sampling::compton_doppler::compton_doppler_sample;
 use crate::photon::sampling::compton_scatter::compton_kahn_propose;
 use crate::photon::sampling::incoherent_sf::incoherent_s_at;
 use crate::photon::sampling::pe_subshell::sample_pe_subshell;
+use crate::photon::sampling::photon_element_select::select_photon_element;
+use crate::photon::sampling::photon_select::select_photon_reaction;
 use crate::photon::sampling::rayleigh_scatter::rayleigh_propose;
 use crate::photon::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::photon::sampling::sauter_direction::sample_sauter_direction;
@@ -32,11 +36,9 @@ const MAX_VACANCIES: u32 = 8;
 /// limit the cascade is unbounded.
 const MAX_DEPTH: u32 = 3;
 
-/// The photon coming into a collision, and the stream it draws from. A field
-/// given one of the kernel's variables follows it, so the kernel changes none of
-/// them until the collision is done with this.
+/// The photon coming into a collision, and the stream it draws from.
 #[derive(CubeType)]
-pub(super) struct Incoming {
+struct Incoming {
     pub energy: f64,
     pub px: f64,
     pub py: f64,
@@ -57,7 +59,7 @@ pub(super) struct Incoming {
 
 /// The photon after a scatter.
 #[derive(CubeType)]
-pub(super) struct Scattered {
+struct Scattered {
     pub energy: f64,
     pub dx: f64,
     pub dy: f64,
@@ -79,7 +81,7 @@ pub(super) struct Secondaries {
     pub dy: Array<f64>,
     pub dz: Array<f64>,
     pub weight: Array<f64>,
-    pub depth: Array<u32>,
+    depth: Array<u32>,
     /// Vacancies of the atom relaxing now. Here because a conditional
     /// `Array::new` does not compile for every driver.
     vacancies: Array<u32>,
@@ -101,6 +103,122 @@ pub(super) fn no_secondaries() -> Secondaries {
         depth: Array::<u32>::new(16usize),
         vacancies: Array::<u32>::new(MAX_VACANCIES as usize),
     }
+}
+
+/// Take up the last of the secondaries, of which there is one, and give its
+/// generation. It draws from the stream of the photon that made it, within the
+/// same step budget.
+#[cube]
+pub(super) fn next_secondary(stack: &Secondaries, walk: &Walk) -> u32 {
+    let n = stack.len.read() - 1u32;
+    stack.len.store(n);
+    let e = n as usize;
+    walk.energy.store(stack.energy[e]);
+    walk.px.store(stack.px[e]);
+    walk.py.store(stack.py[e]);
+    walk.pz.store(stack.pz[e]);
+    turn(walk, stack.dx[e], stack.dy[e], stack.dz[e]);
+    walk.weight.store(stack.weight[e]);
+    walk.on_surface.store(u32::MAX);
+    walk.alive.store(1u32);
+    stack.depth[e]
+}
+
+/// Collide in the material `mat_idx`, whose cross sections at the grid point
+/// `at` are `xs`, and give the energy left there times the weight: what the
+/// photon came in with, less what goes on with it and with the secondaries made
+/// here. One that found the stack full is left there too.
+///
+/// The element struck is picked by its share of the total and then the
+/// interaction, as on the CPU (`Material::sample_element`,
+/// `handle_photon_collision`).
+#[cube]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn collide(
+    walk: &Walk,
+    stack: &mut Secondaries,
+    depth: u32,
+    mat_idx: u32,
+    at: &GridPoint,
+    xs: &StepXs,
+    materials: &PhotonMaterials,
+    rayleigh: &Rayleigh,
+    iff: &IncoherentFormFactors,
+    dop: &DopplerProfiles,
+    ar: &AtomicRelaxation,
+    ttb: &ThickTarget,
+    pair: &PairProduction,
+    run_params: &[f64],
+) -> f64 {
+    let first = materials.elem_meta[(mat_idx * 2u32) as usize];
+    let n_elements = materials.elem_meta[(mat_idx * 2u32 + 1u32) as usize];
+    let mut element = first;
+    // A material of one element draws nothing for it.
+    if n_elements > 1u32 {
+        let chosen = select_photon_element(
+            walk.rng.read(),
+            first,
+            n_elements,
+            at.n_grid,
+            at.idx_lo,
+            at.idx_hi,
+            at.frac,
+            &materials.elem_total,
+        );
+        walk.rng.store(chosen.state);
+        element = first + chosen.local;
+    }
+    let interaction = select_photon_reaction(
+        draw(&walk.rng) * xs.total,
+        xs.coherent,
+        xs.incoherent,
+        xs.photoelectric,
+    );
+
+    let photon = Incoming {
+        energy: walk.energy.read(),
+        px: walk.px.read(),
+        py: walk.py.read(),
+        pz: walk.pz.read(),
+        dx: walk.dx.read(),
+        dy: walk.dy.read(),
+        dz: walk.dz.read(),
+        weight: walk.weight.read(),
+        depth,
+        mat_idx,
+        element,
+        cutoff: run_params[PHOTON_PARAM_CUTOFF],
+        rng: RuntimeCell::<u64>::new(walk.rng.read()),
+    };
+    let n_before = stack.len.read();
+    if interaction == 2u32 {
+        photoelectric(&photon, ar, ttb, run_params, at, stack);
+        walk.alive.store(0u32);
+    } else if interaction == 3u32 {
+        pair_production(&photon, pair, ttb, stack);
+        walk.alive.store(0u32);
+    } else if interaction == 1u32 {
+        let out = compton(&photon, iff, dop, ar, ttb, run_params, stack);
+        walk.energy.store(out.energy);
+        turn(walk, out.dx, out.dy, out.dz);
+        walk.alive.store(out.alive);
+    } else {
+        let out = rayleigh_scattering(&photon, rayleigh);
+        turn(walk, out.dx, out.dy, out.dz);
+    }
+    walk.rng.store(photon.rng.read());
+
+    let mut banked = 0.0_f64;
+    let mut k = n_before;
+    while k < stack.len.read() {
+        banked += stack.energy[k as usize];
+        k += 1u32;
+    }
+    let mut onward = 0.0_f64;
+    if walk.alive.read() == 1u32 {
+        onward = walk.energy.read();
+    }
+    (photon.energy - onward - banked) * photon.weight
 }
 
 /// Keep the stack for the dispatch that resumes the history: its columns one
@@ -448,15 +566,12 @@ fn relax(
 /// are the photon's place on the energy grid of `n_grid` points.
 #[cube]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn photoelectric(
+fn photoelectric(
     photon: &Incoming,
     ar: &AtomicRelaxation,
     ttb: &ThickTarget,
     run_params: &[f64],
-    n_grid: u32,
-    idx_lo: u32,
-    idx_hi: u32,
-    frac: f64,
+    at: &GridPoint,
     stack: &mut Secondaries,
 ) {
     let n_shells = ar.n_shells[photon.element as usize];
@@ -468,10 +583,10 @@ pub(super) fn photoelectric(
         let sampled = sample_pe_subshell(
             photon.rng.read(),
             n_shells,
-            photon.element * n_grid,
-            idx_lo,
-            idx_hi,
-            frac,
+            photon.element * at.n_grid,
+            at.idx_lo,
+            at.idx_hi,
+            at.frac,
             shell_stride,
             &ar.pe_subshell_xs_log,
         );
@@ -620,7 +735,7 @@ fn pair_lepton_mu(photon: &Incoming, kinetic: f64) -> f64 {
 /// Pair production: the electron and positron radiate, and the positron, at
 /// rest by then, annihilates into two photons back to back.
 #[cube]
-pub(super) fn pair_production(
+fn pair_production(
     photon: &Incoming,
     pair: &PairProduction,
     ttb: &ThickTarget,
@@ -678,7 +793,7 @@ pub(super) fn pair_production(
 /// electron radiates and the shell it left relaxes.
 #[cube]
 #[allow(clippy::too_many_arguments, clippy::manual_clamp)]
-pub(super) fn compton(
+fn compton(
     photon: &Incoming,
     iff: &IncoherentFormFactors,
     dop: &DopplerProfiles,
@@ -802,7 +917,7 @@ pub(super) fn compton(
 /// Rayleigh scattering (CPU: `rayleigh_scatter`). A photon for which 32 tries
 /// find no angle goes straight on.
 #[cube]
-pub(super) fn rayleigh_scattering(photon: &Incoming, rayleigh: &Rayleigh) -> Scattered {
+fn rayleigh_scattering(photon: &Incoming, rayleigh: &Rayleigh) -> Scattered {
     let n_points = rayleigh.n_points[photon.element as usize];
     let stride = 64u32;
     let mut accepted = false;

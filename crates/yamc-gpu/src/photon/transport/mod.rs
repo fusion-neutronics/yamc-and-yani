@@ -1,6 +1,7 @@
 //! The multi-cell photon transport kernel and the code that launches it.
 
 mod collision;
+mod cross_sections;
 mod host;
 mod kernel;
 mod scoring;

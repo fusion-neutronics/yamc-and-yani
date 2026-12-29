@@ -7,6 +7,7 @@ use super::tables::*;
 use crate::common::launch::{Scores, Tallies};
 use crate::common::scoring::{energy_slot, score_point, score_track, History};
 use crate::common::urr::urr_nuclide_score_delta;
+use crate::common::walk::Walk;
 
 /// What tally `t` scores per unit track length, times the flux weight.
 #[cube]
@@ -87,9 +88,9 @@ fn score_factor(
 }
 
 /// Score a flight in every tally that covers its cell. A track-length tally
-/// scores over the `d` flown from the point given, at each step. A tally with
+/// scores over the `d` it is about to fly, at each step. A tally with
 /// the collision estimator (`collision`) scores where the flight collided, now
-/// the point given, one over the total cross section in place of a length.
+/// where it is, one over the total cross section in place of a length.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn score_flight(
@@ -103,22 +104,17 @@ pub(super) fn score_flight(
     urr_base: f64,
     n_cells: u32,
     cell: u32,
-    px: f64,
-    py: f64,
-    pz: f64,
-    dx: f64,
-    dy: f64,
-    dz: f64,
+    walk: &Walk,
     d: f64,
-    energy: f64,
     log_e: f64,
-    weight: f64,
     scores: &mut Scores,
     history: &mut History,
     #[comptime] collision: bool,
     #[comptime] mesh_direct: bool,
     #[comptime] per_history_var: bool,
 ) {
+    let energy = walk.energy.read();
+    let weight = walk.weight.read();
     let n_tallies = tallies.score_kinds.len() as u32;
     let mut estimator = 0u32;
     if collision {
@@ -141,9 +137,9 @@ pub(super) fn score_flight(
                         tallies,
                         t,
                         bin,
-                        px,
-                        py,
-                        pz,
+                        walk.px.read(),
+                        walk.py.read(),
+                        walk.pz.read(),
                         value,
                         scores,
                         history,
@@ -155,12 +151,12 @@ pub(super) fn score_flight(
                         tallies,
                         t,
                         bin,
-                        px,
-                        py,
-                        pz,
-                        dx,
-                        dy,
-                        dz,
+                        walk.px.read(),
+                        walk.py.read(),
+                        walk.pz.read(),
+                        walk.dx.read(),
+                        walk.dy.read(),
+                        walk.dz.read(),
                         d,
                         score,
                         weight,

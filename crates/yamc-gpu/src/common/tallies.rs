@@ -602,23 +602,14 @@ pub struct TalliesPack {
     /// for every entry that is not a surface current). EMPTY when the pack has
     /// no surface-current entry; the kernels read it only when it has.
     pub surface_to_bin: Vec<u32>,
-    /// Number of `parent_nuclides` bins per tally (N1S). `1` for any tally
-    /// without a `ParentNuclideFilter` -- the parent dimension collapses and
-    /// the flat index `(cell_bin * 1 + 0) * n_bins + e == cell_bin * n_bins + e`
-    /// stays byte-identical to a run without the parent dimension. Length
-    /// `n_tallies`. The output block for tally `t` is sized
-    /// `n_cells * n_parent * n_bins`, with stride order `cell -> parent ->
-    /// energy` (matching the CPU 7D layout: parent outside energy, inside cell).
-    pub n_parent_per_tally: Vec<u32>,
     /// Offsets into `parent_ids` per tally. Length `n_tallies + 1`.
     pub parent_offsets: Vec<u32>,
-    /// Concatenated resolved parent-nuclide ids (`NuclideId.get()` widened to
-    /// u32), in filter order, per tally. Tally `t` occupies `parent_ids[
-    /// parent_offsets[t]..parent_offsets[t+1]]`. Empty range for a tally without
-    /// a parent filter (n_parent == 1). The kernel maps a photon's banked
-    /// parent id to a bin by linear scan over this range (matching the CPU
-    /// `ParentNuclideFilter::get_bin` `position` scan); a photon whose parent id
-    /// is not in the range is NOT scored into that tally.
+    /// The nuclide each `parent_nuclides` bin of a tally counts (N1S), as
+    /// `NuclideId::get`, in filter order: tally `t` has
+    /// `parent_ids[parent_offsets[t]..parent_offsets[t + 1]]`, none without that
+    /// filter. A photon of another parent, or of none, does not score in a
+    /// tally with it, and `u32::MAX` is a bin that no photon scores in. The bins
+    /// are between a tally's cells and its energies, as on the CPU.
     pub parent_ids: Vec<u32>,
     /// Number of spatial mesh (voxel) bins per tally. `1` for any
     /// tally without a `MeshFilter` -- the mesh dimension collapses and the flat
@@ -711,7 +702,6 @@ impl TalliesPack {
             fixed_point_scales: vec![DEFAULT_FIXED_POINT_SCALE],
             is_collision: vec![0],
             surface_to_bin: Vec::new(),
-            n_parent_per_tally: vec![1],
             parent_offsets: vec![0, 0],
             parent_ids: Vec::new(),
             n_mesh_per_tally: vec![1],
@@ -762,7 +752,6 @@ impl TalliesPack {
             fixed_point_scales: vec![DEFAULT_FIXED_POINT_SCALE, DEFAULT_FIXED_POINT_SCALE],
             is_collision: vec![0, 0],
             surface_to_bin: Vec::new(),
-            n_parent_per_tally: vec![1, 1],
             parent_offsets: vec![0, 0, 0],
             parent_ids: Vec::new(),
             n_mesh_per_tally: vec![1, 1],
