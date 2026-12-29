@@ -359,7 +359,7 @@ fn bremsstrahlung(
 /// stacking the fluorescence. Mirrors the CPU's `atomic_relaxation`, and follows
 /// only what transport can see: a vacancy bound below the cutoff is dropped with
 /// all it would lead to, and a transition below it opens its vacancies but emits
-/// nothing. The Auger electrons radiate with `augers_radiate`.
+/// nothing. The Auger electrons radiate.
 #[cube]
 fn relax(
     photon: &Incoming,
@@ -368,7 +368,6 @@ fn relax(
     run_params: &[f64],
     shell: u32,
     stack: &mut Secondaries,
-    #[comptime] augers_radiate: bool,
 ) {
     let n_shells = ar.n_shells[photon.element as usize];
     let shell_stride = run_params[PHOTON_PARAM_AR_SHELL_STRIDE] as u32;
@@ -421,7 +420,7 @@ fn relax(
                     emitted = binding;
                 }
             }
-            if emits && (augers_radiate || !auger) {
+            if emits {
                 let direction = isotropic(photon);
                 if auger {
                     if radiates(photon, ttb, emitted) {
@@ -478,7 +477,7 @@ pub(super) fn photoelectric(
         );
         photon.rng.store(sampled.state);
         binding = ar.binding_energy[(photon.element * shell_stride + sampled.shell) as usize];
-        relax(photon, ar, ttb, run_params, sampled.shell, stack, true);
+        relax(photon, ar, ttb, run_params, sampled.shell, stack);
     }
 
     let kinetic = (photon.energy - binding).max(0.0);
@@ -772,7 +771,7 @@ pub(super) fn compton(
                     slot = 1u32;
                 }
                 let subshell = dop.subshell_idx[(shell * DOP_MAX_RELAX + slot) as usize];
-                relax(photon, ar, ttb, run_params, subshell, stack, false);
+                relax(photon, ar, ttb, run_params, subshell, stack);
             }
         }
 

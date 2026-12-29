@@ -3,17 +3,7 @@
 //! The geometry, the scoring and the weight windows are the neutron kernel's.
 //!
 //! The kinetic energy of charged particles is deposited where they are made,
-//! less the bremsstrahlung they give; that of the Auger electrons of a Compton
-//! scatter is deposited whole.
-//!
-//! ## Reproducibility
-//!
-//! Unlike the CPU and neutron-GPU paths, this kernel is **not**
-//! bit-reproducible across runs: the secondary-particle cascade (pair
-//! annihilation, fluorescence, positron/Auger TTB) makes tallies drift by
-//! ~1-2% at high history counts (n ≳ 10k) under non-deterministic GPU
-//! execution ordering. Use the CPU path (`compute="cpu"`) when exact
-//! run-to-run reproducibility is required.
+//! less the bremsstrahlung they give.
 
 use super::collision::{
     compton, no_secondaries, pair_production, pause_secondaries, photoelectric,
