@@ -308,13 +308,49 @@ def _solid_tags(assembly, material_tags):
     return tags
 
 
-def _step_of(assembly):
-    """The assembly written as STEP by cadquery."""
+def _faces_in(step):
+    """The number of faces in STEP text."""
+    return step.count(b"ADVANCED_FACE(")
+
+
+def _step_of(export):
+    """The STEP text that *export*, a method of a cadquery assembly or shape, writes."""
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "assembly.step")
-        assembly.export(path)
+        export(path)
         with open(path, "rb") as f:
             return f.read()
+
+
+def _step_of_assembly(assembly):
+    """The STEP text of a cadquery assembly, with every face of its parts.
+
+    cadquery's STEP writer leaves out, without a word, every face with an offset curve for an
+    edge (https://github.com/Open-Cascade-SAS/OCCT/issues/1968), so the parts that lose faces are
+    written as splines.
+    """
+    step = _step_of(assembly.export)
+    # cadquery writes a shape once per color, however many parts share it.
+    parts = [
+        ((frozenset(shape.Faces()), color and color.toTuple()), shape, name, location, color)
+        for shape, name, location, color in assembly
+    ]
+    if _faces_in(step) >= sum(len(faces) for faces, _ in {key for key, *_ in parts}):
+        return step
+    whole, splines, lost = type(assembly)(), {}, []
+    for number, (key, shape, name, location, color) in enumerate(parts):
+        if key not in splines:
+            faces = len(key[0])
+            if _faces_in(_step_of(shape.exportStep)) < faces:
+                shape = shape.toSplines(9, 1e-6)
+                missing = faces - _faces_in(_step_of(shape.exportStep))
+                if missing > 0:
+                    lost.append(f"{name.rsplit('/', 1)[-1]!r} ({missing} of {faces} faces)")
+            splines[key] = shape
+        whole.add(splines[key], loc=location, name=str(number), color=color)
+    if lost:
+        raise ValueError(f"cadquery's STEP export loses faces of {', '.join(lost)}")
+    return _step_of(whole.export)
 
 
 def _mesh_geometry_from_cadquery(
@@ -331,7 +367,7 @@ def _mesh_geometry_from_cadquery(
     tags = _solid_tags(assembly, material_tags)
     # cadquery writes the numbers the assembly was drawn with as millimetres.
     return _mesh_geometry_from_step(
-        _step_of(assembly),
+        _step_of_assembly(assembly),
         materials,
         material_tags=tags,
         cm_per_unit=cm_per_unit,
