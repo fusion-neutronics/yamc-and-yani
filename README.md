@@ -17,17 +17,6 @@ geometry and tallies on top of the transmutation stack, and installing both
 puts two extension modules in one process (see
 `packages/yani/python/yani/__init__.py`).
 
-## Layout
-
-| path | what |
-|---|---|
-| `crates/` | the Rust workspace, including the pyo3 bindings |
-| `packages/yamc/`, `packages/yani/` | the two Python distributions and their tests |
-| `docs/yamc/`, `docs/yani/` | the user documentation for each code |
-| `docs/index.html` | the splash page at the root of the docs site |
-| `online/yamc/`, `online/yani/` | yamc-online and yani-online, the pages that run each code in the browser |
-| `docs/developer/` | how to build and release the workspace |
-
 ## Getting started
 
 ```bash

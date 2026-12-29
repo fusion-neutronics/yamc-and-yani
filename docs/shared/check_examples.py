@@ -31,10 +31,7 @@ SITE = ROOT.name
 
 # Discover guide pages so new examples cannot silently fall outside this check.
 # Pages without plain Python fences, including API directives, are skipped.
-PAGES = [
-    f"../../packages/{SITE}/README.md",
-    *(page.relative_to(ROOT).as_posix() for page in sorted((ROOT / "docs").rglob("*.md"))),
-]
+PAGES = [page.relative_to(ROOT).as_posix() for page in sorted((ROOT / "docs").rglob("*.md"))]
 
 # Names a page uses without binding, because the surrounding prose introduces
 # them rather than the code. Typed rather than stubbed as Any: an annotation is
@@ -80,11 +77,7 @@ def main() -> int:
     written = []
 
     for rel in PAGES:
-        page = ROOT / rel
-        if not page.exists():
-            print(f"::error::{rel} is listed in check_examples.py and is not there")
-            return 1
-        code = extract(page)
+        code = extract(ROOT / rel)
         if code is None:
             continue
         out = tmp / (rel.replace("/", "_").removesuffix(".md") + ".py")
@@ -153,7 +146,7 @@ def main() -> int:
             print(f"\nextracted modules kept in {tmp}")
         return 1
 
-    print("examples type-check against the installed yani: OK")
+    print(f"examples type-check against the installed {SITE}: OK")
     if keep:
         print(f"extracted modules kept in {tmp}")
     return 0

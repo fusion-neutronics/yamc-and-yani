@@ -22,44 +22,6 @@ nuclear data the solve needs.
 pip install yani
 ```
 
-```python
-import yani
-
-# flexible use of different libraries
-yani.neutron_cross_section_data = "tendl-2025"
-yani.transmutation_reactions = "tendl-2025"
-yani.transmutation_branch_ratios = "tendl-2025"
-yani.transmutation_decay_data = "endf-b8.1"
-yani.transmutation_fission_yields = "endf-b8.1"
-
-# make your own or use inbuilt material definitions
-steel = yani.materials.pnnl.material(key="Steel, Stainless 316", volume=1000.0)
-
-# define the neutron spectrum
-spectrum = yani.NeutronSource(
-    energy=yani.sources.Histogram(
-        boundaries=[1e-5, 1e5, 1e6, 1.5e7], probabilities=[1e12, 1e13, 1e14]
-    )
-)
-
-# define the irradiation and cooling schedule
-schedule = yani.PulseSchedule(steps=[
-    yani.Pulse(rate=1.11e14, duration=(1, "a"), source=spectrum),
-    yani.Cooldown(duration=(1, "d")),
-])
-
-# perform the simulation
-results = steel.transmute(schedule=schedule)
-
-# access the last material in the time steps (results are keyed by material id)
-final = results.step_materials(material_id=steel.id)[-1]
-
-# convenient access to useful properties of the material
-print(final.activity(), "Bq")
-print(final.decay_heat(), "W")
-print(final.contact_dose(), "Gy/h")
-```
-
 ## What it solves
 
 The nuclide inventory under irradiation is the Bateman equations with reaction
