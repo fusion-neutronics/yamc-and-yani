@@ -37,10 +37,17 @@
 //! tallied, not what is transported, so this source needs no seed of its
 //! own, as the decay data need none.
 //!
+//! A composition the user gave as ranges is drawn in every material of the
+//! geometry, transmutable or not, and the replica is transported on it from
+//! the first step, so what a component does to the flux is in the spread
+//! however large its range. It moves the histories as the cross sections do,
+//! and is carried only beside the statistical source for the same reason.
+//!
 //! Attribution reruns the ensemble once per source, each drawing that source
 //! alone on the same streams, so a source's share is measured as the total
 //! is, at the cost of one more coupled ensemble per source.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -49,12 +56,16 @@ use yani::ChainNuclide;
 
 use crate::material_transmute::{decay_energy_candidates, decay_photon_candidates};
 use crate::uncertainty::{
-    check_convergence, Attribution, DataUncertainty, Ensemble, FluxResponseReport, Info, Linearity,
-    Source, BLOCK, MAX_SAMPLES,
+    check_convergence, sample_composition, Attribution, CompositionEnds, DataUncertainty, Ensemble,
+    FluxResponseReport, Info, Linearity, Source, BLOCK, MAX_SAMPLES,
 };
 
 /// Keeps the replicas' transport seeds clear of every per-nuclide stream.
 const TRANSPORT_STREAM: u32 = 0x7A45_C0DE;
+
+/// The sources that move the transport's histories, and so are drawn only
+/// beside the statistical source.
+const MOVES_HISTORIES: [Source; 2] = [Source::CrossSections, Source::Composition];
 
 /// One material's per-step inventories in one replica, entry `i` after step
 /// `i`.
@@ -81,31 +92,50 @@ pub struct CoupledReplicas {
     decay_branchings: Option<crate::decay_branching_uncertainty::Candidates>,
     fission_yields: Option<crate::fission_yield_uncertainty::Candidates>,
     isomer: Option<Arc<crate::isomer_branching_uncertainty::CoupledIsomer>>,
+    /// The geometry's materials given with ranges, when those are drawn.
+    ranged: Vec<Material>,
+    /// One range held at a fraction, `(material id, range, fraction)`, and
+    /// every other at its middle, in place of the draw.
+    held: Option<(u32, usize, f64)>,
 }
 
 impl CoupledReplicas {
     /// The draws `request` asks of a coupled run over `chain`, whose
-    /// isomeric splits `branch` gives, or an error naming what a coupled
-    /// replica does not yet carry.
-    pub fn new(
+    /// isomeric splits `branch` gives and whose geometry holds `materials`,
+    /// or an error naming what a coupled replica does not yet carry.
+    pub fn new<'a>(
         request: &DataUncertainty,
         chain: &HashMap<String, ChainNuclide>,
         branch: &yani::BranchTable,
+        materials: impl IntoIterator<Item = &'a Material>,
     ) -> Result<Self, String> {
         check_convergence(request.convergence)?;
         let cross_sections = request.wants(Source::CrossSections);
         let statistical = request.wants(Source::Statistical);
+        let ranged: Vec<Material> = materials
+            .into_iter()
+            .filter(|m| request.wants(Source::Composition) && !m.composition_ranges().is_empty())
+            .cloned()
+            .collect();
+        let refuse = |source: Source, own: &str, instead: &str| {
+            Err(format!(
+                "data_uncertainty with method=\"coupled\" carries \"{}\" only with \
+                 \"statistical\": a replica transported on its own {own} follows different \
+                 histories from the nominal run whatever its seed, so its spread holds the \
+                 transport's Monte Carlo noise as well, and without the statistical source \
+                 that noise would be reported as the source's own. Name both{instead}",
+                source.name()
+            ))
+        };
         if cross_sections && !statistical {
-            return Err(
-                "data_uncertainty with method=\"coupled\" carries \"cross_sections\" only \
-                 with \"statistical\": a replica transported on its own cross sections \
-                 follows different histories from the nominal run whatever its seed, so \
-                 its spread holds the transport's Monte Carlo noise as well as the data's, \
-                 and without the statistical source that noise would be reported as the \
-                 data's. Name both, or use method=\"independent\", whose replica weights \
-                 remove the noise"
-                    .to_string(),
+            return refuse(
+                Source::CrossSections,
+                "cross sections",
+                ", or use method=\"independent\", whose replica weights remove the noise",
             );
+        }
+        if !ranged.is_empty() && !statistical {
+            return refuse(Source::Composition, "composition", "");
         }
         let half_lives = if request.wants(Source::HalfLife) {
             crate::uncertainty::half_life_candidates(chain).0
@@ -130,7 +160,77 @@ impl CoupledReplicas {
             } else {
                 None
             },
+            ranged,
+            held: None,
         })
+    }
+
+    /// The atom densities `material` starts replica `replica` with, `None`
+    /// where they are its own.
+    fn start(
+        &self,
+        material: &Material,
+        replica: u64,
+    ) -> Result<Option<HashMap<String, f64>>, String> {
+        let ranges = material.composition_ranges();
+        if self.ranged.is_empty() || ranges.is_empty() {
+            return Ok(None);
+        }
+        let fractions = match self.held {
+            None => sample_composition(ranges, self.request.seed, replica),
+            Some((id, i, fraction)) if material.get_material_id() == Some(id) => {
+                let mut at: Vec<f64> = ranges.iter().map(|r| r.nominal()).collect();
+                at[i] = fraction;
+                at
+            }
+            Some(_) => return Ok(None),
+        };
+        material.atoms_per_barn_cm_at(&fractions).map(Some)
+    }
+
+    /// `geometry`'s materials and the transmutable ones' starting
+    /// compositions `initial`, as replica `replica` starts from them.
+    #[allow(clippy::type_complexity)]
+    pub fn starting<'s>(
+        &self,
+        geometry: &'s [Arc<Material>],
+        initial: &'s HashMap<u32, Material>,
+        replica: u64,
+    ) -> Result<(Cow<'s, [Arc<Material>]>, Cow<'s, HashMap<u32, Material>>), String> {
+        let (mut geometry, mut initial) = (Cow::Borrowed(geometry), Cow::Borrowed(initial));
+        if self.ranged.is_empty() {
+            return Ok((geometry, initial));
+        }
+        // A material several slots share is made once and shared.
+        let mut made: HashMap<usize, Arc<Material>> = HashMap::new();
+        for slot in geometry.to_mut() {
+            let at = Arc::as_ptr(slot) as usize;
+            if let Some(m) = made.get(&at) {
+                *slot = Arc::clone(m);
+                continue;
+            }
+            let Some(densities) = self.start(slot, replica)? else {
+                continue;
+            };
+            let id = slot.get_material_id();
+            if let Some(id) = id.filter(|id| initial.contains_key(id)) {
+                let own = initial.to_mut().get_mut(&id).expect("held above");
+                own.nuclides.clone_from(&densities);
+            }
+            // A copy, so what else the user set (thermal scattering, say) stays.
+            let mut material = (**slot).clone();
+            material.set_atoms_per_barn_cm(densities);
+            *slot = Arc::new(material);
+            made.insert(at, Arc::clone(slot));
+        }
+        Ok((geometry, initial))
+    }
+
+    /// `material_id`'s ranges, where it has any and they are drawn.
+    fn ranged(&self, material_id: u32) -> Option<&Material> {
+        self.ranged
+            .iter()
+            .find(|m| m.get_material_id() == Some(material_id))
     }
 
     /// `branch` with replica `replica`'s MF=40 draw on its stated
@@ -148,12 +248,13 @@ impl CoupledReplicas {
     }
 
     /// Whether a replica's inventory can differ from the nominal one: a
-    /// fresh transport seed, its own cross sections, or decay data that
-    /// enters the solve. Without any every replica would repeat the nominal
+    /// fresh transport seed, its own cross sections or composition, or decay
+    /// data that enters the solve. Without any every replica would repeat the nominal
     /// run.
     pub fn moves_inventory(&self) -> bool {
         self.statistical
             || self.cross_sections
+            || !self.ranged.is_empty()
             || !self.half_lives.is_empty()
             || self
                 .decay_branchings
@@ -242,7 +343,10 @@ impl CoupledReplicas {
     /// moves an inventory, they stand in for every replica, no transport is
     /// run, and the decay energies and photon lines still move what is
     /// evaluated from them.
-    pub fn run<E>(
+    ///
+    /// Each range of a transmutable material costs two more coupled runs, one
+    /// at each of its ends, on the nominal data and transport seed.
+    pub fn run<E: From<String>>(
         &self,
         chain: &Arc<HashMap<String, ChainNuclide>>,
         initial: &HashMap<u32, Material>,
@@ -254,30 +358,67 @@ impl CoupledReplicas {
         ) -> Result<HashMap<u32, Inventories>, E>,
     ) -> Result<HashMap<u32, (Ensemble, Info)>, E> {
         let mut reports = self.ensembles(chain, initial, nominal, &mut solve)?;
+        for (id, (ensemble, _)) in reports.iter_mut() {
+            let Some(material) = self.ranged(*id) else {
+                continue;
+            };
+            for (i, range) in material.composition_ranges().iter().enumerate() {
+                let mut end = |fraction: f64| -> Result<Inventories, E> {
+                    let at = self.at((*id, i, fraction));
+                    let mut states = Vec::from_iter(at.start(material, 0)?);
+                    states.extend(solve(&at, 0, chain)?.remove(id).unwrap_or_default());
+                    Ok(states)
+                };
+                ensemble.composition_ends.push(CompositionEnds {
+                    key: range.key.clone(),
+                    low: end(range.low)?,
+                    high: end(range.high)?,
+                });
+            }
+        }
         if self.request.attribution {
             self.attribute(chain, initial, nominal, &mut solve, &mut reports)?;
         }
         Ok(reports.into_iter().collect())
     }
 
-    /// The sources the request applies, in [`Source::IMPLEMENTED`] order:
-    /// every one it names but the flux spectrum, which a transport tallies
-    /// rather than draws.
+    /// The nominal run with one range held at a fraction.
+    fn at(&self, held: (u32, usize, f64)) -> Self {
+        Self {
+            statistical: false,
+            cross_sections: false,
+            isomer: None,
+            held: Some(held),
+            ..self.clone()
+        }
+    }
+
+    /// Whether `source` is drawn here: asked for, and not the flux spectrum,
+    /// which a transport tallies rather than draws, nor the composition of a
+    /// geometry without ranges.
+    fn applies(&self, source: Source) -> bool {
+        self.request.wants(source)
+            && match source {
+                Source::FluxSpectrum => false,
+                Source::Composition => !self.ranged.is_empty(),
+                _ => true,
+            }
+    }
+
+    /// The sources drawn, in [`Source::IMPLEMENTED`] order.
     fn applied(&self) -> Vec<Source> {
-        Source::IMPLEMENTED
-            .iter()
-            .copied()
-            .filter(|s| *s != Source::FluxSpectrum && self.request.wants(*s))
-            .collect()
+        let all = Source::IMPLEMENTED.iter().copied();
+        all.filter(|s| self.applies(*s)).collect()
     }
 
     /// These replicas with `source` alone drawn, `samples` of them, on the
     /// same streams: replica `k` of each draws what replica `k` of the whole
-    /// request draws of that source. The cross sections keep the statistical
-    /// source beside them, as a replica cannot carry them without it.
+    /// request draws of that source. What moves the transport's histories
+    /// ([`MOVES_HISTORIES`]) keeps the statistical source beside it, as a
+    /// replica cannot carry it without.
     fn alone(&self, source: Source, samples: usize) -> Self {
         let mut sources = vec![source];
-        if source == Source::CrossSections {
+        if MOVES_HISTORIES.contains(&source) {
             sources.insert(0, Source::Statistical);
         }
         let mut out = self.clone();
@@ -301,6 +442,9 @@ impl CoupledReplicas {
         if !out.request.wants(Source::IsomerBranching) {
             out.isomer = None;
         }
+        if !out.request.wants(Source::Composition) {
+            out.ranged.clear();
+        }
         out
     }
 
@@ -308,17 +452,17 @@ impl CoupledReplicas {
     /// variance from an ensemble of coupled runs drawing that source alone,
     /// as many replicas as the whole request ran and on the same streams.
     ///
-    /// The cross sections are measured beside the statistical source, so
-    /// their entry is the variance with both less the variance with the
-    /// statistical source alone. The two ensembles share their transport
-    /// seeds replica by replica, which keeps the difference's noise down; it
-    /// is still the difference of two estimates, and where the cross
-    /// sections move a nuclide by less than the transport's noise it can come
+    /// The cross sections and the composition are each measured beside the
+    /// statistical source, so their entry is the variance with both less the
+    /// variance with the statistical source alone. The two ensembles share
+    /// their transport seeds replica by replica, which keeps the difference's
+    /// noise down; it is still the difference of two estimates, and where the
+    /// source moves a nuclide by less than the transport's noise it can come
     /// out negative, and is reported so rather than hidden. A single applied
     /// source is the whole ensemble. There are no first-order contributors:
     /// a coupled replica's sensitivity is a coupled run of its own, and
     /// `linearity` is `None` throughout.
-    fn attribute<E>(
+    fn attribute<E: From<String>>(
         &self,
         chain: &Arc<HashMap<String, ChainNuclide>>,
         initial: &HashMap<u32, Material>,
@@ -361,14 +505,11 @@ impl CoupledReplicas {
                 }
                 by_source.insert(source.name().to_string(), v);
             }
-            if let Some(both) = by_source.get_mut(Source::CrossSections.name()) {
-                let stat = match statistical {
-                    Some(s) => s,
-                    None => variances(
-                        &self
-                            .alone(Source::Statistical, samples)
-                            .ensembles(chain, initial, nominal, solve)?,
-                    ),
+            // On whenever a source that moves the histories is.
+            let stat = statistical.unwrap_or_default();
+            for source in MOVES_HISTORIES {
+                let Some(both) = by_source.get_mut(source.name()) else {
+                    continue;
                 };
                 for (id, steps) in both.iter_mut() {
                     for (step, per) in steps.iter_mut().enumerate() {
@@ -405,7 +546,7 @@ impl CoupledReplicas {
     }
 
     /// One ensemble per material of these replicas, run through `solve`.
-    fn ensembles<E>(
+    fn ensembles<E: From<String>>(
         &self,
         chain: &Arc<HashMap<String, ChainNuclide>>,
         initial: &HashMap<u32, Material>,
@@ -464,6 +605,11 @@ impl CoupledReplicas {
                     info.decay_branchings_floored += mine(&drawn.floored);
                     let per_step = inventories.get(id).cloned().unwrap_or_default();
                     ensemble.push_with_half_lives(per_step, half_lives);
+                    if let Some(m) = self.ranged(*id)
+                        && let Some(start) = self.start(m, replica)?
+                    {
+                        ensemble.push_start(start);
+                    }
                 }
                 replica += 1;
             }
@@ -630,9 +776,12 @@ impl CoupledReplicas {
         };
         info.sources = requested
             .iter()
-            .filter(|s| **s != Source::FluxSpectrum)
+            .filter(|s| self.applies(**s))
             .map(|s| s.name().to_string())
             .collect();
+        if let Some(m) = initial.get_material_id().and_then(|id| self.ranged(id)) {
+            info.drew_composition(m.composition_ranges());
+        }
         (ensemble, info)
     }
 }
@@ -654,7 +803,7 @@ mod tests {
     fn what_a_replica_carries() {
         let chain = HashMap::new();
         let branch = yani::BranchTable::new();
-        let new = |r: &DataUncertainty| CoupledReplicas::new(r, &chain, &branch);
+        let new = |r: &DataUncertainty| CoupledReplicas::new(r, &chain, &branch, []);
         for sources in [
             vec![],
             vec![Source::Statistical],
@@ -682,12 +831,35 @@ mod tests {
     }
 
     /// A source alone keeps the streams of the whole request and draws
-    /// nothing else; the cross sections keep the statistical source.
+    /// nothing else; the cross sections and the composition keep the
+    /// statistical source, and the composition is a source only where a
+    /// material has ranges.
     #[test]
     fn a_source_alone() {
         let chain = HashMap::new();
         let branch = yani::BranchTable::new();
-        let all = CoupledReplicas::new(&request(vec![]), &chain, &branch).unwrap();
+        let ranged = {
+            use yamc_materials::material::{CompositionEntry, CompositionRange};
+            let entry = |key: &str, range| CompositionEntry {
+                key: key.to_string(),
+                fraction: 0.5,
+                range,
+                nuclides: HashMap::from([(key.to_string(), 0.5)]),
+            };
+            let entries = [entry("Fe56", None), entry("Co59", Some((0.4, 0.6)))];
+            let nuclides = entries.iter().map(|e| (e.key.clone(), 0.5)).collect();
+            let mut m = Material::new(nuclides, "atom", "g/cm3", Some(7.8)).unwrap();
+            m.set_composition_ranges(CompositionRange::of(&entries).unwrap());
+            m
+        };
+        let all = CoupledReplicas::new(&request(vec![]), &chain, &branch, [&ranged]).unwrap();
+        let composition = all.alone(Source::Composition, 8);
+        assert!(composition.statistical && !composition.cross_sections);
+        assert_eq!(
+            composition.start(&ranged, 5),
+            all.start(&ranged, 5),
+            "the draw is the whole request's"
+        );
         let xs = all.alone(Source::CrossSections, 8);
         assert!(xs.statistical && xs.cross_sections);
         assert_eq!(xs.request.samples, Some(8));
@@ -700,13 +872,16 @@ mod tests {
         }
         let half = all.alone(Source::HalfLife, 8);
         assert!(!half.statistical && !half.cross_sections && half.isomer.is_none());
+        assert!(half.ranged.is_empty());
+        let but = |held: &[Source]| -> Vec<Source> {
+            let every = Source::IMPLEMENTED.iter().copied();
+            every.filter(|s| !held.contains(s)).collect()
+        };
+        assert_eq!(all.applied(), but(&[Source::FluxSpectrum]));
+        let plain = CoupledReplicas::new(&request(vec![]), &chain, &branch, []).unwrap();
         assert_eq!(
-            all.applied(),
-            Source::IMPLEMENTED
-                .iter()
-                .copied()
-                .filter(|s| *s != Source::FluxSpectrum)
-                .collect::<Vec<_>>()
+            plain.applied(),
+            but(&[Source::FluxSpectrum, Source::Composition])
         );
     }
 
@@ -718,13 +893,14 @@ mod tests {
         let chain = HashMap::new();
         let branch = yani::BranchTable::new();
         let on =
-            CoupledReplicas::new(&request(vec![Source::Statistical]), &chain, &branch).unwrap();
+            CoupledReplicas::new(&request(vec![Source::Statistical]), &chain, &branch, []).unwrap();
         let seeds: std::collections::HashSet<u64> =
             (0..4096).map(|k| on.transport_seed(7, k)).collect();
         assert_eq!(seeds.len(), 4096);
         assert!(!seeds.contains(&7));
         assert!(on.moves_inventory());
-        let off = CoupledReplicas::new(&request(vec![Source::HalfLife]), &chain, &branch).unwrap();
+        let off =
+            CoupledReplicas::new(&request(vec![Source::HalfLife]), &chain, &branch, []).unwrap();
         assert!((0..8).all(|k| off.transport_seed(7, k) == 7));
         assert!(
             !off.moves_inventory(),

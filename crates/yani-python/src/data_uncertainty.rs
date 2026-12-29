@@ -56,11 +56,13 @@ use yani_transmute::uncertainty::{
 /// - ``"composition"``: every component of the material given as a ``Range``,
 ///   drawn uniformly over it, the largest component without one taking up the
 ///   change. Only what the user gives as a range is drawn, never an isotopic
-///   abundance. It applies to ``Material.transmute`` without self-shielding;
-///   a self-shielded solve and every transport-coupled run raise for a
-///   material with ranges, since there the reaction rates depend on the
-///   composition, unless ``sources`` leaves ``"composition"`` out, which
-///   holds the material at the middle of its ranges.
+///   abundance. It applies to ``Material.transmute`` without self-shielding
+///   and to a coupled transport run, which transports every replica on its
+///   own composition. A self-shielded solve, ``method="independent"`` and a
+///   shutdown dose take their reaction rates at one composition, so they
+///   raise for a material with ranges unless ``sources`` leaves
+///   ``"composition"`` out, which holds the material at the middle of its
+///   ranges.
 ///   ``TransmutationResults.get_composition_effect`` gives the result at each
 ///   end of each range;
 /// - ``"statistical"``: the Monte Carlo uncertainty of transport-tallied

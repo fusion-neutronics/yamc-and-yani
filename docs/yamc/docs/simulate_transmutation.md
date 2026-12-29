@@ -441,6 +441,13 @@ draw:
 - ``"isomer_branching"``: every step of the replica tallies its isomeric partials
   on production curves that carry the replica's MF=40 draw, and splits them at
   each collision energy by the nominal rule.
+- ``"composition"``: every material given with a
+  [``Range``](materials.md#composition-ranges), transmutable or not, starts the
+  replica at fractions drawn from its ranges and is transported on them, so what
+  a component does to the flux is in the spread, for a main constituent as for an
+  impurity. ``get_composition_effect`` runs the coupled calculation twice more
+  per range of a transmutable material, at its two ends, so its values carry the
+  Monte Carlo noise of those runs.
 - ``"half_life"``, ``"decay_branching"`` and ``"fission_yield"`` are used in each
   of the replica's solves, and ``"decay_energy"`` and ``"decay_photon_lines"``
   move what is evaluated from its inventories.
@@ -448,11 +455,12 @@ draw:
 Replica ``k`` draws the same data as replica ``k`` of the independent method, so
 the two can be compared replica by replica. Nothing is linearised, and the
 nominal results are bit-identical to a run without ``data_uncertainty``. The
-default request, every source, runs. ``"cross_sections"`` is carried only beside
-``"statistical"``: a replica on its own cross sections follows its own
-histories whatever its seed, so its spread holds the transport's noise as well,
-and naming ``"cross_sections"`` alone raises. The independent method's replica
-weights do separate the two.
+default request, every source, runs. ``"cross_sections"`` and ``"composition"``
+are carried only beside ``"statistical"``: a replica on its own cross sections or
+composition follows its own histories whatever its seed, so its spread holds the
+transport's noise as well, and naming either without it raises. The independent
+method's replica weights do separate the noise from the cross sections; it
+transports once, at the middle of the ranges, so it raises for ``"composition"``.
 
 <!-- doctest: skip -->
 ```python

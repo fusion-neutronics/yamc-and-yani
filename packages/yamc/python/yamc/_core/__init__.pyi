@@ -837,11 +837,13 @@ class DataUncertainty:
     - ``"composition"``: every component of the material given as a ``Range``,
       drawn uniformly over it, the largest component without one taking up the
       change. Only what the user gives as a range is drawn, never an isotopic
-      abundance. It applies to ``Material.transmute`` without self-shielding;
-      a self-shielded solve and every transport-coupled run raise for a
-      material with ranges, since there the reaction rates depend on the
-      composition, unless ``sources`` leaves ``"composition"`` out, which
-      holds the material at the middle of its ranges.
+      abundance. It applies to ``Material.transmute`` without self-shielding
+      and to a coupled transport run, which transports every replica on its
+      own composition. A self-shielded solve, ``method="independent"`` and a
+      shutdown dose take their reaction rates at one composition, so they
+      raise for a material with ranges unless ``sources`` leaves
+      ``"composition"`` out, which holds the material at the middle of its
+      ranges.
       ``TransmutationResults.get_composition_effect`` gives the result at each
       end of each range;
     - ``"statistical"``: the Monte Carlo uncertainty of transport-tallied
@@ -4641,7 +4643,11 @@ class Model:
                 source is carried only beside ``"statistical"``: a replica on
                 its own cross sections follows its own histories, so its spread
                 holds the transport's noise too, and naming
-                ``"cross_sections"`` alone raises. With
+                ``"cross_sections"`` alone raises. ``"composition"`` starts a
+                replica of every material given with a ``Range`` at fractions
+                drawn from it and transports it on them, beside
+                ``"statistical"`` for the same reason; the independent method
+                transports once, so it raises for a range. With
                 ``"isomer_branching"`` every step of a replica tallies and
                 splits its isomeric partials on production curves carrying that
                 replica's MF=40 draw (again an independent replica's), split by
@@ -8245,7 +8251,9 @@ class TransmutationResults:
         The other ranges are at their middles and the nuclear data at its
         nominal values, so the difference between the two is that component's
         alone (and the balance's, which makes room for it). The two ends are
-        solved in full, so they are exact whatever the size of the range.
+        solved in full, so they are exact whatever the size of the range. On a
+        coupled transport run each end is transported too, on the nominal seed,
+        so the difference also holds the Monte Carlo noise of those transports.
         
         Args:
             material_id: Material ID number.

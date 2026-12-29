@@ -167,16 +167,31 @@ def test_a_self_shielded_solve_refuses_a_range():
     foil.transmute(_schedule(), data_uncertainty=held, **shape)
 
 
-def test_a_transport_run_refuses_a_range():
+def _ball_run(**kwargs):
     steel = _steel(transmutable=True)
     sphere = yamc.Sphere(radius=5, boundary="vacuum")
     ball = yamc.Cell(region=sphere.below, material=steel)
     source = yamc.NeutronSource(energy=yamc.sources.Discrete([14e6], [1.0]))
     model = yamc.Model(geometry=yamc.Geometry([ball]), source=source)
     schedule = yamc.PulseSchedule([yamc.Pulse(rate=1e10, duration=DAY)])
-    with pytest.raises(RuntimeError, match="'W184' as a Range, and a transport run"):
-        model.simulate_transmutation(
-            schedule, total_particles=100, data_uncertainty=yamc.DataUncertainty(samples=4))
+    return steel, model.simulate_transmutation(schedule, total_particles=100, **kwargs)
+
+
+def test_a_coupled_run_draws_a_range():
+    steel, results = _ball_run(
+        data_uncertainty=yamc.DataUncertainty(samples=4, sources=["statistical", "composition"]))
+    info = results.get_data_uncertainty_info(steel.id)
+    assert info["sources"] == ["statistical", "composition"]
+    assert set(info["composition_ranges"]) == {"In115", "W184"}
+    assert results.get_nuclide_uncertainty(steel.id, "In115", 0) > 0
+    low, high = results.get_composition_effect(steel.id, 1, "activity")["In115"]
+    assert low < results.get_material(steel.id, 1).activity() < high
+
+
+def test_an_independent_run_refuses_a_range():
+    uncertainty = yamc.DataUncertainty(samples=4)
+    with pytest.raises(RuntimeError, match="'W184' as a Range.*use method=\"coupled\""):
+        _ball_run(data_uncertainty=uncertainty, method="independent")
 
 
 @pytest.mark.parametrize("low, high", [(-0.1, 0.1), (0.2, 0.2), (0.2, 0.1),
