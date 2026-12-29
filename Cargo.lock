@@ -4994,7 +4994,7 @@ dependencies = [
 [[package]]
 name = "transport-mesher"
 version = "0.8.0"
-source = "git+https://github.com/fusion-energy/transport-mesher?rev=b4df318d2eb8ba92ab8686d88612c04f6954c27e#b4df318d2eb8ba92ab8686d88612c04f6954c27e"
+source = "git+https://github.com/fusion-energy/transport-mesher-archive?rev=b4df318d2eb8ba92ab8686d88612c04f6954c27e#b4df318d2eb8ba92ab8686d88612c04f6954c27e"
 dependencies = [
  "geometry-predicates",
  "log",

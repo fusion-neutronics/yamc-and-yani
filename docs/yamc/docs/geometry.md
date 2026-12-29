@@ -983,7 +983,7 @@ assembly.add(box, name="moderator", color=cq.Color("blue"))
 
 ``MeshGeometry.from_cadquery`` has CadQuery write the assembly to STEP, then
 imprints its solids so that touching solids share their contact faces, meshes
-every face once with [transport-mesher](https://github.com/fusion-energy/transport-mesher),
+every face once with [transport-mesher](https://github.com/fusion-energy/transport-mesher-archive),
 optionally fills volumes with tetrahedra, and returns the geometry, ready for transport. The
 materials are keyed by the assembly's part names.
 
