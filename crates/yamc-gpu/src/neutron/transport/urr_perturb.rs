@@ -1,11 +1,9 @@
 //! Per-(material, nuclide) URR probability-table perturbation of the
 //! macroscopic reaction partials, shared by the transport kernel's CPU twin.
 //!
-//! This is the plain-Rust form of the block in `kernel.rs` (search
-//! `urr_any_in_range`), which the cubecl kernel keeps as its own `#[cube]`
-//! transcription for the same reason every other sampler does: a `#[cube]`
-//! function cannot be called from ordinary CPU code. The two are pinned equal
-//! by the `cpu_gpu_equivalence_*` tests.
+//! This is the plain-Rust form of the kernel's `cross_sections::step_xs`: a
+//! `#[cube]` function cannot be called from ordinary CPU code. The two are
+//! pinned equal by the `cpu_gpu_equivalence_*` tests.
 //!
 //! Semantics, all mirroring CPU `Material::compute_urr_macro_xs`:
 //!

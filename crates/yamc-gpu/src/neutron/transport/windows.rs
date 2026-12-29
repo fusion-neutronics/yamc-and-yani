@@ -177,12 +177,6 @@ pub(crate) fn crossing_acts_kernel(
     (split && weight > upper * f) || weight <= lower / f || weight < vr[6]
 }
 
-/// The window checks due at the start of a step: after a collision, where the
-/// flight was stopped at a window face, or on a cell surface just crossed.
-pub(crate) const WW_DUE_COLLISION: u32 = 1;
-pub(crate) const WW_DUE_STOP: u32 = 2;
-pub(crate) const WW_DUE_SURFACE: u32 = 3;
-
 /// What a window does to a particle: the weight a roulette survivor goes on
 /// with (0 for no roulette) and how many particles a split leaves (1 for no
 /// split).

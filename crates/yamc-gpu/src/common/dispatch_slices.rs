@@ -26,6 +26,7 @@ use std::time::Duration;
 
 #[cfg(not(target_os = "macos"))]
 use super::launch::{Buffer, PausedLaunch};
+use crate::neutron::variance_reduction::WW_STACK;
 
 /// Wall time each dispatch aims for, half the strictest watchdog (Windows'
 /// 2 s TDR).
@@ -260,11 +261,11 @@ impl Relay {
         let mut waiting = Vec::new();
         for (t, _) in self.threads.iter().enumerate().filter(|(_, t)| t.1) {
             let u = &ints[t * layout.u32s..][..layout.u32s];
-            let depth = u[layout.stack_len] as usize;
-            let busy = u[layout.alive] == 1 || u[layout.queued] > 0;
+            let depth = u[PAUSED_SPLITS] as usize;
+            let busy = u[PAUSED_ALIVE] == 1 || u[PAUSED_QUEUED] > 0;
             for e in 0..depth {
                 let own = u32::from(!busy && e + 1 == depth);
-                let spare = u[layout.stack_u32s + e] - own.min(u[layout.stack_u32s + e]);
+                let spare = u[PAUSED_STACK_U32S + e].saturating_sub(own);
                 if spare > 0 {
                     waiting.push((t, e, spare));
                 }
@@ -284,31 +285,29 @@ impl Relay {
                 let take = spare.min(most);
                 spare -= take;
                 let (a, b) = (from * layout.u32s, to * layout.u32s);
-                let left = a + layout.stack_u32s + e;
+                let left = a + PAUSED_STACK_U32S + e;
                 ints[left] -= take;
                 // The new thread holds this entry and nothing else.
-                let (made, held) = (ints[a + layout.made], ints[a + layout.held]);
                 ints[b..b + layout.u32s].fill(0);
-                ints[b + layout.made] = made;
-                ints[b + layout.held] = held;
-                ints[b + layout.stack_len] = e as u32 + 1;
-                for k in 0..layout.stack_u32_fields {
-                    let word = layout.stack_u32s + k * layout.stack_depth + e;
+                ints[b + PAUSED_SPLITS] = e as u32 + 1;
+                for word in [PAUSED_SPLITS + 1, PAUSED_SPLITS + 2] {
+                    ints[b + word] = ints[a + word];
+                }
+                for k in 0..SPLIT_U32S {
+                    let word = PAUSED_STACK_U32S + k * WW_STACK + e;
                     ints[b + word] = ints[a + word];
                 }
                 // Copies fly from the entry's last to its first.
-                ints[b + layout.stack_u32s + e] = take;
-                ints[b + layout.stack_u32s + layout.first_field * layout.stack_depth + e] +=
-                    ints[left];
+                ints[b + PAUSED_STACK_U32S + e] = take;
+                ints[b + PAUSED_STACK_U32S + 2 * WW_STACK + e] += ints[left];
                 self.threads[to] = (self.threads[from].0, true);
                 moves.push((from, to, e));
             }
             // An entry on top with no copies left is off the stack.
             let u = &mut ints[from * layout.u32s..][..layout.u32s];
-            while u[layout.stack_len] > 0
-                && u[layout.stack_u32s + u[layout.stack_len] as usize - 1] == 0
+            while u[PAUSED_SPLITS] > 0 && u[PAUSED_STACK_U32S + u[PAUSED_SPLITS] as usize - 1] == 0
             {
-                u[layout.stack_len] -= 1;
+                u[PAUSED_SPLITS] -= 1;
             }
         }
         moves
@@ -319,39 +318,38 @@ impl Relay {
 /// place of whether its history was paused, when it leaves it paused.
 pub const THREAD_PAUSED: u32 = 2;
 
-/// Where a kernel keeps what [`Relay::share`] needs of a paused history: words
-/// into the thread's block of `u32s` and `f64s`.
+/// Where a kernel keeps a paused history in its thread's block of `u32`s: the
+/// particle being flown (`common::walk`), the counters of its split copies
+/// (`common::weight_windows`), how many other secondaries wait, how many tally
+/// bins it has touched and the stack of split copies. The block of `f64`s is the
+/// particle, then the stack. After those, `common::resume` puts the bins and
+/// the kernel its own.
+pub(crate) const PAUSED_ALIVE: usize = 4;
+/// Entries in the stack, copies the history holds and copies it has made, then
+/// the window check that is due.
+pub(crate) const PAUSED_SPLITS: usize = 8;
+pub(crate) const PAUSED_QUEUED: usize = 13;
+pub(crate) const PAUSED_COUNTS: usize = 14;
+pub(crate) const PAUSED_STACK_U32S: usize = 16;
+pub(crate) const PAUSED_STACK_F64S: usize = 8;
+/// The fields of an entry of the stack, each [`WW_STACK`] words after the last.
+/// The first `u32` is the copies left, the third the first copy's place in the
+/// emission tree and the last two the kernel's own.
+pub(crate) const SPLIT_U32S: usize = 6;
+pub(crate) const SPLIT_F64S: usize = 8;
+
+/// Words of paused state a kernel keeps per thread.
 pub struct PausedLayout {
-    /// Words per thread.
     pub u32s: usize,
     pub f64s: usize,
-    /// Whether the particle being flown is alive.
-    pub alive: usize,
-    /// Secondaries queued other than split copies.
-    pub queued: usize,
-    /// Copies the history holds, and has made (its split limits).
-    pub held: usize,
-    pub made: usize,
-    /// Entries in the split stack, and the most it holds.
-    pub stack_len: usize,
-    pub stack_depth: usize,
-    /// The stack's `u32` fields, each `stack_depth` words from here: the first
-    /// the copies left, `first_field` the first copy's place in the emission
-    /// tree.
-    pub stack_u32s: usize,
-    pub stack_u32_fields: usize,
-    pub first_field: usize,
-    /// Its `f64` fields, likewise.
-    pub stack_f64s: usize,
-    pub stack_f64_fields: usize,
 }
 
 impl PausedLayout {
     /// Copy the `f64` fields of [`Relay::share`]'s moved entries.
     pub fn copy_f64s(&self, moves: &[(usize, usize, usize)], floats: &mut [f64]) {
         for &(from, to, e) in moves {
-            for k in 0..self.stack_f64_fields {
-                let word = self.stack_f64s + k * self.stack_depth + e;
+            for k in 0..SPLIT_F64S {
+                let word = PAUSED_STACK_F64S + k * WW_STACK + e;
                 floats[to * self.f64s + word] = floats[from * self.f64s + word];
             }
         }
@@ -438,23 +436,13 @@ mod tests {
         assert!(left.iter().all(|&l| l == 0));
     }
 
-    /// Eleven words a thread: alive, queued, held, made and depth, then a stack
-    /// of two entries' copies left, first copy's place and seed.
     const LAYOUT: PausedLayout = PausedLayout {
-        u32s: 11,
-        f64s: 3,
-        alive: 0,
-        queued: 1,
-        held: 2,
-        made: 3,
-        stack_len: 4,
-        stack_depth: 2,
-        stack_u32s: 5,
-        stack_u32_fields: 3,
-        first_field: 1,
-        stack_f64s: 1,
-        stack_f64_fields: 1,
+        u32s: PAUSED_STACK_U32S + SPLIT_U32S * WW_STACK,
+        f64s: PAUSED_STACK_F64S + SPLIT_F64S * WW_STACK,
     };
+    const LEFT: usize = PAUSED_STACK_U32S;
+    const SEED: usize = LEFT + WW_STACK;
+    const FIRST: usize = SEED + WW_STACK;
 
     /// Every copy waiting in the stacks, as (history, seed, place).
     fn waiting(relay: &Relay, ints: &[u32]) -> Vec<(u32, u32, u32)> {
@@ -462,8 +450,9 @@ mod tests {
         for (t, &(history, paused)) in relay.threads.iter().enumerate() {
             let u = &ints[t * LAYOUT.u32s..][..LAYOUT.u32s];
             if paused {
-                for e in 0..u[4] as usize {
-                    out.extend((0..u[5 + e]).map(|c| (history, u[9 + e], u[7 + e] + c)));
+                for e in 0..u[PAUSED_SPLITS] as usize {
+                    let copies = 0..u[LEFT + e];
+                    out.extend(copies.map(|c| (history, u[SEED + e], u[FIRST + e] + c)));
                 }
             }
         }
@@ -483,10 +472,22 @@ mod tests {
         let mut ints = vec![0; 8 * LAYOUT.u32s];
         // Thread 0 is flying a copy, with 5 and 9 more waiting; thread 1's
         // particle has ended, with 1 waiting that it flies itself.
-        ints[..11].copy_from_slice(&[1, 0, 30, 40, 2, 5, 9, 100, 200, 7, 8]);
-        ints[11..22].copy_from_slice(&[0, 0, 3, 3, 1, 1, 0, 50, 0, 6, 0]);
+        ints[PAUSED_ALIVE] = 1;
+        ints[PAUSED_SPLITS..][..3].copy_from_slice(&[2, 30, 40]);
+        ints[LAYOUT.u32s + PAUSED_SPLITS..][..3].copy_from_slice(&[1, 3, 3]);
+        for (e, entry) in [
+            (0, [5, 7, 100]),
+            (1, [9, 8, 200]),
+            (LAYOUT.u32s, [1, 6, 50]),
+        ] {
+            for (word, value) in [LEFT, SEED, FIRST].into_iter().zip(entry) {
+                ints[word + e] = value;
+            }
+        }
+        // The last of each entry's floats.
+        let last = PAUSED_STACK_F64S + (SPLIT_F64S - 1) * WW_STACK;
         let mut floats = vec![0.0; 8 * LAYOUT.f64s];
-        (floats[1], floats[2]) = (1.5, 2.5);
+        (floats[last], floats[last + 1]) = (1.5, 2.5);
         let before = waiting(&relay, &ints);
         assert_eq!(before.len(), 15);
         let moves = relay.share(&LAYOUT, &mut ints);
@@ -498,11 +499,12 @@ mod tests {
             assert_eq!(relay.threads[to], (0, true));
             let u = &ints[to * LAYOUT.u32s..][..LAYOUT.u32s];
             // Nothing in flight, the entry where it was, its limits kept.
-            assert_eq!(u[..5], [0, 0, 30, 40, e as u32 + 1]);
-            assert_eq!(floats[to * LAYOUT.f64s + 1 + e], [1.5, 2.5][e]);
+            assert_eq!((u[PAUSED_ALIVE], u[PAUSED_QUEUED]), (0, 0));
+            assert_eq!(u[PAUSED_SPLITS..][..3], [e as u32 + 1, 30, 40]);
+            assert_eq!(floats[to * LAYOUT.f64s + last + e], [1.5, 2.5][e]);
         }
         // Thread 1 keeps the only copy it has.
-        assert_eq!(ints[16], 1);
+        assert_eq!(ints[LAYOUT.u32s + LEFT], 1);
         // Nothing idle, nothing to share.
         assert!(!relay.wants_share());
     }
