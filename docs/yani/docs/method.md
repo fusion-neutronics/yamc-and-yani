@@ -1062,7 +1062,7 @@ parameters where the library carries them), the flux spectrum (on
 `Material.transmute`), half-lives, decay branching ratios as described above,
 decay energies, decay photon lines and continua, independent fission yields,
 isomeric branching from MF=40, composition fractions given as a `Range` (on an
-unshielded `Material.transmute`), and the statistical error of tallies (on a
+unshielded `Material.transmute` and a coupled transport run), and the statistical error of tallies (on a
 transport run). Everything listed below is held at its evaluated or nominal
 value in every replica. Most of these have their own uncertainty or model
 error, which is then missing from the sigma, so the sigma is underestimated,

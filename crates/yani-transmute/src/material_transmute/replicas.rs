@@ -1492,7 +1492,9 @@ impl<'a> ReplicaPlan<'a> {
         self.report_splits(&mut info);
         self.report_rates(&mut info);
         self.report_decay_emission(&mut info);
-        self.report_composition(&mut info);
+        if let Some(material) = self.inputs.sampled_ranges() {
+            info.drew_composition(material.composition_ranges());
+        }
         info.add_flux_coverage(&self.flux_coverage);
         let request = self.inputs.request;
         let requested: &[Source] = if request.sources.is_empty() {
@@ -1753,25 +1755,6 @@ impl<'a> ReplicaPlan<'a> {
     }
 
     /// The decay energies and photon lines.
-    fn report_composition(&self, info: &mut Info) {
-        let Some(material) = self.inputs.sampled_ranges() else {
-            return;
-        };
-        let ranges = material.composition_ranges();
-        info.composition_ranges = ranges
-            .iter()
-            .map(|r| (r.key.clone(), (r.low, r.high)))
-            .collect();
-        info.composition_balance = ranges.first().map(|r| r.balance.clone());
-        if let Some(held) = info
-            .not_perturbed
-            .iter_mut()
-            .find(|held| *held == "material composition")
-        {
-            *held = "material composition not given as a range".to_string();
-        }
-    }
-
     fn report_decay_emission(&self, info: &mut Info) {
         let (perturbed, without, not_carried) = self.decay_energy.clone();
         info.decay_energies_perturbed = perturbed;

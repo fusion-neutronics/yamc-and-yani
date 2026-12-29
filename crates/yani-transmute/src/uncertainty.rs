@@ -151,9 +151,11 @@ pub enum Source {
     /// abundances included.
     ///
     /// Applies to a material irradiated in a given, unshielded flux, where the
-    /// reaction rates per atom do not depend on the composition. Where they do
-    /// (self-shielding, a transport) a material with ranges is refused rather
-    /// than drawn at the nominal rates.
+    /// reaction rates per atom do not depend on the composition, and to a
+    /// coupled transport, where each replica is transported on its own
+    /// ([`crate::coupled_uncertainty`]). Self-shielding and an independent
+    /// transport take their rates at the nominal composition, so there a
+    /// material with ranges is refused rather than drawn at those rates.
     Composition,
 }
 
@@ -1074,6 +1076,22 @@ pub struct Info {
 }
 
 impl Info {
+    /// Say that a material's `ranges` are drawn.
+    pub(crate) fn drew_composition(
+        &mut self,
+        ranges: &[yamc_materials::material::CompositionRange],
+    ) {
+        self.composition_ranges = ranges
+            .iter()
+            .map(|r| (r.key.clone(), (r.low, r.high)))
+            .collect();
+        self.composition_balance = ranges.first().map(|r| r.balance.clone());
+        let mut held = self.not_perturbed.iter_mut();
+        if let Some(held) = held.find(|h| *h == "material composition") {
+            *held = "material composition not given as a range".to_string();
+        }
+    }
+
     /// `collapsed_flat` is whether the rates the fold was divided by are the
     /// collapse's, dilute or self-shielded, under the flat within-group
     /// weight, whose shares the fold computed under the same flux. Only then,
@@ -1988,7 +2006,8 @@ pub(crate) fn half_life_candidates(
 }
 
 /// Refuse a request that would draw the composition ranges of any of
-/// `materials` in `run`, whose reaction rates depend on the composition.
+/// `materials` in `run`, whose reaction rates are those of the nominal
+/// composition.
 pub fn refuse_composition_ranges<'a>(
     request: Option<&DataUncertainty>,
     materials: impl IntoIterator<Item = &'a Material>,

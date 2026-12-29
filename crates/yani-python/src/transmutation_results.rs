@@ -1097,7 +1097,9 @@ impl PyTransmutationResults {
     /// The other ranges are at their middles and the nuclear data at its
     /// nominal values, so the difference between the two is that component's
     /// alone (and the balance's, which makes room for it). The two ends are
-    /// solved in full, so they are exact whatever the size of the range.
+    /// solved in full, so they are exact whatever the size of the range. On a
+    /// coupled transport run each end is transported too, on the nominal seed,
+    /// so the difference also holds the Monte Carlo noise of those transports.
     ///
     /// Args:
     ///     material_id: Material ID number.

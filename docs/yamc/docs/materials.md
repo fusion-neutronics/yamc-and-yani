@@ -174,7 +174,8 @@ steel = yamc.Material(
 The material holds the middle of each range, which is also what a transport
 uses. The largest component given as a number is the balance: it takes up the
 change as a range moves, so the fractions keep their sum, and the density stays
-as given. With ``data_uncertainty``, ``Material.transmute()`` draws each ranged
+as given. With ``data_uncertainty``, ``Material.transmute()`` and
+[``Model.simulate_transmutation()``](simulate_transmutation.md) draw each ranged
 fraction uniformly over its range, and ``get_composition_effect`` gives the
 result at the two ends:
 
@@ -1147,10 +1148,12 @@ xs_only = yamc.DataUncertainty(seed=42, sources=["cross_sections"])
   [``Range``](#composition-ranges), drawn uniformly over it and independently of
   the others, with the balance taking up the change. Only a range you give is
   drawn; natural abundances and the density never are. It applies to
-  ``Material.transmute()`` without self-shielding. A self-shielded solve and
-  every transport-coupled run have reaction rates that depend on the
-  composition, so they raise for a material with ranges unless ``sources`` leaves
-  ``composition`` out, which holds it at the middle of its ranges.
+  ``Material.transmute()`` without self-shielding and to
+  ``Model.simulate_transmutation(method="coupled")``, which transports every
+  replica on its own composition. A self-shielded solve, ``method="independent"``
+  and a shutdown dose take their reaction rates at one composition, so they raise
+  for a material with ranges unless ``sources`` leaves ``composition`` out, which
+  holds it at the middle of its ranges.
 - ``statistical``: the Monte Carlo uncertainty of transport-tallied reaction
   rates, from their per-history covariance, so rates scored by the same
   histories move together.

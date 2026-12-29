@@ -1967,7 +1967,11 @@ impl PyModel {
     ///         source is carried only beside ``"statistical"``: a replica on
     ///         its own cross sections follows its own histories, so its spread
     ///         holds the transport's noise too, and naming
-    ///         ``"cross_sections"`` alone raises. With
+    ///         ``"cross_sections"`` alone raises. ``"composition"`` starts a
+    ///         replica of every material given with a ``Range`` at fractions
+    ///         drawn from it and transports it on them, beside
+    ///         ``"statistical"`` for the same reason; the independent method
+    ///         transports once, so it raises for a range. With
     ///         ``"isomer_branching"`` every step of a replica tallies and
     ///         splits its isomeric partials on production curves carrying that
     ///         replica's MF=40 draw (again an independent replica's), split by

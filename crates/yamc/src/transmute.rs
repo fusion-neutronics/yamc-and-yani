@@ -11,7 +11,7 @@ use crate::track::NoOpTracker;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
-use yamc_materials::material::{DensityUnits, FractionType, Material};
+use yamc_materials::material::{DensityUnits, Material};
 use yamc_tallies::tally::Tally;
 use yamc_tallies::transport_results::TransportResults;
 use yani_transmute::{
@@ -436,9 +436,11 @@ impl Model {
     }
 }
 
-/// What every replica of a coupled run shares with the nominal one.
+/// What every replica of a coupled run shares with the nominal one, but for
+/// the start of one that draws the composition.
+#[derive(Clone, Copy)]
 struct CoupledRun<'a> {
-    /// The geometry's materials as the nominal loop started.
+    /// The geometry's materials as the loop starts.
     start: &'a [Arc<Material>],
     /// Each transmutable material's starting composition, sum mode.
     initial: &'a HashMap<u32, Material>,

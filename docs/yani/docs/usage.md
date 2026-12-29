@@ -2074,10 +2074,12 @@ them:
   ([Materials](#materials)), drawn uniformly over it and independently of the
   others, with the balance taking up the change. Only a range you give is drawn;
   natural abundances and the density never are. It applies to
-  `Material.transmute` without self-shielding. A self-shielded solve and a
-  transport-coupled run have reaction rates that depend on the composition, so
-  they raise for a material with ranges unless `sources` leaves `composition`
-  out, which holds it at the middle of its ranges.
+  `Material.transmute` without self-shielding, and to a yamc
+  `Model.simulate_transmutation` run with the coupled method, which transports
+  every replica on its own composition. A self-shielded solve and the independent
+  method take their reaction rates at one composition, so they raise for a
+  material with ranges unless `sources` leaves `composition` out, which holds it
+  at the middle of its ranges.
 - `statistical`: the Monte Carlo error of transport-tallied reaction rates, from
   their per-history covariance, on a yamc `Model.simulate_transmutation` run
   with the independent method. A spectrum run's rates are a deterministic

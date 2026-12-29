@@ -58,11 +58,7 @@ impl<'a> Plan<'a> {
         if processing.is_some() && uncertainty.is_some() {
             return Err("data_uncertainty is not yet supported together with processing".into());
         }
-        yani_transmute::uncertainty::refuse_composition_ranges(
-            uncertainty,
-            model.geometry.materials().iter().map(|m| &**m),
-            "a transport run",
-        )?;
+        let materials = || model.geometry.materials().iter().map(|m| &**m);
         let independent = match method {
             "independent" => true,
             "coupled" => false,
@@ -73,13 +69,28 @@ impl<'a> Plan<'a> {
                 .into());
             }
         };
+        if independent {
+            yani_transmute::uncertainty::refuse_composition_ranges(
+                uncertainty,
+                materials(),
+                "method=\"independent\"",
+            )
+            .map_err(|e| {
+                format!(
+                    "{e}, or use method=\"coupled\", which transports every replica on its own \
+                     composition"
+                )
+            })?;
+        }
         // Coupled mode re-runs transport every step, so its rates carry noise
         // and data draws that feed forward through the compositions;
         // resampling one step's rates would not describe that. Each replica is
         // the whole coupled run again instead, and what a replica cannot carry
         // yet is refused here.
         let coupled_replicas = match uncertainty {
-            Some(request) if !independent => Some(CoupledReplicas::new(request, chain, branch)?),
+            Some(request) if !independent => {
+                Some(CoupledReplicas::new(request, chain, branch, materials())?)
+            }
             _ => None,
         };
         let replica_weights = uncertainty
@@ -478,11 +489,7 @@ impl Model {
             .iter()
             .map(|(&id, cells)| {
                 let mut material = (**self.transmutable_material(cells)).clone();
-                material.nuclides = material.get_atoms_per_barn_cm()?;
-                material.density_units = DensityUnits::Sum;
-                material.fraction_type = FractionType::Atom;
-                material.density = None;
-                material.set_composition_ranges(Vec::new());
+                material.set_atoms_per_barn_cm(material.get_atoms_per_barn_cm()?);
                 material.volume = Some(self.transmutable_volume(cells));
                 #[cfg(feature = "debug_transmutation")]
                 debug_composition(&format!("Initial composition for material {id}"), &material);
@@ -889,6 +896,12 @@ impl Model {
                 .filter(|_| these.cross_sections())
                 .map(|l| l.replica(k));
             let branch = these.branch(plan.branch, k);
+            let (start, initial) = these.starting(start, initial, k)?;
+            let run = CoupledRun {
+                start: &start,
+                initial: &initial,
+                ..run
+            };
             let (inventories, spectra) =
                 self.coupled_replica(&run, edited, &branch, &settings, data.as_mut())?;
             // The whole ensemble runs first; an attribution rerun of the
@@ -904,7 +917,7 @@ impl Model {
                         id,
                         yani_transmute::tallied_replica(
                             &fold,
-                            &held.nuclides,
+                            &initial[&id].nuclides,
                             inventories.get(&id).map_or(&[][..], Vec::as_slice),
                             &nominal.spectra[&id],
                             &spectra[&id],

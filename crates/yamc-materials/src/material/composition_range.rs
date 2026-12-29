@@ -101,6 +101,17 @@ impl Material {
         self.composition_ranges = ranges;
     }
 
+    /// Make this the material of `densities` [atoms/barn-cm], a composition
+    /// with no ranges, keeping everything else set on it.
+    pub fn set_atoms_per_barn_cm(&mut self, densities: HashMap<String, f64>) {
+        self.nuclides = densities;
+        self.density_units = DensityUnits::Sum;
+        self.fraction_type = FractionType::Atom;
+        self.density = None;
+        self.composition_ranges = Vec::new();
+        self.invalidate_xs_cache();
+    }
+
     /// The atom densities [atoms/barn-cm] with each ranged component at
     /// `fractions`, in the order of [`Self::composition_ranges`]. The density
     /// is the material's own whatever the fractions.

@@ -165,7 +165,8 @@ fn each_replica_is_the_coupled_run_on_its_own_production_curves() {
         .iter()
         .any(|s| s.starts_with("isomeric branching covariance (MF=40)")));
 
-    let replicas = CoupledReplicas::new(&request, &loaded.chain, &loaded.branch).expect("carried");
+    let replicas =
+        CoupledReplicas::new(&request, &loaded.chain, &loaded.branch, []).expect("carried");
     let nominal = &inventories(&plain, steps)[0];
     for k in 0..3 {
         assert_eq!(replicas.transport_seed(BASE_SEED, k), BASE_SEED);
@@ -233,7 +234,8 @@ fn on_one_pulse_each_replica_moves_as_the_independent_one() {
     let (coupled, independent) = (run("coupled"), run("independent"));
     let nominal = &inventories(&coupled, 1)[0];
     let independent_nominal = &inventories(&independent, 1)[0];
-    let replicas = CoupledReplicas::new(&request, &loaded.chain, &loaded.branch).expect("carried");
+    let replicas =
+        CoupledReplicas::new(&request, &loaded.chain, &loaded.branch, []).expect("carried");
     let (mut moved, mut clipped_replicas) = (0.0_f64, 0);
     // Per isomer, every replica's move on each route and whether it clipped.
     let mut moves: HashMap<&str, Vec<(f64, f64, bool)>> = HashMap::new();
