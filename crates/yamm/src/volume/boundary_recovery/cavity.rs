@@ -213,7 +213,8 @@ fn cavity_vertices(members: &[[usize; 4]], target: [usize; 3]) -> Vec<usize> {
 
 /// Swap the cavity for its new tets, and link those to each other and to the
 /// tets around them. False, and no change, unless they fill it exactly: a loss
-/// of volume is a gap, and a gain is an overlap with the mesh outside.
+/// of volume is a gap, and a gain is an overlap with the mesh outside. Flat
+/// tets have no volume, so the outer faces must match too.
 fn replace_cavity(
     tets: &mut Delaunay3D,
     members: &[usize],
@@ -223,7 +224,8 @@ fn replace_cavity(
     let old_volume = flipvol_of(tets, members);
     let new_volume = flipvol_of_candidates(tets, new);
     let tolerance = (old_volume * 1e-9).max(1e-14);
-    if old_volume > 1e-15 && (new_volume - old_volume).abs() > tolerance {
+    let fills = old_volume <= 1e-15 || (new_volume - old_volume).abs() <= tolerance;
+    if !fills || !bounded_by(new, shell) {
         return false;
     }
     for &ti in members {
@@ -261,6 +263,20 @@ fn replace_cavity(
         }
     }
     true
+}
+
+/// Are the faces that only one of `tets` has exactly those of `shell`?
+fn bounded_by(tets: &[[usize; 4]], shell: &[(usize, [usize; 3])]) -> bool {
+    let mut owners: HashMap<[usize; 3], usize> = HashMap::default();
+    for t in tets {
+        for fi in 0..4 {
+            let face = sorted(delaunay3d::opposite_face(*t, fi));
+            *owners.entry(face).or_default() += 1;
+        }
+    }
+    owners.values().all(|&n| n <= 2)
+        && owners.values().filter(|&&n| n == 1).count() == shell.len()
+        && shell.iter().all(|s| owners.get(&sorted(s.1)) == Some(&1))
 }
 
 /// The tet to enlarge the cavity by when its re-triangulation lacks the face
@@ -368,10 +384,8 @@ fn edge_crosses_triangle(
 /// BOUNDARY faces only - the target itself is INTERNAL, the flood crosses it
 /// to fill both sides (no above/below split: side-classifying rim faces that
 /// straddle the target plane leaks the flood; whole-cavity treatment avoids
-/// that entirely). Kept tets are then CLIPPED to the OLD cavity volume
-/// (centroid-inside test): the local DT fills the convex hull of its points,
-/// which can exceed a non-convex cavity, and keeping a hull-pocket tet would
-/// overlap mesh OUTSIDE the cavity (carve overshoot, gate reject).
+/// that entirely). The local DT fills the convex hull of its points, which can
+/// exceed a non-convex cavity; `replace_cavity` refuses a flood that leaked.
 ///
 /// Returns `Ok(tets)` with global-indexed tets, or `Err(missing_face)` if a
 /// required face could not be forced into the local DT.
@@ -520,7 +534,6 @@ fn delaunize_cavity(
         }
     }
 
-    // Centroid-in-old-cavity clip helpers.
     let inside_old = |g: [f64; 3]| -> bool {
         old_cavity.iter().any(|t| {
             let (p0, p1, p2, p3) = (
@@ -599,12 +612,9 @@ fn delaunize_cavity(
         }
     }
 
-    // Collect, CLIP to the old cavity, and orient.
-    let mut result: Vec<[usize; 4]> = keep
-        .iter()
-        .map(|&ti| global_tets[ti])
-        .filter(|t| inside_old(centroid(t)))
-        .collect();
+    // Not clipped to the old cavity by centroid: rounding would drop flat tets
+    // on its boundary.
+    let mut result: Vec<[usize; 4]> = keep.iter().map(|&ti| global_tets[ti]).collect();
     for t in &mut result {
         let o = orient_3d(
             all_vertices[t[0]],
@@ -843,5 +853,74 @@ mod tests {
             &[[0, 1, 2, 3]]
         ));
         assert_eq!(live(&tets), members);
+    }
+
+    /// The two halves of a square pyramid, cut along the other diagonal: the
+    /// volume is right, but the faces of the base are not those outside.
+    #[test]
+    fn a_fill_with_other_outer_faces_is_refused() {
+        let shell: Vec<(usize, [usize; 3])> = [
+            [0, 1, 2],
+            [0, 2, 3],
+            [0, 1, 4],
+            [1, 2, 4],
+            [2, 3, 4],
+            [0, 3, 4],
+        ]
+        .map(|f| (0, f))
+        .into();
+        assert!(bounded_by(&[[0, 1, 2, 4], [0, 2, 3, 4]], &shell));
+        let other = [[0, 1, 3, 4], [1, 2, 3, 4]];
+        assert!(!bounded_by(&other, &shell));
+        // A flat tet on the base makes up the difference.
+        assert!(bounded_by(&[other[0], other[1], [0, 1, 2, 3]], &shell));
+    }
+
+    /// Prisms with a wavy outline, tilted so that no plane is exact: their
+    /// missing faces need cavities that hold flat tets.
+    #[test]
+    fn recovering_faces_leaves_no_broken_link() {
+        let mut swaps = 0;
+        for (waves, tilt) in [(3.0, 0.3), (5.0, 0.6), (2.0, 1.1), (6.0, 0.3)] {
+            let (points, faces) = wavy_prism(waves, tilt);
+            let mut tets = mesh(&points);
+            let walls: HashSet<_> = faces.iter().map(|&f| sorted(f)).collect();
+            for &[a, b, c] in &faces {
+                if !face_exists_in_tets(&tets, a, b, c) {
+                    swaps += usize::from(recover_face_by_cavity(&mut tets, a, b, c, &walls));
+                }
+            }
+            for i in (0..tets.tets.len()).filter(|&i| tets.is_live(i)) {
+                for nb in tets.tets[i].adj {
+                    assert!(tets.is_live(nb) && tets.tets[nb].adj.contains(&i));
+                }
+            }
+        }
+        assert!(swaps > 0);
+    }
+
+    fn wavy_prism(waves: f64, tilt: f64) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
+        const N: usize = 10;
+        let (sin, cos) = tilt.sin_cos();
+        let mut points = Vec::new();
+        for z in [0.0, 1.0] {
+            for i in 0..=N {
+                let angle = i as f64 / N as f64 * std::f64::consts::TAU;
+                let r = if i == N {
+                    0.0
+                } else {
+                    2.0 + (waves * angle + 0.1).cos()
+                };
+                let x = r * angle.cos();
+                points.push([x * cos - z * sin, r * angle.sin(), x * sin + z * cos]);
+            }
+        }
+        let mut faces = Vec::new();
+        for i in 0..N {
+            let (j, top) = ((i + 1) % N, N + 1);
+            faces.extend([[N, j, i], [top + N, top + i, top + j]]);
+            faces.extend([[i, j, top + j], [i, top + j, top + i]]);
+        }
+        (points, faces)
     }
 }

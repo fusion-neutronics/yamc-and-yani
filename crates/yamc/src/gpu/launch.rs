@@ -257,6 +257,7 @@ impl<'m> Run<'m> {
                 // The loss is detected at the next cell-find rather than at the
                 // crossing, so the crossed surface is not known.
                 surface_id: None,
+                history: None,
             };
             if kept.is_empty() {
                 yamc_nuclide::output::warn(record.diagnostic());

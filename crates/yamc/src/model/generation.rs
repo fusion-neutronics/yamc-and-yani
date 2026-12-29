@@ -167,7 +167,9 @@ impl Model {
         }
     }
 
-    fn fresh_tallies(&self) -> Option<Vec<Arc<yamc_tallies::Tally>>> {
+    /// Copies of the tallies without their results; `None` for a model with
+    /// no tallies.
+    pub(super) fn fresh_tallies(&self) -> Option<Vec<Arc<yamc_tallies::Tally>>> {
         if self.tallies.is_empty() {
             return None;
         }
