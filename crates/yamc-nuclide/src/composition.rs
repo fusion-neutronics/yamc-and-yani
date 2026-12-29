@@ -21,12 +21,65 @@ pub fn validate_fraction_type(input: &str) -> Result<(), String> {
 /// Material keys must match the names used for exact chain and data lookups.
 pub fn validate_nuclide_name(name: &str) -> Result<(), String> {
     if !endf::zam(name).is_ok_and(|(z, a, m)| endf::gnds_name(z, a, m) == name) {
+        let suggestion = misspelled_isomer(name)
+            .map(|meant| format!(" Did you mean '{meant}'?"))
+            .unwrap_or_default();
         return Err(format!(
-            "Invalid nuclide name '{name}'. Use an element symbol and mass number, \
-             such as 'Fe56', or a metastable state such as 'Tc99_m1'."
+            "Invalid nuclide name '{name}'.{suggestion} Use an element symbol and mass \
+             number, such as 'Fe56', or a metastable state such as 'Tc99_m1'."
         ));
     }
     Ok(())
+}
+
+/// The name meant by a metastable state in another notation: `Tc99m`,
+/// `Tc99m1`, `Tc99_m`, `Tc-99m`, `tc99m` and `99mTc` all give `Tc99_m1`, and
+/// `Lu177n`, the second state, `Lu177_m2`.
+///
+/// `None` for anything else, including a correct name, a chemical formula (no
+/// element starts with `m`, `M` or `n`, so none has one of them alone after a
+/// number) and a nuclide the atomic mass table does not have.
+pub fn misspelled_isomer(name: &str) -> Option<String> {
+    const SEPARATORS: [char; 3] = ['_', '-', ' '];
+    fn leading(text: &str, accept: fn(&char) -> bool) -> (&str, &str) {
+        let end = text.find(|c| !accept(&c)).unwrap_or(text.len());
+        text.split_at(end)
+    }
+    // The state a marker gives: `m` and `n` alone are the first and second.
+    fn state(marker: &str) -> Option<u32> {
+        let digits = marker.strip_prefix(['m', 'M', 'n'])?;
+        match digits {
+            "" => Some(if marker == "n" { 2 } else { 1 }),
+            _ if !digits.bytes().all(|b| b.is_ascii_digit()) => None,
+            _ if marker.starts_with('n') => None,
+            _ => digits.parse().ok(),
+        }
+    }
+
+    let (symbol, mass, state) = if name.starts_with(|c: char| c.is_ascii_digit()) {
+        // 99mTc
+        let (mass, rest) = leading(name, char::is_ascii_digit);
+        let marker = rest.chars().next().filter(|c| matches!(c, 'm' | 'n'))?;
+        let symbol = rest[1..].trim_start_matches(SEPARATORS);
+        (symbol, mass, state(marker.encode_utf8(&mut [0; 4]))?)
+    } else {
+        let (symbol, rest) = leading(name, char::is_ascii_alphabetic);
+        let (mass, rest) = leading(
+            rest.strip_prefix(SEPARATORS).unwrap_or(rest),
+            char::is_ascii_digit,
+        );
+        let marker = rest.strip_prefix(SEPARATORS).unwrap_or(rest);
+        (symbol, mass, state(marker)?)
+    };
+
+    let symbol = symbol
+        .get(..1)
+        .map(|first| first.to_ascii_uppercase() + &symbol[1..].to_ascii_lowercase())?;
+    let ground = format!("{symbol}{}", mass.parse::<u32>().ok()?);
+    crate::data::ATOMIC_MASS.get(ground.as_str())?;
+    let (z, a, _) = endf::zam(&ground).ok()?;
+    let meant = endf::gnds_name(z, a, state);
+    (meant != name).then_some(meant)
 }
 
 /// Resolve an element input string (symbol like `"Li"` or name like `"lithium"`)
@@ -523,6 +576,40 @@ mod tests {
             for _ in 0..32 {
                 assert_eq!(expand(), first);
             }
+        }
+    }
+
+    #[test]
+    fn a_misspelled_isomer_is_told_its_name() {
+        for name in [
+            "Tc99m", "Tc99m1", "Tc99_m", "Tc99M", "Tc99_M1", "Tc99-m1", "Tc-99m", "Tc_99m",
+            "Tc99 m1", "tc99m", "TC99m", "tc99_m1", "Tc99_m01", "Tc099m", "99mTc", "99m-Tc",
+        ] {
+            assert_eq!(
+                misspelled_isomer(name).as_deref(),
+                Some("Tc99_m1"),
+                "{name}"
+            );
+            let err = validate_nuclide_name(name).unwrap_err();
+            assert!(err.contains("Did you mean 'Tc99_m1'?"), "{err}");
+        }
+        for (name, meant) in [
+            ("Am242m1", "Am242_m1"),
+            ("Hf178m2", "Hf178_m2"),
+            ("Lu177n", "Lu177_m2"),
+            ("Tc99_m0", "Tc99"),
+        ] {
+            assert_eq!(misspelled_isomer(name).as_deref(), Some(meant), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_misspelled_isomer_gets_a_suggestion() {
+        for name in [
+            "Tc99_m1", "Fe56", "Fe", "H2O", "C2N", "C2Mg", "SiC", "CO2m", "H2Om", "Fe999m",
+            "Xx99m", "Tc99_n1", "Tc99meta", "Tc99*", "99", "99m", "m", "", "é99m", "99mé",
+        ] {
+            assert_eq!(misspelled_isomer(name), None, "{name}");
         }
     }
 

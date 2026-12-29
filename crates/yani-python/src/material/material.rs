@@ -83,8 +83,11 @@ fn expand_composition_entry(
             None => composition::expand_element(key, fraction, fraction_type)
                 .map_err(PyValueError::new_err),
         }
-    } else if endf::zam(key.strip_suffix('m').unwrap_or(key)).is_ok() {
-        // Diagnose a trailing 'm' as a malformed isomer, not a chemical formula.
+    } else if endf::zam(key.strip_suffix('m').unwrap_or(key)).is_ok()
+        || composition::misspelled_isomer(key).is_some()
+    {
+        // Diagnose a malformed isomer (Tc99m, Tc99m1) as one, not as a
+        // chemical formula.
         composition::validate_nuclide_name(key).map_err(PyValueError::new_err)?;
         // No measured or extrapolated mass: no such nuclide (Fe999).
         composition::atomic_mass(key).map_err(PyValueError::new_err)?;
