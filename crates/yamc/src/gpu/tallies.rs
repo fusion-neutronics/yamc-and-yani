@@ -21,13 +21,13 @@ use crate::geometry::Geometry;
 use crate::model::Model;
 
 pub(super) fn csg_geometry(model: &Model) -> &Geometry {
-    // `translate_for_gpu` already validated geometry is CSG; this
+    // `supported_geometry` already validated geometry is CSG; this
     // unwrap matches that invariant. Mesh geometry is rejected
     // earlier in the call chain.
     match &model.geometry {
         GeometryKind::Csg(g) => g,
         #[cfg(feature = "mesh")]
-        GeometryKind::Mesh(_) => unreachable!("mesh geometry rejected by translate_for_gpu"),
+        GeometryKind::Mesh(_) => unreachable!("mesh geometry rejected by supported_geometry"),
     }
 }
 

@@ -56,6 +56,7 @@ const REGION_STACK_DEPTH: usize = 64;
 use super::error::GpuTranslateError;
 use crate::geometry::backend::GeometryKind;
 use crate::geometry::cell::Cell;
+use crate::geometry::Geometry;
 use crate::model::Model;
 use yamc_materials::material::Material;
 
@@ -97,17 +98,7 @@ pub fn translate_for_gpu(
     // parent radionuclide), the photon sub-pass transports them, and the
     // photon tally honours the `parent_nuclides` filter. No rejection here.
 
-    #[cfg(feature = "mesh")]
-    let geometry = match &model.geometry {
-        GeometryKind::Csg(g) => g,
-        GeometryKind::Mesh(_) => return Err(GpuTranslateError::MeshGeometryUnsupported),
-    };
-    #[cfg(not(feature = "mesh"))]
-    let GeometryKind::Csg(geometry) = &model.geometry;
-    if geometry.has_bodies() {
-        return Err(GpuTranslateError::BodiesUnsupported);
-    }
-    reject_unsupported_surfaces(&geometry.cells)?;
+    let geometry = supported_geometry(model)?;
 
     let (cell_aabbs, cell_to_material, has_void) =
         translate_cells(&geometry.cells, geometry.materials.len())?;
@@ -421,10 +412,24 @@ pub(crate) fn translate_region_program(cells: &[Cell]) -> Vec<u32> {
     program
 }
 
+/// `model`'s geometry, or why the kernels cannot track through it: a mesh, a
+/// cell with bodies in it, or a surface they have no arm for.
+pub(super) fn supported_geometry(model: &Model) -> Result<&Geometry, GpuTranslateError> {
+    match &model.geometry {
+        GeometryKind::Csg(g) if g.has_bodies() => Err(GpuTranslateError::BodiesUnsupported),
+        GeometryKind::Csg(g) => {
+            reject_unsupported_surfaces(&g.cells)?;
+            Ok(g)
+        }
+        #[cfg(feature = "mesh")]
+        GeometryKind::Mesh(_) => Err(GpuTranslateError::MeshGeometryUnsupported),
+    }
+}
+
 /// Refuse surface kinds the kernel has no arm for, before the cell
 /// translation could fail on them with a less clear message. Which kinds
 /// those are is decided once, by [`encode_surface`]'s exhaustive match.
-pub(crate) fn reject_unsupported_surfaces(cells: &[Cell]) -> Result<(), GpuTranslateError> {
+fn reject_unsupported_surfaces(cells: &[Cell]) -> Result<(), GpuTranslateError> {
     for cell in cells {
         for (surface, _sense) in &cell.cached_surfaces {
             encode_surface(&surface.kind)?;

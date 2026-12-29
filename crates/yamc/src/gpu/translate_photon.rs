@@ -30,24 +30,16 @@ use yamc_gpu::photon::xs::photon_xs::{extract_photon_material_xs, GpuPhotonXs};
 
 use super::error::GpuTranslateError;
 use super::translate::{
-    reject_unsupported_surfaces, sample_initial_particles_for_chunk, translate_cells,
+    sample_initial_particles_for_chunk, supported_geometry, translate_cells,
     translate_region_program, translate_surfaces,
 };
-use crate::geometry::backend::GeometryKind;
 use crate::model::Model;
 use yamc_materials::material::Material;
 
 /// The photon kernel's geometry and data tables for `model`, from the same
 /// geometry and surface translation as the neutron kernel's.
 pub fn translate_photon_for_gpu(model: &Model) -> Result<PhotonTransportInputs, GpuTranslateError> {
-    #[cfg(feature = "mesh")]
-    let geometry = match &model.geometry {
-        GeometryKind::Csg(g) => g,
-        GeometryKind::Mesh(_) => return Err(GpuTranslateError::MeshGeometryUnsupported),
-    };
-    #[cfg(not(feature = "mesh"))]
-    let GeometryKind::Csg(geometry) = &model.geometry;
-    reject_unsupported_surfaces(&geometry.cells)?;
+    let geometry = supported_geometry(model)?;
 
     let (cell_aabbs, cell_to_material, has_void) =
         translate_cells(&geometry.cells, geometry.materials.len())?;

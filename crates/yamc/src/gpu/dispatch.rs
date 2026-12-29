@@ -10,7 +10,6 @@
 //! build there without a Vulkan SDK), so a run ends with `GpuUnavailable`.
 
 use super::error::{GpuDispatchError, GpuTranslateError};
-use crate::geometry::backend::GeometryKind;
 use crate::model::{Model, TransportSettings};
 use crate::options::TrackingMode;
 use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
@@ -136,17 +135,8 @@ fn run_on_gpu_dispatch(
                 .to_string(),
         ));
     }
-    // Surface kinds the kernels cannot evaluate (flux, offset and implicit
-    // surfaces), before any data loads; translation checks again as a
-    // backstop.
-    match &model.geometry {
-        GeometryKind::Csg(geometry) => {
-            super::translate::reject_unsupported_surfaces(&geometry.cells)
-                .map_err(GpuDispatchError::Translate)?
-        }
-        #[cfg(feature = "mesh")]
-        GeometryKind::Mesh(_) => {}
-    }
+    // Before any data loads; translation checks again as a backstop.
+    super::translate::supported_geometry(model).map_err(GpuDispatchError::Translate)?;
     // An unset transmutation source a N1S run reads, before any data loads.
     model
         .check_decay_photon_sources()
