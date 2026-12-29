@@ -104,3 +104,4 @@ bench_transmute.json
 
 # wasm-pack's output for the yani-online solver (online/yani/build.mjs reads it).
 crates/yani-wasm/pkg/
+crates/yamc-xs-wasm/pkg/

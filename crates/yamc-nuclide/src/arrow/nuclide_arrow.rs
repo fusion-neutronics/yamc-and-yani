@@ -880,6 +880,63 @@ fn read_reactions(
     Ok((reactions_per_temp, has_fission))
 }
 
+/// MT 901 (heating-local) of the nuclide in `dir` at `temperature`, a
+/// published label without the "K", or `None` where it has no MT 301.
+///
+/// The row a transport load builds (see [`crate::heating_local`]), without the
+/// rest of that load: for a caller that plots it. `reactions.arrow` may hold a
+/// subset, as long as every MT of [`heating_local_mts`] published at
+/// `temperature` is in it.
+pub fn read_heating_local(
+    dir: &Path,
+    temperature: &str,
+) -> Result<Option<Reaction>, Box<dyn Error>> {
+    let nuclide = read_arrow_file(&dir.join("nuclide.arrow"))?;
+    let name = get_str(&nuclide, "name", 0)?;
+    let awr = get_f64(&nuclide, "atomic_weight_ratio", 0)?;
+    let scope = LoadScope {
+        mts: Some([MT_HEATING_LOCAL].into()),
+        temperatures: Some([temperature.to_string()].into()),
+        ..LoadScope::full()
+    };
+    let n_temperatures = get_str_list(&nuclide, "temperatures", 0)?.len();
+    let grids = read_energy_grids(dir, &dir.join("energy.arrow"), n_temperatures)?;
+    let grid = grids.get(temperature).ok_or_else(|| {
+        format!(
+            "{}: {name} has no energy grid at {temperature} K",
+            dir.display()
+        )
+    })?;
+    let energy_map = HashMap::from([(temperature.to_string(), adopt(grid, false))]);
+    let (mut reactions, _) = read_reactions(
+        dir,
+        &scope,
+        &name,
+        awr,
+        &[temperature.to_string()],
+        &energy_map,
+        read_fission_photon_release(dir, &name)?.as_ref(),
+    )?;
+    Ok(reactions
+        .pop()
+        .and_then(|mut r| r.remove(&MT_HEATING_LOCAL))
+        .map(Arc::unwrap_or_clone))
+}
+
+/// The MTs MT 901 is built from, ascending: MT 301 and every reaction with a
+/// photon product. Reads `products.arrow` alone, so a caller can ask before it
+/// fetches the reactions.
+pub fn heating_local_mts(dir: &Path) -> Result<Vec<i32>, Box<dyn Error>> {
+    let products = read_arrow_file(&dir.join("products.arrow"))?;
+    let mut mts = std::collections::BTreeSet::from([MT_HEATING]);
+    for row in 0..products.num_rows() {
+        if get_str(&products, "particle", row)? == "photon" {
+            mts.insert(get_i32(&products, "reaction_mt", row)?);
+        }
+    }
+    Ok(mts.into_iter().collect())
+}
+
 /// The products of every reaction with their distributions, keyed by MT.
 fn read_products_map(dir: &Path) -> Result<ProductsByMt, Box<dyn Error>> {
     let products_batch = read_arrow_file(&dir.join("products.arrow"))?;

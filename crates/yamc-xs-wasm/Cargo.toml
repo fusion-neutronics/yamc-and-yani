@@ -1,0 +1,28 @@
+[package]
+name = "yamc-xs-wasm"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "WebAssembly bindings for plotting yamc's cross sections in the browser"
+license.workspace = true
+
+[lib]
+name = "yamc_xs_wasm"
+# `cdylib` is what `wasm-pack build` links; `rlib` lets the native tests drive
+# the API a browser does.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# `download` stays off, as it does not build for wasm32: the page fetches.
+yamc-materials = { path = "../yamc-materials" }
+yamc-nuclide = { path = "../yamc-nuclide" }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+console_error_panic_hook.workspace = true
+
+[dev-dependencies]
+yamc-test-cache = { path = "../yamc-test-cache" }
+
+[lints]
+workspace = true
