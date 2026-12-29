@@ -60,6 +60,12 @@ def test_mpi_two_ranks_reduce_to_complete_statistics(tmp_path):
         assert s > 0.0
         assert abs(m - s) / s < 1e-9, (
             f"{name}: mpi-reduced {m!r} vs single-process {s!r}")
+    # A sum over energy has its own spread, folded across the ranks.
+    m, s = (r["spectrum"].extract_mesh_slice(value="standard_deviation").values
+            for r in (mpi_results, single))
+    assert min(min(row) for row in s) > 0.0
+    for m_row, s_row in zip(m, s):
+        assert m_row == pytest.approx(s_row, rel=1e-9)
 
 
 def test_mpi_rank0_results_are_combinable(tmp_path):
