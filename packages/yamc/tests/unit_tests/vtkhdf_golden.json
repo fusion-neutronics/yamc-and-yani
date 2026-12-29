@@ -1096,7 +1096,7 @@
   "/VTKHDF/Vertices/Offsets": ["<i8", [1], [0]],
   "/VTKHDF@Type": ["string[8] ascii null-padded", [], "PolyData"],
   "/VTKHDF@Version": ["<i8", [2], [2, 1]],
-  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [7], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak"]],
+  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [8], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak", "lost"]],
   "/VTKHDF@length_units": ["string[2] ascii null-padded", [], "cm"],
   "/VTKHDF@particle_type_names": ["string[variable] ascii null-terminated", [2], ["neutron", "photon"]]
 },
@@ -1138,7 +1138,7 @@
   "/VTKHDF/Vertices/Offsets": ["<i8", [1], [0]],
   "/VTKHDF@Type": ["string[8] ascii null-padded", [], "PolyData"],
   "/VTKHDF@Version": ["<i8", [2], [2, 1]],
-  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [7], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak"]],
+  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [8], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak", "lost"]],
   "/VTKHDF@length_units": ["string[1] ascii null-padded", [], "m"],
   "/VTKHDF@particle_type_names": ["string[variable] ascii null-terminated", [2], ["neutron", "photon"]]
 },
@@ -1180,7 +1180,7 @@
   "/VTKHDF/Vertices/Offsets": ["<i8", [1], [0]],
   "/VTKHDF@Type": ["string[8] ascii null-padded", [], "PolyData"],
   "/VTKHDF@Version": ["<i8", [2], [2, 1]],
-  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [7], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak"]],
+  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [8], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak", "lost"]],
   "/VTKHDF@length_units": ["string[2] ascii null-padded", [], "mm"],
   "/VTKHDF@particle_type_names": ["string[variable] ascii null-terminated", [2], ["neutron", "photon"]]
 },
@@ -1222,7 +1222,7 @@
   "/VTKHDF/Vertices/Offsets": ["<i8", [1], [0]],
   "/VTKHDF@Type": ["string[8] ascii null-padded", [], "PolyData"],
   "/VTKHDF@Version": ["<i8", [2], [2, 1]],
-  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [7], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak"]],
+  "/VTKHDF@event_type_names": ["string[variable] ascii null-terminated", [8], ["source_birth", "secondary_birth", "collision", "surface_crossing", "absorption", "russian_roulette", "leak", "lost"]],
   "/VTKHDF@length_units": ["string[2] ascii null-padded", [], "km"],
   "/VTKHDF@particle_type_names": ["string[variable] ascii null-terminated", [2], ["neutron", "photon"]]
 },
