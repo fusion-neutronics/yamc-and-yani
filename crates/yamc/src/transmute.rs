@@ -1271,6 +1271,7 @@ impl Model {
         let mut transport_material = transmuted_material;
         // Carry forward existing nuclide data from previous transport step
         transport_material.nuclide_data = cell_material.nuclide_data.clone();
+        transport_material.thermal = cell_material.thermal.clone();
 
         // Make sure everything now in the composition carries
         // transport-scope data. This covers nuclides transmutation

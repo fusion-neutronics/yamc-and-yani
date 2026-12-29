@@ -773,16 +773,19 @@ impl Material {
     ///
     /// The resulting material is in "sum" mode (nuclide values are atoms/barn-cm).
     ///
-    /// Carries the template's loaded `nuclide_data` forward, so the result can
-    /// still compute cross sections. For a transmutation RESULT that is not
-    /// wanted, since it pins the whole loaded library for the lifetime of the
-    /// returned list; use [`Material::from_nuclide_densities_without_data`].
+    /// Carries the template's loaded `nuclide_data` and thermal scattering
+    /// tables forward, so the result can still compute cross sections. For a
+    /// transmutation RESULT that is not wanted, since it pins the whole loaded
+    /// library for the lifetime of the returned list; use [`Material::from_nuclide_densities_without_data`].
     pub fn from_nuclide_densities(
         nuclide_densities: HashMap<String, f64>,
         template: &Material,
     ) -> Material {
         let nuclide_data = template.nuclide_data.clone();
-        Self::from_nuclide_densities_with(nuclide_densities, template, nuclide_data)
+        let mut material =
+            Self::from_nuclide_densities_with(nuclide_densities, template, nuclide_data);
+        material.thermal.clone_from(&template.thermal);
+        material
     }
 
     /// The shared body of the two constructors above, taking the
@@ -839,15 +842,16 @@ impl Material {
             macroscopic_xs_mt_filter: Vec::new(),
             macroscopic_xs_flat: Vec::new(),
             urr_lookup: None,
-            s_alpha_beta: Vec::new(),
+            s_alpha_beta: template.s_alpha_beta.clone(),
             thermal: Vec::new(),
-            thermal_source: None,
-            pinned_thermal_source: None,
+            thermal_source: template.thermal_source.clone(),
+            pinned_thermal_source: template.pinned_thermal_source.clone(),
         }
     }
 
     /// As [`Material::from_nuclide_densities`], but WITHOUT carrying the
-    /// template's loaded `nuclide_data` forward.
+    /// template's loaded `nuclide_data` or thermal scattering tables forward;
+    /// it still names the tables it uses.
     ///
     /// The transmutation stepper returns one material per timestep. Cloning
     /// `nuclide_data` into each of them hands every step a strong reference to
