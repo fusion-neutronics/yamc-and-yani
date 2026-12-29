@@ -1190,4 +1190,58 @@ mod tests {
             "not yet supported together with processing",
         );
     }
+
+    /// The composition a step hands to the next transport keeps the material's
+    /// thermal scattering tables, and so scatters as the one it replaces.
+    #[test]
+    fn a_step_keeps_the_thermal_scattering_tables() {
+        use std::collections::BTreeMap;
+        use yamc_materials::material::BoundThermal;
+        use yamc_nuclide::thermal_scattering::{Inelastic, ThermalTable, ThermalTemperature};
+        let temperature = ThermalTemperature {
+            kelvin: 294.0,
+            kt: 8.617333262e-5 * 294.0,
+            inelastic: Inelastic {
+                energy: vec![1e-5, 4.0],
+                xs: vec![80.0, 80.0],
+                distributions: Vec::new(),
+                n_mu: 16,
+            },
+            elastic: None,
+        };
+        let mut model = model(true);
+        let mut iron = (*model.geometry.materials()[0]).clone();
+        iron.set_temperature("294");
+        let paths = [("Fe56".to_string(), "tests/Fe56.arrow".to_string())];
+        iron.read_nuclear_data(&paths.into(), None).unwrap();
+        iron.set_s_alpha_beta(vec![("c_Fe56".into(), 1.0)]).unwrap();
+        iron.thermal = vec![BoundThermal {
+            table: Arc::new(ThermalTable {
+                name: "c_Fe56".into(),
+                bound_nuclides: vec!["Fe56".into()],
+                atomic_weight_ratio: 55.45,
+                energy_max: 4.0,
+                available: vec![("294K".into(), 294.0)],
+                temperatures: BTreeMap::from([("294K".into(), temperature)]),
+            }),
+            fraction: 1.0,
+            nuclides: vec!["Fe56".into()],
+            kelvin: 294.0,
+        }];
+        iron.calculate_macroscopic_xs(&model.transport_mt_filter(), true);
+        let total = |m: &Material| m.macro_xs_by_mt(1, 0.0253, None);
+        let before = total(&iron);
+        let density = iron.get_atoms_per_barn_cm().unwrap();
+        let bound = 80.0 * density["Fe56"];
+        assert!(before > bound, "{before} holds the table's {bound}");
+        // As the stepper returns a step: without the data.
+        let stepped = Material::from_nuclide_densities_without_data(density, &iron);
+        assert_eq!(stepped.s_alpha_beta(), iron.s_alpha_beta());
+        assert!(stepped.thermal.is_empty());
+        model.store_transmutable(&[0], iron);
+        model
+            .update_transport_material(0, 1, &[0], stepped, false, &mut |_| Ok(false))
+            .unwrap();
+        assert_eq!(total(&model.geometry.materials()[0]), before);
+    }
 }
