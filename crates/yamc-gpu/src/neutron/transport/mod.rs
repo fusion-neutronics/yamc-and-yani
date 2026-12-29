@@ -1,9 +1,9 @@
 //! Neutron transport on the GPU, one history to a thread.
 //!
-//! [`kernel`] is the loop: find the cell, read the cross sections, fly to the
+//! `kernel` is the loop: find the cell, read the cross sections, fly to the
 //! next collision or surface, score, then collide or cross. Its stages are the
-//! `#[cube]` functions of the modules beside it. [`host`] uploads the inputs,
-//! launches the kernel and reads its outputs back, and [`twin`] is the same
+//! `#[cube]` functions of the modules beside it. `host` uploads the inputs,
+//! launches the kernel and reads its outputs back, and `twin` is the same
 //! transport in plain Rust, which the tests hold the kernel to.
 
 use crate::common::scoring::PERHIST_K;
