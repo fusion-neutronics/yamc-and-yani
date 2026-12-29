@@ -1,7 +1,7 @@
-//! CAD meshing: springrep reads and imprints, yamm meshes.
+//! CAD meshing: springrep reads and imprints, transport-mesher meshes.
 //!
 //! springrep, a CAD kernel written in Rust, reads a STEP file, tags its solids and imprints them
-//! so that touching solids share their contact faces. yamm, the mesher yamc shares with
+//! so that touching solids share their contact faces. transport-mesher, the mesher yamc shares with
 //! cad-to-dagmc, then meshes each face once in its parameter plane from springrep's geometry:
 //! every edge is sampled once for all the faces on it, whichever solid they bound, so the mesh is
 //! watertight and touching solids conformal. A plane is meshed from its boundary alone and a
@@ -33,7 +33,7 @@ use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 /// one: solids modelled separately each carry their own fit of the surface they share. Fits of one
 /// profile lie up to a few 1e-5 apart, and no layer that is meant to be there is this thin.
 const CONTACT_TOLERANCE: f64 = 1e-4;
-use yamm::mesher::{mesh_faces_scene, MeshMode, SceneFace, SceneFaceEdge};
+use transport_mesher::mesher::{mesh_faces_scene, MeshMode, SceneFace, SceneFaceEdge};
 use yamt::mesh::face_volumes::{FaceVolumeMesh, FaceVolumeStats};
 
 use super::cad::{assemble_face_meshes, cad_mesh_to_arrow, on_threads};
@@ -220,7 +220,7 @@ impl SpringrepModel {
         self.tags.clone()
     }
 
-    /// Mesh every face once with yamm, check the mesh, and write it as Arrow.
+    /// Mesh every face once with transport-mesher, check the mesh, and write it as Arrow.
     ///
     /// Each solid is meshed at its own chordal and angular deflection. A face two solids share
     /// takes the finer of their values and an edge the finest of its faces', so the mesh stays
@@ -499,13 +499,14 @@ impl SpringrepModel {
                 ),
                 Some(c) => (c, false),
             };
-            found = yamm::overlap::find_solid_overlaps(&mesh.vertices, &solids, &[], depth)
-                .into_iter()
-                .filter(|o| {
-                    !per_solid || o.max_depth > 2.0 * lin[o.solid_a - 1].max(lin[o.solid_b - 1])
-                })
-                .map(|o| (o.solid_a as u32, o.solid_b as u32, o.max_depth, o.exposure))
-                .collect();
+            found =
+                transport_mesher::overlap::find_solid_overlaps(&mesh.vertices, &solids, &[], depth)
+                    .into_iter()
+                    .filter(|o| {
+                        !per_solid || o.max_depth > 2.0 * lin[o.solid_a - 1].max(lin[o.solid_b - 1])
+                    })
+                    .map(|o| (o.solid_a as u32, o.solid_b as u32, o.max_depth, o.exposure))
+                    .collect();
         }
         let (mut smaller_wins, mut smaller_wins_lines, mut volume_measures) =
             (Vec::new(), Vec::new(), None);
@@ -715,8 +716,9 @@ impl SpringrepModel {
             .map(|(i, f)| self.scene_face(topo, &params, i as u64 + 1, f, face_tol[i]))
             .unzip();
         // The tolerances are the mesher's for the edges it samples itself, and it samples none.
-        let outputs = mesh_faces_scene(vec![], scene, 1.0, 1.0)
-            .map_err(|e| PyValueError::new_err(format!("yamm could not mesh a face: {e}")))?;
+        let outputs = mesh_faces_scene(vec![], scene, 1.0, 1.0).map_err(|e| {
+            PyValueError::new_err(format!("transport-mesher could not mesh a face: {e}"))
+        })?;
 
         let per_face: Vec<(u32, Vec<[f64; 3]>, Vec<[u32; 3]>)> = outputs
             .into_par_iter()
@@ -923,7 +925,7 @@ impl SpringrepModel {
         [p.x * s, p.y * s, p.z * s]
     }
 
-    /// A face for yamm, with the scale of each parameter its points are given in.
+    /// A face for transport-mesher, with the scale of each parameter its points are given in.
     ///
     /// The loops are polylines in the face's parameter plane, each edge at the parameters its
     /// class was sampled at, so every face on an edge meets the others on the same points. A
@@ -1010,15 +1012,15 @@ impl SpringrepModel {
             fill_poles(wire);
         }
         snap_isolines(&mut wires);
-        let points = if f.planar {
-            Vec::new()
+        let (points, lines) = if f.planar {
+            Default::default()
         } else {
             interior_points(&wires)
         };
         let mode = if points.is_empty() {
             MeshMode::Coarse
         } else {
-            MeshMode::Steiner { points }
+            MeshMode::Steiner { points, lines }
         };
         let mut wires = wires.into_iter();
         let face = SceneFace {
@@ -1211,7 +1213,7 @@ impl SpringrepModel {
         solids: &[(usize, Vec<[usize; 3]>)],
         ang: &[f64],
     ) -> Vec<String> {
-        match yamm::self_intersection::find_self_intersections(
+        match transport_mesher::self_intersection::find_self_intersections(
             &mesh.vertices,
             solids,
             WELD_REL_TOL,
@@ -1303,7 +1305,7 @@ impl SpringrepModel {
             } else {
                 (b, a)
             };
-            let shared = yamm::overlap::shared_volume(
+            let shared = transport_mesher::overlap::shared_volume(
                 &mesh.vertices,
                 &solids[low as usize - 1].1,
                 &solids[high as usize - 1].1,
@@ -1312,7 +1314,7 @@ impl SpringrepModel {
                 1,
             );
             let (shared, how) = match shared {
-                yamm::overlap::SharedVolume::Embedded(i) => {
+                transport_mesher::overlap::SharedVolume::Embedded(i) => {
                     let (outer, inner) = if i == 0 { (high, low) } else { (low, high) };
                     inside.insert((outer, inner));
                     (
@@ -1320,7 +1322,7 @@ impl SpringrepModel {
                         format!("{} lies wholly inside", self.name(inner)),
                     )
                 }
-                yamm::overlap::SharedVolume::Estimate { volume, std_err } => (
+                transport_mesher::overlap::SharedVolume::Estimate { volume, std_err } => (
                     volume,
                     format!("shared {volume:.4} +- {std_err:.2} (sampled)"),
                 ),
@@ -1368,7 +1370,12 @@ impl SpringrepModel {
         solids: &[(usize, Vec<[usize; 3]>)],
         contact_tolerance: f64,
     ) -> Vec<(u32, u32)> {
-        let samples = yamm::overlap::contact_samples(&mesh.vertices, solids, contact_tolerance, 8);
+        let samples = transport_mesher::overlap::contact_samples(
+            &mesh.vertices,
+            solids,
+            contact_tolerance,
+            8,
+        );
         let mm = 1.0 / self.cm_per_file_mm;
         let eps = 1e-3 * contact_tolerance * mm;
         let mut separated: Vec<(u32, u32)> = samples
@@ -1636,8 +1643,9 @@ fn snap_isolines(wires: &mut [Vec<SceneFaceEdge>]) {
 }
 
 /// The nodes of a unit grid over a face's loops (given in units of its spacing) that lie inside
-/// them, at least half a step from every loop so that no triangle along one is a sliver.
-fn interior_points(wires: &[Vec<SceneFaceEdge>]) -> Vec<[f64; 2]> {
+/// them, at least half a step from every loop so that no triangle along one is a sliver, and the
+/// grid's lines.
+fn interior_points(wires: &[Vec<SceneFaceEdge>]) -> (Vec<[f64; 2]>, [Vec<f64>; 2]) {
     let mut segments: Vec<([f64; 2], [f64; 2])> = Vec::new();
     for wire in wires {
         let mut polyline: Vec<[f64; 2]> = Vec::new();
@@ -1666,10 +1674,12 @@ fn interior_points(wires: &[Vec<SceneFaceEdge>]) -> Vec<[f64; 2]> {
     let ny = (hi[1] - lo[1]).ceil() as usize;
     // No grid line one way: the surface is straight that way, and its loops alone mesh it.
     if segments.is_empty() || nx < 2 || ny < 2 {
-        return Vec::new();
+        return Default::default();
     }
     let step = [(hi[0] - lo[0]) / nx as f64, (hi[1] - lo[1]) / ny as f64];
     let node = |i: usize, j: usize| [lo[0] + i as f64 * step[0], lo[1] + j as f64 * step[1]];
+    let line = |k: usize, n: usize| (0..=n).map(|i| lo[k] + i as f64 * step[k]).collect();
+    let lines = [line(0, nx), line(1, ny)];
     let clear = 0.5 * step[0].min(step[1]);
     let mut near = vec![false; (nx + 1) * (ny + 1)];
     for &(a, b) in &segments {
@@ -1706,7 +1716,7 @@ fn interior_points(wires: &[Vec<SceneFaceEdge>]) -> Vec<[f64; 2]> {
             }
         }
     }
-    points
+    (points, lines)
 }
 
 fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {

@@ -1,7 +1,7 @@
 """The thin layer behind ``MeshGeometry.from_step`` and ``MeshGeometry.from_cadquery``.
 
 springrep, a CAD kernel in Rust built into yamc, reads the STEP file and imprints its solids so
-touching solids share their contact faces; yamm, yamc's mesher, meshes every face once from
+touching solids share their contact faces; transport-mesher meshes every face once from
 springrep's geometry (:class:`yamc._core.SpringrepModel`). This module only turns options into
 those calls, raises their findings as errors, and fills tet volumes. A cadquery assembly is
 written to STEP by cadquery itself, so yamc never imports cadquery.

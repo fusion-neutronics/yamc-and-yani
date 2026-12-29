@@ -1475,7 +1475,7 @@ mod tests {
         assert!(msg.contains("tetrahedron 3"), "{msg}");
         assert!(msg.contains("negatively oriented"), "{msg}");
         assert!(msg.contains("regenerate it"), "{msg}");
-        assert!(msg.contains("yamm"), "{msg}");
+        assert!(msg.contains("transport-mesher"), "{msg}");
     }
 
     /// Append a copy of triangle `tri` to `data` on surface id `surface_id`

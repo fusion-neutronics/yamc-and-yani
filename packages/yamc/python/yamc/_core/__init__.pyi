@@ -10629,21 +10629,6 @@ class WeightWindowGeneratorDeGVR:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
-class _FaceOutput:
-    r"""
-    Python-visible face output.
-    """
-    @property
-    def face_id(self) -> builtins.int: ...
-    @property
-    def interior_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
-    @property
-    def triangles(self) -> builtins.list[builtins.list[builtins.int]]: ...
-    @property
-    def num_boundary_vertices(self) -> builtins.int: ...
-    def __repr__(self) -> builtins.str: ...
-
-@typing.final
 class _FaceVolumeMesh:
     r"""
     A welded surface mesh being corrected so each curved CAD face encloses its
@@ -10734,27 +10719,6 @@ class _FaceVolumeMesh:
         """
 
 @typing.final
-class _SceneFaceOutput:
-    r"""
-    Output from meshing one face in UV space (new scene mesher).
-    
-    Triangle indices `0..num_boundary_vertices` reference `boundary_uv_vertices`;
-    indices `>= num_boundary_vertices` reference `interior_uv_vertices`. The
-    caller evaluates UV -> 3D on the OCC surface itself.
-    """
-    @property
-    def face_id(self) -> builtins.int: ...
-    @property
-    def boundary_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
-    @property
-    def interior_uv_vertices(self) -> builtins.list[builtins.list[builtins.float]]: ...
-    @property
-    def triangles(self) -> builtins.list[builtins.list[builtins.int]]: ...
-    @property
-    def num_boundary_vertices(self) -> builtins.int: ...
-    def __repr__(self) -> builtins.str: ...
-
-@typing.final
 class _SpringrepModel:
     r"""
     A STEP file read, tagged and (unless asked not to) imprinted by springrep, ready to mesh.
@@ -10780,7 +10744,7 @@ class _SpringrepModel:
     def __new__(cls, step: bytes, cm_per_file_mm: builtins.float, material_tags: str | list[str], imprint: builtins.bool = True) -> _SpringrepModel: ...
     def mesh(self, tolerance: typing.Sequence[builtins.float], angular_tolerance: typing.Sequence[builtins.float], boundary_tags: dict[str, list[int] | str] | None = None, overlaps: builtins.str = 'error', contact_tolerance: typing.Optional[builtins.float] = None, fidelity_check: builtins.bool = True, threads: typing.Optional[builtins.int] = None, preserve_face_volumes: builtins.bool = True) -> dict:
         r"""
-        Mesh every face once with yamm, check the mesh, and write it as Arrow.
+        Mesh every face once with transport-mesher, check the mesh, and write it as Arrow.
         
         Each solid is meshed at its own chordal and angular deflection. A face two solids share
         takes the finer of their values and an edge the finest of its faces', so the mesh stays
@@ -11164,24 +11128,6 @@ def _cad_mesh_to_arrow(path: typing.Optional[builtins.str], vertices: typing.Seq
         separated: For a mesh that was not imprinted, ``(a, b)`` solid pairs
             (1-based solid ids) within the contact tolerance in the mesh that
             do not touch in the CAD, so the gap between them is kept.
-    """
-
-def _mesh_face(face_id: builtins.int, boundary_edges: typing.Sequence[typing.Any], holes: typing.Optional[typing.Sequence[typing.Sequence[typing.Any]]] = None, is_planar: builtins.bool = True, mesh_mode: builtins.str = 'coarse') -> _FaceOutput:
-    r"""
-    Mesh a single face in UV space.
-    """
-
-def _mesh_faces(faces: typing.Sequence[typing.Any], scheduler: builtins.str = 'dag') -> builtins.list[_FaceOutput]:
-    r"""
-    Mesh multiple faces in batch.
-    """
-
-def _mesh_faces_scene_resolved(faces: typing.Sequence[tuple[builtins.int, typing.Sequence[tuple[builtins.int, builtins.bool, typing.Sequence[typing.Sequence[builtins.float]]]], typing.Sequence[typing.Sequence[tuple[builtins.int, builtins.bool, typing.Sequence[typing.Sequence[builtins.float]]]]], builtins.bool, builtins.str]], tolerance: builtins.float = 0.01, angular_tolerance: builtins.float = 0.3, threads: typing.Optional[builtins.int] = None) -> builtins.list[_SceneFaceOutput]:
-    r"""
-    Mesh faces from pre-resolved UV boundary loops (empty edge table; yamc owns
-    edge discretization in OCP). Returns one output per input face, in order.
-    The faces are meshed in parallel on ``threads`` threads, or on rayon's
-    global pool when ``threads`` is ``None`` (the default).
     """
 
 def _mesh_to_arrow(path: builtins.str, vertices: typing.Sequence[builtins.float], triangles: typing.Sequence[builtins.int], triangle_surface_ids: typing.Sequence[builtins.int], triangle_physical_groups: typing.Sequence[builtins.int], tetrahedra: typing.Sequence[builtins.int] = [], tet_volume_ids: typing.Sequence[builtins.int] = [], tet_physical_groups: typing.Sequence[builtins.int] = [], physical_groups_json: builtins.str = '{}', surface_volumes_json: builtins.str = '[]', volume_measures_json: builtins.str = '', imprinted: typing.Optional[builtins.bool] = None, contact_tolerance: typing.Optional[builtins.float] = None, overlaps: typing.Sequence[tuple[builtins.int, builtins.int]] = [], separated: typing.Sequence[tuple[builtins.int, builtins.int]] = []) -> None:

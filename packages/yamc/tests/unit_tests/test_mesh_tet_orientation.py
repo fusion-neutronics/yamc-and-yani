@@ -99,5 +99,5 @@ def test_negative_tet_raises_with_an_actionable_message():
     except ValueError as exc:
         message = str(exc)
     assert "negatively oriented" in message
-    assert "yamm" in message
+    assert "transport-mesher" in message
     assert os.path.basename(path) in message

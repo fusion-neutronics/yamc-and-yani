@@ -1,147 +1,17 @@
-//! Bindings over the `yamm` meshing core: the scene surface mesher (replacing
-//! OCC `BRepMesh`) and the Rust tet mesher.
-//!
-//! yamc owns its OCP extraction in Python. It dedups edges and
-//! discretizes them once (in OCP), then evaluates each face's pcurve at the
-//! shared parameters to get UV polylines. So the Rust side only needs the
-//! *pre-resolved* scene path - no curve serialization, no size-field plumbing:
-//! every boundary edge arrives as `(edge_id, reversed, uv_points)` and the
-//! edge table is empty. Conformality across shared edges is achieved upstream
-//! by feeding both faces the identical UV samples for the shared edge.
+//! The Python binding of transport-mesher's tet mesher.
 
 use std::collections::BTreeMap;
 
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use yani_python::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+use yani_python::stub::gen_stub_pyfunction;
 
 use super::cad::on_threads;
-use yamm::mesher::{mesh_faces_scene, MeshMode, SceneFace, SceneFaceEdge};
-use yamm::volume::solids::{mesh_solids, Fill, Solid};
+use transport_mesher::volume::solids::{mesh_solids, Fill, Solid};
 
-/// Output from meshing one face in UV space (new scene mesher).
-///
-/// Triangle indices `0..num_boundary_vertices` reference `boundary_uv_vertices`;
-/// indices `>= num_boundary_vertices` reference `interior_uv_vertices`. The
-/// caller evaluates UV -> 3D on the OCC surface itself.
-#[gen_stub_pyclass]
-#[pyclass(name = "_SceneFaceOutput", module = "yamc._core")]
-pub struct SceneFaceOutput {
-    #[pyo3(get)]
-    pub face_id: u64,
-    #[pyo3(get)]
-    pub boundary_uv_vertices: Vec<[f64; 2]>,
-    #[pyo3(get)]
-    pub interior_uv_vertices: Vec<[f64; 2]>,
-    #[pyo3(get)]
-    pub triangles: Vec<[usize; 3]>,
-    #[pyo3(get)]
-    pub num_boundary_vertices: usize,
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl SceneFaceOutput {
-    fn __repr__(&self) -> String {
-        format!(
-            "SceneFaceOutput(face_id={}, boundary={}, interior={}, triangles={})",
-            self.face_id,
-            self.boundary_uv_vertices.len(),
-            self.interior_uv_vertices.len(),
-            self.triangles.len()
-        )
-    }
-}
-
-/// One pre-resolved boundary edge: `(edge_id, reversed, uv_points)`.
-type PreEdge = (u64, bool, Vec<[f64; 2]>);
-
-/// One face: `(face_id, boundary, holes, is_planar, mode)`.
-/// `mode` is `"coarse"` or `"fine:<edge_length>"`.
-type PreFace = (u64, Vec<PreEdge>, Vec<Vec<PreEdge>>, bool, String);
-
-/// Takes the edge by value, so its UV points move into the mesher's input
-/// rather than being copied.
-fn pre_edge(e: PreEdge) -> SceneFaceEdge {
-    SceneFaceEdge {
-        edge: None,
-        edge_id: e.0,
-        reversed: e.1,
-        pcurve: None,
-        uv_points: e.2,
-    }
-}
-
-fn parse_mode(mode: &str) -> PyResult<MeshMode> {
-    if mode == "coarse" {
-        Ok(MeshMode::Coarse)
-    } else if let Some(s) = mode.strip_prefix("fine:") {
-        let target_edge_length: f64 = s
-            .parse()
-            .map_err(|e| PyValueError::new_err(format!("invalid fine length: {e}")))?;
-        Ok(MeshMode::Fine { target_edge_length })
-    } else {
-        Err(PyValueError::new_err(format!(
-            "invalid mesh mode '{mode}'; use 'coarse' or 'fine:<length>'"
-        )))
-    }
-}
-
-/// Mesh faces from pre-resolved UV boundary loops (empty edge table; yamc owns
-/// edge discretization in OCP). Returns one output per input face, in order.
-/// The faces are meshed in parallel on ``threads`` threads, or on rayon's
-/// global pool when ``threads`` is ``None`` (the default).
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(name = "_mesh_faces_scene_resolved", signature = (faces, tolerance=0.01, angular_tolerance=0.3, threads=None))]
-pub fn mesh_faces_scene_resolved(
-    py: Python<'_>,
-    faces: Vec<PreFace>,
-    tolerance: f64,
-    angular_tolerance: f64,
-    threads: Option<usize>,
-) -> PyResult<Vec<SceneFaceOutput>> {
-    let scene_faces: Vec<SceneFace> = faces
-        .into_iter()
-        .map(|(face_id, boundary, holes, is_planar, mode)| {
-            Ok(SceneFace {
-                face_id,
-                boundary: boundary.into_iter().map(pre_edge).collect(),
-                holes: holes
-                    .into_iter()
-                    .map(|h| h.into_iter().map(pre_edge).collect())
-                    .collect(),
-                is_planar,
-                mode: parse_mode(&mode)?,
-                boundary_snaps: vec![],
-                hole_snaps: vec![],
-            })
-        })
-        .collect::<PyResult<_>>()?;
-
-    let outputs = py
-        .detach(|| {
-            on_threads(threads, || {
-                mesh_faces_scene(vec![], scene_faces, tolerance, angular_tolerance)
-            })
-        })?
-        .map_err(|e| PyRuntimeError::new_err(format!("mesh_faces_scene failed: {e}")))?;
-
-    Ok(outputs
-        .into_iter()
-        .map(|o| SceneFaceOutput {
-            face_id: o.face_id,
-            boundary_uv_vertices: o.boundary_uv_vertices,
-            interior_uv_vertices: o.interior_uv_vertices,
-            triangles: o.triangles,
-            num_boundary_vertices: o.num_boundary_vertices,
-        })
-        .collect())
-}
-
-// The "pre-oriented to positive volume" claim below is an INVARIANT yamm
+// The "pre-oriented to positive volume" claim below is an INVARIANT transport-mesher
 // enforces and re-checks at its own emission boundary (see
-// `yamm::volume::VolumeOutput::first_non_positive_tet`), not an incidental
+// `transport_mesher::volume::VolumeOutput::first_non_positive_tet`), not an incidental
 // property: transport reads tet face normals off a fixed face table that only
 // points outward for positively oriented tets, and an inverted tet makes the
 // element walk pick an entry face as its exit, so unstructured track-length

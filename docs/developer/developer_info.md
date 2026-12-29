@@ -27,7 +27,6 @@ To build only a specific crate:
 ```bash
 cargo build -p yamc
 cargo build -p yamt
-cargo build -p yamm
 cargo build -p yani
 ```
 
@@ -478,7 +477,6 @@ yamc-and-yani/
     yamc-python/    -- pyo3 bindings; built into
                        packages/yamc/python/yamc/_core.so
     yamt/           -- Mesh-based geometry runtime (BVH, Arrow IO)
-    yamm/           -- CDT surface mesher with DAG scheduler
     endf/           -- Parser for ENDF-6 formatted evaluated nuclear data
                        files
     nuclear-data-schema/

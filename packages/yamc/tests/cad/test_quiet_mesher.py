@@ -1,5 +1,5 @@
 """The tet mesher and the SIMD report print nothing unless asked for with the
-YAMM_VERBOSE and YAMT_VERBOSE environment variables. Both are read once per
+YAMC_MESH_VERBOSE and YAMT_VERBOSE environment variables. Both are read once per
 process, so the verbose case runs in a child process."""
 
 import os
@@ -26,7 +26,7 @@ SCRIPT = textwrap.dedent(
 
 
 def _run(env_extra):
-    env = {k: v for k, v in os.environ.items() if k not in ("YAMM_VERBOSE", "YAMT_VERBOSE")}
+    env = {k: v for k, v in os.environ.items() if k not in ("YAMC_MESH_VERBOSE", "YAMT_VERBOSE")}
     env.update(env_extra)
     done = subprocess.run(
         [sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, check=True
@@ -41,6 +41,6 @@ def test_meshing_a_model_prints_nothing():
 
 
 def test_the_progress_shows_when_asked_for():
-    output = _run({"YAMM_VERBOSE": "1", "YAMT_VERBOSE": "1"})
+    output = _run({"YAMC_MESH_VERBOSE": "1", "YAMT_VERBOSE": "1"})
     assert "[vol]" in output and "[improve]" in output, output
     assert "YAMT SIMD" in output, output

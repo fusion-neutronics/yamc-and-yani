@@ -3,9 +3,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use yani_python::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
+use yani_python::stub::gen_stub_pyfunction;
 
-use yamm::mesher::{self, EdgeInput, FaceInput, MeshMode};
 use yamt::io::arrow::{write_arrow_mesh, MeshData};
 
 /// Run `work` on a pool of `threads` threads made for it, or on rayon's
@@ -35,182 +34,6 @@ pub(crate) fn on_threads<T: Send>(
             ))
         })?;
     Ok(pool.install(work))
-}
-
-/// Mesh a single face in UV space.
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(name = "_mesh_face", signature = (face_id, boundary_edges, holes=None, is_planar=true, mesh_mode="coarse".to_string()))]
-pub fn mesh_face(
-    face_id: u64,
-    boundary_edges: Vec<Bound<'_, PyAny>>,
-    holes: Option<Vec<Vec<Bound<'_, PyAny>>>>,
-    is_planar: bool,
-    mesh_mode: String,
-) -> PyResult<PyFaceOutput> {
-    let edges = parse_edges(&boundary_edges)?;
-
-    let hole_edges: Vec<Vec<EdgeInput>> = match holes {
-        Some(h) => h
-            .iter()
-            .map(|wire| parse_edges(wire))
-            .collect::<PyResult<_>>()?,
-        None => vec![],
-    };
-
-    let mode = parse_mode(&mesh_mode)?;
-
-    let input = FaceInput {
-        face_id,
-        boundary_edges: edges,
-        holes: hole_edges,
-        is_planar,
-        mode,
-    };
-
-    // The face stands alone and its UV polylines are its geometry, so
-    // refinement may split a boundary segment it comes too close to
-    // (Ruppert); the points it adds there lead `interior_uv_vertices`.
-    let output = mesher::mesh_face_with(&input, yamm::cdt::BoundarySplits::InPlace)
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-
-    Ok(PyFaceOutput {
-        face_id: output.face_id,
-        interior_uv_vertices: output.interior_uv_vertices,
-        triangles: output.triangles,
-        num_boundary_vertices: output.num_boundary_vertices,
-    })
-}
-
-fn parse_edges(edges: &[Bound<'_, PyAny>]) -> PyResult<Vec<EdgeInput>> {
-    edges
-        .iter()
-        .map(|e| {
-            let edge_id: u64 = e.get_item("edge_id")?.extract()?;
-            let uv_points: Vec<[f64; 2]> = e.get_item("uv_points")?.extract()?;
-            let reversed: bool = e.get_item("reversed")?.extract()?;
-            Ok(EdgeInput {
-                edge_id,
-                uv_points,
-                reversed,
-            })
-        })
-        .collect()
-}
-
-fn parse_mode(mode: &str) -> PyResult<MeshMode> {
-    if mode == "coarse" {
-        Ok(MeshMode::Coarse)
-    } else if let Some(len_str) = mode.strip_prefix("fine:") {
-        let target_edge_length: f64 = len_str.parse().map_err(|e| {
-            pyo3::exceptions::PyValueError::new_err(format!("Invalid edge length: {e}"))
-        })?;
-        Ok(MeshMode::Fine { target_edge_length })
-    } else {
-        Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "Invalid mesh_mode: '{mode}'. Use 'coarse' or 'fine:<length>'"
-        )))
-    }
-}
-
-/// Mesh multiple faces in batch.
-#[gen_stub_pyfunction]
-#[pyfunction]
-#[pyo3(name = "_mesh_faces", signature = (faces, scheduler="dag".to_string()))]
-pub fn mesh_faces(faces: Vec<Bound<'_, PyAny>>, scheduler: String) -> PyResult<Vec<PyFaceOutput>> {
-    let inputs = parse_face_inputs(&faces)?;
-
-    let outputs = match scheduler.as_str() {
-        "dag" => mesher::mesh_faces_dag(inputs),
-        "parallel" => mesher::mesh_faces_parallel(&inputs),
-        "sequential" => mesher::mesh_faces(&inputs),
-        _ => {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "Invalid scheduler: '{}'. Use 'dag', 'parallel', or 'sequential'",
-                scheduler
-            )));
-        }
-    }
-    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-
-    Ok(outputs
-        .into_iter()
-        .map(|o| PyFaceOutput {
-            face_id: o.face_id,
-            interior_uv_vertices: o.interior_uv_vertices,
-            triangles: o.triangles,
-            num_boundary_vertices: o.num_boundary_vertices,
-        })
-        .collect())
-}
-
-fn parse_face_inputs(faces: &[Bound<'_, PyAny>]) -> PyResult<Vec<FaceInput>> {
-    faces
-        .iter()
-        .map(|f| {
-            let face_id: u64 = f.get_item("face_id")?.extract()?;
-            let boundary_edges: Vec<Bound<'_, PyAny>> = f.get_item("boundary_edges")?.extract()?;
-            let edges = parse_edges(&boundary_edges)?;
-
-            let holes: Option<Vec<Vec<Bound<'_, PyAny>>>> =
-                f.get_item("holes").ok().and_then(|h| h.extract().ok());
-            let hole_edges: Vec<Vec<EdgeInput>> = match holes {
-                Some(h) => h
-                    .iter()
-                    .map(|wire| parse_edges(wire))
-                    .collect::<PyResult<_>>()?,
-                None => vec![],
-            };
-
-            let is_planar: bool = f
-                .get_item("is_planar")
-                .ok()
-                .and_then(|v| v.extract().ok())
-                .unwrap_or(true);
-            let mesh_mode: String = f
-                .get_item("mesh_mode")
-                .ok()
-                .and_then(|v| v.extract().ok())
-                .unwrap_or_else(|| "coarse".to_string());
-            let mode = parse_mode(&mesh_mode)?;
-
-            Ok(FaceInput {
-                face_id,
-                boundary_edges: edges,
-                holes: hole_edges,
-                is_planar,
-                mode,
-            })
-        })
-        .collect()
-}
-
-/// Python-visible face output.
-#[gen_stub_pyclass]
-#[pyclass(module = "yamc._core", name = "_FaceOutput")]
-pub struct PyFaceOutput {
-    #[pyo3(get)]
-    pub face_id: u64,
-    #[pyo3(get)]
-    pub interior_uv_vertices: Vec<[f64; 2]>,
-    #[pyo3(get)]
-    pub triangles: Vec<[usize; 3]>,
-    #[pyo3(get)]
-    pub num_boundary_vertices: usize,
-}
-
-#[gen_stub_pymethods]
-#[pymethods]
-impl PyFaceOutput {
-    fn __repr__(&self) -> String {
-        format!(
-            "PyFaceOutput(face_id={}, interior_uv_vertices={}, triangles={}, num_boundary_vertices={})",
-            self.face_id,
-            self.interior_uv_vertices.len(),
-            self.triangles.len(),
-            self.num_boundary_vertices
-        )
-    }
 }
 
 /// Compute adjacency/AABBs from the flat arrays and write the Arrow file.
@@ -581,7 +404,7 @@ pub fn solid_overlaps(
     threads: Option<usize>,
 ) -> PyResult<Vec<(usize, usize, f64, f64)>> {
     let found = on_threads(threads, || {
-        yamm::overlap::find_solid_overlaps(&vertices, &solids, &[], depth_tolerance)
+        transport_mesher::overlap::find_solid_overlaps(&vertices, &solids, &[], depth_tolerance)
     })?;
     Ok(found
         .into_iter()

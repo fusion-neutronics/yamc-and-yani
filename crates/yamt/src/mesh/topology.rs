@@ -212,8 +212,8 @@ pub fn build_tet_volume_ids(
 ///
 /// Such a tet is not silently re-wound, for two reasons. Silently repairing a
 /// mesh hides the producer's bug, so the same broken file keeps circulating and
-/// only the symptom is patched. And the producers are few: yamm, yamc's own
-/// mesher, guarantees positive orientation at its output boundary, and Arrow
+/// only the symptom is patched. And the producers are few: transport-mesher, which
+/// yamc meshes with, guarantees positive orientation at its output boundary, and Arrow
 /// IPC is the only way a mesh enters. A negatively oriented tet therefore means
 /// a broken or third-party writer, which is worth saying out loud.
 ///

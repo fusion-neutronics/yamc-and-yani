@@ -56,8 +56,8 @@ impl std::fmt::Display for MeshError {
                  negative tet makes the element walk leave through an entry face and \
                  unstructured track-length tallies read about 33 percent low. \
                  Fix the mesh at its source: regenerate it with a writer that emits \
-                 positively oriented tets (yamc's own mesher, yamm, guarantees this at its \
-                 output boundary), or have that writer swap the last two vertices of every \
+                 positively oriented tets (yamc's mesher, transport-mesher, guarantees \
+                 this at its output boundary), or have that writer swap the last two vertices of every \
                  tet whose signed volume is negative."
             ),
             MeshError::DuplicateFacet {

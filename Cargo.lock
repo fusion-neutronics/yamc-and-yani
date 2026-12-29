@@ -4991,6 +4991,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "transport-mesher"
+version = "0.8.0"
+source = "git+https://github.com/fusion-energy/transport-mesher?rev=2a32046a3dfbf15fdeb4f878fb45489b7d04bd24#2a32046a3dfbf15fdeb4f878fb45489b7d04bd24"
+dependencies = [
+ "geometry-predicates",
+ "log",
+ "rayon",
+ "smallvec",
+ "spade",
+]
+
+[[package]]
 name = "triple_arena"
 version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6282,6 +6294,7 @@ version = "0.21.0"
 dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.2",
+ "log",
  "png",
  "pyo3",
  "pyo3-stub-gen",
@@ -6289,6 +6302,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "springrep",
+ "transport-mesher",
  "yamc",
  "yamc-gpu",
  "yamc-materials",
@@ -6299,7 +6313,6 @@ dependencies = [
  "yamc-source",
  "yamc-tallies",
  "yamc-vtkhdf",
- "yamm",
  "yamt",
  "yani-python",
  "yani-transmute",
@@ -6379,16 +6392,6 @@ dependencies = [
  "yamc-materials",
  "yamc-nuclide",
  "yamc-test-cache",
-]
-
-[[package]]
-name = "yamm"
-version = "0.1.7"
-dependencies = [
- "geometry-predicates",
- "rayon",
- "smallvec",
- "spade",
 ]
 
 [[package]]

@@ -117,8 +117,29 @@ fn list_gpu_adapters() -> Vec<String> {
     }
 }
 
+/// Prints the mesher's progress to stderr.
+#[cfg(feature = "cad")]
+struct MesherProgress;
+
+#[cfg(feature = "cad")]
+impl log::Log for MesherProgress {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target().starts_with("transport_mesher")
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{}", record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
 #[pymodule]
 fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    #[cfg(feature = "cad")]
+    if std::env::var_os("YAMC_MESH_VERBOSE").is_some() && log::set_logger(&MesherProgress).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
     // Materials, nuclides, chains, elements, sources, schedules and
     // transmutation results, all shared with the standalone `yani` wheel.
     yani_python::register_classes(_py, m, "yamc")?;
@@ -196,18 +217,13 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     #[cfg(feature = "cad")]
     {
-        m.add_function(wrap_pyfunction!(geometry::mesh_face, m)?)?;
-        m.add_function(wrap_pyfunction!(geometry::mesh_faces, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::mesh_to_arrow, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::cad_mesh_to_arrow, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::cad_mesh_labels, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::solid_overlaps, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::assemble_face_meshes, m)?)?;
-        m.add_class::<geometry::PyFaceOutput>()?;
-        m.add_function(wrap_pyfunction!(geometry::mesh_faces_scene_resolved, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::tet_mesh_solids, m)?)?;
         m.add_class::<geometry::SpringrepModel>()?;
-        m.add_class::<geometry::SceneFaceOutput>()?;
         m.add_class::<geometry::PyFaceVolumeMesh>()?;
     }
 

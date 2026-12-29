@@ -5,7 +5,7 @@ Takes geometry definitions from model classes and runs each model
 in two configurations:
 
   1. YAMC CSG:  analytic surfaces via yamc.Sphere / yamc.ZCylinder / yamc.Plane
-  2. YAMC Mesh: CadQuery CAD -> yamc.MeshGeometry.from_cadquery (yamm surface mesh, yamt tracking)
+  2. YAMC Mesh: CadQuery CAD -> yamc.MeshGeometry.from_cadquery (transport-mesher surface mesh, yamt tracking)
 
 All use the same material (Be9), source (14.1 MeV DT at origin), and
 energy-binned flux tally (VITAMIN-J-175).  Results are compared with
