@@ -983,8 +983,8 @@ assembly.add(box, name="moderator", color=cq.Color("blue"))
 
 ``MeshGeometry.from_cadquery`` has CadQuery write the assembly to STEP, then
 imprints its solids so that touching solids share their contact faces, meshes
-every face once with the yamm mesher, optionally fills volumes with tetrahedra
-with the yamm tet mesher, and returns the geometry, ready for transport. The
+every face once with [transport-mesher](https://github.com/fusion-energy/transport-mesher),
+optionally fills volumes with tetrahedra, and returns the geometry, ready for transport. The
 materials are keyed by the assembly's part names.
 
 STEP export cannot write offset curves, such as ``offset2D`` makes from a spline,
@@ -1044,7 +1044,7 @@ their lengths and fold angles). To mesh the rest, leave that volume out of
 surface-only, or try another ``target_edge_length`` or a finer ``tolerance``
 for it.
 
-The mesher prints nothing as it works. Set the ``YAMM_VERBOSE`` environment
+The mesher prints nothing as it works. Set the ``YAMC_MESH_VERBOSE`` environment
 variable to see its progress (candidate points, filters, improvement passes
 and timings) on stderr, and ``YAMT_VERBOSE`` to have the SIMD instruction set
 the tracker uses printed when the first mesh is built.

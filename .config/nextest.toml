@@ -72,9 +72,6 @@ not (
     test(=heating_local::the_row_is_heating_plus_the_photons_on_every_grid_point) |
     test(=deposit::tests::photon_energy_matches_the_nodes)
   ) |
-  package(yamm) & (
-    test(=thin_plate_refinement::thin_plate_tet_count_follows_its_volume)
-  ) |
   package(yani-transmute) & (
     test(=resonance_parameter_sampling::sampled_capture_sigma_agrees_with_first_order) |
     test(=resonance_parameter_sampling::parameters_that_fail_fall_back_to_the_rows) |
