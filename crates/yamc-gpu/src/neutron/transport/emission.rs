@@ -8,6 +8,7 @@ use super::tables::*;
 use super::MAX_PHOTONS_PER_COLLISION;
 use crate::common::particle_bank::PTYPE_PHOTON;
 use crate::common::polyfills::{cos_f64, sin_f64};
+use crate::common::walk::Walk;
 use crate::photon::production_kinematics::sample_photon_kinematics;
 use crate::photon::production_select::{
     band_channel_factor, photon_product_total, sample_photon_count, sample_photon_product,
@@ -47,21 +48,17 @@ pub(super) fn deflect(
     RotatedDir { x, y, z }
 }
 
-/// Append a particle to the bank, or count it as overflow when the bank is
-/// full, which fails the run. `source_idx` is the source neutron it descends
-/// from.
+/// Append a particle made where `walk` is to the bank, or count it as overflow
+/// when the bank is full, which fails the run. `source_idx` is the source
+/// neutron it descends from.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bank_particle(
     bank: &mut Bank,
     kind: u32,
     energy: f64,
-    px: f64,
-    py: f64,
-    pz: f64,
-    dx: f64,
-    dy: f64,
-    dz: f64,
+    walk: &Walk,
+    dir: &RotatedDir,
     weight: f64,
     cell: u32,
     seed: u32,
@@ -73,12 +70,12 @@ pub(super) fn bank_particle(
     if slot < capacity {
         let f = (slot * 8u64) as usize;
         bank.f64s[f] = energy;
-        bank.f64s[f + 1] = px;
-        bank.f64s[f + 2] = py;
-        bank.f64s[f + 3] = pz;
-        bank.f64s[f + 4] = dx;
-        bank.f64s[f + 5] = dy;
-        bank.f64s[f + 6] = dz;
+        bank.f64s[f + 1] = walk.px.read();
+        bank.f64s[f + 2] = walk.py.read();
+        bank.f64s[f + 3] = walk.pz.read();
+        bank.f64s[f + 4] = dir.x;
+        bank.f64s[f + 5] = dir.y;
+        bank.f64s[f + 6] = dir.z;
         bank.f64s[f + 7] = weight;
         let u = (slot * 4u64) as usize;
         bank.u32s[u] = kind;
@@ -93,8 +90,8 @@ pub(super) fn bank_particle(
 
 /// Bank the photons a collision emits at once. It is scored before the
 /// neutron's own reaction is sampled, on its state coming in, and draws from a
-/// stream forked off the neutron's `state`, which it leaves alone: a coupled
-/// run's neutrons are those of a neutron-only one.
+/// stream forked off the neutron's, which it leaves alone: a coupled run's
+/// neutrons are those of a neutron-only one.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bank_prompt_photons(
@@ -106,23 +103,16 @@ pub(super) fn bank_prompt_photons(
     at: &GridPoint,
     xs: &StepXs,
     urr_base: f64,
-    energy: f64,
-    px: f64,
-    py: f64,
-    pz: f64,
-    dx: f64,
-    dy: f64,
-    dz: f64,
-    weight: f64,
+    walk: &Walk,
     cell: u32,
-    state: u64,
     source_idx: u32,
     bank: &mut Bank,
 ) {
+    let energy = walk.energy.read();
     // Fork a child PCG state. Mixing in a constant before the
     // PCG step decorrelates the photon stream from the neutron
-    // stream that continues with `state` untouched.
-    let fork = crate::common::pcg32::pcg_next(state ^ 0x9E37_79B9_7F4A_7C15u64);
+    // stream, which goes on untouched.
+    let fork = crate::common::pcg32::pcg_next(walk.rng.read() ^ 0x9E37_79B9_7F4A_7C15u64);
     let mut photon_state = fork.state;
 
     // Per-material photon-table bases / counts.
@@ -294,7 +284,14 @@ pub(super) fn bank_prompt_photons(
             let mphi = crate::common::sampling::marsaglia_phi::marsaglia_cos_sin_phi(photon_state);
             photon_state = mphi.state;
 
-            let dir = deflect(dx, dy, dz, kin.mu, mphi.cos_phi, mphi.sin_phi);
+            let dir = deflect(
+                walk.dx.read(),
+                walk.dy.read(),
+                walk.dz.read(),
+                kin.mu,
+                mphi.cos_phi,
+                mphi.sin_phi,
+            );
 
             // Its own transport seed, drawn whether or not it is banked, so
             // the draws do not depend on the outcome.
@@ -307,13 +304,9 @@ pub(super) fn bank_prompt_photons(
                     bank,
                     PTYPE_PHOTON,
                     kin.e_out,
-                    px,
-                    py,
-                    pz,
-                    dir.x,
-                    dir.y,
-                    dir.z,
-                    weight,
+                    walk,
+                    &dir,
+                    walk.weight.read(),
                     cell,
                     d_seed.rand,
                     0u32,
@@ -330,7 +323,7 @@ pub(super) fn bank_prompt_photons(
 /// Bank the decay photon of what a collision activates (N1S): one, whose weight
 /// is the yield, as the CPU's `sample_decay_photons` makes it. Its energy is of
 /// one of the emitters the material's reactions lead to, its direction
-/// isotropic. Its stream is forked off `state` as in [`bank_prompt_photons()`],
+/// isotropic. Its stream is forked off as in [`bank_prompt_photons()`],
 /// only one of which a run does.
 #[cube]
 #[allow(clippy::too_many_arguments)]
@@ -341,17 +334,13 @@ pub(super) fn bank_decay_photon(
     at: &GridPoint,
     xs: &StepXs,
     urr_base: f64,
-    energy: f64,
-    px: f64,
-    py: f64,
-    pz: f64,
-    weight: f64,
+    walk: &Walk,
     cell: u32,
-    state: u64,
     source_idx: u32,
     bank: &mut Bank,
 ) {
-    let dfork = crate::common::pcg32::pcg_next(state ^ 0xFF51_AFD7_ED55_8CCDu64);
+    let energy = walk.energy.read();
+    let dfork = crate::common::pcg32::pcg_next(walk.rng.read() ^ 0xFF51_AFD7_ED55_8CCDu64);
     let mut dstate = dfork.state;
 
     // Per-material decay metadata: pp_base, ch_base, ch_count.
@@ -413,7 +402,7 @@ pub(super) fn bank_decay_photon(
 
     if decay_pp > 0.0 && d_ch_count > 0u32 {
         let y_t = decay_pp / xs.total;
-        let photon_wgt = weight * y_t;
+        let photon_wgt = walk.weight.read() * y_t;
 
         // Channel selection: cutoff = xi * decay_pp; walk the
         // material's channels accumulating their interpolated
@@ -562,9 +551,11 @@ pub(super) fn bank_decay_photon(
             if sin_th_sq_d > 0.0 {
                 sin_th_d = sin_th_sq_d.sqrt();
             }
-            let ddx = sin_th_d * cos_f64(phi_d);
-            let ddy = sin_th_d * sin_f64(phi_d);
-            let ddz = mu_d;
+            let dir = RotatedDir {
+                x: sin_th_d * cos_f64(phi_d),
+                y: sin_th_d * sin_f64(phi_d),
+                z: mu_d,
+            };
 
             // Its generation is its parent nuclide, for the tallies' parent
             // filters. The stream ends here, so its last word is the seed.
@@ -574,12 +565,8 @@ pub(super) fn bank_decay_photon(
                 bank,
                 PTYPE_PHOTON,
                 e_out,
-                px,
-                py,
-                pz,
-                ddx,
-                ddy,
-                ddz,
+                walk,
+                &dir,
                 photon_wgt,
                 cell,
                 seed,

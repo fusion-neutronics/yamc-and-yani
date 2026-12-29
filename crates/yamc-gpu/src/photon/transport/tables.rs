@@ -120,7 +120,6 @@ kernel_tables! {
     /// The parent-nuclide bins of each tally. `n[t] == 1` means no such filter;
     /// otherwise `ids[offsets[t]..offsets[t + 1]]` are its parents in bin order.
     pub struct ParentBins(tallies: &TalliesPack) {
-        n: [u32] = tallies.n_parent_per_tally,
         offsets: [u32] = tallies.parent_offsets,
         ids: [u32] = tallies.parent_ids,
     }

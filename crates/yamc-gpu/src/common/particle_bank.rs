@@ -76,7 +76,7 @@ pub const PTYPE_PHOTON: u32 = 1;
 ///
 /// Read it together with `ptype`, always. On a banked PHOTON the slot means
 /// something else entirely: the N1S decay-photon emission site stores the
-/// parent-nuclide id there (`kernel.rs`, `bank_u32[u + 3] = parent_id`), so a
+/// parent-nuclide id there (`bank_decay_photon`), so a
 /// decay photon from parent id 2 carries the same bit pattern as a spilled
 /// neutron. Counting spills without qualifying by `ptype` reported one phantom
 /// spill per such photon and made the coupled dispatch refuse every N1S run.

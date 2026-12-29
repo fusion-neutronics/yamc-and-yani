@@ -31,6 +31,9 @@
 
 use cubecl::prelude::*;
 
+use super::launch::Lost;
+use super::walk::Walk;
+
 /// f64 fields per lost-particle record:
 /// `[px, py, pz, dx, dy, dz, energy, last_cell]`.
 ///
@@ -50,40 +53,28 @@ pub const LOST_NO_CELL: f64 = 4_294_967_295.0;
 /// led to the abort.
 pub const LOST_RECORD_CAPACITY: usize = 64;
 
-/// Record one lost particle: bump the launch counter and, if there is room,
-/// write the diagnostic record.
+/// End a particle that no cell holds: bump the launch counter and, if there is
+/// room, write the diagnostic record. A leak through a vacuum surface never
+/// comes here, since `walk::cross` ends it at the surface.
 ///
 /// `fetch_add` returns the pre-add value, used directly as the write slot
-/// (the same reservation protocol as the particle bank). Callers must set
-/// the history's `alive` flag to 0 themselves, exactly where they did
-/// before, so the control flow of the transport loop is unchanged.
+/// (the same reservation protocol as the particle bank).
 #[cube]
-#[allow(clippy::too_many_arguments)]
-pub fn record_lost(
-    lost_count: &mut [Atomic<u64>],
-    lost_f64: &mut [f64],
-    px: f64,
-    py: f64,
-    pz: f64,
-    dx: f64,
-    dy: f64,
-    dz: f64,
-    energy: f64,
-    last_cell: f64,
-) {
-    let capacity = (lost_f64.len() / 8) as u64;
-    let slot = lost_count[0].fetch_add(1u64);
+pub(crate) fn record_lost(walk: &Walk, lost: &mut Lost) {
+    let capacity = (lost.f64s.len() / 8) as u64;
+    let slot = lost.count[0].fetch_add(1u64);
     if slot < capacity {
         let f = (slot * 8u64) as usize;
-        lost_f64[f] = px;
-        lost_f64[f + 1] = py;
-        lost_f64[f + 2] = pz;
-        lost_f64[f + 3] = dx;
-        lost_f64[f + 4] = dy;
-        lost_f64[f + 5] = dz;
-        lost_f64[f + 6] = energy;
-        lost_f64[f + 7] = last_cell;
+        lost.f64s[f] = walk.px.read();
+        lost.f64s[f + 1] = walk.py.read();
+        lost.f64s[f + 2] = walk.pz.read();
+        lost.f64s[f + 3] = walk.dx.read();
+        lost.f64s[f + 4] = walk.dy.read();
+        lost.f64s[f + 5] = walk.dz.read();
+        lost.f64s[f + 6] = walk.energy.read();
+        lost.f64s[f + 7] = walk.last_cell.read() as f64;
     }
+    walk.alive.store(0u32);
 }
 
 /// Host-side view of one launch's lost-particle diagnostics.

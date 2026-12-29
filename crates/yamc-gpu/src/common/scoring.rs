@@ -14,6 +14,7 @@ use crate::common::mesh_scoring::{
 use crate::common::polyfills::{exp_f64, ln_f64};
 use crate::common::sum_sq::flush_square;
 use crate::common::tallies::MESH_CYLINDRICAL;
+use crate::common::walk::Walk;
 use cubecl::prelude::*;
 
 /// Thread-private touched-list capacity for batch-free per-history
@@ -55,25 +56,43 @@ pub(crate) struct History {
     vals: Array<f64>,
     listed: RuntimeCell<u32>,
     spilled: RuntimeCell<u32>,
+    /// The source particle it descends from, where the variance is by source.
+    pub source_idx: u32,
     /// Its slice of the spill buffers.
     spill_base: usize,
     /// Its source's row of `Scores::src_acc`.
     src_base: usize,
 }
 
-/// A history that has scored nothing.
+/// History `pos` of the launch, which has scored nothing.
 ///
 /// Its arrays are declared whatever the variance mode: a conditional
 /// `Array::new` does not compile for every driver.
 #[cube]
-pub(crate) fn new_history(spill_base: usize, src_base: usize) -> History {
+pub(crate) fn new_history(
+    pos: usize,
+    scores: &Scores,
+    #[comptime] spill_cap: u32,
+    #[comptime] total_bins: u32,
+    #[comptime] by_source: bool,
+    #[comptime] resumable: bool,
+) -> History {
+    let mut spill_base = pos * spill_cap as usize;
+    if resumable {
+        spill_base = ABSOLUTE_POS * spill_cap as usize;
+    }
+    let mut source_idx = 0u32;
+    if by_source {
+        source_idx = scores.source_idx[pos];
+    }
     History {
         bins: Array::<u32>::new(PERHIST_K as usize),
         vals: Array::<f64>::new(PERHIST_K as usize),
         listed: RuntimeCell::<u32>::new(0u32),
         spilled: RuntimeCell::<u32>::new(0u32),
+        source_idx,
         spill_base,
-        src_base,
+        src_base: source_idx as usize * total_bins as usize,
     }
 }
 
@@ -517,27 +536,22 @@ pub(crate) fn score_point(
 
 /// Score every surface-current tally the crossing of `surface` counts in. The
 /// particle sits on the surface, with the flight's energy, weight and direction,
-/// which is what the CPU scores with.
+/// as the CPU's does. A crossing out through a vacuum surface counts too, so
+/// this comes before `walk::cross` ends the particle there.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn score_surface_crossing(
     geometry: &Geometry,
     tallies: &Tallies,
     surface: u32,
-    px: f64,
-    py: f64,
-    pz: f64,
-    dx: f64,
-    dy: f64,
-    dz: f64,
-    energy: f64,
+    walk: &Walk,
     log_e: f64,
-    weight: f64,
     scores: &mut Scores,
     history: &mut History,
     #[comptime] mesh_direct: bool,
     #[comptime] per_history_var: bool,
 ) {
+    let weight = walk.weight.read();
     let n_tallies = tallies.score_kinds.len() as u32;
     let n_surfaces = geometry.surface_types.len() as u32;
     let mut mu = 0.0_f64;
@@ -551,16 +565,16 @@ pub(crate) fn score_surface_crossing(
                     &geometry.surface_types,
                     &geometry.surface_params,
                     surface,
-                    px,
-                    py,
-                    pz,
-                    dx,
-                    dy,
-                    dz,
+                    walk.px.read(),
+                    walk.py.read(),
+                    walk.pz.read(),
+                    walk.dx.read(),
+                    walk.dy.read(),
+                    walk.dz.read(),
                 );
                 have_mu = true;
             }
-            let slot = energy_slot(tallies, t, log_e, energy);
+            let slot = energy_slot(tallies, t, log_e, walk.energy.read());
             // Direction: CPU `CurrentScore::contribution`. `mu >= 0` is above
             // (a crossing along the surface counts as above, and positive in
             // net).

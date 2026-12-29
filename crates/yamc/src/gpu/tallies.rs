@@ -441,7 +441,6 @@ fn build_tallies_pack(
     let kernel_surfaces = super::translate::unique_surfaces(&geometry.cells);
     let any_surface = validated.iter().any(|v| v.score_kind == SCORE_CURRENT);
     let mut surface_to_bin: Vec<u32> = Vec::new();
-    let mut n_parent_per_tally = Vec::with_capacity(n_tallies);
     let mut parent_offsets = Vec::with_capacity(n_tallies + 1);
     let mut parent_ids: Vec<u32> = Vec::new();
     let mut n_mesh_per_tally = Vec::with_capacity(n_tallies);
@@ -630,31 +629,19 @@ fn build_tallies_pack(
         log_edges.extend(bin_edges);
         n_bins_per_tally.push(n_bins);
 
-        // N1S `parent_nuclides` dimension. A tally without a parent filter
-        // collapses to n_parent == 1 (parent_bin 0), byte-identical to a run
-        // without the parent dimension. A parent-filtered photon tally gets one
-        // bin per resolved id, in filter order; the kernel maps a photon's
-        // banked parent id to a bin by linear scan over these ids (matching the
-        // CPU `ParentNuclideFilter::get_bin`). The ids must be resolved against
-        // the same registry N1S precompute used (see
-        // `prepare_decay_photon_data_for_gpu`); an unresolved filter yields zero
-        // ids and contributes nothing.
-        let n_ids_pushed = match v.tally.get_parent_nuclide_filter() {
-            Some(pnf) => {
-                let ids = pnf.resolved_ids();
-                for id in &ids {
-                    parent_ids.push(id.get() as u32);
-                }
-                ids.len() as u32
-            }
-            None => 0,
-        };
-        // n_parent collapses to 1 when there is no filter (or an empty/
-        // unresolved one), keeping the flat index byte-identical.
-        let n_parent = n_ids_pushed.max(1);
-        n_parent_per_tally.push(n_parent);
-        let parent_prev = *parent_offsets.last().unwrap();
-        parent_offsets.push(parent_prev + n_ids_pushed);
+        // N1S `parent_nuclides` dimension: one bin per nuclide, in filter order,
+        // which the kernel looks a photon's parent up in, as the CPU's
+        // `ParentNuclideFilter::get_bin` does. No photon matches the one bin of a
+        // filter without nuclides, nor any bin in a run without decay photons,
+        // which resolves no ids.
+        let n_parent = v.tally.num_parent_nuclide_bins();
+        if let Some(filter) = v.tally.get_parent_nuclide_filter() {
+            let ids = filter.resolved_ids();
+            let id = |i: usize| ids.get(i).map_or(u32::MAX, |id| u32::from(id.get()));
+            parent_ids.extend((0..n_parent).map(id));
+        }
+        let n_parent = n_parent as u32;
+        parent_offsets.push(parent_ids.len() as u32);
 
         // Mesh (voxel) dimension. A tally without a MeshFilter
         // collapses to n_mesh == 1 (voxel_bin 0), byte-identical to a run
@@ -712,7 +699,6 @@ fn build_tallies_pack(
         fixed_point_scales,
         is_collision,
         surface_to_bin,
-        n_parent_per_tally,
         parent_offsets,
         parent_ids,
         n_mesh_per_tally,

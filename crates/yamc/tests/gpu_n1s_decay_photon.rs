@@ -18,7 +18,10 @@
 //!       isolation in the kernel);
 //!   (c) the N1S run does not overflow the photon bank;
 //!   (d) the parent-nuclide-binned photon flux is non-zero (Mn56 decay photons
-//!       are actually produced, transported, and binned).
+//!       are actually produced, transported, and binned);
+//!   (e) only photons straight from an Mn56 decay count in its bin: a tally of
+//!       another nuclide stays empty, and the share of all photon heating that
+//!       is Mn56's is the CPU's, the photons made in transport having no parent.
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 
@@ -40,6 +43,7 @@ use yamc_tallies::filter::parent_nuclide::ParentNuclideFilter;
 use yamc_tallies::filter::particle_type::ParticleTypeFilter;
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
+use yamc_tallies::Estimator;
 
 /// Fe56 sphere geometry + 14 MeV isotropic neutron point source. Returns
 /// `(geometry, source, cell_id)`.
@@ -84,7 +88,27 @@ fn n1s_fe_sphere(
         ],
     ));
 
-    let tallies: Vec<Arc<Tally>> = vec![Arc::clone(&neutron_tally), Arc::clone(&photon_tally)];
+    // Photon heating where photons collide, of each parent in `nuclides` or of
+    // every photon.
+    let heating = |nuclides: Option<&str>| {
+        let mut filters = vec![
+            Filter::Cell(CellFilter::from_id(cell_id)),
+            Filter::ParticleType(ParticleTypeFilter::new(ParticleType::Photon)),
+        ];
+        filters.extend(
+            nuclides.map(|n| Filter::ParentNuclide(ParentNuclideFilter::new(vec![n.to_string()]))),
+        );
+        let mut tally = tally_of("heating", filters);
+        tally.estimator = Estimator::Collision;
+        Arc::new(tally)
+    };
+    let tallies = vec![
+        Arc::clone(&neutron_tally),
+        Arc::clone(&photon_tally),
+        heating(None),
+        heating(Some("Mn56")),
+        heating(Some("Co60")),
+    ];
 
     let mut model = Model::new(geometry, vec![source], tallies);
     model.gpu_max_steps_per_particle = 5_000;
@@ -219,5 +243,18 @@ fn gpu_n1s_decay_photon_matches_cpu() {
     assert!(
         (0.90..=1.10).contains(&n_ratio),
         "neutron flux GPU/CPU ratio {n_ratio:.3} outside [0.90, 1.10]"
+    );
+
+    // (e) What Mn56's bin takes of all photon heating, and Co60's nothing.
+    let shares = |m: &Model| {
+        let mean = |t: usize| m.tallies[t].get_mean()[0];
+        assert_eq!(mean(4), 0.0, "no photon here is of Co60");
+        mean(3) / mean(2)
+    };
+    let (cpu_share, gpu_share) = (shares(&cpu_m), shares(&gpu_m));
+    println!("Mn56's share of photon heating: CPU {cpu_share:.4}  GPU {gpu_share:.4}");
+    assert!(
+        (gpu_share - cpu_share).abs() < 0.01,
+        "Mn56's share of photon heating: CPU {cpu_share:.4}, GPU {gpu_share:.4}"
     );
 }

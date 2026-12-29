@@ -163,7 +163,6 @@ fn mesh_track_length_accumulates_per_voxel() {
         fixed_point_scales: vec![DEFAULT_FIXED_POINT_SCALE],
         is_collision: vec![0],
         surface_to_bin: Vec::new(),
-        n_parent_per_tally: vec![1],
         parent_offsets: vec![0, 0],
         parent_ids: Vec::new(),
         n_mesh_per_tally: vec![n_mesh],
@@ -1331,7 +1330,6 @@ fn with_surface_currents(
         pack.fixed_point_scales.push(DEFAULT_FIXED_POINT_SCALE);
         pack.is_collision.push(ESTIMATOR_SURFACE);
         pack.surface_to_bin.extend(0..n_surfaces as u32);
-        pack.n_parent_per_tally.push(1);
         let parent = *pack.parent_offsets.last().unwrap();
         pack.parent_offsets.push(parent);
         pack.n_mesh_per_tally.push(1);

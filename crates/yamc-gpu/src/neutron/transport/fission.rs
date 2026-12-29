@@ -9,6 +9,7 @@ use crate::common::sampling::fission_chi::{
     sample_fission_progeny_energy, select_fission_chi_rows,
 };
 use crate::common::sampling::marsaglia_phi::azimuth_cos_sin_phi;
+use crate::common::walk::Walk;
 use cubecl::prelude::*;
 
 /// The most progeny one collision banks, which bounds the loop.
@@ -103,31 +104,20 @@ pub(super) fn progeny_energy(
     sampled.e_out
 }
 
-/// Bank `n` of a fission's neutrons, with the particle's weight and isotropic
-/// directions, and give the number of secondaries the particle has now made.
-/// The count goes up whether or not the bank had room, so that a secondary's
-/// stream does not depend on how full it was.
+/// Bank `n` of a fission's neutrons, with the walk's weight and isotropic
+/// directions. They count as made whether or not the bank had room, so that a
+/// secondary's stream does not depend on how full it was.
 #[cube]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn bank_progeny(
     fission: &Fission,
     n: u32,
-    weight: f64,
-    px: f64,
-    py: f64,
-    pz: f64,
-    dx: f64,
-    dy: f64,
-    dz: f64,
+    walk: &Walk,
     cell: u32,
-    my_source_idx: u32,
-    walk_seed: u32,
-    walk_secondaries: u32,
+    source_idx: u32,
     spectra: &FissionSpectra,
     bank: &mut Bank,
-    rng: &RuntimeCell<u64>,
-) -> u32 {
-    let mut n_secondaries = walk_secondaries;
+) {
+    let rng = &walk.rng;
     let mut k = 0u32;
     while k < PROGENY_CAP {
         if k < n {
@@ -135,26 +125,29 @@ pub(super) fn bank_progeny(
             let mu = 1.0 - 2.0 * draw(rng);
             let azimuth = azimuth_cos_sin_phi(rng.read());
             rng.store(azimuth.state);
-            let dir = deflect(dx, dy, dz, mu, azimuth.cos_phi, azimuth.sin_phi);
+            let dir = deflect(
+                walk.dx.read(),
+                walk.dy.read(),
+                walk.dz.read(),
+                mu,
+                azimuth.cos_phi,
+                azimuth.sin_phi,
+            );
+            let made = walk.n_made.read();
             bank_particle(
                 bank,
                 PTYPE_NEUTRON,
                 energy,
-                px,
-                py,
-                pz,
-                dir.x,
-                dir.y,
-                dir.z,
-                weight,
+                walk,
+                &dir,
+                walk.weight.read(),
                 cell,
-                secondary_seed(walk_seed, n_secondaries),
+                secondary_seed(walk.seed.read(), made),
                 1u32,
-                my_source_idx,
+                source_idx,
             );
-            n_secondaries += 1u32;
+            walk.n_made.store(made + 1u32);
         }
         k += 1u32;
     }
-    n_secondaries
 }
