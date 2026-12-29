@@ -16,6 +16,8 @@
 # (its clip is in `volume/clip_filter.rs`), `recover_segments_with_steiner` and
 # `recover_face_by_cavity` (in `volume/boundary_recovery/{segments,cavity}.rs`) and
 # `recover_segment_coplanar_region`; carry upstream changes to them over by hand.
+# `recover_face_by_cavity` also keeps flat tets that upstream drops, and refuses a refill
+# whose outer faces are not the cavity's.
 # Otherwise it differs only in comments: transport-facing wording in volume/{mod,types}.rs
 # and this repo's ASCII/banner house style -- plus extra pinched-ring tests in
 # volume/boundary_recovery.rs. To re-sync, three-way merge each file with the
