@@ -185,7 +185,7 @@ pub(super) fn sample_fission_event(
     let sampled_fission_rxn =
         nuclide.sample_fission_reaction(particle.energy, temperature, || next_xi(pcg));
 
-    // Use sampled reaction's MT for tally (default to 18 for compatibility)
+    // Use sampled reaction's MT for tally (total fission when none was sampled)
     let tally_mt = sampled_fission_rxn.map(|r| r.mt_number).unwrap_or(18);
 
     // Get nu-bar (average neutrons per fission) at this energy

@@ -592,12 +592,10 @@ impl Tally {
     /// Prepare the tally for a fresh run (mutable version).
     /// The per-history Welford state lives in the `simulate_transport`-side
     /// worker pool; here we only (re)allocate the small per-bin `values`
-    /// atomic vector used by the GPU writeback path, and zero the history
-    /// counter.
+    /// atomic vector used by the GPU writeback path.
     pub fn reset_accumulation(&mut self) {
         let num_bins = self.num_bins();
         self.accumulator.values = (0..num_bins).map(|_| AtomicU64::new(0)).collect();
-        self.accumulator.n_realizations.store(0, Ordering::Relaxed);
     }
 
     /// Reset through a shared reference (for use with `Arc<Tally>`). Zeroes
@@ -607,7 +605,6 @@ impl Tally {
         for value in self.accumulator.values.iter().take(num_bins) {
             value.store(0, Ordering::Relaxed);
         }
-        self.accumulator.n_realizations.store(0, Ordering::Relaxed);
     }
 
     /// Install the finalized per-history Welford global stats for this
@@ -616,18 +613,6 @@ impl Tally {
     /// read accessors (`get_mean`, `get_standard_deviation`, `total_mean`,
     /// `total_std`) route through this state.
     pub fn install_finalized(&self, stats: crate::welford::WelfordTallyStats) {
-        // n_realizations is the variance estimator's sample count;
-        // for per-history Welford this is the total source-history
-        // count.
-        self.accumulator
-            .n_realizations
-            // Saturate rather than wrap: the MPI rank fold (and very
-            // large runs) can push the u64 history count past u32::MAX.
-            // The exact count stays available via `get_n_histories`.
-            .store(
-                stats.n_histories.min(u32::MAX as u64) as u32,
-                Ordering::Relaxed,
-            );
         *self
             .accumulator
             .welford_finalized
@@ -849,10 +834,8 @@ impl Tally {
         crate::welford::ScorePdf::default()
     }
 
-    /// Exact total source-history count from the finalized Welford
-    /// state. `get_n_realizations` is the legacy u32 mirror and
-    /// saturates at ~4.29e9 histories; this does not. Returns 0 if no
-    /// Welford state was installed.
+    /// Number of source histories behind the variance estimate, from the
+    /// finalized Welford state. Returns 0 if no Welford state was installed.
     pub fn get_n_histories(&self) -> u64 {
         if let Some(stats) = self
             .accumulator
@@ -873,19 +856,9 @@ impl Tally {
 
     /// Signed total score per bin (`mean * n_histories`), not an event count.
     pub fn total_count(&self) -> Vec<f64> {
-        let means = self.get_mean();
-        // Prefer the exact u64 history count: the u32 `n_realizations`
-        // mirror saturates above ~4.29e9 (reachable via the MPI rank
-        // fold) and would corrupt the counts here.
-        let n_histories = self.get_n_histories();
-        let n = if n_histories > 0 {
-            n_histories as f64
-        } else {
-            self.accumulator.n_realizations.load(Ordering::Relaxed) as f64
-        };
-
         // mean is per source history, so the total is mean * n_histories
-        means.into_iter().map(|m| m * n).collect()
+        let n = self.get_n_histories() as f64;
+        self.get_mean().into_iter().map(|m| m * n).collect()
     }
 
     /// Snapshot the currently-accumulated statistics into a `TallyResult`.
@@ -1401,13 +1374,6 @@ impl Tally {
         self.name
             .clone()
             .unwrap_or_else(|| "Unnamed Tally".to_string())
-    }
-
-    /// Number of source histories behind the variance estimate, as a u32
-    /// that saturates at ~4.29e9. Prefer `get_n_histories` for the exact
-    /// count.
-    pub fn get_n_realizations(&self) -> u32 {
-        self.accumulator.n_realizations.load(Ordering::Relaxed)
     }
 
     /// Per score, the unit of the tally's results per source particle: the

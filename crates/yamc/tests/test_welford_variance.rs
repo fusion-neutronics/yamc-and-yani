@@ -108,7 +108,7 @@ fn welford_getters_match_two_pass_reference() {
     let tally = Arc::new(Tally::new());
     tally.install_finalized(stats);
 
-    assert_eq!(tally.get_n_realizations() as usize, n);
+    assert_eq!(tally.get_n_histories() as usize, n);
 
     // --- Per-bin mean ---
     let mean = tally.get_mean();

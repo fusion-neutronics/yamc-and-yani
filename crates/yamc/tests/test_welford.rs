@@ -7,7 +7,7 @@
 //!    variance (per-history estimator vs per-batch estimator) but
 //!    both converge to the same `Var(mean_estimate)`. We use a 5σ
 //!    tolerance band based on the per-batch std-error-of-std-error.
-//! 3. `get_n_realizations()` returns the count of source histories
+//! 3. `get_n_histories()` returns the count of source histories
 //!    processed (`particles × batches`), not the batch count.
 use crate::common::setup::{loaded_material, point_neutrons, run_settings, vacuum_sphere};
 use std::sync::Arc;
@@ -54,13 +54,12 @@ fn realization_unit_is_per_history() {
     let particles = 1000;
     let batches = 10;
     let tally = run_li6_sim(42, particles, batches);
-    // n_realizations is the count of source histories, not the count of
-    // batches.
-    let expected = (particles * batches) as u32;
+    // The count of source histories, not the count of batches.
+    let expected = (particles * batches) as u64;
     assert_eq!(
-        tally.get_n_realizations(),
+        tally.get_n_histories(),
         expected,
-        "n_realizations should equal particles × batches (={expected})"
+        "n_histories should equal particles × batches (={expected})"
     );
 }
 
