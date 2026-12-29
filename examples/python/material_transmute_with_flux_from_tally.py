@@ -9,12 +9,11 @@ Usage:
 """
 
 import math
-import os
 import time
 import numpy as np
 import yamc
 
-nuc_data = os.path.expanduser("~/nuclear_data/endf-b8.0-hdf5/neutron")
+yamc.nuclear_data = "endf-b8.1"
 
 # --- Geometry: concentric spheres ---
 def shell_volume(r_inner, r_outer):
@@ -35,13 +34,6 @@ iron = yamc.Material(
     name="iron_shell",
     temperature=294,
     volume=shell_volume(0, 5.0))
-iron.read_nuclear_data({
-    "Fe54": f"{nuc_data}/Fe54.h5",
-    "Fe55": f"{nuc_data}/Fe55.h5",
-    "Fe56": f"{nuc_data}/Fe56.h5",
-    "Fe57": f"{nuc_data}/Fe57.h5",
-    "Fe58": f"{nuc_data}/Fe58.h5",
-})
 
 # Cells
 cell_iron = yamc.Cell(region=s1.below, material=iron)
@@ -94,10 +86,6 @@ print("Running standalone transmutation with tally-derived flux...")
 print("  Schedule: 5h irradiation + 1h cooling")
 t0 = time.time()
 
-_CHAIN = "tests/transmutation-endf-b8.1-sfr.arrow"
-yamc.transmutation_decay_data = _CHAIN
-yamc.transmutation_reactions = _CHAIN
-yamc.transmutation_fission_yields = _CHAIN
 results = iron.transmute(schedule=schedule)
 step_materials = results.step_materials(iron.id)[1:]  # the end of each step
 

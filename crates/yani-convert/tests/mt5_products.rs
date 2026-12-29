@@ -20,9 +20,7 @@ macro_rules! local_fixture {
 }
 
 fn material(compressed: &[u8]) -> Material {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    Material::from_str(&String::from_utf8(out).expect("UTF-8")).expect("fixture parses")
+    Material::from_str(&yamc_test_cache::unxz_text(compressed)).expect("fixture parses")
 }
 
 fn named(evaluation: Evaluation) -> (Vec<Row>, serde_json::Map<String, serde_json::Value>) {

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use endf::Material;
 use yamc_nuclide::arrow::covariance_arrow::branching_covariance_blocks;
 use yamc_nuclide::covariance::{BranchingCovarianceBlock, CovarianceData};
+use yamc_test_cache::unxz_text;
 use yani_convert::branching::{
     write_branching, write_branching_covariance, BranchingExtractor, Extracted,
     DEFAULT_LINEARIZE_TOL,
@@ -33,12 +34,6 @@ const NB_DECAY: &[&[u8]] = &[
 /// Nb93's MAT in TENDL-2017.
 const NB93_MAT: i32 = 4125;
 
-fn text(compressed: &[u8]) -> String {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    String::from_utf8(out).expect("fixture is UTF-8")
-}
-
 fn material(text: &str) -> Material {
     Material::from_str(text).expect("tape parses")
 }
@@ -56,7 +51,7 @@ fn extract(neutron: &[Material], decay: &[Material]) -> Extracted {
 }
 
 fn nb_decay() -> Vec<Material> {
-    NB_DECAY.iter().map(|b| material(&text(b))).collect()
+    NB_DECAY.iter().map(|b| material(&unxz_text(b))).collect()
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -141,7 +136,7 @@ fn read_back(dir: &Path) -> Vec<BranchingCovarianceBlock> {
 
 #[test]
 fn mf40_is_written_beside_branching_for_nb93() {
-    let neutron = vec![material(&text(NB93))];
+    let neutron = vec![material(&unxz_text(NB93))];
     let out = extract(&neutron, &nb_decay());
     let dir = scratch("nb93");
     write_branching(&out.rows, &dir).expect("branching writes");
@@ -224,7 +219,7 @@ fn mf40_is_written_beside_branching_for_nb93() {
 /// tape's MF=40, so a consumer that trusts it is reading the evaluation.
 #[test]
 fn every_block_round_trips_exactly() {
-    let nb93 = material(&text(NB93));
+    let nb93 = material(&unxz_text(NB93));
     let out = extract(std::slice::from_ref(&nb93), &nb_decay());
     let dir = scratch("round-trip");
     write_branching_covariance(&out.covariance, &dir).expect("covariance writes");
@@ -288,7 +283,7 @@ fn every_block_round_trips_exactly() {
 /// isomer while the row's own state stays the ground.
 #[test]
 fn a_cross_state_lb6_block_round_trips() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     // The ground state's CONT, now with two sub-subsections.
     let tape = edit(
         tape,
@@ -359,7 +354,7 @@ fn a_cross_state_lb6_block_round_trips() {
 /// tape orders them, and `mtl` is null on both.
 #[test]
 fn an_nc_block_round_trips_ahead_of_its_ni_block() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let own = " 1.000000+1 0.000000+0          0          4          0          1412540  4    3";
     let with_nc = [
         " 1.000000+1 0.000000+0          0          4          1          1",
@@ -441,8 +436,10 @@ fn an_nc_block_round_trips_ahead_of_its_ni_block() {
 
 #[test]
 fn no_file_without_mf40() {
-    let neutron = vec![material(&text(fixture!("n-049_In-115_trimmed.endf.xz")))];
-    let decay = vec![material(&text(fixture!("dec-049_In_116m1.endf.xz")))];
+    let neutron = vec![material(&unxz_text(fixture!(
+        "n-049_In-115_trimmed.endf.xz"
+    )))];
+    let decay = vec![material(&unxz_text(fixture!("dec-049_In_116m1.endf.xz")))];
     let out = extract(&neutron, &decay);
     assert!(!out.rows.is_empty());
     assert!(out.covariance.is_empty());
@@ -462,12 +459,14 @@ fn no_file_without_mf40() {
 #[test]
 fn a_rebuild_without_mf40_removes_a_stale_file() {
     let dir = scratch("stale");
-    let nb93 = extract(&[material(&text(NB93))], &nb_decay());
+    let nb93 = extract(&[material(&unxz_text(NB93))], &nb_decay());
     assert!(write_branching_covariance(&nb93.covariance, &dir).expect("writes"));
     assert!(dir.join("branching_covariance.arrow").is_file());
 
     let in115 = extract(
-        &[material(&text(fixture!("n-049_In-115_trimmed.endf.xz")))],
+        &[material(&unxz_text(fixture!(
+            "n-049_In-115_trimmed.endf.xz"
+        )))],
         &[],
     );
     write_branching(&in115.rows, &dir).expect("branching writes");
@@ -484,8 +483,8 @@ fn a_rebuild_without_mf40_removes_a_stale_file() {
 /// Nb92 and sums it with the ground state's partial.
 #[test]
 fn a_state_a_run_may_sum_carries_its_own_curve() {
-    let nb93 = material(&text(NB93));
-    let decay = vec![material(&text(fixture!("dec-041_Nb_093m1.endf.xz")))];
+    let nb93 = material(&unxz_text(NB93));
+    let decay = vec![material(&unxz_text(fixture!("dec-041_Nb_093m1.endf.xz")))];
     let out = extract(std::slice::from_ref(&nb93), &decay);
 
     let n2n: Vec<_> = out
@@ -533,7 +532,7 @@ fn a_state_a_run_may_sum_carries_its_own_curve() {
 /// row keeps the tape's 7.
 #[test]
 fn an_mf40_state_matches_mf10_by_excitation_when_lfs_differs() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     // The state's CONT (LFS, in the fourth field) and its self block's XLFS1.
     let tape = edit(
         tape,
@@ -590,7 +589,7 @@ fn an_mf40_state_matches_mf10_by_excitation_when_lfs_differs() {
 #[test]
 fn a_partner_level_with_no_mf40_state_is_unresolved() {
     let tape = edit(
-        text(NB93),
+        unxz_text(NB93),
         " 1.000000+1 1.000000+0          0          4          0          1412540  4   26",
         " 1.000000+1 2.000000+0          0         16          0          1412540  4   26",
     );
@@ -637,7 +636,7 @@ fn a_partner_level_the_two_numberings_disagree_on_is_unresolved() {
             .clone()
     };
 
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.966370+6      41092          1          0          1412540 16   10",
@@ -661,7 +660,7 @@ fn a_partner_level_the_two_numberings_disagree_on_is_unresolved() {
     assert_eq!(row.target.as_deref(), Some("Nb93@L1"));
     assert_eq!(row.target1, None);
 
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.830870+6      41092          0          0          1412540 16    2",
@@ -729,7 +728,7 @@ fn a_partner_level_the_two_numberings_disagree_on_is_unresolved() {
 /// is left unplaced and listed.
 #[test]
 fn an_mf40_state_near_several_mf10_levels_is_not_placed() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.830870+6      41092          0          1         31412510 16    2",
@@ -778,7 +777,7 @@ fn an_mf40_state_near_several_mf10_levels_is_not_placed() {
 /// another level's, so the state is left unmatched and counted.
 #[test]
 fn an_mf40_state_at_no_mf10_excitation_is_unmatched() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.966370+6      41092          1          0          1412540 16   10",
@@ -815,7 +814,7 @@ fn an_mf40_state_at_no_mf10_excitation_is_unmatched() {
 /// the fallback being held to the same tolerance, to anything else.
 #[test]
 fn an_mf40_state_matching_an_mf10_key_at_another_level_is_unmatched() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.966370+6      41092          1          0          1412540 16   10",
@@ -842,7 +841,7 @@ fn an_mf40_state_matching_an_mf10_key_at_another_level_is_unmatched() {
 /// read as this MT: `target1` is null and the tape's 0 is kept.
 #[test]
 fn an_mt1_of_zero_leaves_the_partner_unresolved() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         " 1.000000+1 1.000000+0          0         16          0          1412540 16   11",
@@ -865,7 +864,7 @@ fn an_mt1_of_zero_leaves_the_partner_unresolved() {
 /// `mat1` is what lets a reader see the MAT1 is this evaluation's.
 #[test]
 fn tape_values_are_written_literally() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         " 0.000000+0-3.077000+4      41093          1          0          1412540  4   25",
@@ -910,7 +909,7 @@ fn tape_values_are_written_literally() {
 /// its excitation against.
 #[test]
 fn states_with_no_chain_row_are_still_written() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     // The (n,2n) isomer's IZAP moved to Nb91, which MF=10 does not make.
     let tape = edit(
         tape,
@@ -993,7 +992,7 @@ fn drop_lines(tape: String, mt: &str, seqs: std::ops::RangeInclusive<u32>) -> St
 /// self block's partner is taken for its own state, both are null and listed.
 #[test]
 fn two_states_at_the_partner_level_leave_it_unresolved() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         " 0.000000+0-3.077000+4      41093          1          0          1412540  4   25",
@@ -1027,7 +1026,7 @@ fn two_states_at_the_partner_level_leave_it_unresolved() {
 /// itself.
 #[test]
 fn a_partner_outside_this_mf10_has_no_target() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     // The (n,n') isomer's partner in another MAT, the (n,2n) isomer's in MF=3.
     let tape = edit(
         tape,
@@ -1072,7 +1071,7 @@ fn a_partner_outside_this_mf10_has_no_target() {
 /// writes to `provenance.json` beside the file.
 #[test]
 fn parts_without_a_block_are_listed_with_their_tape_values() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     // The (n,2n) ground keeps its sub-subsection but loses its block.
     let tape = edit(
         tape,
@@ -1115,7 +1114,7 @@ fn parts_without_a_block_are_listed_with_their_tape_values() {
 /// with its HEAD. Here MF=40 MT 4 keeps its HEAD and loses both states.
 #[test]
 fn a_section_without_a_product_state_is_listed_with_its_head() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         " 4.109300+4 9.210827+1          0          0          2          0412540  4    1",
@@ -1143,7 +1142,7 @@ fn a_section_without_a_product_state_is_listed_with_its_head() {
 /// state is weighted by its own partial.
 #[test]
 fn a_state_on_a_merged_mf9_yield_carries_its_own_yield() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.830870+6      41092          0          0          1412540 16    2",
@@ -1220,7 +1219,7 @@ fn a_state_on_a_merged_mf9_yield_carries_its_own_yield() {
 /// there, so it is left unmatched rather than keyed to the ground partial.
 #[test]
 fn an_excited_mf40_state_is_never_placed_on_a_ground_partial() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.966370+6      41092          1          0          1412540 16   10",
@@ -1231,7 +1230,7 @@ fn an_excited_mf40_state_is_never_placed_on_a_ground_partial() {
         " 1.000000+1 1.000000+0          0         16          0          1412540 16   11",
         " 1.000000+1 7.000000+0          0         16          0          1412540 16   11",
     );
-    let decay = vec![material(&text(fixture!("dec-041_Nb_093m1.endf.xz")))];
+    let decay = vec![material(&unxz_text(fixture!("dec-041_Nb_093m1.endf.xz")))];
     let out = extract(&[material(&tape)], &decay);
     assert_eq!(
         out.stats.mf40_unmatched_states,
@@ -1261,7 +1260,7 @@ fn an_excited_mf40_state_is_never_placed_on_a_ground_partial() {
 #[test]
 fn an_excited_mf40_state_with_no_energy_is_not_placed() {
     for lfs in ["1", "7"] {
-        let tape = text(NB93);
+        let tape = unxz_text(NB93);
         let tape = edit(
             tape,
             "-8.830870+6-8.966370+6      41092          1          0          1412540 16   10",
@@ -1301,7 +1300,7 @@ fn an_excited_mf40_state_with_no_energy_is_not_placed() {
 /// partial, and the tape's QI is kept.
 #[test]
 fn an_mf40_ground_is_placed_whatever_its_qm_minus_qi() {
-    let tape = text(NB93);
+    let tape = unxz_text(NB93);
     let tape = edit(
         tape,
         "-8.830870+6-8.830870+6      41092          0          0          1412540 16    2",

@@ -1,10 +1,10 @@
 [package]
 name = "nuclear-data-build"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Build a whole nuclear data library locally from its evaluated source archives"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 # Integration tests are listed below: see tests/integration.rs.
 autotests = false
 
@@ -21,7 +21,7 @@ endf = { path = "../endf" }
 # each converted file back with.
 yamc-nuclide = { path = "../yamc-nuclide", features = ["download-tls"] }
 # The home folder, for the OS Downloads folder (see src/os_downloads.rs).
-etcetera = "0.11"
+etcetera.workspace = true
 # Pure-Rust extraction of the source archives: .tar.gz and .tgz through
 # flate2's default miniz_oxide backend, and .zip through flate2 as well.
 flate2 = "1"
@@ -30,7 +30,7 @@ flate2 = "1"
 bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-sha2 = "0.10"
+sha2.workspace = true
 # The converters each evaluation goes through, and the format version a
 # finished folder must carry to be reused.
 yamc-convert = { path = "../yamc-convert" }
@@ -41,9 +41,9 @@ yani = { path = "../yani" }
 yamc-element = { path = "../yamc-element" }
 # The reactions subsection's parents, which the branching is scoped to, and
 # decoding every chain table in the gate.
-arrow-ipc = { version = "60", features = ["lz4"] }
+arrow-ipc = { workspace = true, features = ["lz4"] }
 nuclear-data-schema = { path = "../nuclear-data-schema" }
-serde_json = "1.0"
+serde_json.workspace = true
 # The memory that is free, which sizes the conversion pool, on every platform
 # a library is built on.
 # And the free disk, which a full build is refused without.
@@ -55,7 +55,7 @@ sysinfo = { version = "0.37", default-features = false, features = ["system", "d
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [dev-dependencies]
-lzma-rust2 = "0.21"
+yamc-test-cache = { path = "../yamc-test-cache" }
 
 [lints.rust]
 # No `unsafe` in our own code. The few audited sites carry an explicit

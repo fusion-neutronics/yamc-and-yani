@@ -2434,9 +2434,7 @@ mod nc_derived_tests {
                 std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy section");
             }
         }
-        let mut raw = Vec::new();
-        lzma_rs::xz_decompress(&mut &PB208[..], &mut raw).expect("tape decompresses");
-        let text = String::from_utf8(raw).expect("ENDF is text");
+        let text = yamc_test_cache::unxz_text(PB208);
         let evaluation = endf::Material::from_str(&text).expect("tape parses");
         assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("writes"));
         let mut m = Material::new(

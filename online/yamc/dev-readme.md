@@ -8,17 +8,17 @@
 | `src/worker.js` | Pyodide, installing yamc, the nuclear-data fetcher, running scripts. |
 | `src/fetcher.js` | The worker's helper that fetches a batch of nuclear-data requests concurrently. |
 | `examples/*.py` | The examples menu, in the order `examples/order.json` gives, which the yamc docs read too. Each opens with `# Title: description`. |
-| `vendor/` | The CodeMirror bundle and coi-serviceworker. Committed. |
+| `../vendor/` | The CodeMirror bundle and coi-serviceworker, which yani-online uses too, and its Plotly. Committed. |
 | `../versions.mjs` | The Pyodide version (`ci-pyodide.yml`'s) and the yamc release to pin. |
-| `build.mjs` | Copies `src/` and `vendor/` into `dist/` and writes `dist/config.js`. |
-| `serve.mjs` | Static server for `dist/`, with the repository's fixtures under `/fixtures/` as a data release. |
+| `build.mjs` | Copies `src/` and the vendored files into `dist/` and writes `dist/config.js`. |
+| `../serve.mjs` | Static server, for both pages, of `dist/`, with the repository's fixtures under `/fixtures/` as a data release. |
 | `verify.mjs` | Playwright checks against `dist/`. |
 
 ## Building and running
 
 ```bash
 node build.mjs
-node serve.mjs            # http://localhost:8000/
+node ../serve.mjs         # http://localhost:8000/
 ```
 
 The page installs yamc from PyPI, at the newest release when it was built.
@@ -160,5 +160,5 @@ node build.mjs --wheel ../../packages/yamc/dist/yamc-<version>-cp310-abi3-pyemsc
 `--no-default-features` drops mesh geometry, CAD, GPU and the TLS stack, none of
 which build or work in Pyodide.
 
-`vendor/codemirror.js` is rebuilt with `node scripts/vendor-codemirror.mjs`
+`../vendor/codemirror.js` is rebuilt with `node scripts/vendor-codemirror.mjs`
 after bumping a CodeMirror package.

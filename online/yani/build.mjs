@@ -33,7 +33,7 @@ import { existsSync } from "node:fs";
 import { latestRelease, pyodideVersion as readPyodideVersion, wheelVersion } from "../versions.mjs";
 
 const SRC = new URL("./src/", import.meta.url);
-const VENDOR = new URL("./vendor/", import.meta.url);
+const VENDOR = new URL("../vendor/", import.meta.url);
 const SOLVER = new URL("../../crates/yani-wasm/pkg/", import.meta.url);
 const EXAMPLES = new URL("./examples/", import.meta.url);
 const DIST = new URL("./dist/", import.meta.url);
@@ -63,7 +63,7 @@ async function pythonTab(wheel) {
     examples.push({ name, title: exampleTitle(name, code), code });
   }
   const config =
-    "// Written by build.mjs. Edit src/, vendor/ and examples/, not this file.\n" +
+    "// Written by build.mjs. Edit src/, ../vendor/ and examples/, not this file.\n" +
     `export const PYODIDE_VERSION = ${JSON.stringify(pyodideVersion)};\n` +
     `export const YANI_CORE_VERSION = ${JSON.stringify(yaniCoreVersion)};\n` +
     "// A wheel beside the page to install instead of the PyPI release, or null.\n" +

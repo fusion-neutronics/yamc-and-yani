@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use endf::chain::Chain;
 use endf::Material;
+use yamc_test_cache::unxz_text;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -54,16 +55,10 @@ fn provenance() -> yani_convert::Provenance {
     }
 }
 
-fn text(compressed: &[u8]) -> String {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    String::from_utf8(out).expect("fixture is UTF-8")
-}
-
 fn materials(blobs: &[&[u8]]) -> Vec<Material> {
     blobs
         .iter()
-        .map(|b| Material::from_str(&text(b)).expect("fixture parses"))
+        .map(|b| Material::from_str(&unxz_text(b)).expect("fixture parses"))
         .collect()
 }
 
@@ -716,7 +711,7 @@ fn branching_is_written_and_joins_the_manifest() {
             .enumerate()
             .map(|(i, blob)| {
                 let p = dir.join(format!("{stem}{i}.endf"));
-                std::fs::write(&p, text(blob)).expect("write fixture");
+                std::fs::write(&p, unxz_text(blob)).expect("write fixture");
                 p.to_string_lossy().into_owned()
             })
             .collect()
@@ -841,7 +836,7 @@ fn the_default_reaction_set_is_not_the_short_one() {
                 .map(|(i, b)| {
                     let p = dir.join(format!("d{i}.endf"));
                     std::fs::create_dir_all(&dir).ok();
-                    std::fs::write(&p, text(b)).expect("write");
+                    std::fs::write(&p, unxz_text(b)).expect("write");
                     p.to_string_lossy().into_owned()
                 })
                 .collect::<Vec<_>>(),
@@ -849,7 +844,7 @@ fn the_default_reaction_set_is_not_the_short_one() {
                 .enumerate()
                 .map(|(i, b)| {
                     let p = dir.join(format!("f{i}.endf"));
-                    std::fs::write(&p, text(b)).expect("write");
+                    std::fs::write(&p, unxz_text(b)).expect("write");
                     p.to_string_lossy().into_owned()
                 })
                 .collect::<Vec<_>>(),
@@ -858,7 +853,7 @@ fn the_default_reaction_set_is_not_the_short_one() {
                 .enumerate()
                 .map(|(i, b)| {
                     let p = dir.join(format!("n{i}.endf"));
-                    std::fs::write(&p, text(b)).expect("write");
+                    std::fs::write(&p, unxz_text(b)).expect("write");
                     p.to_string_lossy().into_owned()
                 })
                 .collect::<Vec<_>>(),
@@ -915,7 +910,7 @@ fn a_single_subsection_can_be_written_without_the_other_inputs() {
             .enumerate()
             .map(|(i, b)| {
                 let p = dir.join(format!("{stem}{i}.endf"));
-                std::fs::write(&p, text(b)).expect("write");
+                std::fs::write(&p, unxz_text(b)).expect("write");
                 p.to_string_lossy().into_owned()
             })
             .collect()
@@ -987,7 +982,7 @@ fn streaming_the_neutron_files_writes_the_same_tree_as_holding_them() {
             .enumerate()
             .map(|(i, b)| {
                 let p = dir.join(format!("{stem}{i}.endf"));
-                std::fs::write(&p, text(b)).expect("write fixture");
+                std::fs::write(&p, unxz_text(b)).expect("write fixture");
                 p.to_string_lossy().into_owned()
             })
             .collect()

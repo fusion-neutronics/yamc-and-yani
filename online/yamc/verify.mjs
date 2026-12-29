@@ -2,7 +2,7 @@
 // back.
 //
 // The page is served from dist/ with the repository's nuclear-data fixtures beside it
-// (see serve.mjs), and opened with `?data=/fixtures/`, so the worker's own
+// (see ../serve.mjs), and opened with `?data=/fixtures/`, so the worker's own
 // fetch path is exercised against real data without the network. Pyodide
 // comes from the CDN and yamc from PyPI, as in production, unless the
 // page was built with `node build.mjs --wheel <path>`: then the wheel is
@@ -20,7 +20,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright";
 
-import { serve, fixtureDir, FIXTURES, FETCHED_FIXTURES } from "./serve.mjs";
+import { serve, fixtureDir, FIXTURES, FETCHED_FIXTURES } from "../serve.mjs";
 import { WHEEL, YAMC_CORE_VERSION } from "./dist/config.js";
 import { NEUTRON, PHOTON, TRANSMUTATION } from "./scripts/fetch-fixtures.mjs";
 import { CREDITS, citations, citeListHtml, dataSet, doiUrl } from "./src/citations.js";

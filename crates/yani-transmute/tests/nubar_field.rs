@@ -15,8 +15,7 @@ const AC225_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-089_Ac_225_mf31_
 fn ac225_nubar_moves_by_its_components_with_their_stated_variance() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let path = tmp.path().join("Ac225.endf");
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &AC225_ENDF[..], &mut raw).expect("fixture decompresses");
+    let raw = yamc_test_cache::unxz(AC225_ENDF);
     std::fs::write(&path, raw).expect("fixture writes");
     let material = endf::Material::from_file(&path).expect("evaluation parses");
     assert!(

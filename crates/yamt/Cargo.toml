@@ -1,10 +1,10 @@
 [package]
 name = "yamt"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Yet Another Mesh Transport -- pure-Rust geometry for mesh-based particle transport"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 # Integration tests are listed below: see tests/integration.rs.
 autotests = false
 
@@ -18,15 +18,15 @@ parallel = ["dep:rayon"]
 wasm = ["dep:wasm-bindgen", "dep:serde", "dep:serde_json"]
 
 [dependencies]
-rayon = { version = "1.10", optional = true }
+rayon = { workspace = true, optional = true }
 multiversion = { version = "0.7", optional = true }
-arrow-array = "60"
-arrow-buffer = "60"
-arrow-ipc = "60"
-arrow-schema = "60"
-wasm-bindgen = { version = "0.2", optional = true }
-serde = { version = "1.0", features = ["derive"], optional = true }
-serde_json = { version = "1.0", optional = true }
+arrow-array.workspace = true
+arrow-buffer.workspace = true
+arrow-ipc.workspace = true
+arrow-schema.workspace = true
+wasm-bindgen = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [lints.rust.unexpected_cfgs]
 level = "warn"

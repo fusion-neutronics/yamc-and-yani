@@ -12,9 +12,7 @@ macro_rules! fixture {
 }
 
 fn material(compressed: &[u8]) -> Material {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    Material::from_str(&String::from_utf8(out).expect("fixture is UTF-8")).expect("fixture parses")
+    Material::from_str(&yamc_test_cache::unxz_text(compressed)).expect("fixture parses")
 }
 
 /// Xe136 is flagged unstable with a half-life of zero, Hf177_m1's isomeric

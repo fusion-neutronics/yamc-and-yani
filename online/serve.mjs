@@ -1,27 +1,27 @@
-// A static server for dist/, with nuclear-data fixtures beside it.
+// A static server for a page's dist/, with nuclear-data fixtures beside it. Run
+// from the page's folder, online/yamc or online/yani:
 //
-// Adapted from yamc-online's serve.mjs.
-//
-//   node serve.mjs [--port 8000] [--no-isolation]
+//   node ../serve.mjs [--port 8000] [--no-isolation]
 //
 // Open http://localhost:8000/ to use the published data, or
-// http://localhost:8000/?data=/fixtures/ for the Python tab to read local
-// fixtures instead (offline, and what verify.mjs does). The form is not
-// redirected: it fetches from the published origin whatever the URL says.
+// http://localhost:8000/?data=/fixtures/ to read local fixtures instead
+// (offline, and what verify.mjs does). yani-online's form is not redirected: it
+// fetches from the published origin whatever the URL says.
 //
-// The fixtures are crates/yamc/tests (`<Name>.arrow/` per nuclide, and
-// the chain as `transmutation-endf-b8.1-sfr.arrow/<subsection>/`), filled by
-// `python3 scripts/fetch_test_fixtures.py` at the repository root; set YANI_FIXTURES to point
-// elsewhere. Anything not there is looked for in .fixtures/, which
-// `node scripts/fetch-fixtures.mjs` fills from the current published release
-// (the chain there as `transmutation/<subsection>.arrow/`). Both are endf-b8.1.
+// The fixtures are crates/yamc/tests (`<Name>.arrow/` per nuclide or element,
+// and the chain as `transmutation-endf-b8.1-sfr.arrow/<subsection>/`), filled by
+// `python3 scripts/fetch_test_fixtures.py` at the repository root; set
+// YAMC_FIXTURES to point elsewhere. Anything not there is looked for in the
+// page's .fixtures/, which its `node scripts/fetch-fixtures.mjs` fills from the
+// current published release (the chain there as
+// `transmutation/<subsection>.arrow/`). Both are endf-b8.1.
 //
 // They are served in the published release layout: a `latest.json` naming a
 // release called `fixtures`, whose `manifest.json` lists every fixture file
 // with its size and sha256, worked out here from the files themselves, so the
 // wheel checks what it reads as it does against the origin. A `version.json`
-// whose byte-range index carries no sha256 per entry (the repository's fixtures predate
-// them) is served with them added, as the converter adds them to a
+// whose byte-range index carries no sha256 per entry (the repository's fixtures
+// predate them) is served with them added, as the converter adds them to a
 // published tree, so the wheel reads byte ranges here as it does from a
 // release that has them.
 //
@@ -32,12 +32,19 @@
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const DIST = fileURLToPath(new URL("./dist/", import.meta.url));
-export const FIXTURES = resolve(process.env.YANI_FIXTURES || fileURLToPath(new URL("../../crates/yamc/tests/", import.meta.url)));
-export const FETCHED_FIXTURES = fileURLToPath(new URL("./.fixtures/", import.meta.url));
+const DIST = join(resolve("dist"), sep);
+export const FIXTURES = resolve(process.env.YAMC_FIXTURES || fileURLToPath(new URL("../crates/yamc/tests/", import.meta.url)));
+export const FETCHED_FIXTURES = resolve(".fixtures");
+
+/// The fixture directory holding `name` (`<Name>.arrow`, or
+/// `transmutation/<subsection>.arrow`), or the first if none does.
+export function fixtureDir(name) {
+  return [FIXTURES, FETCHED_FIXTURES].find((d) => existsSync(join(d, name))) || FIXTURES;
+}
+
 // Core's chain fixture, named for the library and the chain it was cut from.
 const CORE_CHAIN = "transmutation-endf-b8.1-sfr.arrow";
 
@@ -78,8 +85,8 @@ function withRangeHashes(versionFile, folder) {
 /// (`neutron/Fe56.arrow/reactions.arrow`, `transmutation/decay.arrow/nuclides.arrow`)
 /// to a function answering its bytes, and `latest` and `manifest` are the two
 /// index objects. Only the `version.json`s are held; the rest are read per
-/// request, since the repository's fixtures are a gigabyte. A path in both fixture directories is read from the first. Built
-/// on first use.
+/// request, since the repository's fixtures are a gigabyte. A path in both
+/// fixture directories is read from the first. Built on first use.
 let release = null;
 function fixtureRelease() {
   if (release) return release;
@@ -171,7 +178,7 @@ function sendBytes(req, res, body, ext, headers) {
     res.writeHead(206, { ...headers, "Content-Type": type, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${size}` });
     res.end(body.subarray(start, end + 1));
   } else if (ranges.length > 1) {
-    const boundary = "yani-online-fixtures";
+    const boundary = "online-fixtures";
     const parts = ranges.map(([a, b]) => Buffer.concat([
       Buffer.from(`\r\n--${boundary}\r\nContent-Type: ${type}\r\nContent-Range: bytes ${a}-${b}/${size}\r\n\r\n`),
       body.subarray(a, b + 1),

@@ -412,7 +412,7 @@ fn element_interior_spot_values_are_the_lin_lin_interpolant_of_two_fixture_point
     let c = convert(true, false);
     let batch = section(&c.dir, "element.arrow");
     let grid = union_grid_expected(&c.data);
-    let raw = text(H_PHOTOAT);
+    let raw = yamc_test_cache::unxz_text(H_PHOTOAT);
 
     for p in &probes {
         let (x0, y0) = p.below;

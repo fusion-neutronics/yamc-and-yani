@@ -129,7 +129,7 @@ def test_tally_energy_bins_from_list():
 
 
 def test_tally_energy_bins_logspace():
-    """Test Tally energy_bins with logarithmically spaced bins (like in flux.py example)."""
+    """Test Tally energy_bins with logarithmically spaced bins."""
     lo, hi, n = math.log10(0.1), math.log10(20e6), 50
     bins = [10 ** (lo + i * (hi - lo) / (n - 1)) for i in range(n)]
     tally = mmc.Tally(energy_bins=bins)
