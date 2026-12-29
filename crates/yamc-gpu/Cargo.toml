@@ -64,8 +64,8 @@ name = "multi_cell_transport"
 harness = false
 
 [lints.rust]
-# Kernel launches are the crate's only `unsafe`, and they all go through the
-# `launch!` macro in lib.rs, which carries the one audited `allow` and its
+# Handing a buffer to a kernel is the crate's only `unsafe`:
+# `common::launch::Buffer::arg` carries the one audited `allow` and its
 # `SAFETY:` comment. Anything new is an error.
 unsafe_code = "deny"
 

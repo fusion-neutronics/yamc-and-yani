@@ -20,6 +20,8 @@
 //! (`gpu_pick_energy_bracket_matches_cpu`).
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
@@ -152,29 +154,28 @@ mod tests {
         }
 
         let client = ctx.client();
-        let r_h = client.create_from_slice(bytemuck::cast_slice(&r));
-        let i_h = client.create_from_slice(bytemuck::cast_slice(&iv));
-        let n_h = client.create_from_slice(bytemuck::cast_slice(&nv));
-        let seed_h = client.create_from_slice(bytemuck::cast_slice(&seeds));
-        let bin_h = client.empty(cnt * core::mem::size_of::<u32>());
-        let st_h = client.empty(cnt * core::mem::size_of::<u64>());
+        let r_h = Buffer::of(&client, &r);
+        let i_h = Buffer::of(&client, &iv);
+        let n_h = Buffer::of(&client, &nv);
+        let seed_h = Buffer::of(&client, &seeds);
+        let bin_h = Buffer::uninit::<u32>(&client, cnt);
+        let st_h = Buffer::uninit::<u64>(&client, cnt);
 
         const WG: u32 = 64;
         let groups = (cnt as u32).div_ceil(WG);
-        launch!(
-            bracket_test_kernel,
+        bracket_test_kernel::launch(
             &client,
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(r_h, r.len()),
-            BufferArg::from_raw_parts(i_h, iv.len()),
-            BufferArg::from_raw_parts(n_h, nv.len()),
-            BufferArg::from_raw_parts(seed_h, seeds.len()),
-            BufferArg::from_raw_parts(bin_h.clone(), cnt),
-            BufferArg::from_raw_parts(st_h.clone(), cnt),
+            r_h.arg(),
+            i_h.arg(),
+            n_h.arg(),
+            seed_h.arg(),
+            bin_h.arg(),
+            st_h.arg(),
         );
-        let gpu_bin = bytemuck::cast_slice::<u8, u32>(&client.read_one(bin_h).unwrap()).to_vec();
-        let gpu_state = bytemuck::cast_slice::<u8, u64>(&client.read_one(st_h).unwrap()).to_vec();
+        let gpu_bin = bin_h.read::<u32>(&client);
+        let gpu_state = st_h.read::<u64>(&client);
 
         for k in 0..cnt {
             assert_eq!(

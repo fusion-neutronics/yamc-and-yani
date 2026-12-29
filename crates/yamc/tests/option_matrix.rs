@@ -389,7 +389,7 @@ mod gpu_guards {
 
     /// A CSG geometry whose cell is filled by a mesh body
     /// passes the GeometryKind::Mesh rejection (it is the Csg variant),
-    /// so it needs its own guard in translate_for_gpu.
+    /// so it needs its own guard, for either particle's source.
     #[cfg(feature = "mesh")]
     #[test]
     fn gpu_rejects_mesh_filled_cells() {
@@ -432,14 +432,16 @@ mod gpu_guards {
             }],
         )
         .unwrap();
-        let t = make_tally("flux", Estimator::TrackLength, 1);
-        let mut m = Model::new(geometry, vec![point_neutrons(14.06e6)], vec![t]);
-        m.verbose = Verbose::silent();
-        let s = err_string(&mut m);
-        assert!(
-            s.contains("bodies (Cell(bodies=...)) are not supported by the GPU kernel"),
-            "a model with a mesh body must hit the GPU bodies guard, got: {s}"
-        );
+        for source in [point_neutrons(14.06e6), point_photons(1e6)] {
+            let t = make_tally("flux", Estimator::TrackLength, 1);
+            let mut m = Model::new(geometry.clone(), vec![source], vec![t]);
+            m.verbose = Verbose::silent();
+            let s = err_string(&mut m);
+            assert!(
+                s.contains("bodies (Cell(bodies=...)) are not supported by the GPU kernel"),
+                "a model with a mesh body must hit the GPU bodies guard, got: {s}"
+            );
+        }
     }
 
     /// Per-channel GPU-vs-CPU matching check shared by the neutron and photon

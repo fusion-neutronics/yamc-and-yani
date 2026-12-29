@@ -127,16 +127,29 @@ fn gpu_photon_kernel_repeated_launch_with_identical_inputs() {
         eprintln!("skipping - no GPU with f64 compute available");
         return;
     }
-    use yamc::gpu::translate_photon::translate_photon_for_gpu;
+    use yamc::gpu::translate_photon::{sample_photon_source, translate_photon_for_gpu};
+    use yamc_gpu::common::tallies::{TalliesPack, TallyVarianceMode};
+    use yamc_gpu::neutron::variance_reduction::VarianceReductionInputs;
 
     let (model, _tallies, settings) = build_model(50_000, 1);
-    let inputs = translate_photon_for_gpu(&model, 50_000, settings.seed).expect("translate");
+    let inputs = translate_photon_for_gpu(&model).expect("translate");
+    let source = sample_photon_source(&model, 50_000, 0, 50_000, settings.seed);
     let ctx = yamc_gpu::GpuContext::new().expect("ctx");
+    let pack = TalliesPack::dummy_single_bin(model.geometry.num_cells() as u32);
 
-    let pack = build_pack_for_test(&model, &inputs);
-
-    let r1 = launch(&ctx, &inputs, &pack);
-    let r2 = launch(&ctx, &inputs, &pack);
+    let launch = || {
+        yamc_gpu::photon::transport::run_multi_cell_photon_transport(
+            &ctx,
+            &source,
+            &inputs,
+            &pack,
+            5_000,
+            &VarianceReductionInputs::off(),
+            false,
+            TallyVarianceMode::PerStep,
+        )
+    };
+    let (r1, r2) = (launch(), launch());
 
     assert_eq!(
         r1.alive, r2.alive,
@@ -161,92 +174,4 @@ fn gpu_photon_kernel_repeated_launch_with_identical_inputs() {
         r1.tally_outputs, r2.tally_outputs,
         "tally outputs differ across identical-input launches",
     );
-}
-
-fn build_pack_for_test(
-    model: &Model,
-    _inputs: &yamc::gpu::translate_photon::GpuPhotonTransportInputs,
-) -> yamc_gpu::common::tallies::TalliesPack {
-    use yamc_gpu::common::tallies::TalliesPack;
-    let n_cells = model.geometry.num_cells() as u32;
-    TalliesPack::dummy_single_bin(n_cells)
-}
-
-fn launch(
-    ctx: &yamc_gpu::GpuContext,
-    inputs: &yamc::gpu::translate_photon::GpuPhotonTransportInputs,
-    pack: &yamc_gpu::common::tallies::TalliesPack,
-) -> yamc_gpu::photon::transport::PhotonMultiCellResult {
-    let weights = vec![1.0_f64; inputs.seeds.len()];
-    let parent_ids = vec![0u32; inputs.seeds.len()];
-    yamc_gpu::photon::transport::run_multi_cell_photon_transport(
-        ctx,
-        &inputs.seeds,
-        &inputs.energies,
-        &weights,
-        &parent_ids,
-        &inputs.positions,
-        &inputs.directions,
-        &inputs.cell_aabbs,
-        &inputs.cell_to_material,
-        &inputs.surface_types,
-        &inputs.surface_params,
-        &inputs.surface_boundaries,
-        &inputs.region_program,
-        &inputs.log_energy_grid,
-        &inputs.xs_total,
-        &inputs.xs_coherent,
-        &inputs.xs_incoherent,
-        &inputs.xs_photoelectric,
-        &inputs.xs_pair,
-        &inputs.xs_heating,
-        &inputs.rayleigh_x2,
-        &inputs.rayleigh_cdf,
-        &inputs.rayleigh_n_points,
-        &inputs.ttb.e_grid_log,
-        &inputs.ttb.electron_pdf,
-        &inputs.ttb.electron_cdf,
-        &inputs.ttb.electron_yield,
-        &inputs.ttb.has_data,
-        &inputs.doppler.pz_grid,
-        &inputs.doppler.electron_pdf,
-        &inputs.doppler.binding_energy,
-        &inputs.doppler.profile_pdf,
-        &inputs.doppler.profile_cdf,
-        &inputs.doppler.profile_tail_slope,
-        &inputs.doppler.profile_negative_mass,
-        &inputs.doppler.n_shells,
-        &inputs.doppler.has_data,
-        &inputs.doppler.subshell_idx,
-        &inputs.doppler.subshell_w0,
-        &inputs.doppler.subshell_cnt,
-        &inputs.iff.x,
-        &inputs.iff.s,
-        &inputs.iff.n_points,
-        &inputs.iff.has_data,
-        &inputs.atomic_relaxation.has_data,
-        &inputs.atomic_relaxation.n_shells,
-        &inputs.atomic_relaxation.binding_energy,
-        &inputs.atomic_relaxation.pe_subshell_xs_log,
-        &inputs.atomic_relaxation.n_trans,
-        &inputs.atomic_relaxation.trans_primary,
-        &inputs.atomic_relaxation.trans_secondary,
-        &inputs.atomic_relaxation.trans_energy,
-        &inputs.atomic_relaxation.trans_cum_prob,
-        &inputs.ttb.positron_pdf,
-        &inputs.ttb.positron_cdf,
-        &inputs.ttb.positron_yield,
-        &inputs.pair.has_data,
-        &inputs.pair.r_z,
-        &inputs.pair.a,
-        &inputs.pair.c,
-        &inputs.element_select.elem_macro_total,
-        &inputs.element_select.mat_elem_meta,
-        pack,
-        5_000,
-        1000.0, // photon_cutoff_energy (default)
-        &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
-        false,
-        yamc_gpu::common::tallies::TallyVarianceMode::PerStep,
-    )
 }

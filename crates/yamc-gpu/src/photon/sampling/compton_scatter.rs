@@ -21,6 +21,8 @@
 //!   `µ = 1 − (x−1)/α`, accept if `r3 ≤ ½(µ² + 1/x)`; `α' = α/x`.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
@@ -147,28 +149,26 @@ pub fn run_compton_kahn(ctx: &GpuContext, seeds: &[u32], alphas: &[f64]) -> (Vec
     assert_eq!(seeds.len(), alphas.len());
     let client = ctx.client();
     let n = seeds.len();
-    let seeds_handle = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let alphas_handle = client.create_from_slice(bytemuck::cast_slice(alphas));
-    let out_eratio_handle = client.empty(std::mem::size_of_val(alphas));
-    let out_mu_handle = client.empty(std::mem::size_of_val(alphas));
+    let seeds_handle = Buffer::of(&client, seeds);
+    let alphas_handle = Buffer::of(&client, alphas);
+    let out_eratio_handle = Buffer::uninit::<f64>(&client, alphas.len());
+    let out_mu_handle = Buffer::uninit::<f64>(&client, alphas.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        compton_kahn_kernel,
+    compton_kahn_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(seeds_handle, n),
-        BufferArg::from_raw_parts(alphas_handle, n),
-        BufferArg::from_raw_parts(out_eratio_handle.clone(), n),
-        BufferArg::from_raw_parts(out_mu_handle.clone(), n),
+        seeds_handle.arg(),
+        alphas_handle.arg(),
+        out_eratio_handle.arg(),
+        out_mu_handle.arg(),
     );
 
-    let e_ratio: Vec<f64> =
-        bytemuck::cast_slice(&client.read_one(out_eratio_handle).unwrap()).to_vec();
-    let mu: Vec<f64> = bytemuck::cast_slice(&client.read_one(out_mu_handle).unwrap()).to_vec();
+    let e_ratio: Vec<f64> = out_eratio_handle.read(&client);
+    let mu: Vec<f64> = out_mu_handle.read(&client);
     (e_ratio, mu)
 }
 

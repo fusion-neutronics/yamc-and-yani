@@ -21,31 +21,6 @@
 //! }
 //! ```
 
-/// Launch a cubecl kernel: `launch!(kernel, &client, cube_count, cube_dim,
-/// args...)` calls `kernel::launch(...)`. Every kernel is declared
-/// `#[cube(launch)]` and launched through here, so this is the crate's only
-/// `unsafe` site.
-///
-/// Checked launches clamp every buffer index inside the kernel to the
-/// argument's declared length (measured free on the transport kernel), so a
-/// kernel indexing bug cannot leave a buffer. What stays with the call site is
-/// declaring each length truthfully: `BufferArg::from_raw_parts(handle, len)`
-/// must not claim more elements of the kernel parameter's type than `handle`
-/// holds. cubecl 0.11 offers no typed way to build a `BufferArg`, so that is
-/// not checked here.
-#[cfg(not(target_os = "macos"))]
-macro_rules! launch {
-    ($($kernel:ident)::+, $($arg:expr),+ $(,)?) => {
-        #[allow(unsafe_code)]
-        // SAFETY: the kernel is a checked launch, so its indexing stays within
-        // each argument's declared length, and every call site declares each
-        // `BufferArg` with the element count its handle was created with.
-        unsafe {
-            $($kernel)::+::launch($($arg),+)
-        }
-    };
-}
-
 pub mod common;
 pub mod neutron;
 pub mod photon;

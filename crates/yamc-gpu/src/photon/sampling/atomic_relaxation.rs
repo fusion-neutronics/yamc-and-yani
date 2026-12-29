@@ -14,6 +14,8 @@
 //! distribution to the transition CDF it shares with the CPU.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
@@ -129,30 +131,29 @@ pub fn run_relax_transition(
 ) -> Vec<u32> {
     let client = ctx.client();
     let n = seeds.len();
-    let seeds_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let cp_h = client.create_from_slice(bytemuck::cast_slice(cum_prob));
-    let pr_h = client.create_from_slice(bytemuck::cast_slice(primary));
-    let se_h = client.create_from_slice(bytemuck::cast_slice(secondary));
-    let en_h = client.create_from_slice(bytemuck::cast_slice(energy));
-    let out_h = client.empty(std::mem::size_of_val(seeds));
+    let seeds_h = Buffer::of(&client, seeds);
+    let cp_h = Buffer::of(&client, cum_prob);
+    let pr_h = Buffer::of(&client, primary);
+    let se_h = Buffer::of(&client, secondary);
+    let en_h = Buffer::of(&client, energy);
+    let out_h = Buffer::uninit::<u32>(&client, seeds.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        relax_transition_kernel,
+    relax_transition_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(seeds_h, n),
-        BufferArg::from_raw_parts(cp_h, cum_prob.len()),
-        BufferArg::from_raw_parts(pr_h, primary.len()),
-        BufferArg::from_raw_parts(se_h, secondary.len()),
-        BufferArg::from_raw_parts(en_h, energy.len()),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        seeds_h.arg(),
+        cp_h.arg(),
+        pr_h.arg(),
+        se_h.arg(),
+        en_h.arg(),
+        out_h.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 #[cfg(test)]

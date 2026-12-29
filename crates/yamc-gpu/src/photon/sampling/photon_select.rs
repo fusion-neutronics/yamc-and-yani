@@ -8,6 +8,8 @@
 //! Pure (the caller draws `cutoff = xi * sigma_total`), so byte-identical.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -64,28 +66,27 @@ pub fn run_photon_select(
 ) -> Vec<u32> {
     let client = ctx.client();
     let n = cutoffs.len();
-    let cut_h = client.create_from_slice(bytemuck::cast_slice(cutoffs));
-    let sc_h = client.create_from_slice(bytemuck::cast_slice(&[sigma_coh]));
-    let si_h = client.create_from_slice(bytemuck::cast_slice(&[sigma_inc]));
-    let sp_h = client.create_from_slice(bytemuck::cast_slice(&[sigma_photo]));
-    let out_h = client.empty(n * std::mem::size_of::<u32>());
+    let cut_h = Buffer::of(&client, cutoffs);
+    let sc_h = Buffer::of(&client, &[sigma_coh]);
+    let si_h = Buffer::of(&client, &[sigma_inc]);
+    let sp_h = Buffer::of(&client, &[sigma_photo]);
+    let out_h = Buffer::uninit::<u32>(&client, n);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        photon_select_kernel,
+    photon_select_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(cut_h, n),
-        BufferArg::from_raw_parts(sc_h, 1),
-        BufferArg::from_raw_parts(si_h, 1),
-        BufferArg::from_raw_parts(sp_h, 1),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        cut_h.arg(),
+        sc_h.arg(),
+        si_h.arg(),
+        sp_h.arg(),
+        out_h.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@
 //! energy, so in a high-Z medium its brem is a large share of the secondary
 //! photon flux.
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use crate::common::pcg32::draw_uniform;
 #[cfg(test)]
 use crate::common::pcg32::expand_seed;
@@ -120,29 +122,26 @@ pub fn run_sauter_direction(
 ) -> Vec<[f64; 3]> {
     let client = ctx.client();
     let n = seeds.len();
-    let seeds_handle = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let ke_handle = client.create_from_slice(bytemuck::cast_slice(&[
-        electron_ke,
-        incident[0],
-        incident[1],
-        incident[2],
-    ]));
-    let out_handle = client.empty(n * 3 * std::mem::size_of::<f64>());
+    let seeds_handle = Buffer::of(&client, seeds);
+    let ke_handle = Buffer::of(
+        &client,
+        &[electron_ke, incident[0], incident[1], incident[2]],
+    );
+    let out_handle = Buffer::uninit::<f64>(&client, n * 3);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        sauter_direction_kernel,
+    sauter_direction_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(seeds_handle, n),
-        BufferArg::from_raw_parts(ke_handle, 4),
-        BufferArg::from_raw_parts(out_handle.clone(), n * 3),
+        seeds_handle.arg(),
+        ke_handle.arg(),
+        out_handle.arg(),
     );
 
-    let flat: Vec<f64> = bytemuck::cast_slice(&client.read_one(out_handle).unwrap()).to_vec();
+    let flat: Vec<f64> = out_handle.read(&client);
     flat.as_chunks::<3>().0.to_vec()
 }
 

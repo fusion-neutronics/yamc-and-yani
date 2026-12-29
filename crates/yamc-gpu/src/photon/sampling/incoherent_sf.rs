@@ -11,6 +11,8 @@
 //! deterministic.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -77,26 +79,25 @@ pub fn run_incoherent_s(
     assert_eq!(iff_x.len(), iff_s.len());
     let client = ctx.client();
     let n = x_query.len();
-    let xq_handle = client.create_from_slice(bytemuck::cast_slice(x_query));
-    let ix_handle = client.create_from_slice(bytemuck::cast_slice(iff_x));
-    let is_handle = client.create_from_slice(bytemuck::cast_slice(iff_s));
-    let out_handle = client.empty(std::mem::size_of_val(x_query));
+    let xq_handle = Buffer::of(&client, x_query);
+    let ix_handle = Buffer::of(&client, iff_x);
+    let is_handle = Buffer::of(&client, iff_s);
+    let out_handle = Buffer::uninit::<f64>(&client, x_query.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        incoherent_s_kernel,
+    incoherent_s_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(xq_handle, n),
-        BufferArg::from_raw_parts(ix_handle, iff_x.len()),
-        BufferArg::from_raw_parts(is_handle, iff_s.len()),
-        BufferArg::from_raw_parts(out_handle.clone(), n),
+        xq_handle.arg(),
+        ix_handle.arg(),
+        is_handle.arg(),
+        out_handle.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_handle).unwrap()).to_vec()
+    out_handle.read(&client)
 }
 
 #[cfg(test)]

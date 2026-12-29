@@ -7,7 +7,7 @@
 //! # Why this struct lives in an always-built module
 //!
 //! The plain input struct is referenced by the always-compiled
-//! `translate.rs` / `dispatch.rs` layers, which build on macOS too (where the
+//! `yamc::gpu` layer, which builds on macOS too (where the
 //! cubecl kernel module `transport` is
 //! `#[cfg(not(target_os = "macos"))]`-gated). Placing the struct here -- next
 //! to [`variance_reduction`] / [`nuclide_select_inputs`] -- keeps it

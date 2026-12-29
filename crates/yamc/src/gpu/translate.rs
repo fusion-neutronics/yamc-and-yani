@@ -56,6 +56,7 @@ const REGION_STACK_DEPTH: usize = 64;
 use super::error::GpuTranslateError;
 use crate::geometry::backend::GeometryKind;
 use crate::geometry::cell::Cell;
+use crate::geometry::Geometry;
 use crate::model::Model;
 use yamc_materials::material::Material;
 
@@ -97,17 +98,7 @@ pub fn translate_for_gpu(
     // parent radionuclide), the photon sub-pass transports them, and the
     // photon tally honours the `parent_nuclides` filter. No rejection here.
 
-    #[cfg(feature = "mesh")]
-    let geometry = match &model.geometry {
-        GeometryKind::Csg(g) => g,
-        GeometryKind::Mesh(_) => return Err(GpuTranslateError::MeshGeometryUnsupported),
-    };
-    #[cfg(not(feature = "mesh"))]
-    let GeometryKind::Csg(geometry) = &model.geometry;
-    if geometry.has_bodies() {
-        return Err(GpuTranslateError::BodiesUnsupported);
-    }
-    reject_unsupported_surfaces(&geometry.cells)?;
+    let geometry = supported_geometry(model)?;
 
     let (cell_aabbs, cell_to_material, has_void) =
         translate_cells(&geometry.cells, geometry.materials.len())?;
@@ -199,7 +190,7 @@ pub fn translate_for_gpu(
         );
     }
     let (seeds, energies, positions, directions) =
-        sample_initial_particles(model, n_particles, base_seed);
+        sample_initial_particles_for_chunk(model, n_particles, 0, n_particles, base_seed);
     let weights = vec![1.0; seeds.len()];
 
     Ok(TransportInputs {
@@ -421,10 +412,24 @@ pub(crate) fn translate_region_program(cells: &[Cell]) -> Vec<u32> {
     program
 }
 
+/// `model`'s geometry, or why the kernels cannot track through it: a mesh, a
+/// cell with bodies in it, or a surface they have no arm for.
+pub(super) fn supported_geometry(model: &Model) -> Result<&Geometry, GpuTranslateError> {
+    match &model.geometry {
+        GeometryKind::Csg(g) if g.has_bodies() => Err(GpuTranslateError::BodiesUnsupported),
+        GeometryKind::Csg(g) => {
+            reject_unsupported_surfaces(&g.cells)?;
+            Ok(g)
+        }
+        #[cfg(feature = "mesh")]
+        GeometryKind::Mesh(_) => Err(GpuTranslateError::MeshGeometryUnsupported),
+    }
+}
+
 /// Refuse surface kinds the kernel has no arm for, before the cell
 /// translation could fail on them with a less clear message. Which kinds
 /// those are is decided once, by [`encode_surface`]'s exhaustive match.
-pub(crate) fn reject_unsupported_surfaces(cells: &[Cell]) -> Result<(), GpuTranslateError> {
+fn reject_unsupported_surfaces(cells: &[Cell]) -> Result<(), GpuTranslateError> {
     for cell in cells {
         for (surface, _sense) in &cell.cached_surfaces {
             encode_surface(&surface.kind)?;
@@ -1289,78 +1294,14 @@ fn push_empty_elastic_angle_slab(out: &mut TransportInputs) {
         .push(out.elastic_angle.n_mu.len() as u32);
 }
 
-/// Sample `n_particles` initial states from the model's sources for
-/// batch 0. Convenience wrapper around `sample_initial_particles_for_batch`.
-fn sample_initial_particles(
-    model: &Model,
-    n_particles: usize,
-    base_seed: u64,
-) -> (Vec<u32>, Vec<f64>, Vec<f64>, Vec<f64>) {
-    sample_initial_particles_for_batch(model, n_particles, 0, base_seed)
-}
-
-/// Sample initial states for batch `batch_idx`. Each batch gets its
-/// own ChaCha8 stream (mixing `batch_idx` into the base seed) and its
-/// own per-particle PCG seed band, so multi-batch GPU runs produce
-/// independent realisations for the variance estimator. Determinism
-/// is preserved: same `(base_seed, batch_idx, particle_idx)` always
-/// gives the same particle stream.
+/// Sample the source particles of launch chunk `launch_idx`: `n_particles` of
+/// them, at most the `chunk_size` every chunk but the last has. Returns their
+/// seeds, energies, positions and directions.
 ///
-/// The per-history PCG seed is
-/// [`yamc_rng::history_seed`]`(base_seed, global_index)`, the
-/// same call the CPU transport loop makes, so a history is on the same stream
-/// on both backends and the base seed reaches the collision physics.
-pub fn sample_initial_particles_for_batch(
-    model: &Model,
-    n_particles: usize,
-    batch_idx: usize,
-    base_seed: u64,
-) -> (Vec<u32>, Vec<f64>, Vec<f64>, Vec<f64>) {
-    // Mix batch index into the ChaCha seed via a large odd multiplier
-    // (golden-ratio constant) so neighbouring batches get well-separated
-    // streams. Wrapping is fine -- we just need different seeds.
-    let batch_seed = base_seed.wrapping_add((batch_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    let mut rng = ChaCha8Rng::seed_from_u64(batch_seed);
-
-    let mut seeds = Vec::with_capacity(n_particles);
-    let mut energies = Vec::with_capacity(n_particles);
-    let mut positions = Vec::with_capacity(n_particles * 3);
-    let mut directions = Vec::with_capacity(n_particles * 3);
-
-    // Per-particle PCG seed band: offset by `batch_idx * n_particles` so
-    // PCG streams don't overlap across batches. The seed itself comes from
-    // the shared `history_seed`, the single definition the CPU transport
-    // loop uses too.
-    let seed_offset = (batch_idx as u64).wrapping_mul(n_particles as u64);
-    let selector = SourceSelector::new(&model.sources);
-    for i in 0..n_particles {
-        let p = model.sample_source_with(&selector, &mut rng);
-        let s = history_seed(base_seed, seed_offset.wrapping_add(i as u64));
-        seeds.push(s);
-        energies.push(p.energy);
-        positions.extend_from_slice(&p.position);
-        directions.extend_from_slice(&p.direction);
-    }
-
-    (seeds, energies, positions, directions)
-}
-
-/// Sample initial states for a FIXED-size launch chunk of the batch-free
-/// per-history-variance neutron path. Unlike
-/// [`sample_initial_particles_for_batch`], the per-particle PCG seed band is
-/// keyed off the GLOBAL history index `launch_idx * chunk_size + i` (via
-/// `seed_offset = launch_idx * chunk_size`), NOT `launch_idx * n_particles`.
-/// Because `chunk_size` is total-independent (the TDR-safe launch size, not
-/// derived from `total_particles`), the seed for global history `h` is the
-/// same regardless of how many histories the run requests -- so GPU results
-/// are invariant to `total_particles` (removing it from the RNG key).
-/// The last chunk of a run may transport fewer than `chunk_size`
-/// histories (`n_particles < chunk_size`); the offset still uses the full
-/// `chunk_size` stride so the global index stays contiguous.
-///
-/// The seed itself is `history_seed(base_seed, global_index)`, the shared
-/// definition the CPU transport loop uses, so the two backends put the same
-/// history on the same stream (the matched-stream equivalence contract).
+/// A history's seed is `history_seed(base_seed, launch_idx * chunk_size + i)`,
+/// the call the CPU transport loop makes with the same global index, so a
+/// history is on the same stream on both backends. `chunk_size` does not
+/// depend on how many particles the run asks for, so neither does the seed.
 pub fn sample_initial_particles_for_chunk(
     model: &Model,
     n_particles: usize,
@@ -1368,8 +1309,8 @@ pub fn sample_initial_particles_for_chunk(
     chunk_size: usize,
     base_seed: u64,
 ) -> (Vec<u32>, Vec<f64>, Vec<f64>, Vec<f64>) {
-    // Same per-chunk ChaCha decorrelation as the batch path: a fixed chunk
-    // size makes the stream for chunk `launch_idx` total-independent.
+    // A large odd multiplier (the golden ratio) separates the source streams of
+    // neighbouring chunks.
     let chunk_seed =
         base_seed.wrapping_add((launch_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     let mut rng = ChaCha8Rng::seed_from_u64(chunk_seed);

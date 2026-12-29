@@ -20,14 +20,17 @@
 
 use crate::common::setup::{coupled_iron, point_photons, sphere_geometry};
 
-use yamc::gpu::translate_photon::{translate_photon_for_gpu, GpuPhotonTransportInputs};
+use yamc::gpu::translate_photon::{sample_photon_source, translate_photon_for_gpu};
 use yamc::model::Model;
+use yamc_gpu::common::launch::LaunchResult;
 use yamc_gpu::common::particle_bank::{
     BANK_F64_STRIDE, BANK_U32_STRIDE, PTYPE_NEUTRON, PTYPE_PHOTON,
 };
-use yamc_gpu::common::tallies::TalliesPack;
-use yamc_gpu::photon::from_bank::{drain_bank_to_photon_source, PhotonSource};
-use yamc_gpu::photon::transport::{run_multi_cell_photon_transport, PhotonMultiCellResult};
+use yamc_gpu::common::tallies::{TalliesPack, TallyVarianceMode};
+use yamc_gpu::neutron::variance_reduction::VarianceReductionInputs;
+use yamc_gpu::photon::from_bank::drain_bank_to_photon_source;
+use yamc_gpu::photon::transport::run_multi_cell_photon_transport;
+use yamc_gpu::photon::transport_inputs::{PhotonSource, PhotonTransportInputs};
 use yamc_gpu::GpuContext;
 
 const MAX_STEPS: u32 = 5_000;
@@ -46,16 +49,11 @@ fn fe_sphere_model(source_e: f64) -> Model {
     model
 }
 
-/// Hand-pack the photon source held in `inputs` (a populated GPU source)
-/// into a fresh device-bank-format pair of stride-packed arrays, tagging
+/// Hand-pack `source` into a fresh device-bank-format pair of stride-packed arrays, tagging
 /// every record `PTYPE_PHOTON` with the given per-record weights. Slots
 /// `n..capacity` stay zero (unwritten), exactly as a real drained bank.
-fn pack_bank(
-    inputs: &GpuPhotonTransportInputs,
-    weights: &[f64],
-    capacity: usize,
-) -> (Vec<f64>, Vec<u32>) {
-    let n = inputs.seeds.len();
+fn pack_bank(source: &PhotonSource, weights: &[f64], capacity: usize) -> (Vec<f64>, Vec<u32>) {
+    let n = source.seeds.len();
     assert!(n <= capacity);
     assert_eq!(weights.len(), n);
     let mut bf = vec![0.0_f64; capacity * BANK_F64_STRIDE];
@@ -65,120 +63,55 @@ fn pack_bank(
     #[allow(clippy::needless_range_loop)]
     for s in 0..n {
         let f = s * BANK_F64_STRIDE;
-        bf[f] = inputs.energies[s];
-        bf[f + 1] = inputs.positions[s * 3];
-        bf[f + 2] = inputs.positions[s * 3 + 1];
-        bf[f + 3] = inputs.positions[s * 3 + 2];
-        bf[f + 4] = inputs.directions[s * 3];
-        bf[f + 5] = inputs.directions[s * 3 + 1];
-        bf[f + 6] = inputs.directions[s * 3 + 2];
+        bf[f] = source.energies[s];
+        bf[f + 1] = source.positions[s * 3];
+        bf[f + 2] = source.positions[s * 3 + 1];
+        bf[f + 3] = source.positions[s * 3 + 2];
+        bf[f + 4] = source.directions[s * 3];
+        bf[f + 5] = source.directions[s * 3 + 1];
+        bf[f + 6] = source.directions[s * 3 + 2];
         bf[f + 7] = weights[s];
         let u = s * BANK_U32_STRIDE;
         bu[u] = PTYPE_PHOTON;
         bu[u + 1] = 12345; // cell -- must be IGNORED (re-derived via BVH)
-        bu[u + 2] = inputs.seeds[s];
+        bu[u + 2] = source.seeds[s];
         bu[u + 3] = 0; // gen
     }
     (bf, bu)
 }
 
-/// Transport the source held in `inputs` directly, with the given per-particle
-/// weights.
+/// Transport `source` with the given per-particle weights.
 fn run_direct(
     ctx: &GpuContext,
-    inputs: &GpuPhotonTransportInputs,
+    inputs: &PhotonTransportInputs,
+    source: &PhotonSource,
     weights: &[f64],
     pack: &TalliesPack,
-) -> PhotonMultiCellResult {
-    let src = PhotonSource {
-        seeds: inputs.seeds.clone(),
-        energies: inputs.energies.clone(),
-        positions: inputs.positions.clone(),
-        directions: inputs.directions.clone(),
+) -> LaunchResult {
+    let source = PhotonSource {
         weights: weights.to_vec(),
-        parent_nuclides: vec![0; inputs.seeds.len()],
-        ..Default::default()
+        ..source.clone()
     };
-    run_photons(ctx, inputs, &src, false, pack)
+    run_photons(ctx, inputs, &source, false, pack)
 }
 
-/// Launch the photon kernel on `src` with the geometry and data in `inputs`.
+/// Launch the photon kernel on `source` with the geometry and data in `inputs`.
 fn run_photons(
     ctx: &GpuContext,
-    inputs: &GpuPhotonTransportInputs,
-    src: &PhotonSource,
+    inputs: &PhotonTransportInputs,
+    source: &PhotonSource,
     banked: bool,
     pack: &TalliesPack,
-) -> PhotonMultiCellResult {
+) -> LaunchResult {
     run_multi_cell_photon_transport(
         ctx,
-        &src.seeds,
-        &src.energies,
-        &src.weights,
-        &src.parent_nuclides,
-        &src.positions,
-        &src.directions,
-        &inputs.cell_aabbs,
-        &inputs.cell_to_material,
-        &inputs.surface_types,
-        &inputs.surface_params,
-        &inputs.surface_boundaries,
-        &inputs.region_program,
-        &inputs.log_energy_grid,
-        &inputs.xs_total,
-        &inputs.xs_coherent,
-        &inputs.xs_incoherent,
-        &inputs.xs_photoelectric,
-        &inputs.xs_pair,
-        &inputs.xs_heating,
-        &inputs.rayleigh_x2,
-        &inputs.rayleigh_cdf,
-        &inputs.rayleigh_n_points,
-        &inputs.ttb.e_grid_log,
-        &inputs.ttb.electron_pdf,
-        &inputs.ttb.electron_cdf,
-        &inputs.ttb.electron_yield,
-        &inputs.ttb.has_data,
-        &inputs.doppler.pz_grid,
-        &inputs.doppler.electron_pdf,
-        &inputs.doppler.binding_energy,
-        &inputs.doppler.profile_pdf,
-        &inputs.doppler.profile_cdf,
-        &inputs.doppler.profile_tail_slope,
-        &inputs.doppler.profile_negative_mass,
-        &inputs.doppler.n_shells,
-        &inputs.doppler.has_data,
-        &inputs.doppler.subshell_idx,
-        &inputs.doppler.subshell_w0,
-        &inputs.doppler.subshell_cnt,
-        &inputs.iff.x,
-        &inputs.iff.s,
-        &inputs.iff.n_points,
-        &inputs.iff.has_data,
-        &inputs.atomic_relaxation.has_data,
-        &inputs.atomic_relaxation.n_shells,
-        &inputs.atomic_relaxation.binding_energy,
-        &inputs.atomic_relaxation.pe_subshell_xs_log,
-        &inputs.atomic_relaxation.n_trans,
-        &inputs.atomic_relaxation.trans_primary,
-        &inputs.atomic_relaxation.trans_secondary,
-        &inputs.atomic_relaxation.trans_energy,
-        &inputs.atomic_relaxation.trans_cum_prob,
-        &inputs.ttb.positron_pdf,
-        &inputs.ttb.positron_cdf,
-        &inputs.ttb.positron_yield,
-        &inputs.pair.has_data,
-        &inputs.pair.r_z,
-        &inputs.pair.a,
-        &inputs.pair.c,
-        &inputs.element_select.elem_macro_total,
-        &inputs.element_select.mat_elem_meta,
+        source,
+        inputs,
         pack,
         MAX_STEPS,
-        1000.0, // photon_cutoff_energy (default)
-        &yamc_gpu::neutron::variance_reduction::VarianceReductionInputs::off(),
+        &VarianceReductionInputs::off(),
         banked,
-        yamc_gpu::common::tallies::TallyVarianceMode::PerStep,
+        TallyVarianceMode::PerStep,
     )
 }
 
@@ -188,9 +121,9 @@ fn run_from_bank(
     bank_f64: &[f64],
     bank_u32: &[u32],
     count: usize,
-    inputs: &GpuPhotonTransportInputs,
+    inputs: &PhotonTransportInputs,
     pack: &TalliesPack,
-) -> PhotonMultiCellResult {
+) -> LaunchResult {
     let src = drain_bank_to_photon_source(bank_f64, bank_u32, count, None);
     run_photons(ctx, inputs, &src, true, pack)
 }
@@ -213,17 +146,18 @@ fn from_bank_matches_direct_transport() {
 
     let n = 256usize;
     let model = fe_sphere_model(2.0e6);
-    let inputs = translate_photon_for_gpu(&model, n, 7).expect("translate");
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let inputs = translate_photon_for_gpu(&model).expect("translate");
+    let source = sample_photon_source(&model, n, 0, n, 7);
+    let n_cells = inputs.geometry.n_cells();
     let pack = TalliesPack::dummy_single_bin(n_cells as u32);
 
     // Synthetic bank: all weight 1.0, with extra unwritten capacity.
     let weights = vec![1.0_f64; n];
     let capacity = n + 64;
-    let (bf, bu) = pack_bank(&inputs, &weights, capacity);
+    let (bf, bu) = pack_bank(&source, &weights, capacity);
 
     let r_bank = run_from_bank(&ctx, &bf, &bu, n, &inputs, &pack);
-    let r_direct = run_direct(&ctx, &inputs, &weights, &pack);
+    let r_direct = run_direct(&ctx, &inputs, &source, &weights, &pack);
 
     assert_eq!(
         r_bank.tally_outputs, r_direct.tally_outputs,
@@ -253,15 +187,16 @@ fn banked_weight_scales_tally_linearly() {
     // A handful of photons; weight is the only difference between runs.
     let n = 16usize;
     let model = fe_sphere_model(1.0e6);
-    let inputs = translate_photon_for_gpu(&model, n, 13).expect("translate");
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let inputs = translate_photon_for_gpu(&model).expect("translate");
+    let source = sample_photon_source(&model, n, 0, n, 13);
+    let n_cells = inputs.geometry.n_cells();
     let pack = TalliesPack::dummy_single_bin(n_cells as u32);
 
     let capacity = n;
     let w1 = vec![1.0_f64; n];
     let w2 = vec![2.0_f64; n];
-    let (bf1, bu1) = pack_bank(&inputs, &w1, capacity);
-    let (bf2, bu2) = pack_bank(&inputs, &w2, capacity);
+    let (bf1, bu1) = pack_bank(&source, &w1, capacity);
+    let (bf2, bu2) = pack_bank(&source, &w2, capacity);
 
     let r1 = run_from_bank(&ctx, &bf1, &bu1, n, &inputs, &pack);
     let r2 = run_from_bank(&ctx, &bf2, &bu2, n, &inputs, &pack);
@@ -300,15 +235,16 @@ fn from_bank_skips_interleaved_neutron() {
 
     let n = 64usize;
     let model = fe_sphere_model(1.5e6);
-    let inputs = translate_photon_for_gpu(&model, n, 21).expect("translate");
-    let n_cells = inputs.cell_aabbs.len() / 6;
+    let inputs = translate_photon_for_gpu(&model).expect("translate");
+    let source = sample_photon_source(&model, n, 0, n, 21);
+    let n_cells = inputs.geometry.n_cells();
     let pack = TalliesPack::dummy_single_bin(n_cells as u32);
 
     let weights = vec![1.0_f64; n];
     // Pack the n photons, then splice a NEUTRON record into a fresh slot
     // after them. The drain must skip it; `count` covers the neutron slot.
     let capacity = n + 4;
-    let (mut bf, mut bu) = pack_bank(&inputs, &weights, capacity);
+    let (mut bf, mut bu) = pack_bank(&source, &weights, capacity);
     let neu = n; // first free slot
     let f = neu * BANK_F64_STRIDE;
     bf[f] = 14.0e6; // neutron energy -- must be ignored
@@ -318,7 +254,7 @@ fn from_bank_skips_interleaved_neutron() {
     let count = n + 1; // drain spans the neutron slot too
 
     let r_bank = run_from_bank(&ctx, &bf, &bu, count, &inputs, &pack);
-    let r_direct = run_direct(&ctx, &inputs, &weights, &pack);
+    let r_direct = run_direct(&ctx, &inputs, &source, &weights, &pack);
 
     assert_eq!(
         r_bank.tally_outputs, r_direct.tally_outputs,

@@ -59,6 +59,8 @@
 //! yamc transport never calls these on out-of-range values, so guarding adds
 //! cost without benefit.
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use cubecl::prelude::*;
 use std::f64::consts;
 
@@ -563,18 +565,17 @@ macro_rules! unary_launcher {
         pub fn $name(ctx: &GpuContext, input: &[f64]) -> Vec<f64> {
             let client = ctx.client();
             let n = input.len();
-            let input_handle = client.create_from_slice(bytemuck::cast_slice(input));
-            let output_handle = client.empty(std::mem::size_of_val(input));
+            let input_handle = Buffer::of(&client, input);
+            let output_handle = Buffer::uninit::<f64>(&client, input.len());
             const WORKGROUP_SIZE: u32 = 64;
-            launch!(
-                $kernel,
+            $kernel::launch(
                 &client,
                 CubeCount::Static(n.div_ceil(WORKGROUP_SIZE as usize) as u32, 1, 1),
                 CubeDim::new_1d(WORKGROUP_SIZE),
-                BufferArg::from_raw_parts(input_handle, n),
-                BufferArg::from_raw_parts(output_handle.clone(), n),
+                input_handle.arg(),
+                output_handle.arg(),
             );
-            bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
+            output_handle.read(&client)
         }
     )*};
 }
@@ -596,21 +597,20 @@ pub fn run_atan2_polyfill(ctx: &GpuContext, y_in: &[f64], x_in: &[f64]) -> Vec<f
     assert_eq!(y_in.len(), x_in.len(), "atan2 inputs must be equal length");
     let client = ctx.client();
     let n = y_in.len();
-    let y_handle = client.create_from_slice(bytemuck::cast_slice(y_in));
-    let x_handle = client.create_from_slice(bytemuck::cast_slice(x_in));
-    let output_handle = client.empty(std::mem::size_of_val(y_in));
+    let y_handle = Buffer::of(&client, y_in);
+    let x_handle = Buffer::of(&client, x_in);
+    let output_handle = Buffer::uninit::<f64>(&client, y_in.len());
     const WORKGROUP_SIZE: u32 = 64;
     let groups = n.div_ceil(WORKGROUP_SIZE as usize) as u32;
-    launch!(
-        atan2_polyfill_kernel,
+    atan2_polyfill_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(y_handle, n),
-        BufferArg::from_raw_parts(x_handle, n),
-        BufferArg::from_raw_parts(output_handle.clone(), n),
+        y_handle.arg(),
+        x_handle.arg(),
+        output_handle.arg(),
     );
-    bytemuck::cast_slice(&client.read_one(output_handle).unwrap()).to_vec()
+    output_handle.read(&client)
 }
 
 // ----------------------------- Tests -----------------------------

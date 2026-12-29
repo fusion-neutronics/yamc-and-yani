@@ -27,6 +27,8 @@
 //! matches `yamc_physics::gpu::flat::correlated_angle_energy` to within a few
 //! ULPs (`gpu_correlated_angle_energy_matches_flat`).
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
 use cubecl::prelude::*;
 
@@ -530,63 +532,62 @@ mod tests {
 
         // GPU run.
         let client = ctx.client();
-        let ein_h = client.create_from_slice(bytemuck::cast_slice(&energy_in));
-        let off_h = client.create_from_slice(bytemuck::cast_slice(&eg_off));
-        let nc_h = client.create_from_slice(bytemuck::cast_slice(&n_corr));
-        let xoff_h = client.create_from_slice(bytemuck::cast_slice(&x_offset));
-        let eg_h = client.create_from_slice(bytemuck::cast_slice(&energy_grid));
-        let nx_h = client.create_from_slice(bytemuck::cast_slice(&n_x));
-        let x_h = client.create_from_slice(bytemuck::cast_slice(&x));
-        let cdf_h = client.create_from_slice(bytemuck::cast_slice(&cdf));
-        let p_h = client.create_from_slice(bytemuck::cast_slice(&p));
-        let interp_h = client.create_from_slice(bytemuck::cast_slice(&interp));
-        let nd_h = client.create_from_slice(bytemuck::cast_slice(&n_disc));
-        let nmu_h = client.create_from_slice(bytemuck::cast_slice(&n_mu));
-        let muint_h = client.create_from_slice(bytemuck::cast_slice(&mu_interp));
-        let muoff_h = client.create_from_slice(bytemuck::cast_slice(&mu_offset));
-        let mu_h = client.create_from_slice(bytemuck::cast_slice(&mu));
-        let mucdf_h = client.create_from_slice(bytemuck::cast_slice(&mu_cdf));
-        let mupdf_h = client.create_from_slice(bytemuck::cast_slice(&mu_pdf));
-        let seed_h = client.create_from_slice(bytemuck::cast_slice(&seeds));
-        let oute_h = client.empty(n * core::mem::size_of::<f64>());
-        let outmu_h = client.empty(n * core::mem::size_of::<f64>());
-        let outv_h = client.empty(n * core::mem::size_of::<u32>());
-        let outs_h = client.empty(n * core::mem::size_of::<u64>());
+        let ein_h = Buffer::of(&client, &energy_in);
+        let off_h = Buffer::of(&client, &eg_off);
+        let nc_h = Buffer::of(&client, &n_corr);
+        let xoff_h = Buffer::of(&client, &x_offset);
+        let eg_h = Buffer::of(&client, &energy_grid);
+        let nx_h = Buffer::of(&client, &n_x);
+        let x_h = Buffer::of(&client, &x);
+        let cdf_h = Buffer::of(&client, &cdf);
+        let p_h = Buffer::of(&client, &p);
+        let interp_h = Buffer::of(&client, &interp);
+        let nd_h = Buffer::of(&client, &n_disc);
+        let nmu_h = Buffer::of(&client, &n_mu);
+        let muint_h = Buffer::of(&client, &mu_interp);
+        let muoff_h = Buffer::of(&client, &mu_offset);
+        let mu_h = Buffer::of(&client, &mu);
+        let mucdf_h = Buffer::of(&client, &mu_cdf);
+        let mupdf_h = Buffer::of(&client, &mu_pdf);
+        let seed_h = Buffer::of(&client, &seeds);
+        let oute_h = Buffer::uninit::<f64>(&client, n);
+        let outmu_h = Buffer::uninit::<f64>(&client, n);
+        let outv_h = Buffer::uninit::<u32>(&client, n);
+        let outs_h = Buffer::uninit::<u64>(&client, n);
 
         const WG: u32 = 64;
         let groups = (n as u32).div_ceil(WG);
-        launch!(
-            eout_corr_test_kernel,
+        eout_corr_test_kernel::launch(
             &client,
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(ein_h, energy_in.len()),
-            BufferArg::from_raw_parts(off_h, eg_off.len()),
-            BufferArg::from_raw_parts(nc_h, n_corr.len()),
-            BufferArg::from_raw_parts(xoff_h, x_offset.len()),
-            BufferArg::from_raw_parts(eg_h, energy_grid.len()),
-            BufferArg::from_raw_parts(nx_h, n_x.len()),
-            BufferArg::from_raw_parts(x_h, x.len()),
-            BufferArg::from_raw_parts(cdf_h, cdf.len()),
-            BufferArg::from_raw_parts(p_h, p.len()),
-            BufferArg::from_raw_parts(interp_h, interp.len()),
-            BufferArg::from_raw_parts(nd_h, n_disc.len()),
-            BufferArg::from_raw_parts(nmu_h, n_mu.len()),
-            BufferArg::from_raw_parts(muint_h, mu_interp.len()),
-            BufferArg::from_raw_parts(muoff_h, mu_offset.len()),
-            BufferArg::from_raw_parts(mu_h, mu.len()),
-            BufferArg::from_raw_parts(mucdf_h, mu_cdf.len()),
-            BufferArg::from_raw_parts(mupdf_h, mu_pdf.len()),
-            BufferArg::from_raw_parts(seed_h, seeds.len()),
-            BufferArg::from_raw_parts(oute_h.clone(), n),
-            BufferArg::from_raw_parts(outmu_h.clone(), n),
-            BufferArg::from_raw_parts(outv_h.clone(), n),
-            BufferArg::from_raw_parts(outs_h.clone(), n),
+            ein_h.arg(),
+            off_h.arg(),
+            nc_h.arg(),
+            xoff_h.arg(),
+            eg_h.arg(),
+            nx_h.arg(),
+            x_h.arg(),
+            cdf_h.arg(),
+            p_h.arg(),
+            interp_h.arg(),
+            nd_h.arg(),
+            nmu_h.arg(),
+            muint_h.arg(),
+            muoff_h.arg(),
+            mu_h.arg(),
+            mucdf_h.arg(),
+            mupdf_h.arg(),
+            seed_h.arg(),
+            oute_h.arg(),
+            outmu_h.arg(),
+            outv_h.arg(),
+            outs_h.arg(),
         );
-        let gpu_e = bytemuck::cast_slice::<u8, f64>(&client.read_one(oute_h).unwrap()).to_vec();
-        let gpu_mu = bytemuck::cast_slice::<u8, f64>(&client.read_one(outmu_h).unwrap()).to_vec();
-        let gpu_valid = bytemuck::cast_slice::<u8, u32>(&client.read_one(outv_h).unwrap()).to_vec();
-        let gpu_state = bytemuck::cast_slice::<u8, u64>(&client.read_one(outs_h).unwrap()).to_vec();
+        let gpu_e = oute_h.read::<f64>(&client);
+        let gpu_mu = outmu_h.read::<f64>(&client);
+        let gpu_valid = outv_h.read::<u32>(&client);
+        let gpu_state = outs_h.read::<u64>(&client);
 
         for i in 0..n {
             assert_eq!(

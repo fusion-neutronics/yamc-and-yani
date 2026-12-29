@@ -34,6 +34,7 @@
 //! error below `1e-7` (well above the precision floor at `S = 2^30`,
 //! and well below MC tally noise).
 
+use crate::common::launch::Buffer;
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -76,24 +77,22 @@ fn fixed_point_tally_kernel(contributions: &[f64], accumulator: &mut [Atomic<u64
 pub fn run_fixed_point_tally(ctx: &GpuContext, contributions: &[f64]) -> f64 {
     let client = ctx.client();
     let n = contributions.len();
-    let contrib_handle = client.create_from_slice(bytemuck::cast_slice(contributions));
+    let contrib_handle = Buffer::of(&client, contributions);
     let initial: u64 = 0;
-    let acc_handle = client.create_from_slice(bytemuck::bytes_of(&initial));
+    let acc_handle = Buffer::of(&client, &[initial]);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        fixed_point_tally_kernel,
+    fixed_point_tally_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(contrib_handle, n),
-        BufferArg::from_raw_parts(acc_handle.clone(), 1),
+        contrib_handle.arg(),
+        acc_handle.arg(),
     );
 
-    let bytes = client.read_one(acc_handle).unwrap();
-    let final_bits: u64 = bytemuck::cast_slice::<u8, u64>(&bytes)[0];
+    let final_bits = acc_handle.read::<u64>(&client)[0];
     // Reinterpret as signed two's complement, then divide by the scale.
     let final_signed = final_bits as i64;
     final_signed as f64 / TALLY_SCALE

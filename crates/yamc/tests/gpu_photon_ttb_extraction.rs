@@ -133,7 +133,7 @@ fn translate_packs_ttb_into_inputs_when_enabled() {
     let mut model = fe_broomstick(true);
     model.ensure_photon_data_for_gpu().unwrap();
 
-    let inputs = translate_photon_for_gpu(&model, 100, 7).expect("translate ok");
+    let inputs = translate_photon_for_gpu(&model).expect("translate ok");
     let mat = &model.geometry.materials()[0];
     let cpu_ttb = mat.ttb.as_ref().unwrap();
     let n_e = cpu_ttb.electron.yield_.len();
@@ -188,7 +188,7 @@ fn translate_returns_empty_pack_when_ttb_disabled() {
     let mut model = fe_broomstick(false);
     model.ensure_photon_data_for_gpu().unwrap();
 
-    let inputs = translate_photon_for_gpu(&model, 100, 7).expect("translate ok");
+    let inputs = translate_photon_for_gpu(&model).expect("translate ok");
     // Degenerate single-grid-point pack with has_data = 0.
     assert_eq!(inputs.ttb.has_data, vec![0u32]);
     assert_eq!(inputs.ttb.n_e, 1);

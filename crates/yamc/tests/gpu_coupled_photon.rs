@@ -14,7 +14,7 @@
 //!       run -- coupling must not perturb neutron transport (child-seed
 //!       isolation in the kernel);
 //!   (c) the coupled run does not overflow the photon bank (a clean dispatch,
-//!       not a `PhotonBankOverflow` error).
+//!       not a `BankOverflow` error).
 
 #![cfg(all(feature = "gpu", not(target_os = "macos")))]
 

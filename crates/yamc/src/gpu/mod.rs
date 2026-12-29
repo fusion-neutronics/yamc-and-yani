@@ -1,20 +1,22 @@
 //! GPU integration layer.
 //!
 //! Glue between yamc's `Model` (the user-facing API) and yamc-gpu's
-//! flat-buffer kernel (`run_multi_cell_transport`). Lives on the yamc
-//! side because it knows about both: it walks `Model`'s cells / surfaces
-//! / materials / sources and produces the `Vec<f64>` / `Vec<u32>` inputs
-//! the kernel takes.
+//! flat-buffer kernels. Lives on the yamc side because it knows about both.
+//!
+//! - `dispatch`: the entry points and the checks before a run.
+//! - `translate`, `translate_photon`, `photon_production`,
+//!   `variance_reduction`, `tallies`: the model as the kernels' flat buffers.
+//! - `launch`: the launch loop and the paths through the kernels.
+//! - `accumulate`: folding launches into the tallies' statistics.
 //!
 //! Gated behind the `gpu` cargo feature; pulls in yamc-gpu transitively.
 //! On macOS the underlying yamc-gpu compiles to a stub whose
 //! `GpuContext::new()` returns `NoF64Adapter`, so enabling the feature
-//! is a no-op at runtime -- the future `compute='auto'` dispatch will
-//! catch this and fall back to CPU.
+//! is a no-op at runtime.
 //!
 //! ## Supported subset
 //!
-//! The kernel covers a narrow slice of yamc's transport surface today.
+//! The kernels cover part of yamc's transport.
 //! `translate_for_gpu` rejects models that use features outside this
 //! slice with a clear `GpuTranslateError`. The slice includes:
 //!
@@ -44,14 +46,24 @@
 //! - **Coupled neutron->photon transport and N1S decay photons** run
 //!   via a two-pass dispatch (neutron kernel banks photons, photon
 //!   kernel transports them).
-//! - **No transmutation and no variance reduction on the GPU.**
+//! - **Variance reduction**: survival biasing and weight windows.
 
+#[cfg(not(target_os = "macos"))]
+mod accumulate;
 pub mod dispatch;
 pub mod error;
+#[cfg(not(target_os = "macos"))]
+mod launch;
+#[cfg(not(target_os = "macos"))]
+mod photon_production;
+#[cfg(not(target_os = "macos"))]
+mod tallies;
 pub mod translate;
 pub mod translate_photon;
+#[cfg(not(target_os = "macos"))]
+mod variance_reduction;
 
-pub use dispatch::{run_on_gpu, run_on_gpu_with_device, GpuDispatchError, GpuRunResult};
-pub use error::GpuTranslateError;
+pub use dispatch::{run_on_gpu, run_on_gpu_with_device, GpuRunResult};
+pub use error::{GpuDispatchError, GpuTranslateError};
 pub use translate::translate_for_gpu;
-pub use translate_photon::{translate_photon_for_gpu, GpuPhotonTransportInputs};
+pub use translate_photon::translate_photon_for_gpu;

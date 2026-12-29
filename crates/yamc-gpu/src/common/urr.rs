@@ -11,6 +11,8 @@
 //! canonical CPU implementation, and a GPU validation kernel pins the SPIR-V
 //! lowering against the CPU twin on real hardware.
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use crate::common::polyfills::{exp_f64, ln_f64};
 #[cfg(test)]
 use crate::GpuContext;
@@ -85,21 +87,20 @@ pub fn run_urr_nuclide_random(ctx: &GpuContext, base_seeds: &[f64], zas: &[u32])
     assert_eq!(base_seeds.len(), zas.len());
     let client = ctx.client();
     let n = base_seeds.len();
-    let base_h = client.create_from_slice(bytemuck::cast_slice(base_seeds));
-    let za_h = client.create_from_slice(bytemuck::cast_slice(zas));
-    let out_h = client.empty(n * core::mem::size_of::<f64>());
+    let base_h = Buffer::of(&client, base_seeds);
+    let za_h = Buffer::of(&client, zas);
+    let out_h = Buffer::uninit::<f64>(&client, n);
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        urr_nuclide_random_kernel,
+    urr_nuclide_random_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(base_h, n),
-        BufferArg::from_raw_parts(za_h, n),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        base_h.arg(),
+        za_h.arg(),
+        out_h.arg(),
     );
-    bytemuck::cast_slice::<u8, f64>(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 /// One slab's URR-perturbed macroscopic partials.

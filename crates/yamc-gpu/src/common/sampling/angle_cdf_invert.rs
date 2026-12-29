@@ -22,6 +22,8 @@
 //! (`gpu_invert_angle_cdf_matches_cpu`).
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_out;
 use crate::common::rng::{PCG_INCR, PCG_MULT};
@@ -352,37 +354,36 @@ mod tests {
 
         // GPU run.
         let client = ctx.client();
-        let md_h = client.create_from_slice(bytemuck::cast_slice(&mu_default));
-        let off_h = client.create_from_slice(bytemuck::cast_slice(&mu_off));
-        let nmu_h = client.create_from_slice(bytemuck::cast_slice(&n_mu));
-        let ik_h = client.create_from_slice(bytemuck::cast_slice(&interp));
-        let mu_h = client.create_from_slice(bytemuck::cast_slice(&mu_buf));
-        let cdf_h = client.create_from_slice(bytemuck::cast_slice(&cdf));
-        let pdf_h = client.create_from_slice(bytemuck::cast_slice(&pdf));
-        let seed_h = client.create_from_slice(bytemuck::cast_slice(&seeds));
-        let outmu_h = client.empty(n * core::mem::size_of::<f64>());
-        let outs_h = client.empty(n * core::mem::size_of::<u64>());
+        let md_h = Buffer::of(&client, &mu_default);
+        let off_h = Buffer::of(&client, &mu_off);
+        let nmu_h = Buffer::of(&client, &n_mu);
+        let ik_h = Buffer::of(&client, &interp);
+        let mu_h = Buffer::of(&client, &mu_buf);
+        let cdf_h = Buffer::of(&client, &cdf);
+        let pdf_h = Buffer::of(&client, &pdf);
+        let seed_h = Buffer::of(&client, &seeds);
+        let outmu_h = Buffer::uninit::<f64>(&client, n);
+        let outs_h = Buffer::uninit::<u64>(&client, n);
 
         const WG: u32 = 64;
         let groups = (n as u32).div_ceil(WG);
-        launch!(
-            angle_cdf_test_kernel,
+        angle_cdf_test_kernel::launch(
             &client,
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(md_h, mu_default.len()),
-            BufferArg::from_raw_parts(off_h, mu_off.len()),
-            BufferArg::from_raw_parts(nmu_h, n_mu.len()),
-            BufferArg::from_raw_parts(ik_h, interp.len()),
-            BufferArg::from_raw_parts(mu_h, mu_buf.len()),
-            BufferArg::from_raw_parts(cdf_h, cdf.len()),
-            BufferArg::from_raw_parts(pdf_h, pdf.len()),
-            BufferArg::from_raw_parts(seed_h, seeds.len()),
-            BufferArg::from_raw_parts(outmu_h.clone(), n),
-            BufferArg::from_raw_parts(outs_h.clone(), n),
+            md_h.arg(),
+            off_h.arg(),
+            nmu_h.arg(),
+            ik_h.arg(),
+            mu_h.arg(),
+            cdf_h.arg(),
+            pdf_h.arg(),
+            seed_h.arg(),
+            outmu_h.arg(),
+            outs_h.arg(),
         );
-        let gpu_mu = bytemuck::cast_slice::<u8, f64>(&client.read_one(outmu_h).unwrap()).to_vec();
-        let gpu_state = bytemuck::cast_slice::<u8, u64>(&client.read_one(outs_h).unwrap()).to_vec();
+        let gpu_mu = outmu_h.read::<f64>(&client);
+        let gpu_state = outs_h.read::<u64>(&client);
 
         for i in 0..n {
             assert_eq!(

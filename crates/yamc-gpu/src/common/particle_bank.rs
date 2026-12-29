@@ -46,6 +46,8 @@
 //! (this is strictly safer than the CPU bank's silent cap).
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::GpuContext;
 #[cfg(test)]
 use cubecl::prelude::*;
@@ -179,35 +181,34 @@ pub fn run_bank_append(
     );
 
     let client = ctx.client();
-    let in_f64_h = client.create_from_slice(bytemuck::cast_slice(in_f64));
-    let in_u32_h = client.create_from_slice(bytemuck::cast_slice(in_u32));
+    let in_f64_h = Buffer::of(&client, in_f64);
+    let in_u32_h = Buffer::of(&client, in_u32);
     // Zero-initialise the bank so unwritten slots read back as 0.
     let bank_f64_z = vec![0.0_f64; capacity * BANK_F64_STRIDE];
     let bank_u32_z = vec![0u32; capacity * BANK_U32_STRIDE];
-    let bank_f64_h = client.create_from_slice(bytemuck::cast_slice(&bank_f64_z));
-    let bank_u32_h = client.create_from_slice(bytemuck::cast_slice(&bank_u32_z));
-    let count_h = client.create_from_slice(bytemuck::cast_slice(&[0u64]));
-    let overflow_h = client.create_from_slice(bytemuck::cast_slice(&[0u64]));
+    let bank_f64_h = Buffer::of(&client, &bank_f64_z);
+    let bank_u32_h = Buffer::of(&client, &bank_u32_z);
+    let count_h = Buffer::of(&client, &[0u64]);
+    let overflow_h = Buffer::of(&client, &[0u64]);
 
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        bank_append_kernel,
+    bank_append_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(in_f64_h, in_f64.len()),
-        BufferArg::from_raw_parts(in_u32_h, in_u32.len()),
-        BufferArg::from_raw_parts(bank_f64_h.clone(), capacity * BANK_F64_STRIDE),
-        BufferArg::from_raw_parts(bank_u32_h.clone(), capacity * BANK_U32_STRIDE),
-        BufferArg::from_raw_parts(count_h.clone(), 1),
-        BufferArg::from_raw_parts(overflow_h.clone(), 1),
+        in_f64_h.arg(),
+        in_u32_h.arg(),
+        bank_f64_h.arg(),
+        bank_u32_h.arg(),
+        count_h.arg(),
+        overflow_h.arg(),
     );
 
-    let count = bytemuck::cast_slice::<u8, u64>(&client.read_one(count_h).unwrap())[0];
-    let overflow = bytemuck::cast_slice::<u8, u64>(&client.read_one(overflow_h).unwrap())[0];
-    let bank_f64 = bytemuck::cast_slice::<u8, f64>(&client.read_one(bank_f64_h).unwrap()).to_vec();
-    let bank_u32 = bytemuck::cast_slice::<u8, u32>(&client.read_one(bank_u32_h).unwrap()).to_vec();
+    let count = count_h.read::<u64>(&client)[0];
+    let overflow = overflow_h.read::<u64>(&client)[0];
+    let bank_f64 = bank_f64_h.read(&client);
+    let bank_u32 = bank_u32_h.read(&client);
     BankAppendResult {
         count,
         overflow,

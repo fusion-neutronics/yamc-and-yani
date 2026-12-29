@@ -2,17 +2,15 @@
 //!
 //! - `xs` -- cross-section / interaction-data preparation (pure CPU data
 //!   prep, always built).
-//! - `transport` -- the production multi-cell photon transport kernel
-//!   (cubecl, macOS-gated).
+//! - `transport_inputs`, `element_select_inputs` -- what the kernel is given
+//!   (plain host data, always built).
+//! - `transport` -- the production multi-cell photon transport kernel and its
+//!   launcher (cubecl, macOS-gated).
 
 pub mod xs;
 
-/// Per-collision element-selection inputs (macro-total weight table + the
-/// per-material element-slab offset/count meta). Always compiled (referenced
-/// by the un-gated `translate_photon.rs` / `dispatch.rs`), so it lives here
-/// rather than inside the macOS-gated `transport` module -- mirrors
-/// `neutron::nuclide_select_inputs`.
 pub mod element_select_inputs;
+pub mod transport_inputs;
 
 #[cfg(not(target_os = "macos"))]
 pub mod sampling;

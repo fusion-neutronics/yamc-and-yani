@@ -27,6 +27,8 @@
 //! shell is kinematically open.
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_out;
 use crate::common::polyfills::{exp_f64, ln_f64};
@@ -755,44 +757,43 @@ pub fn run_compton_doppler(
 ) -> Vec<f64> {
     let client = ctx.client();
     let n = seeds.len();
-    let seeds_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let e_in_h = client.create_from_slice(bytemuck::cast_slice(&[e_in]));
-    let mu_h = client.create_from_slice(bytemuck::cast_slice(&[mu]));
-    let ns_h = client.create_from_slice(bytemuck::cast_slice(&[n_shells]));
-    let has_h = client.create_from_slice(bytemuck::cast_slice(&[1u32]));
-    let pz_h = client.create_from_slice(bytemuck::cast_slice(pz_grid));
-    let epdf_h = client.create_from_slice(bytemuck::cast_slice(electron_pdf));
-    let be_h = client.create_from_slice(bytemuck::cast_slice(binding_energy));
-    let ppdf_h = client.create_from_slice(bytemuck::cast_slice(profile_pdf));
-    let pcdf_h = client.create_from_slice(bytemuck::cast_slice(profile_cdf));
-    let slope_h = client.create_from_slice(bytemuck::cast_slice(tail_slope));
-    let negm_h = client.create_from_slice(bytemuck::cast_slice(negative_mass));
-    let out_h = client.empty(n * std::mem::size_of::<f64>());
+    let seeds_h = Buffer::of(&client, seeds);
+    let e_in_h = Buffer::of(&client, &[e_in]);
+    let mu_h = Buffer::of(&client, &[mu]);
+    let ns_h = Buffer::of(&client, &[n_shells]);
+    let has_h = Buffer::of(&client, &[1u32]);
+    let pz_h = Buffer::of(&client, pz_grid);
+    let epdf_h = Buffer::of(&client, electron_pdf);
+    let be_h = Buffer::of(&client, binding_energy);
+    let ppdf_h = Buffer::of(&client, profile_pdf);
+    let pcdf_h = Buffer::of(&client, profile_cdf);
+    let slope_h = Buffer::of(&client, tail_slope);
+    let negm_h = Buffer::of(&client, negative_mass);
+    let out_h = Buffer::uninit::<f64>(&client, n);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        compton_doppler_kernel,
+    compton_doppler_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(seeds_h, n),
-        BufferArg::from_raw_parts(e_in_h, 1),
-        BufferArg::from_raw_parts(mu_h, 1),
-        BufferArg::from_raw_parts(ns_h, 1),
-        BufferArg::from_raw_parts(has_h, 1),
-        BufferArg::from_raw_parts(pz_h, pz_grid.len()),
-        BufferArg::from_raw_parts(epdf_h, electron_pdf.len()),
-        BufferArg::from_raw_parts(be_h, binding_energy.len()),
-        BufferArg::from_raw_parts(ppdf_h, profile_pdf.len()),
-        BufferArg::from_raw_parts(pcdf_h, profile_cdf.len()),
-        BufferArg::from_raw_parts(slope_h, tail_slope.len()),
-        BufferArg::from_raw_parts(negm_h, negative_mass.len()),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        seeds_h.arg(),
+        e_in_h.arg(),
+        mu_h.arg(),
+        ns_h.arg(),
+        has_h.arg(),
+        pz_h.arg(),
+        epdf_h.arg(),
+        be_h.arg(),
+        ppdf_h.arg(),
+        pcdf_h.arg(),
+        slope_h.arg(),
+        negm_h.arg(),
+        out_h.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 #[cfg(test)]

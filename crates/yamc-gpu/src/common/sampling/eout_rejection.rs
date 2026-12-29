@@ -24,6 +24,8 @@
 //! exactly. The single-shot fission Watt fallback (`watt_fission_draw`) is
 //! checked against a CPU copy.
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64};
 use cubecl::prelude::*;
 
@@ -608,26 +610,25 @@ mod tests {
         }
 
         let client = ctx.client();
-        let a_h = client.create_from_slice(bytemuck::cast_slice(&a));
-        let b_h = client.create_from_slice(bytemuck::cast_slice(&b));
-        let s_h = client.create_from_slice(bytemuck::cast_slice(&seeds));
-        let oe_h = client.empty(n * core::mem::size_of::<f64>());
-        let os_h = client.empty(n * core::mem::size_of::<u64>());
+        let a_h = Buffer::of(&client, &a);
+        let b_h = Buffer::of(&client, &b);
+        let s_h = Buffer::of(&client, &seeds);
+        let oe_h = Buffer::uninit::<f64>(&client, n);
+        let os_h = Buffer::uninit::<u64>(&client, n);
         const WG: u32 = 64;
         let groups = (n as u32).div_ceil(WG);
-        launch!(
-            watt_fission_test_kernel,
+        watt_fission_test_kernel::launch(
             &client,
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(a_h, a.len()),
-            BufferArg::from_raw_parts(b_h, b.len()),
-            BufferArg::from_raw_parts(s_h, seeds.len()),
-            BufferArg::from_raw_parts(oe_h.clone(), n),
-            BufferArg::from_raw_parts(os_h.clone(), n),
+            a_h.arg(),
+            b_h.arg(),
+            s_h.arg(),
+            oe_h.arg(),
+            os_h.arg(),
         );
-        let gpu_e = bytemuck::cast_slice::<u8, f64>(&client.read_one(oe_h).unwrap()).to_vec();
-        let gpu_state = bytemuck::cast_slice::<u8, u64>(&client.read_one(os_h).unwrap()).to_vec();
+        let gpu_e = oe_h.read::<f64>(&client);
+        let gpu_state = os_h.read::<u64>(&client);
 
         for i in 0..n {
             assert_eq!(
@@ -758,46 +759,44 @@ mod tests {
         }
 
         let client = ctx.client();
-        let up = |v: &[u8]| client.create_from_slice(v);
-        let law_h = up(bytemuck::cast_slice(&law));
-        let e_h = up(bytemuck::cast_slice(&e_in));
-        let u_h = up(bytemuck::cast_slice(&u));
-        let g_h = up(bytemuck::cast_slice(&g_off));
-        let n_h = up(bytemuck::cast_slice(&n));
-        let to_h = up(bytemuck::cast_slice(&t_off));
-        let grid_h = up(bytemuck::cast_slice(&grid));
-        let th_h = up(bytemuck::cast_slice(&theta));
-        let eth_h = up(bytemuck::cast_slice(&evap_theta));
-        let ab_h = up(bytemuck::cast_slice(&ab));
-        let s_h = up(bytemuck::cast_slice(&seeds));
-        let oe_h = client.empty(count * core::mem::size_of::<f64>());
-        let ov_h = client.empty(count * core::mem::size_of::<u32>());
-        let os_h = client.empty(count * core::mem::size_of::<u64>());
+        let law_h = Buffer::of(&client, &law);
+        let e_h = Buffer::of(&client, &e_in);
+        let u_h = Buffer::of(&client, &u);
+        let g_h = Buffer::of(&client, &g_off);
+        let n_h = Buffer::of(&client, &n);
+        let to_h = Buffer::of(&client, &t_off);
+        let grid_h = Buffer::of(&client, &grid);
+        let th_h = Buffer::of(&client, &theta);
+        let eth_h = Buffer::of(&client, &evap_theta);
+        let ab_h = Buffer::of(&client, &ab);
+        let s_h = Buffer::of(&client, &seeds);
+        let oe_h = Buffer::uninit::<f64>(&client, count);
+        let ov_h = Buffer::uninit::<u32>(&client, count);
+        let os_h = Buffer::uninit::<u64>(&client, count);
         const WG: u32 = 64;
         let groups = (count as u32).div_ceil(WG);
-        launch!(
-            law_test_kernel,
+        law_test_kernel::launch(
             &client,
             CubeCount::Static(groups, 1, 1),
             CubeDim::new_1d(WG),
-            BufferArg::from_raw_parts(law_h, count),
-            BufferArg::from_raw_parts(e_h, count),
-            BufferArg::from_raw_parts(u_h, count),
-            BufferArg::from_raw_parts(g_h, count),
-            BufferArg::from_raw_parts(n_h, count),
-            BufferArg::from_raw_parts(to_h, count),
-            BufferArg::from_raw_parts(grid_h, grid.len()),
-            BufferArg::from_raw_parts(th_h, theta.len()),
-            BufferArg::from_raw_parts(eth_h, evap_theta.len()),
-            BufferArg::from_raw_parts(ab_h, ab.len()),
-            BufferArg::from_raw_parts(s_h, count),
-            BufferArg::from_raw_parts(oe_h.clone(), count),
-            BufferArg::from_raw_parts(ov_h.clone(), count),
-            BufferArg::from_raw_parts(os_h.clone(), count),
+            law_h.arg(),
+            e_h.arg(),
+            u_h.arg(),
+            g_h.arg(),
+            n_h.arg(),
+            to_h.arg(),
+            grid_h.arg(),
+            th_h.arg(),
+            eth_h.arg(),
+            ab_h.arg(),
+            s_h.arg(),
+            oe_h.arg(),
+            ov_h.arg(),
+            os_h.arg(),
         );
-        let gpu_e = bytemuck::cast_slice::<u8, f64>(&client.read_one(oe_h).unwrap()).to_vec();
-        let gpu_valid = bytemuck::cast_slice::<u8, u32>(&client.read_one(ov_h).unwrap()).to_vec();
-        let gpu_state = bytemuck::cast_slice::<u8, u64>(&client.read_one(os_h).unwrap()).to_vec();
+        let gpu_e = oe_h.read::<f64>(&client);
+        let gpu_valid = ov_h.read::<u32>(&client);
+        let gpu_state = os_h.read::<u64>(&client);
 
         for (l, name) in [
             (LAW_EVAPORATION, "evaporation"),

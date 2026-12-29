@@ -16,6 +16,8 @@
 //! `marsaglia_cos_sin_phi_cpu` twin to a few ULPs (`gpu_marsaglia_phi_matches_cpu`).
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::pcg32::pcg_next;
 use crate::common::polyfills::{cos_f64, sin_f64};
@@ -74,7 +76,7 @@ pub fn marsaglia_cos_sin_phi(state_in: u64) -> MarsagliaPhi {
 /// per-history matched stream stays in lockstep past the first collision.
 /// It replaces the variable-draw [`marsaglia_cos_sin_phi()`]
 /// on the transport azimuth. The `#[cube]` kernel calls this (cos/sin via the
-/// `cos_f64`/`sin_f64` polyfills); the CPU twin in `transport/shared.rs` inlines
+/// `cos_f64`/`sin_f64` polyfills); the CPU twin (`neutron/transport/twin`) inlines
 /// std libm `cos`/`sin` so it matches the production CPU bit-for-bit (kernel vs
 /// twin then agree within ulps, exactly as ln/exp already do).
 #[cube]
@@ -144,25 +146,24 @@ fn marsaglia_phi_kernel(
 pub fn run_marsaglia_phi(ctx: &GpuContext, seeds: &[u32]) -> (Vec<f64>, Vec<f64>, Vec<u64>) {
     let client = ctx.client();
     let n = seeds.len();
-    let seed_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let cos_h = client.empty(n * core::mem::size_of::<f64>());
-    let sin_h = client.empty(n * core::mem::size_of::<f64>());
-    let st_h = client.empty(n * core::mem::size_of::<u64>());
+    let seed_h = Buffer::of(&client, seeds);
+    let cos_h = Buffer::uninit::<f64>(&client, n);
+    let sin_h = Buffer::uninit::<f64>(&client, n);
+    let st_h = Buffer::uninit::<u64>(&client, n);
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        marsaglia_phi_kernel,
+    marsaglia_phi_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(seed_h, n),
-        BufferArg::from_raw_parts(cos_h.clone(), n),
-        BufferArg::from_raw_parts(sin_h.clone(), n),
-        BufferArg::from_raw_parts(st_h.clone(), n),
+        seed_h.arg(),
+        cos_h.arg(),
+        sin_h.arg(),
+        st_h.arg(),
     );
-    let cos = bytemuck::cast_slice::<u8, f64>(&client.read_one(cos_h).unwrap()).to_vec();
-    let sin = bytemuck::cast_slice::<u8, f64>(&client.read_one(sin_h).unwrap()).to_vec();
-    let st = bytemuck::cast_slice::<u8, u64>(&client.read_one(st_h).unwrap()).to_vec();
+    let cos = cos_h.read::<f64>(&client);
+    let sin = sin_h.read::<f64>(&client);
+    let st = st_h.read::<u64>(&client);
     (cos, sin, st)
 }
 

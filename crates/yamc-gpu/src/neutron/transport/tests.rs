@@ -6,9 +6,13 @@
 //! are tested in their own `yamc-physics::flat::*::tests`
 //! modules.
 
+use super::twin::cross_sections::Bracket;
+use super::twin::scoring::{log_edges_bin, ScoreTables, Scored, UrrScore};
+use super::twin::Walk;
 use super::*;
 use crate::common::tallies::TallyVarianceMode;
 use crate::neutron::transport_inputs::{EoutInputs, GeometryInputs, MaxwellInputs, WattInputs};
+use crate::neutron::xs::MT_INELASTIC_COUNT;
 // The per-MT distribution and elastic-angle fixtures use the tight
 // variable-length CSR layout (per-(material,MT) count / CSR-offset arrays are
 // `[n_slab * MT_INELASTIC_COUNT]` or `[n_slab]`, all per-row / per-point data
@@ -37,51 +41,6 @@ fn pad_surface_params(rows7: &[f64]) -> Vec<f64> {
         .iter()
         .flat_map(|c| c.iter().copied().chain([0.0; SURFACE_PARAM_STRIDE - 7]))
         .collect()
-}
-
-/// Sanity: `KERNEL_STORAGE_BUFFER_COUNT` must match the actual
-/// number of `&Array<...>` parameters in the
-/// `multi_cell_transport_kernel` `#[cube]` signature. Drift
-/// silently when someone adds or drops a buffer would defeat
-/// the descriptor-budget guard at the launcher boundary.
-/// We grep the source itself; the macro hides the function
-/// from `inspect`-style introspection so source counting is
-/// the cleanest available check.
-#[test]
-fn kernel_storage_buffer_count_matches_signature() {
-    let src = include_str!("kernel.rs");
-    let mut in_kernel = false;
-    let mut count = 0u32;
-    for line in src.lines() {
-        if line.trim_start().starts_with("#[cube(launch)]") {
-            in_kernel = true;
-            continue;
-        }
-        if in_kernel {
-            if line.starts_with(") {") || line.starts_with(")\u{a0}{") {
-                break;
-            }
-            let trimmed = line.trim_start();
-            // Skip doc / comment lines -- only `&[` slice-parameter text
-            // inside an actual parameter declaration counts. (cubecl 0.11
-            // kernels take `&[T]`/`&mut [T]` slices; immutable `&[` params are
-            // the read storage buffers. `&mut [` does not contain `&[`.)
-            if trimmed.starts_with("//") || trimmed.starts_with("///") {
-                continue;
-            }
-            if line.contains("&[") {
-                count += 1;
-            }
-        }
-    }
-    assert_eq!(
-        count, KERNEL_STORAGE_BUFFER_COUNT,
-        "found {count} `&[...]` slice parameters in the kernel \
-         signature, but KERNEL_STORAGE_BUFFER_COUNT is set to \
-         {KERNEL_STORAGE_BUFFER_COUNT}. Update the constant in \
-         lockstep with kernel-signature changes -- it gates the \
-         GPU descriptor-budget guard at the launcher boundary."
-    );
 }
 
 fn constant_xs_grid(sigma_e: f64, sigma_a: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
@@ -128,7 +87,7 @@ fn a_nuclide_entry_scores_its_own_urr_band() {
     pack.score_urr_key = vec![0, 26058, 4009];
     pack.score_data = vec![0, 1, 2];
     // Smooth capture 2.0, 0.5, 0.25 for the material, Fe58 and Be9.
-    let xs = [2.0, 2.0, 0.5, 0.5, 0.25, 0.25];
+    let per_mt = [2.0, 2.0, 0.5, 0.5, 0.25, 0.25];
     let delta = |elastic, absorption| Partials {
         elastic,
         absorption,
@@ -141,13 +100,31 @@ fn a_nuclide_entry_scores_its_own_urr_band() {
         sigma_elastic: 1.0,
         slab_deltas: &[(26058, delta(0.1, -0.2)), (74184, delta(0.0, -0.1))],
     };
-    let factor = |t| tally_score_factor(&pack, t, 3.0, 1.0, 0.0, 0, 2, 0, 1, 0.5, &xs, 3, urr);
+    let xs = Scored {
+        total: 3.0,
+        absorption: 1.0,
+        bracket: Bracket {
+            lo: 0,
+            hi: 1,
+            frac: 0.5,
+        },
+        urr,
+        ..Default::default()
+    };
+    let scores = ScoreTables {
+        tallies: &pack,
+        n_cells: 1,
+        n_grid: 2,
+        per_mt: &per_mt,
+        n_mts: 3,
+    };
+    let factor = |t| scores.factor(t, &xs);
     assert_eq!(factor(0), 2.0 - 0.3);
     assert_eq!(factor(1), 0.5 - 0.2);
     assert_eq!(factor(2), 0.25);
 }
 
-/// The CPU-twin mesh-tally accumulator (`accumulate_tallies`)
+/// The CPU-twin mesh-tally accumulator (`track_length`)
 /// fans one track-length step across the voxels it crosses, weighting each by
 /// its in-voxel length fraction and writing into `out_off + (cell*n_bins +
 /// energy) * n_mesh + voxel` (mesh innermost). This pins the flat-index
@@ -208,32 +185,15 @@ fn mesh_track_length_accumulates_per_voxel() {
     let weight = 0.75;
 
     let mut acc = vec![0u64; n_mesh as usize];
-    accumulate_tallies(
-        &pack,
-        0,
-        n_geom_cells,
-        0.0,
-        // Linear energy; this fixture's tally carries no energy-function
-        // filter, so the value is never read.
-        1.0,
-        d,
-        weight,
-        1.0,
-        0.0,
-        0.0,
-        0,
-        1,
-        0,
-        0,
-        0.0,
-        &[],
-        0,
-        super::UrrScore::default(),
-        r0,
-        r1,
-        dir,
-        &mut acc,
-    );
+    let scores = ScoreTables {
+        tallies: &pack,
+        n_cells: n_geom_cells,
+        n_grid: 1,
+        per_mt: &[],
+        n_mts: 0,
+    };
+    let walk = Walk::new(r0, dir, 1.0, weight, 0, u32::MAX);
+    scores.track_length(0, &Scored::default(), &walk, d, &mut acc);
 
     // Independent expectation: SCORE_FLUX factor is 1.0, so each voxel gets
     // `round(d * length_fraction * weight * scale)` summed.
@@ -1052,7 +1012,7 @@ fn cpu_gpu_equivalence_weight_windows() {
 
 /// End-to-end CPU/GPU transport through curved bounding surfaces
 /// (quadric, double and one-sheet cones, X-torus, Y-torus) -- the PR's new dispatch arms in
-/// kernel.rs / shared.rs that the plane-only equivalence test never
+/// kernel and twin that the plane-only equivalence test never
 /// touches. Unlike planes, the quartic torus and quadric/cone quadratic
 /// are not bit-exact across backends (~1e-11 FMA drift), so a few
 /// grazing trajectories diverge; we assert the aggregate tallies and
@@ -2114,7 +2074,7 @@ fn sample_angle(
     slot: usize,
     state: &mut u64,
 ) -> (f64, f64, bool) {
-    super::dispatch::sample_inelastic_angle(
+    yamc_physics::gpu::flat::inelastic_dispatch::sample_inelastic_kinematics(
         e_in,
         target_mass,
         e_cm_closed_form,
@@ -2507,26 +2467,26 @@ fn log_edges_bin_handles_non_uniform_edges() {
     ];
     // log of 1e3 = 6.907755...; below first edge -> dropped (None),
     // matching CPU EnergyFilter::get_bin (energy < bins[0] -> None).
-    assert_eq!(super::log_edges_bin(&edges, 6.907755), None);
+    assert_eq!(log_edges_bin(&edges, 6.907755), None);
     // Far below first edge → still dropped.
-    assert_eq!(super::log_edges_bin(&edges, -1e10_f64), None);
+    assert_eq!(log_edges_bin(&edges, -1e10_f64), None);
     // Exactly on the first edge -> bin 0 (lower edge inclusive).
-    assert_eq!(super::log_edges_bin(&edges, 9.210340371976182), Some(0));
+    assert_eq!(log_edges_bin(&edges, 9.210340371976182), Some(0));
     // log of 5e4 = 10.819778; first bin (1e4..1e5).
-    assert_eq!(super::log_edges_bin(&edges, 10.819778), Some(0));
+    assert_eq!(log_edges_bin(&edges, 10.819778), Some(0));
     // Exactly on edge[1]: upper-edge-inclusive `(lo, hi]` convention
     // (matches CPU EnergyFilter::get_bin) -> end of bin 0.
-    assert_eq!(super::log_edges_bin(&edges, 11.512925464970229), Some(0));
+    assert_eq!(log_edges_bin(&edges, 11.512925464970229), Some(0));
     // Middle of bin 1: log of 3e5 ≈ 12.611538.
-    assert_eq!(super::log_edges_bin(&edges, 12.611538), Some(1));
+    assert_eq!(log_edges_bin(&edges, 12.611538), Some(1));
     // Bin 3: log of 3e6 ≈ 14.914123.
-    assert_eq!(super::log_edges_bin(&edges, 14.914123), Some(3));
+    assert_eq!(log_edges_bin(&edges, 14.914123), Some(3));
     // Bin 4: log of 10e6 ≈ 16.118096.
-    assert_eq!(super::log_edges_bin(&edges, 16.118096), Some(4));
+    assert_eq!(log_edges_bin(&edges, 16.118096), Some(4));
     // At last edge → upper-edge-inclusive -> bin 4 (last bin).
-    assert_eq!(super::log_edges_bin(&edges, 16.45072677228497), Some(4));
+    assert_eq!(log_edges_bin(&edges, 16.45072677228497), Some(4));
     // Above last edge -> dropped (None).
-    assert_eq!(super::log_edges_bin(&edges, 18.42068_f64), None);
+    assert_eq!(log_edges_bin(&edges, 18.42068_f64), None);
 }
 
 /// Coupled neutron->photon production: run a collision-heavy

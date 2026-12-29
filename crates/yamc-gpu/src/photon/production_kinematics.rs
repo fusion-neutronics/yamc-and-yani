@@ -58,6 +58,8 @@
 //! [`sample_continuous_tabular_eout`]: crate::common::sampling::eout_continuous_tabular::sample_continuous_tabular_eout()
 //! [`draw_uniform`]: crate::common::pcg32::draw_uniform()
 
+#[cfg(test)]
+use crate::common::launch::Buffer;
 use crate::common::pcg32::draw_uniform;
 #[cfg(test)]
 use crate::common::pcg32::{draw_uniform_cpu, expand_seed};
@@ -528,82 +530,81 @@ pub fn run_photon_kinematics(
     assert_eq!(e_in.len(), n);
     let client = ctx.client();
 
-    let pidx_h = client.create_from_slice(bytemuck::cast_slice(product_idx));
-    let ein_h = client.create_from_slice(bytemuck::cast_slice(e_in));
-    let kind_h = client.create_from_slice(bytemuck::cast_slice(prod_eout_kind));
-    let line_h = client.create_from_slice(bytemuck::cast_slice(prod_line_energy));
-    let pflag_h = client.create_from_slice(bytemuck::cast_slice(prod_primary_flag));
-    let awr_h = client.create_from_slice(bytemuck::cast_slice(prod_awr));
-    let slot_h = client.create_from_slice(bytemuck::cast_slice(prod_dist_slot));
-    let pane_h = client.create_from_slice(bytemuck::cast_slice(pa_n_energies));
-    let paaeoff_h = client.create_from_slice(bytemuck::cast_slice(pa_ae_offset));
-    let pamuoff_h = client.create_from_slice(bytemuck::cast_slice(pa_mu_offset));
-    let paeg_h = client.create_from_slice(bytemuck::cast_slice(pa_energy_grid));
-    let panmu_h = client.create_from_slice(bytemuck::cast_slice(pa_n_mu));
-    let pamu_h = client.create_from_slice(bytemuck::cast_slice(pa_mu));
-    let pacdf_h = client.create_from_slice(bytemuck::cast_slice(pa_cdf));
-    let papdf_h = client.create_from_slice(bytemuck::cast_slice(pa_pdf));
-    let pai_h = client.create_from_slice(bytemuck::cast_slice(pa_interp));
-    let ctaeoff_h = client.create_from_slice(bytemuck::cast_slice(ct_ae_offset));
-    let ctxoff_h = client.create_from_slice(bytemuck::cast_slice(ct_x_offset));
-    let cteg_h = client.create_from_slice(bytemuck::cast_slice(ct_energy_grid));
-    let ctnx_h = client.create_from_slice(bytemuck::cast_slice(ct_n_x));
-    let ctx_h = client.create_from_slice(bytemuck::cast_slice(ct_x));
-    let ctcdf_h = client.create_from_slice(bytemuck::cast_slice(ct_cdf));
-    let ctp_h = client.create_from_slice(bytemuck::cast_slice(ct_p));
-    let cti_h = client.create_from_slice(bytemuck::cast_slice(ct_interp));
-    let ctnd_h = client.create_from_slice(bytemuck::cast_slice(ct_n_discrete));
-    let ctne_h = client.create_from_slice(bytemuck::cast_slice(ct_n_eout));
-    let cth_h = client.create_from_slice(bytemuck::cast_slice(ct_hist));
-    let seed_h = client.create_from_slice(bytemuck::cast_slice(seeds));
+    let pidx_h = Buffer::of(&client, product_idx);
+    let ein_h = Buffer::of(&client, e_in);
+    let kind_h = Buffer::of(&client, prod_eout_kind);
+    let line_h = Buffer::of(&client, prod_line_energy);
+    let pflag_h = Buffer::of(&client, prod_primary_flag);
+    let awr_h = Buffer::of(&client, prod_awr);
+    let slot_h = Buffer::of(&client, prod_dist_slot);
+    let pane_h = Buffer::of(&client, pa_n_energies);
+    let paaeoff_h = Buffer::of(&client, pa_ae_offset);
+    let pamuoff_h = Buffer::of(&client, pa_mu_offset);
+    let paeg_h = Buffer::of(&client, pa_energy_grid);
+    let panmu_h = Buffer::of(&client, pa_n_mu);
+    let pamu_h = Buffer::of(&client, pa_mu);
+    let pacdf_h = Buffer::of(&client, pa_cdf);
+    let papdf_h = Buffer::of(&client, pa_pdf);
+    let pai_h = Buffer::of(&client, pa_interp);
+    let ctaeoff_h = Buffer::of(&client, ct_ae_offset);
+    let ctxoff_h = Buffer::of(&client, ct_x_offset);
+    let cteg_h = Buffer::of(&client, ct_energy_grid);
+    let ctnx_h = Buffer::of(&client, ct_n_x);
+    let ctx_h = Buffer::of(&client, ct_x);
+    let ctcdf_h = Buffer::of(&client, ct_cdf);
+    let ctp_h = Buffer::of(&client, ct_p);
+    let cti_h = Buffer::of(&client, ct_interp);
+    let ctnd_h = Buffer::of(&client, ct_n_discrete);
+    let ctne_h = Buffer::of(&client, ct_n_eout);
+    let cth_h = Buffer::of(&client, ct_hist);
+    let seed_h = Buffer::of(&client, seeds);
 
-    let oute_h = client.empty(n * core::mem::size_of::<f64>());
-    let outmu_h = client.empty(n * core::mem::size_of::<f64>());
+    let oute_h = Buffer::uninit::<f64>(&client, n);
+    let outmu_h = Buffer::uninit::<f64>(&client, n);
     // One u64 state output per sample (== per seed).
-    let outs_h = client.empty(n * core::mem::size_of::<u64>());
+    let outs_h = Buffer::uninit::<u64>(&client, n);
 
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        photon_kinematics_kernel,
+    photon_kinematics_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(pidx_h, product_idx.len()),
-        BufferArg::from_raw_parts(ein_h, e_in.len()),
-        BufferArg::from_raw_parts(kind_h, prod_eout_kind.len()),
-        BufferArg::from_raw_parts(line_h, prod_line_energy.len()),
-        BufferArg::from_raw_parts(pflag_h, prod_primary_flag.len()),
-        BufferArg::from_raw_parts(awr_h, prod_awr.len()),
-        BufferArg::from_raw_parts(slot_h, prod_dist_slot.len()),
-        BufferArg::from_raw_parts(pane_h, pa_n_energies.len()),
-        BufferArg::from_raw_parts(paaeoff_h, pa_ae_offset.len()),
-        BufferArg::from_raw_parts(pamuoff_h, pa_mu_offset.len()),
-        BufferArg::from_raw_parts(paeg_h, pa_energy_grid.len()),
-        BufferArg::from_raw_parts(panmu_h, pa_n_mu.len()),
-        BufferArg::from_raw_parts(pamu_h, pa_mu.len()),
-        BufferArg::from_raw_parts(pacdf_h, pa_cdf.len()),
-        BufferArg::from_raw_parts(papdf_h, pa_pdf.len()),
-        BufferArg::from_raw_parts(pai_h, pa_interp.len()),
-        BufferArg::from_raw_parts(ctaeoff_h, ct_ae_offset.len()),
-        BufferArg::from_raw_parts(ctxoff_h, ct_x_offset.len()),
-        BufferArg::from_raw_parts(cteg_h, ct_energy_grid.len()),
-        BufferArg::from_raw_parts(ctnx_h, ct_n_x.len()),
-        BufferArg::from_raw_parts(ctx_h, ct_x.len()),
-        BufferArg::from_raw_parts(ctcdf_h, ct_cdf.len()),
-        BufferArg::from_raw_parts(ctp_h, ct_p.len()),
-        BufferArg::from_raw_parts(cti_h, ct_interp.len()),
-        BufferArg::from_raw_parts(ctnd_h, ct_n_discrete.len()),
-        BufferArg::from_raw_parts(ctne_h, ct_n_eout.len()),
-        BufferArg::from_raw_parts(cth_h, ct_hist.len()),
-        BufferArg::from_raw_parts(seed_h, seeds.len()),
-        BufferArg::from_raw_parts(oute_h.clone(), n),
-        BufferArg::from_raw_parts(outmu_h.clone(), n),
-        BufferArg::from_raw_parts(outs_h.clone(), n),
+        pidx_h.arg(),
+        ein_h.arg(),
+        kind_h.arg(),
+        line_h.arg(),
+        pflag_h.arg(),
+        awr_h.arg(),
+        slot_h.arg(),
+        pane_h.arg(),
+        paaeoff_h.arg(),
+        pamuoff_h.arg(),
+        paeg_h.arg(),
+        panmu_h.arg(),
+        pamu_h.arg(),
+        pacdf_h.arg(),
+        papdf_h.arg(),
+        pai_h.arg(),
+        ctaeoff_h.arg(),
+        ctxoff_h.arg(),
+        cteg_h.arg(),
+        ctnx_h.arg(),
+        ctx_h.arg(),
+        ctcdf_h.arg(),
+        ctp_h.arg(),
+        cti_h.arg(),
+        ctnd_h.arg(),
+        ctne_h.arg(),
+        cth_h.arg(),
+        seed_h.arg(),
+        oute_h.arg(),
+        outmu_h.arg(),
+        outs_h.arg(),
     );
-    let e = bytemuck::cast_slice::<u8, f64>(&client.read_one(oute_h).unwrap()).to_vec();
-    let mu = bytemuck::cast_slice::<u8, f64>(&client.read_one(outmu_h).unwrap()).to_vec();
-    let st = bytemuck::cast_slice::<u8, u64>(&client.read_one(outs_h).unwrap()).to_vec();
+    let e = oute_h.read::<f64>(&client);
+    let mu = outmu_h.read::<f64>(&client);
+    let st = outs_h.read::<u64>(&client);
     (e, mu, st)
 }
 

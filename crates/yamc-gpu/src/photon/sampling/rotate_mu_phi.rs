@@ -17,6 +17,8 @@
 //! copies did the same).
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -107,28 +109,27 @@ pub fn run_rotate_mu_phi(ctx: &GpuContext, dirs: &[f64], mus: &[f64], phis: &[f6
     let n = mus.len();
     let cos_p: Vec<f64> = phis.iter().map(|p| p.cos()).collect();
     let sin_p: Vec<f64> = phis.iter().map(|p| p.sin()).collect();
-    let dirs_h = client.create_from_slice(bytemuck::cast_slice(dirs));
-    let mus_h = client.create_from_slice(bytemuck::cast_slice(mus));
-    let cos_h = client.create_from_slice(bytemuck::cast_slice(&cos_p));
-    let sin_h = client.create_from_slice(bytemuck::cast_slice(&sin_p));
-    let out_h = client.empty(std::mem::size_of_val(dirs));
+    let dirs_h = Buffer::of(&client, dirs);
+    let mus_h = Buffer::of(&client, mus);
+    let cos_h = Buffer::of(&client, &cos_p);
+    let sin_h = Buffer::of(&client, &sin_p);
+    let out_h = Buffer::uninit::<f64>(&client, dirs.len());
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    launch!(
-        rotate_mu_phi_kernel,
+    rotate_mu_phi_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
-        BufferArg::from_raw_parts(dirs_h, dirs.len()),
-        BufferArg::from_raw_parts(mus_h, n),
-        BufferArg::from_raw_parts(cos_h, n),
-        BufferArg::from_raw_parts(sin_h, n),
-        BufferArg::from_raw_parts(out_h.clone(), dirs.len()),
+        dirs_h.arg(),
+        mus_h.arg(),
+        cos_h.arg(),
+        sin_h.arg(),
+        out_h.arg(),
     );
 
-    bytemuck::cast_slice(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 #[cfg(test)]

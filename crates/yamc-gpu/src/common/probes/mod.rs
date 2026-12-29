@@ -8,3 +8,4 @@ mod f64_arith;
 mod f64_sin_cos;
 mod f64_transcendentals;
 mod fixed_point_tally;
+mod grouped_buffers;

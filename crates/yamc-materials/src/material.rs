@@ -1362,7 +1362,7 @@ impl Material {
     /// target -- byte-identical PCG stream to the pre-multi-nuclide path). A
     /// multi-nuclide material draws one `xi_n` and walks the per-nuclide
     /// macroscopic totals at the energy bracket, exact twin of the GPU kernel
-    /// block (yamc-gpu shared.rs): `xi_n = next_xi * sigma_t_nuc`, then the first
+    /// block (yamc-gpu `transport::twin`): `xi_n = next_xi * sigma_t_nuc`, then the first
     /// nuclide whose cumulative total exceeds `xi_n` (clamped to the last on a
     /// floating-point overshoot).
     ///

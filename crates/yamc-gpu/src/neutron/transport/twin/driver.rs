@@ -1,16 +1,15 @@
-//! CPU mirror of the GPU kernel: runs `super::shared::transport_one_particle`,
-//! which stays bit-for-bit aligned with the cubecl kernel, over every history.
+//! Every history of a run, on every thread, and the sums of what they tally.
 
-use super::shared::{
-    transport_one_particle, validate_transport_inputs, CollisionRecord, PendDrain, TwinRun,
-};
-use super::{
-    unpack_tally_outputs, FissionBankInputs, MultiCellResult, TransportInputs,
-    VarianceReductionInputs,
-};
+use super::scoring::ScoreTables;
+use super::{transport_one_particle, CollisionRecord, PendDrain, TwinRun};
 use crate::common::geometry::bvh_cell_finding::build_and_flatten_bvh;
 use crate::common::lost_particles::{LostParticleRecord, LostParticleResult, LOST_RECORD_CAPACITY};
 use crate::common::tallies::TalliesPack;
+use crate::neutron::transport::validate::validate_transport_inputs;
+use crate::neutron::transport::{
+    unpack_tally_outputs, FissionBankInputs, MultiCellResult, PhotonBankResult, TransportInputs,
+    VarianceReductionInputs,
+};
 use rayon::prelude::*;
 
 /// Histories one task runs, so its tally buffer is allocated once for many.
@@ -80,24 +79,15 @@ impl Histories {
     }
 }
 
-/// CPU equivalent of `run_multi_cell_transport`. Mirrors the GPU
-/// kernel's algorithm exactly: same PCG-32, same linear cell scan,
-/// same XS lookup, same boundary scan, same Marsaglia rejection,
-/// same fixed-point u64 tally accumulation. Runs on every thread.
+/// `run_multi_cell_transport` in plain Rust, on every thread.
 ///
-/// `pend_drain` selects the in-thread (n,xn) queue's drain order. Production
-/// callers pass `PendDrain::Lifo`, the kernel's order; the alternative exists
-/// only so the order-independence test can prove that the per-secondary
-/// identity seeding makes the order unobservable. The tallies agree either
-/// way; the exit diagnostics (`alive`, `n_steps`, `final_energies`), which
-/// describe a history's last walk, match the kernel's only under `Lifo`.
+/// `pend_drain` is `PendDrain::Lifo`, the kernel's order, except in the test
+/// that the order does not matter. The tallies agree either way; `alive`,
+/// `n_steps` and `final_energies` describe a history's last particle and match
+/// the kernel's only under `Lifo`.
 ///
-/// `capture_trace` drives the matched-stream diff harness: when
-/// `true`, the returned `Vec<Vec<CollisionRecord>>` holds one per-particle
-/// collision trace (energy in/out + reaction class per collision) for
-/// diffing against the production CPU's track capture; when `false` it is an
-/// empty `Vec` and the per-step recording branch is never entered, so the
-/// stream and timing are byte-identical to the untraced kernel/twin.
+/// `capture_trace` returns each history's collisions, to compare with the
+/// production CPU's track capture; without it that vector is empty.
 #[allow(clippy::too_many_arguments)]
 pub fn run_multi_cell_transport_cpu(
     inputs: &TransportInputs,
@@ -120,17 +110,6 @@ pub fn run_multi_cell_transport_cpu(
     let n_grid = inputs.log_energy_grid.len();
     let n_materials = inputs.target_mass_per_material.len();
 
-    // SCORE_PER_MT lookup data: pad to a single zero slot when the
-    // model has no per-MT tallies so the indexing math stays valid.
-    let slot_len = n_materials.max(1) * n_grid.max(1);
-    let xs_score_pad: Vec<f64>;
-    let xs_score_per_mt_slice: &[f64] = if xs_score_per_mt.is_empty() {
-        xs_score_pad = vec![0.0; slot_len];
-        &xs_score_pad
-    } else {
-        xs_score_per_mt
-    };
-
     let total_out_len = tallies.total_out_len() as usize;
     let (bvh_aabbs, bvh_meta, bvh_prims, bvh_unb) =
         build_and_flatten_bvh(&inputs.geometry.cell_aabbs);
@@ -141,11 +120,13 @@ pub fn run_multi_cell_transport_cpu(
         bvh_prims: &bvh_prims,
         bvh_unb: &bvh_unb,
         cell_surfaces: &cell_surfaces,
-        n_cells,
-        n_grid,
-        n_score_mts: xs_score_per_mt_slice.len() / slot_len,
-        tallies,
-        xs_score_per_mt_slice,
+        scores: ScoreTables {
+            tallies,
+            n_cells,
+            n_grid,
+            per_mt: xs_score_per_mt,
+            n_mts: xs_score_per_mt.len() / (n_materials * n_grid).max(1),
+        },
         max_steps,
         pend_drain,
         vr,
@@ -195,7 +176,7 @@ pub fn run_multi_cell_transport_cpu(
             n_cells,
             // The CPU mirror does not emit coupled photons (that is
             // GPU-only); the bank is empty.
-            photon_bank: super::PhotonBankResult::default(),
+            photon_bank: PhotonBankResult::default(),
             lost: all.lost,
             n_spilled_secondaries: all.n_spilled_secondaries,
             max_pend_depth: all.max_pend_depth,

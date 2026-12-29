@@ -21,40 +21,7 @@
 //! [`particle_bank`]: crate::common::particle_bank
 
 use crate::common::particle_bank::{BANK_F64_STRIDE, BANK_U32_STRIDE, PTYPE_PHOTON};
-use crate::common::tallies::TallyVarianceMode;
-
-/// The photon kernel's structure-of-arrays source: sampled, or unpacked from a
-/// bank.
-/// Field lengths are all the photon record count `m`, except `positions`
-/// and `directions` which are stride-3 (`3 * m`).
-#[derive(Debug, Clone, Default)]
-pub struct PhotonSource {
-    /// Per-photon PCG seed (one u32 each), from the bank's `seed` field.
-    pub seeds: Vec<u32>,
-    /// Per-photon energy in eV (one f64 each).
-    pub energies: Vec<f64>,
-    /// Per-photon position, stride 3 (`[px, py, pz]` per photon).
-    pub positions: Vec<f64>,
-    /// Per-photon direction unit vector, stride 3 (`[dx, dy, dz]`).
-    pub directions: Vec<f64>,
-    /// Per-photon statistical weight (one f64 each), from the bank's
-    /// `weight` field -- the emitting neutron's weight.
-    pub weights: Vec<f64>,
-    /// Per-photon N1S parent-nuclide id (one u32 each), from the bank's `gen`
-    /// slot. `0` (no N1S parent) for prompt secondary photons. Fed to the
-    /// photon kernel so `parent_nuclides` tally binning can attribute the
-    /// photon (and every secondary it spawns) to its parent radionuclide.
-    pub parent_nuclides: Vec<u32>,
-    /// Per-photon originating source-particle index, one
-    /// u32 each, present only when the drain is given the bank's per-slot
-    /// `bank_source_idx`. COMPACTED in lockstep with the `PTYPE_PHOTON` filter,
-    /// so `source_indices[k]` is the source index of the `k`th drained photon
-    /// (the same `k` the photon kernel reads as `source_idx[ABSOLUTE_POS]`). A
-    /// raw per-slot slice would desync from this compacted SoA the moment the
-    /// shared bank also holds a non-photon record (VR splitting / (n,2n)
-    /// multiplication), silently misattributing per-source variance.
-    pub source_indices: Vec<u32>,
-}
+use crate::photon::transport_inputs::PhotonSource;
 
 /// Unpack the photon records of a populated bank into the photon kernel's
 /// SoA source arrays.
@@ -121,34 +88,6 @@ pub fn drain_bank_to_photon_source(
         }
     }
     src
-}
-
-impl PhotonSource {
-    /// `variance` with its source indices replaced by this source's own, which
-    /// the drain compacted in step with the photons it kept.
-    pub fn variance<'a>(&'a self, variance: TallyVarianceMode<'a>) -> TallyVarianceMode<'a> {
-        match variance {
-            TallyVarianceMode::PerSource {
-                chunk_sources,
-                total_bins,
-                source_idx: Some(_),
-            } => TallyVarianceMode::PerSource {
-                chunk_sources,
-                total_bins,
-                source_idx: Some(&self.source_indices),
-            },
-            TallyVarianceMode::PerSourceDirect {
-                chunk_sources,
-                total_bins,
-                source_idx: Some(_),
-            } => TallyVarianceMode::PerSourceDirect {
-                chunk_sources,
-                total_bins,
-                source_idx: Some(&self.source_indices),
-            },
-            other => other,
-        }
-    }
 }
 
 // ----------------------------- Tests -----------------------------

@@ -495,7 +495,7 @@ pub(super) fn scatter_inelastic(
 /// `inelastic_flat_cache_parity` test).
 ///
 /// Draw schedule, matching the GPU twin's inelastic arm
-/// (`yamc-gpu::neutron::transport::shared`) exactly: `xi3` (the angle seed
+/// (`yamc-gpu::neutron::transport::twin`) exactly: `xi3` (the angle seed
 /// drawn once at the reaction-type split) is passed in and seeds the
 /// isotropic fallback, `sample_inelastic_kinematics` then makes the law's
 /// draws, and finally ONE azimuth draw `phi = TAU * next_xi(pcg)` feeds
@@ -694,7 +694,7 @@ pub(super) fn scatter_inelastic_level(
 /// kinematics.
 ///
 /// Draw schedule, mirroring the GPU twin's `k_out` loop
-/// (`yamc-gpu::neutron::transport::shared`) draw-for-draw:
+/// (`yamc-gpu::neutron::transport::twin`) draw-for-draw:
 ///   * `xi3` (the angle seed drawn once at the reaction-type split) is passed
 ///     in and seeds the walk's isotropic fallback;
 ///   * `sample_kinematics` makes the walk's law draws;

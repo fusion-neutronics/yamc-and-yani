@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
+use yamc_gpu::neutron::transport_inputs::GeometryInputs;
 use yamc_gpu::photon::element_select_inputs::PhotonElementSelectInputs;
+use yamc_gpu::photon::transport_inputs::{PhotonSource, PhotonTransportInputs};
 use yamc_gpu::photon::xs::atomic_relaxation_xs::{
     extract_atomic_relaxation_for_gpu, GpuAtomicRelaxation,
 };
@@ -28,122 +30,16 @@ use yamc_gpu::photon::xs::photon_xs::{extract_photon_material_xs, GpuPhotonXs};
 
 use super::error::GpuTranslateError;
 use super::translate::{
-    reject_unsupported_surfaces, sample_initial_particles_for_batch, translate_cells,
+    sample_initial_particles_for_chunk, supported_geometry, translate_cells,
     translate_region_program, translate_surfaces,
 };
-use crate::geometry::backend::GeometryKind;
 use crate::model::Model;
 use yamc_materials::material::Material;
 
-/// Photon-side companion to `TransportInputs`. Most of the
-/// geometry / source-particle buffers are identical to the neutron
-/// path's; only the XS slate is photon-specific.
-///
-/// `ttb` is the thick-target-bremsstrahlung pack used by the kernel
-/// to generate secondary photons from electrons produced in
-/// Compton / photoelectric / pair events. Populated only when
-/// `model.electron_treatment` is `Ttb` and `init_bremsstrahlung`
-/// has been run on every material; otherwise carries a degenerate
-/// `has_data = [0; n_materials]` pack that the kernel skips.
-#[derive(Debug, Clone)]
-pub struct GpuPhotonTransportInputs {
-    /// `Model::photon_cutoff_energy` in eV. Carried here so every photon launch
-    /// (primary, coupled sub-pass, mixed, N1S) applies the model's cutoff
-    /// rather than a fixed default.
-    pub photon_cutoff_energy: f64,
-    pub seeds: Vec<u32>,
-    pub energies: Vec<f64>,
-    pub positions: Vec<f64>,
-    pub directions: Vec<f64>,
-    pub cell_aabbs: Vec<f64>,
-    pub cell_to_material: Vec<u32>,
-    pub surface_types: Vec<u32>,
-    pub surface_params: Vec<f64>,
-    pub surface_boundaries: Vec<u32>,
-    pub region_program: Vec<u32>,
-    pub log_energy_grid: Vec<f64>,
-    pub xs_total: Vec<f64>,
-    pub xs_coherent: Vec<f64>,
-    pub xs_incoherent: Vec<f64>,
-    pub xs_photoelectric: Vec<f64>,
-    pub xs_pair: Vec<f64>,
-    /// Per-material macroscopic photon heating / KERMA XS (flat
-    /// `[n_materials × n_grid]`). Same density-weighted aggregation and
-    /// linear-interp form as the component XS above; the kernel reads
-    /// it for `Score::Heating` / `Score::HeatingLocal` (MT 301 / 901)
-    /// photon tallies, mirroring the CPU track-length estimate.
-    pub xs_heating: Vec<f64>,
-    pub rayleigh_x2: Vec<f64>,
-    pub rayleigh_cdf: Vec<f64>,
-    pub rayleigh_n_points: Vec<u32>,
-    /// Per-collision element-selection inputs: the per-(element,
-    /// energy) macroscopic-total weight table and the per-material element-slab
-    /// `[offset, count]` meta. The kernel samples the interacting element by
-    /// macro-XS contribution (mirroring CPU `Material::sample_element`), then
-    /// indexes that element's form-factor / relaxation / pair slab in
-    /// `rayleigh_*`, `doppler`, `iff`, `atomic_relaxation`, and `pair` -- all
-    /// now keyed by element slab rather than material.
-    pub element_select: PhotonElementSelectInputs,
-    pub ttb: GpuBremsstrahlung,
-    /// Compton Doppler-broadening tables (per-element shell binding
-    /// energies, occupancies, and `J(p_z)` profiles). Used by the
-    /// kernel's Compton path to replace free-electron Klein-Nishina
-    /// E_out with the bound-electron Doppler-shifted value -- matches
-    /// CPU's `compton_doppler` sampler. Empty pack (has_data = 0)
-    /// when `electron_treatment` is `Local` or no element has
-    /// Compton profile data loaded.
-    pub doppler: GpuComptonDoppler,
-    /// Incoherent (bound-electron Compton) form-factor table. Used
-    /// by the kernel's Kahn rejection loop to filter free-electron
-    /// Klein-Nishina samples against `S(x)/S(x_max)` -- matches CPU's
-    /// `compton_scatter` form-factor rejection step. Empty pack
-    /// (has_data = 0) when no element data is available; the kernel
-    /// then falls back to pure free-electron Kahn.
-    pub iff: GpuIncoherentFormFactor,
-    /// Atomic-relaxation pack (per-subshell PE cross sections +
-    /// fluorescence / Auger transition tables). Used by the kernel's
-    /// photoelectric branch to sample which subshell absorbs the
-    /// photon and to emit fluorescent X-rays / Auger electrons --
-    /// matches CPU's `sample_photoelectric_subshell` +
-    /// `atomic_relaxation` chain. Empty pack (has_data = 0) when
-    /// `electron_treatment` is `Local` or no element data is
-    /// available; the kernel then falls back to the K-shell guess.
-    pub atomic_relaxation: GpuAtomicRelaxation,
-    /// Per-material pair-production constants (dominant-element
-    /// reduced screening radius `r_z`, Born parameter `a`, Coulomb
-    /// correction `c`). The kernel's pair branch uses these to
-    /// sample the electron / positron energies and angles, then
-    /// runs TTB on each and emits two 511 keV annihilation photons.
-    /// Empty pack (has_data = 0) when the dominant Z is out of range
-    /// -- the kernel falls back to simple absorption.
-    pub pair: GpuPairProduction,
-}
-
-/// Build flat-buffer inputs for the GPU photon kernel from a yamc
-/// `Model`. Validates that every source emits photons; rejects
-/// mesh geometry; otherwise translates geometry / surfaces / sources
-/// using the same helpers as the neutron path and aggregates per-
-/// material photon XS via `yamc_gpu::photon::xs::photon_xs::extract_photon_material_xs`.
-pub fn translate_photon_for_gpu(
-    model: &Model,
-    n_particles: usize,
-    base_seed: u64,
-) -> Result<GpuPhotonTransportInputs, GpuTranslateError> {
-    if n_particles == 0 {
-        return Err(GpuTranslateError::NoParticles);
-    }
-    if model.sources.is_empty() {
-        return Err(GpuTranslateError::NoSources);
-    }
-
-    #[cfg(feature = "mesh")]
-    let geometry = match &model.geometry {
-        GeometryKind::Csg(g) => g,
-        GeometryKind::Mesh(_) => return Err(GpuTranslateError::MeshGeometryUnsupported),
-    };
-    #[cfg(not(feature = "mesh"))]
-    let GeometryKind::Csg(geometry) = &model.geometry;
-    reject_unsupported_surfaces(&geometry.cells)?;
+/// The photon kernel's geometry and data tables for `model`, from the same
+/// geometry and surface translation as the neutron kernel's.
+pub fn translate_photon_for_gpu(model: &Model) -> Result<PhotonTransportInputs, GpuTranslateError> {
+    let geometry = supported_geometry(model)?;
 
     let (cell_aabbs, cell_to_material, has_void) =
         translate_cells(&geometry.cells, geometry.materials.len())?;
@@ -181,21 +77,17 @@ pub fn translate_photon_for_gpu(
         &photon_xs.elem_counts,
         photon_xs.log_energy_grid.len(),
     );
-    let (seeds, energies, positions, directions) =
-        sample_initial_particles_for_batch(model, n_particles, 0, base_seed);
 
-    Ok(GpuPhotonTransportInputs {
+    Ok(PhotonTransportInputs {
         photon_cutoff_energy: model.photon_cutoff_energy,
-        seeds,
-        energies,
-        positions,
-        directions,
-        cell_aabbs,
-        cell_to_material,
-        surface_types,
-        surface_params,
-        surface_boundaries,
-        region_program,
+        geometry: GeometryInputs {
+            cell_aabbs,
+            cell_to_material,
+            surface_types,
+            surface_params,
+            surface_boundaries,
+            region_program,
+        },
         log_energy_grid: photon_xs.log_energy_grid,
         xs_total: photon_xs.xs_total,
         xs_coherent: photon_xs.xs_coherent,
@@ -213,6 +105,28 @@ pub fn translate_photon_for_gpu(
         atomic_relaxation,
         pair,
     })
+}
+
+/// The photons of launch chunk `launch_idx`, with the seeds and the chunk rule
+/// of [`sample_initial_particles_for_chunk`]. They have no N1S parent.
+pub fn sample_photon_source(
+    model: &Model,
+    n_particles: usize,
+    launch_idx: usize,
+    chunk_size: usize,
+    base_seed: u64,
+) -> PhotonSource {
+    let (seeds, energies, positions, directions) =
+        sample_initial_particles_for_chunk(model, n_particles, launch_idx, chunk_size, base_seed);
+    PhotonSource {
+        seeds,
+        energies,
+        positions,
+        directions,
+        weights: vec![1.0; n_particles],
+        parent_nuclides: vec![0; n_particles],
+        source_indices: Vec::new(),
+    }
 }
 
 /// `(name, element_arc, atom_density)` triples for one material, in

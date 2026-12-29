@@ -4,8 +4,8 @@
 //! four per-component photon XS scores (`coherent-scatter`,
 //! `incoherent-scatter`, `photoelectric`, `pair-production`) route through
 //! `SCORE_PER_MT` on the photon kernel -- see
-//! `crates/yamc-gpu/src/photon/transport.rs` and the photon-side dispatch hook
-//! in `crates/yamc/src/gpu/dispatch.rs`.
+//! `crates/yamc-gpu/src/photon/transport/kernel.rs` and the tally packing in
+//! `crates/yamc/src/gpu/tallies.rs`.
 //!
 //! Setup mirrors `gpu_photon_co60_fe_sphere_matches_cpu`: 1 cm Fe
 //! sphere, point Co60-mean source at the centre. Tally Pack carries

@@ -40,6 +40,8 @@
 //! [`sample_photon_count`]: crate::photon::production_select::sample_photon_count()
 
 #[cfg(test)]
+use crate::common::launch::Buffer;
+#[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
@@ -546,31 +548,30 @@ pub fn run_photon_product_select(
     assert_eq!(prod_rxn_idx.len(), n_product as usize);
     assert_eq!(prod_yield_grid.len(), (n_product * n_grid) as usize);
     let client = ctx.client();
-    let xs_h = client.create_from_slice(bytemuck::cast_slice(rxn_xs));
-    let idx_h = client.create_from_slice(bytemuck::cast_slice(prod_rxn_idx));
-    let yld_h = client.create_from_slice(bytemuck::cast_slice(prod_yield_grid));
-    let ig_h = client.create_from_slice(bytemuck::cast_slice(i_grids));
-    let seed_h = client.create_from_slice(bytemuck::cast_slice(seeds));
+    let xs_h = Buffer::of(&client, rxn_xs);
+    let idx_h = Buffer::of(&client, prod_rxn_idx);
+    let yld_h = Buffer::of(&client, prod_yield_grid);
+    let ig_h = Buffer::of(&client, i_grids);
+    let seed_h = Buffer::of(&client, seeds);
     // One u32 output per sample (== per seed).
-    let out_h = client.empty(core::mem::size_of_val(seeds));
+    let out_h = Buffer::uninit::<u32>(&client, seeds.len());
 
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        photon_product_select_kernel,
+    photon_product_select_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(xs_h, rxn_xs.len()),
-        BufferArg::from_raw_parts(idx_h, prod_rxn_idx.len()),
-        BufferArg::from_raw_parts(yld_h, prod_yield_grid.len()),
-        BufferArg::from_raw_parts(ig_h, i_grids.len()),
-        BufferArg::from_raw_parts(seed_h, seeds.len()),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        xs_h.arg(),
+        idx_h.arg(),
+        yld_h.arg(),
+        ig_h.arg(),
+        seed_h.arg(),
+        out_h.arg(),
         n_product,
         n_grid,
     );
-    bytemuck::cast_slice::<u8, u32>(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 // ------------------------- photon count -----------------------------
@@ -646,24 +647,23 @@ pub fn run_photon_count(
     assert_eq!(photon_prod.len(), n);
     assert_eq!(total.len(), n);
     let client = ctx.client();
-    let pp_h = client.create_from_slice(bytemuck::cast_slice(photon_prod));
-    let tot_h = client.create_from_slice(bytemuck::cast_slice(total));
-    let seed_h = client.create_from_slice(bytemuck::cast_slice(seeds));
-    let out_h = client.empty(core::mem::size_of_val(seeds));
+    let pp_h = Buffer::of(&client, photon_prod);
+    let tot_h = Buffer::of(&client, total);
+    let seed_h = Buffer::of(&client, seeds);
+    let out_h = Buffer::uninit::<u32>(&client, seeds.len());
 
     const WG: u32 = 64;
     let groups = (n as u32).div_ceil(WG);
-    launch!(
-        photon_count_kernel,
+    photon_count_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WG),
-        BufferArg::from_raw_parts(pp_h, photon_prod.len()),
-        BufferArg::from_raw_parts(tot_h, total.len()),
-        BufferArg::from_raw_parts(seed_h, seeds.len()),
-        BufferArg::from_raw_parts(out_h.clone(), n),
+        pp_h.arg(),
+        tot_h.arg(),
+        seed_h.arg(),
+        out_h.arg(),
     );
-    bytemuck::cast_slice::<u8, u32>(&client.read_one(out_h).unwrap()).to_vec()
+    out_h.read(&client)
 }
 
 // ----------------------------- Tests -----------------------------

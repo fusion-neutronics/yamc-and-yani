@@ -4,7 +4,7 @@
 //! `tally_out` u64 buffer; each tally's slot range, cell-binning,
 //! energy-binning, and score-kind discriminant are packed into the
 //! six side buffers below. Building the pack is one-shot host-side
-//! work in `yamc::gpu::dispatch::run_on_gpu`; the kernel just
+//! work in `yamc::gpu::tallies`; the kernel just
 //! consumes it.
 //!
 //! # Layout
@@ -65,9 +65,10 @@ pub const CURRENT_BELOW: u32 = 1;
 /// above, as the CPU's `CurrentScore::contribution` has it).
 pub const CURRENT_NET: u32 = 2;
 
-/// `is_collision[t]` of a track-length entry, scored per step. A
-/// collision-estimator entry, scored per collision, has 1.
+/// `is_collision[t]` of a track-length entry, scored per step.
 pub const ESTIMATOR_TRACK_LENGTH: u32 = 0;
+/// `is_collision[t]` of a collision-estimator entry, scored per collision.
+pub const ESTIMATOR_COLLISION: u32 = 1;
 /// `is_collision[t]` of a surface-current entry, scored per surface crossing.
 /// Neither the per-step block (`== 0`) nor the collision loop (`== 1`) runs
 /// for it, and every cell maps to `NOT_IN_TALLY` besides.
@@ -1055,7 +1056,7 @@ fn cyl_bracket(grid: &[f64], v: f64) -> Option<usize> {
 /// Parsed view over a packed cylindrical-mesh descriptor. The descriptor is the
 /// header `[origin[3], nr, nphi, nz, full_phi]` ([`MESH_CYL_HEADER`] words) then
 /// the four grids `r_grid[nr+1]`, `r_grid_sq[nr+1]`, `phi_grid[nphi+1]`,
-/// `z_grid[nz+1]` in that order (built by `yamc::gpu::dispatch::build_mesh_descriptor`).
+/// `z_grid[nz+1]` in that order (built by `yamc::gpu::tallies`).
 struct CylMeshView<'a> {
     origin: [f64; 3],
     r_grid: &'a [f64],
