@@ -5,7 +5,7 @@
 use cubecl::prelude::*;
 
 use super::dispatch_slices::{
-    PAUSED_COUNTS, PAUSED_STACK_F64S, PAUSED_STACK_U32S, SPLIT_F64S, SPLIT_U32S, THREAD_PAUSED,
+    PAUSED_STACK_F64S, PAUSED_STACK_U32S, SPLIT_F64S, SPLIT_U32S, THREAD_PAUSED,
 };
 use super::launch::Paused;
 use super::scoring::{pause_history, resume_history, History, PERHIST_K};
@@ -13,6 +13,9 @@ use super::walk::{pause_walk, resume_walk, Walk};
 use super::weight_windows::{pause_splits, resume_splits, Splits};
 use crate::neutron::variance_reduction::WW_STACK;
 
+/// Where [`pause_history`]'s two counters are in a thread's block of `u32`s,
+/// between what `dispatch_slices` lays out.
+const PAUSED_COUNTS: usize = 14;
 /// Where the bins the history has touched and their totals are in a thread's
 /// blocks of [`Paused`], and after them what a kernel keeps of its own.
 const PAUSED_BINS: usize = PAUSED_STACK_U32S + SPLIT_U32S * WW_STACK;

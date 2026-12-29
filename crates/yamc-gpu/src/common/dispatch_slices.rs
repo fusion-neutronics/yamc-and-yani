@@ -320,16 +320,15 @@ pub const THREAD_PAUSED: u32 = 2;
 
 /// Where a kernel keeps a paused history in its thread's block of `u32`s: the
 /// particle being flown (`common::walk`), the counters of its split copies
-/// (`common::weight_windows`), how many other secondaries wait, how many tally
-/// bins it has touched and the stack of split copies. The block of `f64`s is the
-/// particle, then the stack. After those, `common::resume` puts the bins and
-/// the kernel its own.
+/// (`common::weight_windows`), how many other secondaries wait, the tally's two
+/// counters (`common::resume`) and the stack of split copies. The block of
+/// `f64`s is the particle, then the stack. After those, `common::resume` puts
+/// the tally bins the history has touched and the kernel its own.
 pub(crate) const PAUSED_ALIVE: usize = 4;
 /// Entries in the stack, copies the history holds and copies it has made, then
 /// the window check that is due.
 pub(crate) const PAUSED_SPLITS: usize = 8;
 pub(crate) const PAUSED_QUEUED: usize = 13;
-pub(crate) const PAUSED_COUNTS: usize = 14;
 pub(crate) const PAUSED_STACK_U32S: usize = 16;
 pub(crate) const PAUSED_STACK_F64S: usize = 8;
 /// The fields of an entry of the stack, each [`WW_STACK`] words after the last.
