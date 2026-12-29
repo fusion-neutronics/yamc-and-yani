@@ -5785,9 +5785,7 @@ mod same_evaluation_tests {
     /// A committed trimmed tape, converted and read back as a run reads it.
     fn blocks_from(compressed: &[u8], name: &str) -> Vec<CovarianceBlock> {
         let tmp = tempfile::tempdir().expect("temp dir");
-        let mut raw = Vec::new();
-        lzma_rs::xz_decompress(&mut &compressed[..], &mut raw).expect("fixture decompresses");
-        let text = String::from_utf8(raw).expect("ENDF is text");
+        let text = yamc_test_cache::unxz_text(compressed);
         let material = endf::Material::from_str(&text).expect("evaluation parses");
         assert!(yamc_convert::covariance::write_covariance(&material, tmp.path()).expect("writes"));
         yamc_nuclide::arrow::covariance_arrow::read_covariance(tmp.path(), name)
@@ -6981,13 +6979,9 @@ mod lumped_tests {
     /// ENDF/B-VIII.1 Li7's MF=33, through `covariance.arrow` as a run reads it.
     fn li7() -> Vec<CovarianceBlock> {
         let tmp = tempfile::tempdir().expect("temp dir");
-        let mut raw = Vec::new();
-        lzma_rs::xz_decompress(
-            &mut &include_bytes!("../../endf/fixtures/n-003_Li_007_mf33.endf.xz")[..],
-            &mut raw,
-        )
-        .expect("fixture decompresses");
-        let text = String::from_utf8(raw).expect("ENDF is text");
+        let text = yamc_test_cache::unxz_text(include_bytes!(
+            "../../endf/fixtures/n-003_Li_007_mf33.endf.xz"
+        ));
         let material = endf::Material::from_str(&text).expect("evaluation parses");
         assert!(yamc_convert::covariance::write_covariance(&material, tmp.path()).expect("writes"));
         yamc_nuclide::arrow::covariance_arrow::read_covariance(tmp.path(), "Li7")

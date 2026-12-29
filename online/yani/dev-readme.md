@@ -14,7 +14,7 @@ of the commit it is built from:
 node build.mjs            # the Python tab installs yani's newest release from PyPI
 ```
 
-`node build.mjs` turns `src/`, `vendor/` and `crates/yani-wasm/pkg` into
+`node build.mjs` turns `src/`, `../vendor/` and `crates/yani-wasm/pkg` into
 `dist/index.html`, and puts the Python tab's files beside it (see "The Python
 tab" below). The Pyodide version is the one `.github/workflows/ci-pyodide.yml`
 builds the wheels against (`../versions.mjs`), since a Pyodide wheel only
@@ -65,7 +65,7 @@ more than once, which building it from the same commit as the wheel ends.
 ## Iterating without a build
 
 `src/index.html` is servable as-is -- it falls back to fetching the wasm and
-its glue (from `crates/yani-wasm/pkg`) and Plotly (from `vendor/`) from beside
+its glue (from `crates/yani-wasm/pkg`) and Plotly (from `../vendor/`) from beside
 the page when the build placeholders are unsubstituted, so the page can be
 iterated on without a build step.
 
@@ -984,7 +984,7 @@ to end on the solver vendored before yani-core-0.11.0, where all three engines
 agreed to the last digit; only Chromium is installed here, so that is what this
 release was checked against.
 
-`node verify.mjs` is that check; it needs the repository's fixtures (`YANI_FIXTURES`, or
+`node verify.mjs` is that check; it needs the repository's fixtures (`YAMC_FIXTURES`, or
 `fetch_test_fixtures.py`) and skips the form's own run without them. CI
 has only what `scripts/fetch-fixtures.mjs` downloads, so there the form solves
 once, in the Python tab's checks, where its numbers are held to the script's
@@ -1029,21 +1029,19 @@ An editor that runs `yani` scripts in the page, on Pyodide, beside the form.
 | `src/script-worker.js` | Pyodide, installing yani-core, the nuclear-data fetcher, installing what a script imports, running scripts, `show()`. |
 | `src/fetcher.js` | The worker's helper that fetches a batch of nuclear-data requests concurrently. |
 | `examples/*.py` | The examples menu. Each opens with `# Title: description`, and runs as it is under `pip install yani plotly`. |
-| `vendor/codemirror.js`, `vendor/coi-serviceworker.min.js` | Copied from yamc-online's `vendor/`. |
-| `serve.mjs` | Static server for `dist/`, with fixtures under `/fixtures/` as a data release. |
+| `../vendor/codemirror.js`, `../vendor/coi-serviceworker.min.js` | Shared with yamc-online. |
+| `../serve.mjs` | Static server, for both pages, of `dist/`, with fixtures under `/fixtures/` as a data release. |
 | `scripts/fetch-fixtures.mjs` | Downloads what the tab's checks run against, from the current release. |
 
-**Shared with yamc-online, by copy.** The worker, the fetch helper, the page
-side of the editor, `serve.mjs` and `fetch-fixtures.mjs` started as copies of
-yamc-online's and keep its structure, so a fix in one is easy to carry to the
-other; `fetcher.js` and the CodeMirror bundle are unchanged. Copying rather
-than sharing a package is deliberate: the two pages differ in what is around
-the editor (here it is a tab beside a form that must keep its fast start), and
-neither repository builds with npm. `vendor/codemirror.js` is rebuilt in
-yamc-online (`scripts/vendor-codemirror.mjs`) and copied here; it is the
-CodeMirror 6 bundle with the Python mode, whose completion of keywords and the
-script's own names is extended here with yani's API, listed by the worker
-from the installed package.
+**Like yamc-online's, by copy.** The worker, the fetch helper, the page side
+of the editor and `fetch-fixtures.mjs` started as copies of yamc-online's and
+keep its structure, so a fix in one is easy to carry to the other. The two
+pages differ in what is around the editor: here it is a tab beside a form that
+must keep its fast start. `../vendor/codemirror.js` is rebuilt in yamc-online
+(`scripts/vendor-codemirror.mjs`); it is the CodeMirror 6 bundle with the
+Python mode, whose completion of keywords and the script's own names is
+extended here with yani's API, listed by the worker from the installed
+package.
 
 **Loaded on first open, not before.** The form is still the one file
 `node build.mjs` inlines. The tab is not in it: app.js imports `./script.js`
@@ -1109,8 +1107,8 @@ the editor (asking first if that would replace code the user wrote).
 npm ci
 node build.mjs [--wheel ../../packages/yani/dist/yani-...whl]
 node scripts/fetch-fixtures.mjs        # once: Fe56, lithium and the chain, 58 MB
-YANI_FIXTURES=.fixtures node verify.mjs
-node serve.mjs                         # http://localhost:8000/, ?data=/fixtures/ for the fixtures
+YAMC_FIXTURES=.fixtures node verify.mjs
+node ../serve.mjs                      # http://localhost:8000/, ?data=/fixtures/ for the fixtures
 ```
 
 `verify.mjs` serves `dist/` over http (cross-origin isolated) and checks that
@@ -1125,7 +1123,7 @@ script; completion of yani's names; tracebacks, Stop and share links; and that
 nothing but Pyodide's CDN and PyPI is fetched from another origin. `--live`
 also runs the iron example against the published release and compares it with
 the native wheel's rows, and checks the byte ranges of the release that
-`latest.json` names. With `YANI_FIXTURES=.fixtures` the form's own
+`latest.json` names. With `YAMC_FIXTURES=.fixtures` the form's own
 transmutation checks are skipped, as they are in CI, since they need the
 repository's fixtures; the comparison with the script still runs.
 

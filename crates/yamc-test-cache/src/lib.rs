@@ -217,3 +217,16 @@ pub fn element(element: &str) -> Option<String> {
     let path = nuclide_path(element);
     std::path::Path::new(&path).is_dir().then_some(path)
 }
+
+/// What an xz-compressed fixture holds.
+pub fn unxz(compressed: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut lzma_rust2::XzReader::new(compressed, true), &mut out)
+        .expect("the fixture is xz");
+    out
+}
+
+/// [`unxz`], for an evaluation: a fixture that is text.
+pub fn unxz_text(compressed: &[u8]) -> String {
+    String::from_utf8(unxz(compressed)).expect("the fixture is text")
+}

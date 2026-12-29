@@ -1523,10 +1523,7 @@ mod tests {
                 std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy");
             }
         }
-        let mut raw = Vec::new();
-        lzma_rs::xz_decompress(&mut &ENDF[..], &mut raw).expect("decompress");
-        let evaluation =
-            endf::Material::from_str(&String::from_utf8(raw).expect("text")).expect("W186");
+        let evaluation = endf::Material::from_str(&yamc_test_cache::unxz_text(ENDF)).expect("W186");
         assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("cov"));
         assert!(
             yamc_convert::resonance_parameters::write_resonance_parameters(&evaluation, &dir)

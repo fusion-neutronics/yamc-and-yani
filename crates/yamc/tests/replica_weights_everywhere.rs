@@ -73,9 +73,7 @@ fn tungsten(tmp: &std::path::Path) -> Option<Material> {
             std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy section");
         }
     }
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &W186_ENDF[..], &mut raw).expect("fixture decompresses");
-    let text = String::from_utf8(raw).expect("ENDF is text");
+    let text = yamc_test_cache::unxz_text(W186_ENDF);
     let evaluation = endf::Material::from_str(&text).expect("W186 parses");
     assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("covariance"));
     assert!(

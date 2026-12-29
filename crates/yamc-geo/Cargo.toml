@@ -1,26 +1,25 @@
 [package]
 name = "yamc-geo"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Geometry primitives for yamc (CSG surfaces, regions, bounding boxes) -- compiles to native and wasm32"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 
 [dependencies]
-serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = "1.0"
+serde.workspace = true
+serde_json.workspace = true
 # Pure-Rust libm: the implicit surfaces' sin, cos, exp, log and pow give the
 # same bits on every platform (std's are platform-dependent).
-libm = "0.2.16"
-rayon = "1.10"
+libm.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+criterion.workspace = true
 
 [[bench]]
 name = "surface_evaluate"
 harness = false
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true

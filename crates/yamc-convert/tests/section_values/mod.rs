@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 
 use arrow_array::{cast::AsArray, Array, RecordBatch};
 use endf::{IncidentNeutron, Material};
+use yamc_test_cache::unxz_text;
 
 // ---------------------------------------------------------------------------
 // The vendored fixtures.
@@ -62,18 +63,11 @@ pub const H_ATOM: &[u8] = include_bytes!("../../../endf/fixtures/atom-001_H_000.
 // Fixtures on disk, and parsed.
 // ---------------------------------------------------------------------------
 
-/// A compressed fixture as text.
-pub fn text(compressed: &[u8]) -> String {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    String::from_utf8(out).expect("fixture is UTF-8")
-}
-
 /// A compressed fixture written out under `dir`, for the parsers that take a
 /// path rather than a string.
 pub fn write_fixture(compressed: &[u8], dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
-    std::fs::write(&path, text(compressed)).expect("fixture is written");
+    std::fs::write(&path, unxz_text(compressed)).expect("fixture is written");
     path
 }
 
@@ -85,14 +79,14 @@ pub fn scratch() -> tempfile::TempDir {
 
 /// An ACE table parsed into the value the writers are handed.
 pub fn ace_nuclide(compressed: &[u8]) -> IncidentNeutron {
-    let tables = endf::ace::tables_from_str(&text(compressed), None).expect("ACE parses");
+    let tables = endf::ace::tables_from_str(&unxz_text(compressed), None).expect("ACE parses");
     IncidentNeutron::from_ace(&tables[0], endf::ace::MetastableScheme::Mcnp).expect("ACE reads")
 }
 
 /// The first ACE table itself, for the checks that go behind the parser to the
 /// raw XSS array.
 pub fn ace_table(compressed: &[u8]) -> endf::Table {
-    let tables = endf::ace::tables_from_str(&text(compressed), None).expect("ACE parses");
+    let tables = endf::ace::tables_from_str(&unxz_text(compressed), None).expect("ACE parses");
     tables.into_iter().next().expect("one table")
 }
 
@@ -102,7 +96,7 @@ pub fn li6_ace() -> IncidentNeutron {
 
 /// The first material in a compressed ENDF fixture.
 pub fn endf_material(compressed: &[u8]) -> Material {
-    let materials = endf::materials_from_str(&text(compressed)).expect("ENDF parses");
+    let materials = endf::materials_from_str(&unxz_text(compressed)).expect("ENDF parses");
     materials.into_iter().next().expect("one material")
 }
 

@@ -46,7 +46,7 @@ fn main() {
     let region2_outer = Region::new_from_halfspace(HalfspaceType::Below(Arc::new(sphere2)));
     let region2 = region2_inner.intersection(&region2_outer);
 
-    // Create Cr52 material (same as Python flux.py example)
+    // Create Cr52 material
     let mut material = Material::new(
         std::collections::HashMap::from([("Cr52".into(), 1.0)]),
         "atom",

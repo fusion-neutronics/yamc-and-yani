@@ -10,18 +10,14 @@
 use std::path::{Path, PathBuf};
 
 use endf::IncidentNeutron;
+use yamc_test_cache::unxz;
+use yamc_test_cache::unxz_text;
 
 /// The Li6 ACE table committed with the parser.
 const LI6_ACE: &[u8] = include_bytes!("../../endf/fixtures/Li6.ace.xz");
 
-fn text(compressed: &[u8]) -> String {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    String::from_utf8(out).expect("fixture is UTF-8")
-}
-
 fn li6() -> IncidentNeutron {
-    let tables = endf::ace::tables_from_str(&text(LI6_ACE), None).expect("ACE parses");
+    let tables = endf::ace::tables_from_str(&unxz_text(LI6_ACE), None).expect("ACE parses");
     IncidentNeutron::from_ace(&tables[0], endf::ace::MetastableScheme::Mcnp).expect("Li6 reads")
 }
 
@@ -37,8 +33,7 @@ fn whole_evaluation(name: &str) -> (tempfile::TempDir, PathBuf) {
     };
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join(name);
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
+    let out = unxz(compressed);
     std::fs::write(&path, out).expect("fixture is written");
     (dir, path)
 }
@@ -484,7 +479,7 @@ fn the_synthesized_total_reproduces_the_evaluated_total() {
 fn an_ace_conversion_loads_through_yamcs_own_reader() {
     let dir = scratch("entry");
     let ace = dir.join("Li6.ace");
-    std::fs::write(&ace, text(LI6_ACE)).expect("write the ACE table");
+    std::fs::write(&ace, unxz_text(LI6_ACE)).expect("write the ACE table");
 
     let out = yamc_convert::entry::convert_neutron_xs(
         &yamc_convert::entry::Source::Ace { path: &ace },
@@ -629,8 +624,7 @@ const U235_ENDF: &[u8] = include_bytes!("../../endf/fixtures/n-092_U_235_trimmed
 fn a_fissile_correction_reads_its_energy_release_from_the_evaluation() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("u235.endf");
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &U235_ENDF[..], &mut raw).expect("fixture decompresses");
+    let raw = unxz(U235_ENDF);
     std::fs::write(&path, raw).expect("fixture writes");
 
     let material = endf::Material::from_file(&path).expect("U235 parses");
@@ -671,8 +665,7 @@ fn a_fissile_correction_reads_its_energy_release_from_the_evaluation() {
     // since most of the library is non-fissile and the correction does not
     // apply to it.
     let li6 = dir.path().join("li6.endf");
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &LI6_ENDF[..], &mut raw).expect("fixture decompresses");
+    let raw = unxz(LI6_ENDF);
     std::fs::write(&li6, raw).expect("fixture writes");
     let li6 = endf::Material::from_file(&li6).expect("Li6 parses");
     assert!(
@@ -781,7 +774,7 @@ fn every_label_written_resolves_back_to_its_mt() {
 
     let dir = scratch("labels");
     let ace = dir.join("Li6.ace");
-    std::fs::write(&ace, text(LI6_ACE)).expect("write the ACE table");
+    std::fs::write(&ace, unxz_text(LI6_ACE)).expect("write the ACE table");
 
     let out = yamc_convert::entry::convert_neutron_xs(
         &yamc_convert::entry::Source::Ace { path: &ace },

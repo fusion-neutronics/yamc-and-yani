@@ -122,7 +122,7 @@ repos:
 
       - id: python-examples
         name: python examples
-        entry: bash -c 'set -e; for f in examples/python/nuclide_example.py examples/python/tbr.py examples/python/usage_in_python.py examples/python/usage_in_python_cube.py examples/python/simple_tokamak.py examples/python/get_particle_tracks.py; do echo "Running $f"; .venv/bin/python "$f"; done'
+        entry: bash -c 'set -e; for f in examples/python/nuclide_example.py examples/python/tbr.py examples/python/usage_in_python.py examples/python/geometry_from_regions.py examples/python/simple_tokamak.py examples/python/get_particle_tracks.py; do echo "Running $f"; .venv/bin/python "$f"; done'
         language: system
         types_or: [python]
         pass_filenames: false

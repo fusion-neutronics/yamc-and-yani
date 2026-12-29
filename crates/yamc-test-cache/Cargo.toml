@@ -1,10 +1,10 @@
 [package]
 name = "yamc-test-cache"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Locate the cached nuclear-data fixtures the test suites read"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 # Integration tests are listed below: see tests/integration.rs.
 autotests = false
 
@@ -18,15 +18,16 @@ nuclear-data-schema = { path = "../nuclear-data-schema" }
 # For reading a cache directory's `version.json` stamp. Hand-splitting that
 # string would be the kind of parser that survives until someone reformats the
 # marker.
-serde_json = "1.0"
+serde_json.workspace = true
+# The evaluations committed as fixtures are xz-compressed.
+lzma-rust2.workspace = true
 
 [dev-dependencies]
 # For the activation-scope fixture the transport_ready test builds.
-tempfile = "3"
+tempfile.workspace = true
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true
 
 [[test]]
 name = "integration"

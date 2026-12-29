@@ -20,8 +20,7 @@ const EVALUATION: &[u8] = include_bytes!("../../endf/fixtures/synthetic-law2-pho
 fn a_law_2_capture_photon_carries_its_energy() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let path = tmp.path().join("synthetic-law2-photon.endf");
-    let mut text = Vec::new();
-    lzma_rs::xz_decompress(&mut &EVALUATION[..], &mut text).expect("fixture decompresses");
+    let text = yamc_test_cache::unxz(EVALUATION);
     std::fs::write(&path, text).expect("fixture is written");
 
     let dir = convert_neutron_transport(

@@ -32,8 +32,7 @@ pub fn fe56_with_covariance(tmp: &Path) -> Option<PathBuf> {
     }
 
     let evaluation = tmp.join("fe56.endf");
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &FE56_ENDF[..], &mut raw).expect("fixture decompresses");
+    let raw = yamc_test_cache::unxz(FE56_ENDF);
     std::fs::write(&evaluation, raw).expect("write evaluation");
     let material = endf::Material::from_file(&evaluation).expect("Fe56 parses");
     assert!(

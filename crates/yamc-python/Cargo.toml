@@ -6,9 +6,9 @@ name = "yamc-python"
 # crates.io, so its own number is unused; read the wheel's at runtime with
 # `importlib.metadata.version("yamc")`, not `CARGO_PKG_VERSION`.
 version = "0.21.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
-license = "MIT OR Apache-2.0"
+license.workspace = true
 description = "Python bindings for yamc"
 
 [lib]
@@ -32,11 +32,11 @@ required-features = ["stub-gen"]
 doc = false
 
 [dependencies]
-pyo3 = { version = "0.30", features = ["abi3-py310"] }
-pyo3-stub-gen = { version = "0.23.3", optional = true }
-rand = "0.10"
-rayon = "1.10"
-serde_json = "1.0"
+pyo3.workspace = true
+pyo3-stub-gen = { workspace = true, optional = true }
+rand.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
 png = "0.17"
 # HDF5 output for the VTK-HDF exporters (src/hdf5_writer.rs). Pure Rust, so the
 # wheel needs no HDF5 C library and still builds for Pyodide. `deflate` is left
@@ -45,11 +45,11 @@ png = "0.17"
 # is its release candidate; move to 0.49.0 once it is out.
 hdf5-pure = { version = "0.49.0-rc.1", default-features = false, features = ["std"] }
 # Reads the numpy arrays the exporters hand over without copying them.
-numpy = "0.30"
+numpy.workspace = true
 # Views those arrays as the little-endian bytes the HDF5 writer reads.
-bytemuck = "1"
-getrandom = { version = "0.3", features = ["wasm_js"] }
-getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+bytemuck.workspace = true
+getrandom.workspace = true
+getrandom_v04.workspace = true
 
 yamc = { path = "../yamc", features = ["download"] }
 yamc-nuclide = { path = "../yamc-nuclide", features = ["download"] }
@@ -114,7 +114,6 @@ mesh = ["yamc/mesh"]
 cad = ["mesh", "yamc/cad", "dep:yamm", "dep:springrep"]
 mpi = ["yamc/mpi"]
 gpu = ["yamc/gpu", "dep:yamc-gpu"]
-debug_xs = ["yamc/debug_xs"]
 debug_sampling = ["yamc/debug_sampling"]
 debug_runtime = ["yamc/debug_runtime"]
 debug_transmutation = ["yamc/debug_transmutation"]
@@ -130,6 +129,5 @@ debug_diagnostics = ["yamc/debug_diagnostics"]
 # which machete does not evaluate.
 ignored = ["getrandom", "getrandom_v04", "yamm"]
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true

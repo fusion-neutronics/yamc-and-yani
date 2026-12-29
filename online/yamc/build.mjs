@@ -10,7 +10,7 @@
 // wheel built from that pull request, so the examples move with the API. A
 // published page is built without it.
 //
-// Nothing here needs npm: the CodeMirror bundle is committed under vendor/.
+// Nothing here needs npm: the CodeMirror bundle is committed under ../vendor/.
 // The examples are read from examples/*.py, so each one is also a script that
 // runs as-is under `pip install yamc`.
 
@@ -20,7 +20,7 @@ import { pathToFileURL } from "node:url";
 import { latestRelease, pyodideVersion as readPyodideVersion, wheelVersion } from "../versions.mjs";
 
 const SRC = new URL("./src/", import.meta.url);
-const VENDOR = new URL("./vendor/", import.meta.url);
+const VENDOR = new URL("../vendor/", import.meta.url);
 const EXAMPLES = new URL("./examples/", import.meta.url);
 const DIST = new URL("./dist/", import.meta.url);
 
@@ -68,7 +68,7 @@ async function main() {
   await writeFile(new URL(".nojekyll", DIST), "");
 
   const config =
-    "// Written by build.mjs. Edit src/, vendor/ and examples/, not this file.\n" +
+    "// Written by build.mjs. Edit src/, ../vendor/ and examples/, not this file.\n" +
     `export const PYODIDE_VERSION = ${JSON.stringify(pyodideVersion)};\n` +
     `export const YAMC_CORE_VERSION = ${JSON.stringify(yamcCoreVersion)};\n` +
     "// A wheel beside the page to install instead of the PyPI release, or null.\n" +

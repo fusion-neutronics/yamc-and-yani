@@ -2,6 +2,7 @@
 //! to an isomer, so a rebuild can be checked for levels that changed route.
 
 use endf::Material;
+use yamc_test_cache::unxz_text;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -17,14 +18,8 @@ macro_rules! local_fixture {
     };
 }
 
-fn text(compressed: &[u8]) -> String {
-    let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut &compressed[..], &mut out).expect("fixture decompresses");
-    String::from_utf8(out).expect("fixture is UTF-8")
-}
-
 fn material(compressed: &[u8]) -> Material {
-    Material::from_str(&text(compressed)).expect("fixture parses")
+    Material::from_str(&unxz_text(compressed)).expect("fixture parses")
 }
 
 /// In115's evaluation gives isomer production for (n,n'), (n,2n) and (n,gamma).
@@ -186,7 +181,7 @@ fn a_zero_izap_is_named_by_mf8() {
 /// row, and no reaction product named from a zero ZA.
 #[test]
 fn a_zero_izap_mf8_does_not_name_is_skipped_with_its_reason() {
-    let tape = text(local_fixture!("n-013_Al_027_fendl-3.2d_trimmed.endf.xz"));
+    let tape = unxz_text(local_fixture!("n-013_Al_027_fendl-3.2d_trimmed.endf.xz"));
     let named = " 1.102400+4 4.722900+5          9          1          0       11291325 8107    3";
     assert!(
         tape.contains(named),

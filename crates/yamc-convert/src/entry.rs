@@ -588,9 +588,7 @@ mod tests {
     /// Na23 as on the tape, or with its MF=32 range rewritten as single-level
     /// Breit-Wigner (LRF=1), which `endf` does not read.
     fn na23(unsupported: bool) -> Material {
-        let mut raw = Vec::new();
-        lzma_rs::xz_decompress(&mut &NA23[..], &mut raw).expect("fixture decompresses");
-        let text = String::from_utf8(raw).expect("ASCII");
+        let text = yamc_test_cache::unxz_text(NA23);
         let mut out = String::new();
         let mut mf32_lines = 0;
         for line in text.lines() {
