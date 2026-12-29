@@ -380,15 +380,16 @@ fn install(tally: &Tally, sum: &[Vec<f64>], sum_sq: &[Vec<f64>], n: u64, agg: Ag
     tally.install_finalized(WelfordTallyStats {
         mean: sum.iter().map(|s| s / count).collect(),
         m2,
-        // The GPU keeps no per-bin higher moments, no covariance (refused
-        // before dispatch) and no replica weights (as is a data-uncertainty
-        // run).
+        // The GPU keeps no per-bin higher moments, no sums over a voxel's
+        // bins, no covariance (refused before dispatch) and no replica
+        // weights (as is a data-uncertainty run).
         m3: Vec::new(),
         m4: Vec::new(),
         n_histories: n,
         agg,
         score_pdf: ScorePdf::default(),
         comoment: None,
+        mesh_sums: None,
         replicas: None,
     });
 }

@@ -4,7 +4,7 @@ use yamc::geo::{BoundingBox, VoxelGrid};
 use yamc_source::source::{ParticleSource, Source};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::score::{FluxScore, HeatingScore, Score};
-use yamc_tallies::welford::{AggMoments, ScorePdf, WelfordTallyStats};
+use yamc_tallies::welford::WelfordWorkerState;
 use yamc_tallies::{CylindricalMesh, EnergyFilter, MeshFilter, RegularRectangularMesh, Tally};
 
 use super::*;
@@ -16,43 +16,29 @@ fn mesh() -> RegularRectangularMesh {
 
 /// A tally on [`mesh`] in two energy bins, of a score in every bin per
 /// history, `[score][energy][voxel]`.
-fn tally(scores: Vec<Score>, histories: &[&[f64]], covariance: bool) -> Tally {
+fn tally(scores: Vec<Score>, histories: &[&[f64]], summed: bool) -> Tally {
     let mut tally = Tally::new();
     tally.scores = scores;
     tally.filters = vec![
         Filter::Energy(EnergyFilter::new(vec![0.0, 1.0e6, 2.0e7])),
         Filter::Mesh(MeshFilter::new(mesh())),
     ];
-    let bins = tally.num_bins();
-    let count = histories.len() as f64;
-    let mean: Vec<f64> = (0..bins)
-        .map(|i| histories.iter().map(|h| h[i]).sum::<f64>() / count)
-        .collect();
-    let m2 = (0..bins)
-        .map(|i| histories.iter().map(|h| (h[i] - mean[i]).powi(2)).sum())
-        .collect();
-    let products = (0..bins)
-        .flat_map(|i| (i..bins).map(move |j| (i, j)))
-        .map(|(i, j)| histories.iter().map(|h| h[i] * h[j]).sum())
-        .collect();
-    tally.install_finalized(WelfordTallyStats {
-        mean,
-        m2,
-        m3: Vec::new(),
-        m4: Vec::new(),
-        n_histories: histories.len() as u64,
-        agg: AggMoments::ZERO,
-        score_pdf: ScorePdf::default(),
-        comoment: covariance.then_some(products),
-        replicas: None,
-    });
+    let axes = tally.mesh_sum_axes().filter(|_| summed);
+    let mut state = WelfordWorkerState::new(&[tally.num_bins()]).with_mesh_sums(&[axes]);
+    for history in histories {
+        for (bin, &score) in history.iter().enumerate() {
+            state.add_contribution(0, bin, score);
+        }
+        state.finish_history();
+    }
+    tally.install_finalized(state.finalize().per_tally.remove(0));
     tally
 }
 
-fn flux_tally(covariance: bool) -> Tally {
+fn flux_tally(summed: bool) -> Tally {
     // The two energies of the first voxel cancel, those of the second add.
     let histories: [&[f64]; 2] = [&[8.0, 0.0, 0.0, 0.0], &[0.0, 8.0, 8.0, 8.0]];
-    tally(vec![Score::Flux(FluxScore)], &histories, covariance)
+    tally(vec![Score::Flux(FluxScore)], &histories, summed)
 }
 
 /// Write a file and read its `VTKHDF` group.
@@ -108,13 +94,13 @@ fn a_sum_over_energy_has_the_error_of_the_correlated_sum() {
 }
 
 #[test]
-fn a_sum_over_energy_without_the_covariance_has_a_mean_only() {
+fn a_sum_whose_spread_was_not_recorded_has_a_mean_only() {
     let tally = flux_tally(false);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("sum.vtkhdf");
     let all = TallyArrays::default();
     let result = write_tally(&path, &tally, &all, true, 1.0, "cm");
-    assert!(matches!(result, Err(Error::Unsupported(m)) if m.contains("covariance")));
+    assert!(matches!(result, Err(Error::Unsupported(m)) if m.contains("GPU")));
     assert!(!path.exists());
 
     let mean = TallyArrays {
@@ -135,7 +121,7 @@ fn energy_bins_are_written_apart_with_their_edges() {
         sum_energy: false,
         ..TallyArrays::default()
     };
-    // The errors of single bins need no covariance.
+    // Single bins have errors of their own.
     let (_directory, file) =
         written(|path| write_tally(path, &flux_tally(false), &per_energy, false, -2.0, "cm"));
     close(&values(&file, "CellData/flux_E0_mean"), &[-8.0, -8.0]);

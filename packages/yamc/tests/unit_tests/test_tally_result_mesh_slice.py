@@ -80,55 +80,68 @@ def test_scaled_result_slices_in_its_units():
     np.testing.assert_allclose(scaled, plain * 1e10)
 
 
-def _spectrum(covariance, nx=1):
+def _spectrum(shape=(1, 1, 1), seed=1, particles=1000):
+    """The same flux with and without energy bins, scored by the same histories."""
     world = yamc.Sphere(radius=1, boundary="vacuum")
-    mesh = yamc.RegularRectangularMesh(lower_left=(-2, -2, -2), upper_right=(2, 2, 2), shape=(nx, 1, 1))
-    tally = yamc.Tally(name="flux", scores=["flux"], mesh=mesh, energy_bins=[0, 2e5, 4e5], covariance=covariance)
+    mesh = yamc.RegularRectangularMesh(lower_left=(-2, -2, -2), upper_right=(2, 2, 2), shape=shape)
+    tallies = [
+        yamc.Tally(name="spectrum", scores=["flux"], mesh=mesh, energy_bins=[0, 2e5, 4e5]),
+        yamc.Tally(name="total", scores=["flux"], mesh=mesh),
+    ]
     source = yamc.NeutronSource(energy=yamc.sources.Discrete([1e5, 3e5], [1, 1]))
     model = yamc.Model(geometry=yamc.Geometry([yamc.Cell(region=world.below)]),
-                       tallies=[tally], source=source, verbose=[])
-    return tally, model.simulate_transport(total_particles=1000, seed=1, threads=1)[tally]
+                       tallies=tallies, source=source, verbose=[])
+    return tallies[0], model.simulate_transport(total_particles=particles, seed=seed)
 
 
-def test_summed_slices_preserve_energy_bin_anticorrelation():
-    tally, result = _spectrum(True)
-    for source in (tally, result):
+def _assert_sums_match_the_total(results):
+    for value in ("standard_deviation", "relative_error"):
+        total = np.array(results["total"].extract_mesh_slice(value=value))
+        summed = np.array(results["spectrum"].extract_mesh_slice(value=value))
+        assert total.max() > 0
+        np.testing.assert_allclose(summed, total, rtol=1e-9)
+
+
+def test_a_constant_path_has_no_error_once_its_energies_are_summed():
+    tally, results = _spectrum()
+    for source in (tally, results[tally]):
         for value in ("standard_deviation", "relative_error"):
             assert source.extract_mesh_slice(value=value).values[0][0] == pytest.approx(0, abs=1e-14)
-
-
-def test_scaled_voxel_errors_include_cross_energy_covariance():
-    _, result = _spectrum(True, nx=2)
-    scaled = result.with_source_strength(1e10).to("1/(cm2 s)")
-    cov = np.array(scaled.covariance).reshape(2, 2, 2, 2)
-    std = np.sqrt(np.diag(cov.sum(axis=(0, 2))))
-    mean = np.array(scaled.mean).reshape(2, 2).sum(axis=0)
-    np.testing.assert_allclose(scaled.extract_mesh_slice(value="standard_deviation").values[0], std)
-    np.testing.assert_allclose(scaled.extract_mesh_slice(value="relative_error").values[0], std / mean)
-
-
-def test_summed_mesh_errors_without_covariance_are_not_implemented(tmp_path):
-    tally, result = _spectrum(False)
-    for source in (tally, result):
-        with pytest.raises(NotImplementedError, match="covariance"):
-            source.extract_mesh_slice(value="relative_error")
-        with pytest.raises(NotImplementedError, match="covariance"):
-            source.to_vtkhdf(tmp_path / "errors.vtkhdf")
-        assert source.extract_mesh_slice().values[0][0] == pytest.approx(1)
         single = source.extract_mesh_slice(energy_index=1, value="standard_deviation")
-        assert single.values[0][0] == source.standard_deviation[1]
+        assert single.values[0][0] == source.standard_deviation[1] > 0
 
 
-def test_summed_vtkhdf_keeps_the_uncertainty_of_the_total(tmp_path):
+def test_the_error_of_a_sum_over_energy_is_that_of_a_tally_without_energy_bins(tmp_path):
+    """Scaled, pooled, and saved and reloaded, on more bins than a covariance may have."""
+    shape = (12, 12, 12)
+    _, first = _spectrum(shape)
+    _, second = _spectrum(shape, seed=2, particles=1500)
+    _assert_sums_match_the_total(first)
+    scaled = first.with_source_strength(1e10)
+    _assert_sums_match_the_total({n: scaled[n].to("1/(cm2 s)") for n in ("spectrum", "total")})
+    path = tmp_path / "first.arrow"
+    first.to_arrow(path)
+    loaded = yamc.TransportResults.from_arrow(path)
+    _assert_sums_match_the_total(loaded)
+    pooled = yamc.combine_results([loaded, second])
+    _assert_sums_match_the_total(pooled)
+    np.testing.assert_array_equal(
+        loaded["spectrum"].extract_mesh_slice(value="standard_deviation"),
+        first["spectrum"].extract_mesh_slice(value="standard_deviation"),
+    )
+
+
+def test_a_summed_vtkhdf_has_the_error_of_the_total(tmp_path):
     h5py = pytest.importorskip("h5py")
-    _, result = _spectrum(True)
-    path = tmp_path / "spectrum.vtkhdf"
-    result.to_vtkhdf(path)
-    with h5py.File(path) as f:
-        data = f["VTKHDF/CellData"]
-        assert data["flux_mean"][()].item() == pytest.approx(1)
-        for field in ("standard_deviation", "relative_error"):
-            assert data[f"flux_{field}"][()].item() == pytest.approx(0, abs=1e-14)
+    _, results = _spectrum((4, 4, 4))
+    arrays = []
+    for name in ("spectrum", "total"):
+        path = tmp_path / f"{name}.vtkhdf"
+        results[name].to_vtkhdf(path)
+        with h5py.File(path) as f:
+            arrays.append({k: v[()] for k, v in f["VTKHDF/CellData"].items()})
+    for field in ("mean", "standard_deviation", "relative_error"):
+        np.testing.assert_allclose(arrays[0][f"flux_{field}"], arrays[1][f"flux_{field}"], rtol=1e-9)
 
 
 def test_bad_arguments_raise():

@@ -796,11 +796,17 @@ $$
 
 for up to 2048 bins.
 
+A mesh tally with several energy or parent-nuclide bins follows, in each voxel,
+the per-history sum over energy, over parents and over both beside the bins
+themselves, with the same recurrence. The error of a summed map is therefore
+exact, at a cost that grows with the number of voxels rather than with the
+square of the number of bins.
+
 ### Combining runs
 
 Separate runs of the same model can be combined exactly: the means, $M_2$,
-higher moments, covariance products and score distributions are merged with
-the same pairwise update. Runs are refused if they could share random number
+higher moments, voxel sums, covariance products and score distributions are
+merged with the same pairwise update. Runs are refused if they could share random number
 streams, if the model, data library or tally definitions differ, if they read
 different published releases of one library (each run records its releases in
 ``runs[i]["data_releases"]``), or if they came from the GPU.

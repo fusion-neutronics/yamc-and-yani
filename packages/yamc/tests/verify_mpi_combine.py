@@ -36,6 +36,11 @@ def build_model():
                    particle="neutron"),
         yamc.Tally(scores=["absorption"], name="absorption", cells=cell,
                    particle="neutron"),
+        yamc.Tally(scores=["flux"], name="spectrum", particle="neutron",
+                   mesh=yamc.RegularRectangularMesh(
+                       lower_left=(-10, -10, -10), upper_right=(10, 10, 10),
+                       shape=(2, 2, 2)),
+                   energy_bins=[0.0, 5.0e5, 2.0e6]),
     ]
     model = yamc.Model(
         geometry=geometry,

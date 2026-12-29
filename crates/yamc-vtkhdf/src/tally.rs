@@ -150,8 +150,7 @@ struct Values<'a> {
 impl Values<'_> {
     /// Mean and, `with_errors`, standard deviation per mesh bin of `score`,
     /// over every parent nuclide or energy bin where `parent` or `energy` is
-    /// `None`. Bins scored by the same histories are correlated, so the error
-    /// of a sum needs the recorded covariance.
+    /// `None`.
     fn over_mesh(
         &self,
         score: usize,
@@ -181,7 +180,7 @@ impl Values<'_> {
                 self.tally
                     .mesh_sum_errors(self.result, score, parent, energy)
                     .map_err(|message| {
-                        if message == yamc_tallies::tally::MISSING_MESH_COVARIANCE {
+                        if message == yamc_tallies::tally::MISSING_MESH_SUMS {
                             Error::Unsupported(message)
                         } else {
                             Error::Invalid(message)
