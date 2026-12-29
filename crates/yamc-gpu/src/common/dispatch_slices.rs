@@ -24,6 +24,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+#[cfg(not(target_os = "macos"))]
+use super::launch::Buffer;
+
 /// Wall time each dispatch aims for, half the strictest watchdog (Windows'
 /// 2 s TDR).
 ///
@@ -357,38 +360,41 @@ impl PausedLayout {
 
 /// The paused histories' state on the device.
 #[cfg(not(target_os = "macos"))]
-pub struct PausedState {
-    pub f64s: cubecl::server::Handle,
-    pub u32s: cubecl::server::Handle,
+pub(crate) struct PausedState {
+    pub(crate) f64s: Buffer,
+    pub(crate) u32s: Buffer,
 }
 
 #[cfg(not(target_os = "macos"))]
 impl PausedState {
     /// Room for `threads` paused histories of `layout`.
-    pub fn new(client: &crate::Client, layout: &PausedLayout, threads: usize) -> Self {
+    pub(crate) fn new(client: &crate::Client, layout: &PausedLayout, threads: usize) -> Self {
         PausedState {
-            f64s: client.empty((threads * layout.f64s).max(1) * std::mem::size_of::<f64>()),
-            u32s: client.empty((threads * layout.u32s).max(1) * std::mem::size_of::<u32>()),
+            f64s: Buffer::uninit::<f64>(client, threads * layout.f64s),
+            u32s: Buffer::uninit::<u32>(client, threads * layout.u32s),
         }
     }
 
     /// Give `relay`'s idle threads the split copies that wait in this state,
     /// when enough of them stand idle (see [`Relay::share`]).
-    pub fn share(&mut self, client: &crate::Client, layout: &PausedLayout, relay: &mut Relay) {
+    pub(crate) fn share(
+        &mut self,
+        client: &crate::Client,
+        layout: &PausedLayout,
+        relay: &mut Relay,
+    ) {
         if !relay.wants_share() {
             return;
         }
-        let mut ints =
-            bytemuck::cast_slice::<u8, u32>(&client.read_one(self.u32s.clone()).unwrap()).to_vec();
+        let mut ints: Vec<u32> = self.u32s.read(client);
         let moves = relay.share(layout, &mut ints);
         if moves.is_empty() {
             return;
         }
-        let mut floats =
-            bytemuck::cast_slice::<u8, f64>(&client.read_one(self.f64s.clone()).unwrap()).to_vec();
+        let mut floats: Vec<f64> = self.f64s.read(client);
         layout.copy_f64s(&moves, &mut floats);
-        self.u32s = client.create_from_slice(bytemuck::cast_slice(&ints));
-        self.f64s = client.create_from_slice(bytemuck::cast_slice(&floats));
+        self.u32s = Buffer::of(client, &ints);
+        self.f64s = Buffer::of(client, &floats);
     }
 }
 

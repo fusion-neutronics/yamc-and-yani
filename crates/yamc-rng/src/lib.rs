@@ -73,8 +73,8 @@ pub fn fold_base_seed(base_seed: u64) -> u32 {
 ///
 /// * the CPU transport loop, in `yamc::model`'s per-particle fold; and
 /// * the GPU `seeds` buffer, built host-side in `yamc::gpu::translate`
-///   (`sample_initial_particles_for_batch` / `_for_chunk`) and consumed by the
-///   cubecl kernel as `expand_seed(seeds[i])`.
+///   (`sample_initial_particles_for_chunk`) and consumed by the cubecl kernel as
+///   `expand_seed(seeds[i])`.
 ///
 /// Both call this function, so the two backends cannot drift and the
 /// matched-stream per-history bit-identity holds by construction.

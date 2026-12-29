@@ -4,7 +4,7 @@
 //! `tally_out` u64 buffer; each tally's slot range, cell-binning,
 //! energy-binning, and score-kind discriminant are packed into the
 //! six side buffers below. Building the pack is one-shot host-side
-//! work in `yamc::gpu::dispatch::run_on_gpu`; the kernel just
+//! work in `yamc::gpu::tallies`; the kernel just
 //! consumes it.
 //!
 //! # Layout
@@ -1055,7 +1055,7 @@ fn cyl_bracket(grid: &[f64], v: f64) -> Option<usize> {
 /// Parsed view over a packed cylindrical-mesh descriptor. The descriptor is the
 /// header `[origin[3], nr, nphi, nz, full_phi]` ([`MESH_CYL_HEADER`] words) then
 /// the four grids `r_grid[nr+1]`, `r_grid_sq[nr+1]`, `phi_grid[nphi+1]`,
-/// `z_grid[nz+1]` in that order (built by `yamc::gpu::dispatch::build_mesh_descriptor`).
+/// `z_grid[nz+1]` in that order (built by `yamc::gpu::tallies`).
 struct CylMeshView<'a> {
     origin: [f64; 3],
     r_grid: &'a [f64],

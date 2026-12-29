@@ -1,7 +1,7 @@
 //! The GPU must weight the analog photon-heat deposit by the
 //! energy function, exactly as the CPU does.
 //!
-//! The analog photon-heat block in `crates/yamc-gpu/src/photon/transport.rs`
+//! The analog photon-heat block in `crates/yamc-gpu/src/photon/transport/kernel.rs`
 //! (search `ef_in_range_h`) must apply an energy function as a weight, not as a
 //! GATE only. A gate on both backends would make them agree on the wrong
 //! answer; this pins that they agree on the right one.
@@ -16,8 +16,8 @@
 //! and to GPU/CPU transport noise.
 //!
 //! Which accumulation path this covers: a tallied model with no mesh selects
-//! `TallyVarianceMode::PerHistory` (`crates/yamc/src/gpu/dispatch.rs:1992`), so
-//! this exercises the per-history branch, which accumulates the raw f64 deposit
+//! `TallyVarianceMode::PerHistory` (`run_photon` in
+//! `crates/yamc/src/gpu/launch.rs`), so this exercises the per-history branch, which accumulates the raw f64 deposit
 //! rather than the fixed-point `bits_h`. That is the path most likely to be
 //! missed, because weighting only the fixed-point value would leave it silently
 //! unweighted. The kernel applies the weight once, to `heat_scored_h`, which both

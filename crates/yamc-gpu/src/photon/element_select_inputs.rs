@@ -44,7 +44,7 @@
 ///
 /// This struct lives OUTSIDE the macOS-gated `transport` module (like
 /// `neutron::nuclide_select_inputs`) because the always-compiled
-/// `translate_photon.rs` / `dispatch.rs` reference it. A plain input struct
+/// `yamc::gpu::translate_photon` references it. A plain input struct
 /// inside the gated kernel module would break the macOS wheel / MPI builds.
 #[derive(Debug, Clone, Default)]
 pub struct PhotonElementSelectInputs {
