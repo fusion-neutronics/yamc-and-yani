@@ -7,12 +7,14 @@
 //! 2. **Edge swap**: 2-to-3 flips to improve quality
 //!
 //! Before and after, flat tets (no volume) are flipped out of the mesh with
-//! their neighbours, so dropping them does not leave holes.
+//! their neighbours, so dropping them does not leave holes. Last, the slivers
+//! are taken out ([`slivers`]).
 //!
 //! Each operation is LOCAL and preserves mesh validity (no overlaps, no gaps).
 use super::dethash::{HashMap, HashSet};
 use super::optimize;
 use super::predicates3d::{self, dist_sq_3d, orient_3d};
+use super::slivers;
 use smallvec::SmallVec;
 
 // ── Adjacency data structure ─────────────────────────────────────────────
@@ -30,15 +32,15 @@ pub struct TetMesh {
     /// the fill exact to 6.7e-15 before this pass and 9.8e-3 after it.
     pinned: Vec<bool>,
     /// vertex → list of tet indices containing that vertex
-    vert_tets: Vec<Vec<usize>>,
+    pub(super) vert_tets: Vec<Vec<usize>>,
     /// sorted face → tet indices sharing that face (max 2)
-    face_tets: HashMap<[usize; 3], SmallVec<[usize; 2]>>,
+    pub(super) face_tets: HashMap<[usize; 3], SmallVec<[usize; 2]>>,
     /// Bitmap of dead (tombstone) tets - avoids retain+reindex.
-    is_dead: Vec<bool>,
+    pub(super) is_dead: Vec<bool>,
 }
 
 #[inline]
-fn sorted_face(mut a: usize, mut b: usize, mut c: usize) -> [usize; 3] {
+pub(super) fn sorted_face(mut a: usize, mut b: usize, mut c: usize) -> [usize; 3] {
     if a > b {
         std::mem::swap(&mut a, &mut b);
     }
@@ -51,7 +53,7 @@ fn sorted_face(mut a: usize, mut b: usize, mut c: usize) -> [usize; 3] {
     [a, b, c]
 }
 
-fn tet_faces(t: &[usize; 4]) -> [[usize; 3]; 4] {
+pub(super) fn tet_faces(t: &[usize; 4]) -> [[usize; 3]; 4] {
     [
         sorted_face(t[1], t[2], t[3]),
         sorted_face(t[0], t[2], t[3]),
@@ -186,7 +188,7 @@ impl TetMesh {
 
     /// Mark a tet dead and take it out of `face_tets`, so adjacency stays
     /// exact through a sequence of flips.
-    fn kill_tet_and_faces(&mut self, ti: usize) {
+    pub(super) fn kill_tet_and_faces(&mut self, ti: usize) {
         self.is_dead[ti] = true;
         for f in tet_faces(&self.tets[ti]) {
             if let Some(v) = self.face_tets.get_mut(&f) {
@@ -198,8 +200,15 @@ impl TetMesh {
         }
     }
 
+    /// Append a vertex inside the mesh.
+    pub(super) fn push_vertex(&mut self, at: [f64; 3]) {
+        self.vertices.push(at);
+        self.pinned.push(false);
+        self.ensure_vert_tets();
+    }
+
     /// [`Self::push_tet`], registering the tet in `face_tets` too.
-    fn push_tet_and_faces(&mut self, t: [usize; 4]) -> usize {
+    pub(super) fn push_tet_and_faces(&mut self, t: [usize; 4]) -> usize {
         let ti = self.push_tet(t);
         for f in tet_faces(&t) {
             self.face_tets.entry(f).or_default().push(ti);
@@ -207,7 +216,7 @@ impl TetMesh {
         ti
     }
 
-    fn orient(&self, t: [usize; 4]) -> f64 {
+    pub(super) fn orient(&self, t: [usize; 4]) -> f64 {
         orient_3d(
             self.vertices[t[0]],
             self.vertices[t[1]],
@@ -217,7 +226,7 @@ impl TetMesh {
     }
 
     /// Compact dead tets and rebuild adjacency.
-    fn compact_and_rebuild(&mut self) {
+    pub(super) fn compact_and_rebuild(&mut self) {
         if self.is_dead.iter().any(|&d| d) {
             let mut write = 0;
             for read in 0..self.tets.len() {
@@ -736,9 +745,7 @@ fn remesh_flat_cluster(
                 mesh.kill_tet_and_faces(k);
             }
             let centre = point.map(|x| {
-                mesh.vertices.push(x);
-                mesh.pinned.push(false);
-                mesh.ensure_vert_tets();
+                mesh.push_vertex(x);
                 mesh.vertices.len() - 1
             });
             for mut t in new {
@@ -1004,7 +1011,6 @@ pub fn improve_mesh(
     pinned: Option<&[bool]>,
 ) {
     let split_threshold = target_edge_length * SPLIT_FACTOR;
-    let _collapse_threshold = target_edge_length * 0.4;
     // Boundary stays fixed: edge splits use the linear midpoint, so the input
     // surface triangulation (the authoritative DAGMC surface) is never moved.
     let _ = boundary_vertices;
@@ -1046,27 +1052,20 @@ pub fn improve_mesh(
         }
     }
 
-    // Smoothing disabled - causes volume loss near boundary
-
     let flats_out = remove_flat_tets(&mut mesh, &surface);
     if flats_in + flats_out > 0 {
         crate::progress!("    [improve] removed {flats_in} + {flats_out} flat tets by flips");
     }
 
-    // Fix orientation after all operations
-    for t in &mut mesh.tets {
-        let vol = predicates3d::tet_volume(
-            mesh.vertices[t[0]],
-            mesh.vertices[t[1]],
-            mesh.vertices[t[2]],
-            mesh.vertices[t[3]],
-        );
-        if vol < 0.0 {
-            t.swap(2, 3);
+    slivers::remove_slivers(&mut mesh, &surface, split_threshold);
+
+    for t in 0..mesh.tets.len() {
+        if mesh.orient(mesh.tets[t]) < 0.0 {
+            mesh.tets[t].swap(2, 3);
         }
     }
 
-    // Drop the degenerate tets `remove_flat_tets` could not flip away.
+    // Drop the degenerate tets that are left.
     // Threshold 1e-12 ABSOLUTE - the quality bar the zoo asserts (and far
     // below any real tet: the smallest legitimate elements are
     // ~(0.1·target)³). A dropped tet leaves a hole: its faces bound the mesh
@@ -1084,8 +1083,18 @@ pub fn improve_mesh(
             > 1e-12
     });
 
-    *vertices = mesh.vertices;
-    *tets = mesh.tets;
+    // Collapses leave vertices no tet has. The boundary's stay all the same.
+    let mut used = vec![false; mesh.vertices.len()];
+    used[..n_boundary].fill(true);
+    mesh.tets.iter().flatten().for_each(|&v| used[v] = true);
+    let mut index = vec![0; used.len()];
+    for v in 0..used.len() {
+        if used[v] {
+            index[v] = vertices.len();
+            vertices.push(mesh.vertices[v]);
+        }
+    }
+    *tets = mesh.tets.iter().map(|t| t.map(|v| index[v])).collect();
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────

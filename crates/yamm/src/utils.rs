@@ -417,11 +417,17 @@ pub(crate) fn delaunay_flip_coplanar(
 
 /// Refine a triangle mesh with a limit per triangle.
 ///
-/// An edge is split near its middle (45-55% along it) while it is longer than the smallest
-/// limit of the triangles sharing it, so an edge two triangles share splits
-/// the same way for both. Each piece keeps its parent's limit. An infinite
-/// limit leaves a triangle alone unless a neighbour splits a shared edge.
-/// The input vertices keep their indices and new ones follow them.
+/// Edges are split near their middle (45-55% along) while longer than the
+/// smallest limit of the triangles sharing them, so an edge two triangles
+/// share splits the same way for both. Each piece keeps its parent's limit. An
+/// infinite limit leaves a triangle alone unless a neighbour splits a shared
+/// edge. The input vertices keep their indices and new ones follow them.
+///
+/// The edges between flat facets go first, then each facet is made Delaunay in
+/// its plane, and only then are edges inside it split, the longest first and
+/// Delaunay again after each round. Splitting them all at once keeps the small
+/// angles of a long, thin triangle, and makes several times the triangles: the
+/// strips of a cylinder's side need no points between their long edges.
 ///
 /// Returns `(vertices, triangles, parent)`, `parent` giving the input
 /// triangle each output triangle came from.
@@ -440,51 +446,178 @@ pub fn refine_surface_to_edge_lengths(
     let mut verts = vertices.to_vec();
     let mut tris = triangles.to_vec();
     let mut parent: Vec<usize> = (0..tris.len()).collect();
-    let edges =
-        |t: [usize; 3]| (0..3).map(move |i| (t[i].min(t[(i + 1) % 3]), t[i].max(t[(i + 1) % 3])));
+    let facet = flat_facets(vertices, triangles, groups);
+    let no_limit = vec![f64::INFINITY; triangles.len()];
+    let too_long = |verts: &[[f64; 3]], e: &SurfaceEdge| e.length_sq(verts) > e.limit.powi(2);
+
     loop {
-        let mut limit: HashMap<(usize, usize), f64> = HashMap::new();
-        for (t, &p) in tris.iter().zip(&parent) {
-            for e in edges(*t) {
-                let l = max_edge_lengths[p];
-                limit.entry(e).and_modify(|x| *x = x.min(l)).or_insert(l);
-            }
+        let long: Vec<(usize, usize)> = surface_edges(&tris, &parent, max_edge_lengths)
+            .iter()
+            .filter(|e| !e.inside(&parent, &facet) && too_long(&verts, e))
+            .map(|e| e.ends)
+            .collect();
+        if long.is_empty() {
+            break;
         }
-        // Midpoints are numbered in triangle order, so the result does not
-        // depend on hash order.
-        let mut splits: HashMap<(usize, usize), usize> = HashMap::new();
-        for t in &tris {
-            for e in edges(*t) {
-                let (va, vb) = (verts[e.0], verts[e.1]);
-                let d2: f64 = (0..3).map(|i| (va[i] - vb[i]).powi(2)).sum();
-                if !splits.contains_key(&e) && d2 > limit[&e].powi(2) {
-                    splits.insert(e, verts.len());
-                    verts.push(split_point(va, vb));
+        split_edges(&mut verts, &mut tris, &mut parent, &long);
+    }
+    if tris.len() > triangles.len() {
+        delaunay_flip_coplanar(&verts, &mut tris, &mut parent, &facet, triangles, &no_limit);
+    }
+
+    // What is left lies inside facets, so each is refined on its own.
+    let mut refine: Vec<usize> = surface_edges(&tris, &parent, max_edge_lengths)
+        .iter()
+        .filter(|e| too_long(&verts, e))
+        .map(|e| facet[parent[e.on[0]]])
+        .collect();
+    refine.sort_unstable();
+    refine.dedup();
+    let mut pieces: Vec<(Vec<[usize; 3]>, Vec<usize>)> = vec![Default::default(); refine.len()];
+    let mut rest: (Vec<[usize; 3]>, Vec<usize>) = Default::default();
+    for (&t, &p) in tris.iter().zip(&parent) {
+        let to = match refine.binary_search(&facet[p]) {
+            Ok(i) => &mut pieces[i],
+            Err(_) => &mut rest,
+        };
+        to.0.push(t);
+        to.1.push(p);
+    }
+    for (mut tris, mut parent) in pieces {
+        loop {
+            let edges = surface_edges(&tris, &parent, max_edge_lengths);
+            // The longest edge of each triangle; an edge that is so for both
+            // of its triangles is split, which some edge always is.
+            let mut longest = vec![(0.0, (0, 0)); tris.len()];
+            for e in &edges {
+                let of = (e.length_sq(&verts), e.ends);
+                for &t in &e.on {
+                    if of > longest[t] {
+                        longest[t] = of;
+                    }
                 }
             }
-        }
-        if splits.is_empty() {
-            if tris.len() > triangles.len() {
-                delaunay_flip_coplanar(
-                    &verts,
-                    &mut tris,
-                    &mut parent,
-                    groups,
-                    triangles,
-                    max_edge_lengths,
-                );
+            let long: Vec<(usize, usize)> = edges
+                .iter()
+                .filter(|e| too_long(&verts, e) && e.on.iter().all(|&t| longest[t].1 == e.ends))
+                .map(|e| e.ends)
+                .collect();
+            if long.is_empty() {
+                break;
             }
-            return (verts, tris, parent);
+            split_edges(&mut verts, &mut tris, &mut parent, &long);
+            delaunay_flip_coplanar(&verts, &mut tris, &mut parent, &facet, triangles, &no_limit);
         }
-        let mut new_tris = Vec::with_capacity(tris.len() * 2);
-        let mut new_parent = Vec::with_capacity(tris.len() * 2);
-        for (t, &p) in tris.iter().zip(&parent) {
-            let n = bisect_triangle(t, |e| splits.get(&e).copied(), &verts, &mut new_tris);
-            new_parent.extend(std::iter::repeat_n(p, n));
-        }
-        tris = new_tris;
-        parent = new_parent;
+        rest.0.append(&mut tris);
+        rest.1.append(&mut parent);
     }
+    (verts, rest.0, rest.1)
+}
+
+/// An edge of a surface, the triangles on it, and the smallest of their limits.
+struct SurfaceEdge {
+    ends: (usize, usize),
+    on: SmallVec<[usize; 2]>,
+    limit: f64,
+}
+
+impl SurfaceEdge {
+    fn length_sq(&self, verts: &[[f64; 3]]) -> f64 {
+        let (a, b) = (verts[self.ends.0], verts[self.ends.1]);
+        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+    }
+
+    /// Whether the edge lies inside a flat facet, given each input triangle's.
+    fn inside(&self, parent: &[usize], facet: &[usize]) -> bool {
+        matches!(self.on[..], [i, j] if facet[parent[i]] == facet[parent[j]])
+    }
+}
+
+/// The edges of `tris`, in the order of their ends.
+fn surface_edges(tris: &[[usize; 3]], parent: &[usize], limits: &[f64]) -> Vec<SurfaceEdge> {
+    let mut sides: Vec<((usize, usize), usize)> = tris
+        .iter()
+        .enumerate()
+        .flat_map(|(i, t)| {
+            (0..3).map(move |k| {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                ((a.min(b), a.max(b)), i)
+            })
+        })
+        .collect();
+    sides.sort_unstable();
+    sides
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(|c| SurfaceEdge {
+            ends: c[0].0,
+            on: c.iter().map(|s| s.1).collect(),
+            limit: c
+                .iter()
+                .map(|s| limits[parent[s.1]])
+                .fold(f64::INFINITY, f64::min),
+        })
+        .collect()
+}
+
+/// Split each of `edges` at its [`split_point`], and the triangles on them.
+fn split_edges(
+    verts: &mut Vec<[f64; 3]>,
+    tris: &mut Vec<[usize; 3]>,
+    parent: &mut Vec<usize>,
+    edges: &[(usize, usize)],
+) {
+    let mut middle: HashMap<(usize, usize), usize> = HashMap::with_capacity(edges.len());
+    for &(a, b) in edges {
+        middle.insert((a, b), verts.len());
+        verts.push(split_point(verts[a], verts[b]));
+    }
+    let mut pieces = Vec::with_capacity(tris.len() + 2 * edges.len());
+    let mut pieces_parent = Vec::with_capacity(pieces.capacity());
+    for (t, &p) in tris.iter().zip(parent.iter()) {
+        let n = bisect_triangle(t, |e| middle.get(&e).copied(), verts, &mut pieces);
+        pieces_parent.extend(std::iter::repeat_n(p, n));
+    }
+    (*tris, *parent) = (pieces, pieces_parent);
+}
+
+/// The flat facet of each triangle, named by its first triangle: those joined
+/// through edges only two triangles share, in one plane and of one group.
+fn flat_facets(verts: &[[f64; 3]], tris: &[[usize; 3]], groups: &[usize]) -> Vec<usize> {
+    let parent: Vec<usize> = (0..tris.len()).collect();
+    let mut facet = parent.clone();
+    fn root(facet: &mut [usize], mut t: usize) -> usize {
+        while facet[t] != t {
+            facet[t] = facet[facet[t]];
+            t = facet[t];
+        }
+        t
+    }
+    for e in surface_edges(tris, &parent, &vec![f64::INFINITY; tris.len()]) {
+        if let [i, j] = e.on[..]
+            && groups[i] == groups[j]
+            && coplanar(verts, tris[i], tris[j])
+        {
+            let (a, b) = (root(&mut facet, i), root(&mut facet, j));
+            facet[a.max(b)] = a.min(b);
+        }
+    }
+    (0..tris.len()).map(|t| root(&mut facet, t)).collect()
+}
+
+/// Whether two triangles sharing an edge lie in one plane, to round-off.
+pub(crate) fn coplanar(verts: &[[f64; 3]], s: [usize; 3], t: [usize; 3]) -> bool {
+    let Some(&d) = t.iter().find(|v| !s.contains(v)) else {
+        return true;
+    };
+    let [a, b, c] = s.map(|v| verts[v]);
+    let [u, v, w] = [b, c, verts[d]].map(|p| [0, 1, 2].map(|k| p[k] - a[k]));
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    dot(n, w).abs() <= 1e-10 * (dot(n, n) * dot(w, w)).sqrt()
 }
 
 // ----------------------------- Tests -----------------------------
@@ -492,6 +625,37 @@ pub fn refine_surface_to_edge_lengths(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long, thin strip, as on the side of a cylinder: splitting its long
+    /// edges leaves no thin triangle, and no point off them.
+    #[test]
+    fn a_strip_is_refined_along_its_length() {
+        let v = [
+            [0.0; 3],
+            [10.0, 0.0, 0.0],
+            [10.0, 0.5, 0.0],
+            [0.0, 0.5, 0.0],
+        ];
+        let (verts, tris, parent) =
+            refine_surface_to_edge_lengths(&v, &[[0, 1, 2], [0, 2, 3]], &[1.0; 2], &[0; 2]);
+        assert_eq!(verts[..4], v);
+        assert!(verts.iter().all(|p| p[1] == 0.0 || p[1] == 0.5));
+        assert!(parent.iter().all(|&p| p < 2));
+        assert!((30..=36).contains(&tris.len()), "{}", tris.len());
+        let (mut area, mut least) = (0.0, 180.0f64);
+        for t in &tris {
+            let [a, b, c] = t.map(|i| verts[i]);
+            let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            assert!(twice > 0.0, "{t:?} is turned over");
+            area += twice / 2.0;
+            for (p, q, r) in [(a, b, c), (b, c, a), (c, a, b)] {
+                let angle = |s: [f64; 3]| (s[1] - p[1]).atan2(s[0] - p[0]).to_degrees();
+                least = least.min((angle(r) - angle(q)).rem_euclid(360.0));
+            }
+        }
+        assert!((area - 5.0).abs() < 1e-12, "{area}");
+        assert!(least > 25.0, "{least}");
+    }
 
     /// Build a unit cube mesh (12 triangles, outward normals) for testing.
     fn unit_cube() -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {

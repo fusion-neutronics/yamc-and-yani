@@ -58,31 +58,6 @@ pub(super) fn localise(tris: &[[usize; 3]], own: &[usize]) -> (Vec<usize>, Vec<[
     (used, local)
 }
 
-/// How far the surface is refined for one solid. Mesh improvement copes with
-/// most coarse surfaces, and refining every solid's costs some that were fine.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Level {
-    /// Only its coarse triangles are split ([`refine_boundary`]).
-    Coarse,
-    /// All its long edges are split. Segments the carve fails to recover are
-    /// mostly long, thin triangles (the sides of a cylinder, meshed as slivers
-    /// its whole length), which the first level leaves alone.
-    LongEdges,
-    /// It is split until a Delaunay mesh contains it, which leaves nothing to
-    /// recover.
-    Conforming,
-}
-
-impl Level {
-    fn next(self) -> Option<Self> {
-        match self {
-            Level::Coarse => Some(Level::LongEdges),
-            Level::LongEdges => Some(Level::Conforming),
-            Level::Conforming => None,
-        }
-    }
-}
-
 /// One solid meshed over its surface: `boundary ++ interior` points.
 #[derive(Clone)]
 struct Mesh {
@@ -106,23 +81,8 @@ struct Refined {
 struct Attempt {
     vertices: Vec<[f64; 3]>,
     triangles: Vec<[usize; 3]>,
-    carve: Carve,
+    conforming: bool,
     mesh: Option<Mesh>,
-}
-
-/// How a solid's tets are cut from the Delaunay mesh of its points.
-///
-/// The clip leaves out flat tets that lie on a facet, and so can present its
-/// other diagonal, which the solid beyond it does not share. The carve keeps
-/// every triangle, which the clip is only better than where it fails.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Carve {
-    /// If the clip's result is inexact.
-    IfNeeded,
-    /// Before trying the clip.
-    First,
-    /// Only, from points that leave the surface's triangles whole.
-    Only,
 }
 
 /// Solids to mesh over one shared surface.
@@ -135,16 +95,14 @@ struct Shared<'a> {
     solids: Vec<(&'a [usize], f64)>,
     /// Which of the solids each triangle bounds.
     bounds: Vec<Vec<usize>>,
-    level: Vec<Level>,
-    /// Triangles whose long edges are split whatever their solids' level, and
-    /// the share of their target edge length they are split to.
-    split: Vec<Option<f64>>,
+    /// The solids whose surface is split until a Delaunay mesh contains it,
+    /// which leaves nothing to recover: those that cannot be meshed otherwise.
+    conforming: Vec<bool>,
+    /// The share of its target edge length each triangle is split to.
+    split: Vec<f64>,
     /// Whether the triangles that did not match have been split finer. Once
     /// is often enough, and more adds more tets than conforming does.
     finer: bool,
-    /// Solids whose tets have to present the triangles of a shared surface as
-    /// they are, not another way of cutting its flat parts.
-    exact: Vec<bool>,
     attempts: Vec<Option<Attempt>>,
     /// Why each solid was first refused.
     refused: Vec<Option<MesherError>>,
@@ -173,10 +131,9 @@ impl<'a> Shared<'a> {
             labels,
             solids,
             bounds,
-            level: vec![Level::Coarse; n],
-            split: vec![None; triangles.len()],
+            conforming: vec![false; n],
+            split: vec![1.0; triangles.len()],
             finer: false,
-            exact: vec![false; n],
             attempts: (0..n).map(|_| None).collect(),
             refused: vec![None; n],
             conformed: None,
@@ -194,37 +151,20 @@ impl<'a> Shared<'a> {
         own
     }
 
-    /// The surface with its long edges split as every solid's level asks, the
-    /// finest target winning.
+    /// The finest target edge length of the solids triangle `t` bounds.
+    fn finest(&self, t: usize) -> f64 {
+        (self.bounds[t].iter())
+            .map(|&s| self.solids[s].1)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The surface with its long edges split, the finest target winning.
     fn split_long_edges(&self) -> Refined {
-        let finest = |b: &Vec<usize>| {
-            b.iter()
-                .map(|&s| self.solids[s].1)
-                .fold(f64::INFINITY, f64::min)
-        };
-        let targets: Vec<f64> = self
-            .bounds
-            .iter()
-            .zip(&self.split)
-            .map(|(b, share)| finest(b) * share.unwrap_or(1.0))
+        let targets: Vec<f64> = (0..self.triangles.len())
+            .map(|t| self.finest(t) * self.split[t])
             .collect();
-        let (vertices, triangles, parent) = refine_boundary_where(
-            |t| {
-                let split = self.split[t].is_some()
-                    || self.bounds[t]
-                        .iter()
-                        .any(|&s| self.level[s] == Level::LongEdges);
-                if split {
-                    1.0
-                } else {
-                    COARSE
-                }
-            },
-            self.vertices,
-            self.triangles,
-            &targets,
-            self.labels,
-        );
+        let (vertices, triangles, parent) =
+            refine_boundary(self.vertices, self.triangles, &targets, self.labels);
         Refined {
             vertices,
             triangles,
@@ -232,11 +172,11 @@ impl<'a> Shared<'a> {
         }
     }
 
-    /// The surface refined to every solid's level, or `None` if it does not
-    /// come to conform.
+    /// The surface refined as every solid asks, or `None` if it does not come
+    /// to conform.
     fn refine(&mut self) -> Option<Refined> {
         let base = self.split_long_edges();
-        let conform: Vec<bool> = self.level.iter().map(|&l| l == Level::Conforming).collect();
+        let conform = self.conforming.clone();
         if !conform.contains(&true) {
             return Some(base);
         }
@@ -277,29 +217,30 @@ impl<'a> Shared<'a> {
             for (s, own) in self.owned(&refined.parent).iter().enumerate() {
                 let (used, triangles) = localise(&refined.triangles, own);
                 let vertices: Vec<[f64; 3]> = used.iter().map(|&v| refined.vertices[v]).collect();
-                let carve = match self.level[s] {
-                    Level::Conforming => Carve::Only,
-                    _ if self.exact[s] => Carve::First,
-                    _ => Carve::IfNeeded,
-                };
+                let conforming = self.conforming[s];
                 let tried = self.attempts[s].as_ref().is_some_and(|a| {
-                    a.carve == carve && a.vertices == vertices && a.triangles == triangles
+                    a.conforming == conforming && a.vertices == vertices && a.triangles == triangles
                 });
                 if !tried {
-                    let mesh = mesh_over(&vertices, &triangles, self.solids[s].1, carve);
+                    let mesh = mesh_over(&vertices, &triangles, self.solids[s].1, conforming);
                     if let Err(e) = &mesh {
-                        crate::progress!("    [vol] refused at {:?}: {e}", self.level[s]);
+                        crate::progress!(
+                            "    [vol] refused (surface conforming: {conforming}): {e}"
+                        );
                         self.refused[s].get_or_insert_with(|| e.clone());
                     }
                     self.attempts[s] = Some(Attempt {
                         vertices,
                         triangles,
-                        carve,
+                        conforming,
                         mesh: mesh.ok(),
                     });
                 }
                 if self.attempts[s].as_ref().is_some_and(|a| a.mesh.is_none()) {
-                    self.level[s] = self.level[s].next()?;
+                    if conforming {
+                        return None;
+                    }
+                    self.conforming[s] = true;
                     again = true;
                 }
             }
@@ -318,48 +259,47 @@ impl<'a> Shared<'a> {
     }
 
     /// Refine the surfaces whose tets do not match these triangles: first
-    /// splitting the long edges that mesh improvement splits its own way on
-    /// each side, and keeping both to the triangles they share, then splitting
-    /// the triangles themselves finer, then until it conforms on both. False
-    /// if that is all done.
+    /// splitting the triangles themselves finer, then until the surface
+    /// conforms on both sides. False if that is all done.
     fn refine_between(&mut self, unmatched: &[usize]) -> bool {
-        let between: HashSet<Vec<usize>> =
-            unmatched.iter().map(|&t| self.bounds[t].clone()).collect();
-        let before = self.split_long_edges().triangles.len();
-        for (split, bounds) in self.split.iter_mut().zip(&self.bounds) {
-            if split.is_none() && between.contains(bounds) {
-                *split = Some(1.0);
-            }
-        }
-        let mut more = self.split_long_edges().triangles.len() > before;
-        for &s in between.iter().flatten() {
-            more |= !self.exact[s];
-            self.exact[s] = true;
-        }
-        let conforming = |s: &usize| self.level[*s] == Level::Conforming;
-        if !more && !self.finer && !between.iter().flatten().any(conforming) {
+        let mut between: Vec<usize> = unmatched
+            .iter()
+            .flat_map(|&t| self.bounds[t].iter().copied())
+            .collect();
+        between.sort_unstable();
+        between.dedup();
+        if !self.finer && !between.iter().any(|&s| self.conforming[s]) {
             self.finer = true;
             for &t in &unmatched.iter().copied().collect::<HashSet<usize>>() {
-                self.split[t] = self.split[t].map(|share| share / 2.0);
+                // Half the length it is split to, or has if that is less.
+                let [a, b, c] = self.triangles[t].map(|v| self.vertices[v]);
+                let longest_sq = [(a, b), (b, c), (c, a)]
+                    .map(|(p, q)| predicates3d::dist_sq_3d(p, q))
+                    .into_iter()
+                    .fold(0.0, f64::max);
+                let limit = mesh_improve::SPLIT_FACTOR * self.finest(t);
+                self.split[t] = (longest_sq.sqrt() / limit).min(self.split[t]) / 2.0;
             }
-            more = true;
+            return true;
         }
-        if !more {
-            for &s in between.iter().flatten() {
-                more |= self.level[s] != Level::Conforming;
-                self.level[s] = Level::Conforming;
-            }
-        }
+        let more = between.iter().any(|&s| !self.conforming[s]);
+        between.iter().for_each(|&s| self.conforming[s] = true);
         more
     }
 }
 
 /// Mesh one solid over a surface, refusing tets that do not match it.
+///
+/// The carve keeps every triangle of the surface. The clip leaves out flat tets
+/// that lie on a facet, and so can present its other diagonal, which the solid
+/// beyond it does not share: it is only for a boundary the carve cannot
+/// recover. Over a `conforming` surface there is nothing to recover, from
+/// points that leave its triangles whole.
 fn mesh_over(
     vertices: &[[f64; 3]],
     triangles: &[[usize; 3]],
     target_edge_length: f64,
-    carve: Carve,
+    conforming: bool,
 ) -> Result<Mesh> {
     let input = VolumeInputRef {
         boundary_vertices: vertices,
@@ -373,21 +313,19 @@ fn mesh_over(
         let points = [vertices, interior].concat();
         mesh_volume_conforming(&input, &points, vertices.len(), &mut carve_note)
     };
-    let output = match carve {
-        Carve::Only => {
-            let interior = conforming_surface::compatible_interior(vertices, triangles, interior);
-            // The surface alone is known to conform, if they do not all fit.
-            let output = carved(&interior).or_else(|| carved(&[]));
-            output.ok_or_else(|| {
-                let note = carve_note.take().unwrap_or_default();
-                MesherError::MeshingFailed(format!("the conforming carve failed ({note})"))
-            })?
-        }
-        Carve::First => match carved(&interior) {
+    let output = if conforming {
+        let interior = conforming_surface::compatible_interior(vertices, triangles, interior);
+        // The surface alone is known to conform, if they do not all fit.
+        let output = carved(&interior).or_else(|| carved(&[]));
+        output.ok_or_else(|| {
+            let note = carve_note.take().unwrap_or_default();
+            MesherError::MeshingFailed(format!("the conforming carve failed ({note})"))
+        })?
+    } else {
+        match carved(&interior) {
             Some(output) => output,
-            None => mesh_volume_delaunay(&input, interior, &mut carve_note)?,
-        },
-        Carve::IfNeeded => mesh_volume_delaunay(&input, interior, &mut carve_note)?,
+            None => mesh_volume_delaunay(&input, interior)?,
+        }
     };
     let points = output.all_vertices(vertices);
 
@@ -553,8 +491,8 @@ pub fn mesh_solids(
     }
 
     // No one surface suits them all, so each refines its own.
-    shared.level.fill(Level::Coarse);
-    shared.split.fill(None);
+    shared.conforming.fill(false);
+    shared.split.fill(1.0);
     let refined = shared.refine().expect("nothing has to conform");
     let own_labels: Vec<usize> = refined.parent.iter().map(|&p| split_labels[p]).collect();
     let mut meshes = Vec::new();
@@ -678,7 +616,7 @@ fn assemble(
     let mut from: Vec<usize> = (0..order.len()).collect();
     let face: Vec<usize> = order.iter().map(|&t| labels[origin[t]]).collect();
     let conform = make_conformal(
-        &vertices,
+        &mut vertices,
         &mut repaired,
         &mut from,
         &mut solid_tets,
@@ -784,6 +722,10 @@ mod tests {
         }
         let wall = out.parent.iter().filter(|&&p| labels[p] == 1).count();
         let [pipe, fluid] = [0, 1].map(|s| outside(&out.tets[s]));
+        // No face inside a solid is left without its other tet either.
+        let caps = out.parent.iter().filter(|&&p| labels[p] > 1).count();
+        assert_eq!(pipe.len(), out.triangles.len() - caps);
+        assert_eq!(fluid.len(), wall + caps);
         assert_eq!(pipe.intersection(&fluid).count(), wall);
     }
 

@@ -16,6 +16,10 @@
 # (its clip is in `volume/clip_filter.rs`), `recover_segments_with_steiner` and
 # `recover_face_by_cavity` (in `volume/boundary_recovery/{segments,cavity}.rs`) and
 # `recover_segment_coplanar_region`; carry upstream changes to them over by hand.
+# Coarse and thin surfaces are meshed differently, for fewer slivers: `volume/slivers.rs`
+# is not upstream, `refine_surface_to_edge_lengths` splits each facet apart, `volume/solids.rs`
+# splits all long surface edges first and carves before it clips, `volume/conform.rs`
+# repairs a tet with several refined faces, and segment recovery gives up sooner.
 # `recover_face_by_cavity` also keeps flat tets that upstream drops, and refuses a refill
 # whose outer faces are not the cavity's. The two-tet `flip_2_to_2` is gone: it broke the
 # links across the quad, so `recover_face_by_ring_flip` does its work.
