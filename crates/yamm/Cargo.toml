@@ -17,7 +17,8 @@
 # `recover_face_by_cavity` (in `volume/boundary_recovery/{segments,cavity}.rs`) and
 # `recover_segment_coplanar_region`; carry upstream changes to them over by hand.
 # `recover_face_by_cavity` also keeps flat tets that upstream drops, and refuses a refill
-# whose outer faces are not the cavity's.
+# whose outer faces are not the cavity's. The two-tet `flip_2_to_2` is gone: it broke the
+# links across the quad, so `recover_face_by_ring_flip` does its work.
 # Otherwise it differs only in comments: transport-facing wording in volume/{mod,types}.rs
 # and this repo's ASCII/banner house style -- plus extra pinched-ring tests in
 # volume/boundary_recovery.rs. To re-sync, three-way merge each file with the
