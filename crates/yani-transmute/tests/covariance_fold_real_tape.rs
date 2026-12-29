@@ -46,8 +46,7 @@ fn cr52_with_covariance(tmp: &Path) -> Option<PathBuf> {
     }
 
     let evaluation = tmp.join("cr52.endf");
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &CR52_ENDF[..], &mut raw).expect("fixture decompresses");
+    let raw = yamc_test_cache::unxz(CR52_ENDF);
     std::fs::write(&evaluation, raw).expect("write evaluation");
     let material = endf::Material::from_file(&evaluation).expect("Cr52 parses");
     assert!(

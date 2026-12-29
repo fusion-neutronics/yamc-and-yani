@@ -73,8 +73,7 @@ fn data_paths(tmp: &Path) -> Option<HashMap<String, String>> {
     }
 
     let evaluation = tmp.join("li6.endf");
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &LI6_ENDF[..], &mut raw).expect("fixture decompresses");
+    let raw = yamc_test_cache::unxz(LI6_ENDF);
     std::fs::write(&evaluation, raw).expect("write evaluation");
     let material = endf::Material::from_file(&evaluation).expect("Li6 parses");
     assert!(

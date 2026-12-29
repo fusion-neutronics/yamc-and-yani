@@ -1,10 +1,10 @@
 [package]
 name = "yamc-gpu"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "GPU compute infrastructure for yamc -- Vulkan via cubecl, f64 required"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 # Integration tests are listed below: see tests/integration.rs.
 autotests = false
 
@@ -13,8 +13,8 @@ crate-type = ["rlib"]
 
 [dependencies]
 thiserror = "2"
-bytemuck = { version = "1.18", features = ["derive"] }
-rayon = "1.10"
+bytemuck = { workspace = true, features = ["derive"] }
+rayon.workspace = true
 yamc-element = { path = "../yamc-element" }
 yamc-geo = { path = "../yamc-geo" }
 yamc-nuclide = { path = "../yamc-nuclide" }
@@ -56,8 +56,8 @@ pollster = "0.4"
 # Resolves the nuclear-data fixture cache the same way the loader does,
 # rather than through `HOME` alone.
 yamc-test-cache = { path = "../yamc-test-cache" }
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
-rand = "0.10"
+criterion.workspace = true
+rand.workspace = true
 
 [[bench]]
 name = "multi_cell_transport"

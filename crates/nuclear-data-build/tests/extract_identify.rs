@@ -12,17 +12,12 @@ use nuclear_data_build::extract::{extract, sources_dir, MARKER};
 use nuclear_data_build::identify::identify;
 use nuclear_data_build::recipe::{Source, Sublibrary};
 use nuclear_data_build::sources::Fetched;
+use yamc_test_cache::unxz;
 
 const FE56: &[u8] = include_bytes!("../../endf/fixtures/n-026_Fe_056_trimmed.endf.xz");
 const LI6: &[u8] = include_bytes!("../../endf/fixtures/n-003_Li_006_trimmed.endf.xz");
 const CS137: &[u8] = include_bytes!("../../endf/fixtures/dec-055_Cs_137.endf.xz");
 const U235: &[u8] = include_bytes!("../../endf/fixtures/dec-092_U_235.endf.xz");
-
-fn unxz(compressed: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    std::io::Read::read_to_end(&mut lzma_rust2::XzReader::new(compressed, true), &mut out).unwrap();
-    out
-}
 
 fn tar_gz(path: &Path, members: &[(&str, &[u8])]) {
     let file = std::fs::File::create(path).unwrap();

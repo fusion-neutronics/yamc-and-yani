@@ -1,4 +1,4 @@
-# Build output. `node build.mjs` regenerates it from src/, vendor/ and the
+# Build output. `node build.mjs` regenerates it from src/, ../vendor/ and the
 # solver wasm-pack builds into crates/yani-wasm/pkg.
 dist/
 

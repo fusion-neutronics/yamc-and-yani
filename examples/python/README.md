@@ -20,8 +20,7 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 
 ## Getting started
 
-- [`usage_in_python.py`](usage_in_python.py) -- minimal end-to-end script: build a CSG geometry, run transport.
-- [`usage_in_python_cube.py`](usage_in_python_cube.py) -- same, for a simple cube geometry.
+- [`usage_in_python.py`](usage_in_python.py) -- the whole of a small simulation: materials, geometry, source, tally, run, plot.
 - [`transport_example.py`](transport_example.py) -- basic transport through a multi-region sphere geometry.
 
 ## Materials & nuclear data
@@ -30,7 +29,7 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 
 ## Geometry (CSG / mesh)
 
-- [`geometry_cube.py`](geometry_cube.py) -- build a cube from planes (CSG).
+- [`geometry_from_regions.py`](geometry_from_regions.py) -- build regions from surfaces, ask what they contain and plot a slice.
 - [`stellarator_csg_layers.py`](stellarator_csg_layers.py) -- stellarator plasma, first wall and blanket as CSG layers (`yamc.FluxSurface` / `yamc.OffsetSurface`), no CAD or mesh.
 - [`tokamak_csg_layers.py`](tokamak_csg_layers.py) -- the same layers around a D-shaped tokamak plasma, built from the `yamc.sources.TokamakShape` that drives `tokamak_source`.
 - [`implicit_surfaces.py`](implicit_surfaces.py) -- a blanket module whose steel is a gyroid lattice, with rounded edges, from formulas (`yamc.ImplicitSurface`), no CAD or mesh.
@@ -51,7 +50,7 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 - [`sphere_li6_tritium.py`](sphere_li6_tritium.py) -- Li-6 (n,t) tritium-production rate; the simplest physics-relevant tally.
 - [`tbr.py`](tbr.py) -- tritium breeding ratio with a per-nuclide breakdown.
 - [`tbr_statistics.py`](tbr_statistics.py) -- the statistical-reliability output of a TBR tally.
-- [`flux.py`](flux.py) -- energy-resolved neutron flux spectra across elements.
+- [`flux_spectra.py`](flux_spectra.py) -- neutron and photon flux spectra in spheres of different elements, for a neutron and a photon source.
 - [`mesh_tally_overlayed_response.py`](mesh_tally_overlayed_response.py) -- virtual `response=` overlay tally (a dose map for a nuclide or material not in the geometry).
 - [`tet_mesh_tally.py`](tet_mesh_tally.py) -- **(mesh)** per-tetrahedron flux scoring on a tet mesh.
 - [`get_particle_tracks.py`](get_particle_tracks.py) -- enable particle tracking and read back track data.
@@ -65,8 +64,6 @@ smoke test (see [Exercised by CI / pre-commit](#exercised-by-ci--pre-commit)).
 
 ## Photon transport & heating
 
-- [`flux_photon.py`](flux_photon.py) -- photon flux spectra for a photon source across elements.
-- [`flux_coupled_photon.py`](flux_coupled_photon.py) -- coupled neutron-photon flux spectra (14 MeV neutron source).
 - [`photon_heating.py`](photon_heating.py) -- photon heating from a 1 MeV photon source in an iron cube.
 - [`sphere_li_photon_source.py`](sphere_li_photon_source.py) -- photon source in a lithium sphere, exported to a page that re-runs in the browser.
 - [`sphere_li_coupled_photon.py`](sphere_li_coupled_photon.py) -- the same for coupled neutron-photon transport.
@@ -99,7 +96,7 @@ data-light. Keep them runnable when changing the public API.
 - Python CI (`.github/workflows/ci-python.yml`, "Run example scripts"):
   [`nuclide_example.py`](nuclide_example.py), [`tbr.py`](tbr.py),
   [`usage_in_python.py`](usage_in_python.py),
-  [`usage_in_python_cube.py`](usage_in_python_cube.py),
+  [`geometry_from_regions.py`](geometry_from_regions.py),
   [`get_particle_tracks.py`](get_particle_tracks.py),
   [`shutdown_dose_changing_machine.py`](shutdown_dose_changing_machine.py).
   The MPI test job additionally runs [`tbr.py`](tbr.py) under `mpirun`.
@@ -110,6 +107,6 @@ data-light. Keep them runnable when changing the public API.
 - Pre-commit hook (`.pre-commit-config.yaml`, `python-examples`):
   [`nuclide_example.py`](nuclide_example.py), [`tbr.py`](tbr.py),
   [`usage_in_python.py`](usage_in_python.py),
-  [`usage_in_python_cube.py`](usage_in_python_cube.py),
+  [`geometry_from_regions.py`](geometry_from_regions.py),
   [`simple_tokamak.py`](simple_tokamak.py),
   [`get_particle_tracks.py`](get_particle_tracks.py).

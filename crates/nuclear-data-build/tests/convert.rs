@@ -13,18 +13,13 @@ use nuclear_data_build::identify::identify;
 use nuclear_data_build::recipe::Sublibrary;
 use nuclear_data_build::Material;
 use yamc_convert::entry::PhotonTabulations;
+use yamc_test_cache::unxz;
 
 const PHOTOAT_H: &[u8] = include_bytes!("../../endf/fixtures/photoat-001_H_000.endf.xz");
 const ATOM_H: &[u8] = include_bytes!("../../endf/fixtures/atom-001_H_000.endf.xz");
 const LI6: &[u8] = include_bytes!("../../endf/fixtures/n-003_Li_006_trimmed.endf.xz");
 
 const TEMPERATURES: &[f64] = &[293.6];
-
-fn unxz(compressed: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    std::io::Read::read_to_end(&mut lzma_rust2::XzReader::new(compressed, true), &mut out).unwrap();
-    out
-}
 
 /// The materials of a sources folder holding the given files, one folder
 /// per sublibrary, as the extract stage leaves them.

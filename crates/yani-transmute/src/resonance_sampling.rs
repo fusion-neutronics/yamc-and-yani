@@ -990,9 +990,7 @@ mod tests {
     }
 
     fn fixture(compressed: &[u8]) -> Vec<RangeCovariance> {
-        let mut raw = Vec::new();
-        lzma_rs::xz_decompress(&mut &compressed[..], &mut raw).expect("fixture decompresses");
-        let text = String::from_utf8(raw).expect("ENDF is text");
+        let text = yamc_test_cache::unxz_text(compressed);
         let material = endf::Material::from_str(&text).expect("evaluation parses");
         range_covariances(material.mf2().unwrap(), material.mf32().unwrap()).unwrap()
     }

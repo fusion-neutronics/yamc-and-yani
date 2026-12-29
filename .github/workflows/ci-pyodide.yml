@@ -281,7 +281,6 @@ jobs:
       - name: Check it
         env:
           YAMC_FIXTURES: .fixtures
-          YANI_FIXTURES: .fixtures
         run: |
           npm ci
           npx playwright install --with-deps chromium

@@ -1,10 +1,10 @@
 [package]
 name = "yamc-particle"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 description = "Runtime particle state for yamc -- `Particle` struct and friends"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 
 [lib]
 name = "yamc_particle"
@@ -20,6 +20,5 @@ default = []
 # `debug_history` feature so workspace-level builds keep working.
 debug_history = []
 
-[lints.rust]
-# No `unsafe` in our own code: FFI and the like belong inside dependencies.
-unsafe_code = "forbid"
+[lints]
+workspace = true

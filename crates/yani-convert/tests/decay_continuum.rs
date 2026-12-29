@@ -13,9 +13,7 @@ use yani::{Continuum, DecaySourceDistribution, Interpolation};
 const CF252: &[u8] = include_bytes!("../../endf/fixtures/dec-098_Cf_252.jeff40.endf.xz");
 
 fn material() -> Material {
-    let mut text = Vec::new();
-    lzma_rs::xz_decompress(&mut &CF252[..], &mut text).expect("fixture decompresses");
-    Material::from_str(&String::from_utf8(text).expect("fixture is UTF-8")).expect("parses")
+    Material::from_str(&yamc_test_cache::unxz_text(CF252)).expect("parses")
 }
 
 /// Converted and read back through `yani::parse_chain_parts`, the reader a run

@@ -71,9 +71,7 @@ fn without_covariance(tmp: &Path, name: &str) -> Option<PathBuf> {
 /// real converter writes from it, or `None` when the fixture is missing.
 fn with_covariance(tmp: &Path, name: &str, endf: &[u8]) -> Option<PathBuf> {
     let dir = copied(tmp, name)?;
-    let mut raw = Vec::new();
-    lzma_rs::xz_decompress(&mut &endf[..], &mut raw).expect("fixture decompresses");
-    let text = String::from_utf8(raw).expect("ENDF is text");
+    let text = yamc_test_cache::unxz_text(endf);
     let evaluation = endf::Material::from_str(&text).expect("evaluation parses");
     assert!(yamc_convert::covariance::write_covariance(&evaluation, &dir).expect("covariance"));
     yamc_convert::resonance_parameters::write_resonance_parameters(&evaluation, &dir)

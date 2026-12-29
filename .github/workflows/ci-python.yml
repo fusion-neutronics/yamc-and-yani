@@ -1077,7 +1077,7 @@ jobs:
           python examples/python/nuclide_example.py
           python examples/python/tbr.py
           python examples/python/usage_in_python.py
-          python examples/python/usage_in_python_cube.py
+          python examples/python/geometry_from_regions.py
           # simple_tokamak.py runs 1M particles and OOMs the ubuntu CI
           # runner (~7 GB available). Runs fine locally; skip in CI.
           # python examples/python/simple_tokamak.py
