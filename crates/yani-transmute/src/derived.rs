@@ -738,16 +738,14 @@ impl TransmutationResults {
         };
         let nominal = evaluate(&densities, volume, chain)?;
 
-        // Step 0 is the initial composition: an input rather than a result,
-        // so every replica starts from it. The ensemble stores nothing for
-        // step 0, so the nominal inventory stands in for every replica's.
-        let held = if step == 0 {
-            Vec::new()
-        } else {
-            self.uncertainty_inventories(material_id, step)
-                .unwrap_or_default()
-        };
-        let inventories: Vec<&HashMap<String, f64>> = if step == 0 {
+        // Step 0 is the initial composition: an input, which every replica
+        // starts from unless it was given with ranges. The ensemble then
+        // stores nothing for it, and the nominal inventory stands in for every
+        // replica's.
+        let held = self
+            .uncertainty_inventories(material_id, step)
+            .unwrap_or_default();
+        let inventories: Vec<&HashMap<String, f64>> = if step == 0 && held.is_empty() {
             vec![&densities; ensemble.replicas()]
         } else {
             held.iter().collect()
@@ -1140,6 +1138,76 @@ impl TransmutationResults {
                 None,
             )?
             .map(|f| estimate_by_nuclide(&f)))
+    }
+}
+
+impl TransmutationResults {
+    /// `quantity` at `step` with each composition range at its two ends, in
+    /// the order the ranges were given: `(key, at the low end, at the high
+    /// end)`. The other ranges are at their middles and the nuclear data at
+    /// nominal, so the two values are what that component alone does.
+    ///
+    /// `quantity` is `"activity"`, `"decay_heat"` or `"contact_dose"`, and
+    /// `units` as the accessor of that quantity takes them, `None` for its
+    /// default. Empty when no range was drawn.
+    pub fn composition_effect(
+        &self,
+        material_id: u32,
+        step: usize,
+        chain: &HashMap<String, ChainNuclide>,
+        quantity: &str,
+        units: Option<&str>,
+    ) -> Result<Vec<(String, f64, f64)>, String> {
+        let (quantity, native) = match quantity {
+            "activity" => (Quantity::Activity, "Bq"),
+            "decay_heat" => (Quantity::DecayHeat, "W"),
+            "contact_dose" => {
+                let (dose, factor) = DoseQuantity::from_units(units.unwrap_or("Gy/h"))?;
+                let build_up = yani_decay::BuildUp::new(None)?;
+                let quantity = Quantity::ContactDose {
+                    quantity: dose,
+                    build_up,
+                };
+                return self.at_composition_ends(material_id, step, |ends| {
+                    let dose = quantity.by_nuclide(ends, None, chain)?;
+                    Ok(factor * yani_decay::total(&dose))
+                });
+            }
+            other => {
+                return Err(format!(
+                    "quantity must be \"activity\", \"decay_heat\" or \"contact_dose\", got \
+                     {other:?}"
+                ));
+            }
+        };
+        let material = self
+            .get_material(material_id, step)
+            .ok_or_else(|| format!("no material {material_id} at step {step}"))?;
+        let scale = material.unit_scale(native, units.unwrap_or(native), quantity.name())?;
+        self.at_composition_ends(material_id, step, |ends| {
+            let by_nuclide = quantity.by_nuclide(ends, Some(scale), chain)?;
+            Ok(yani_decay::total(&by_nuclide))
+        })
+    }
+
+    fn at_composition_ends(
+        &self,
+        material_id: u32,
+        step: usize,
+        evaluate: impl Fn(&HashMap<String, f64>) -> Result<f64, String>,
+    ) -> Result<Vec<(String, f64, f64)>, String> {
+        let ensemble = self.uncertainty.get(&material_id);
+        ensemble
+            .map_or(&[][..], |e| &e.composition_ends)
+            .iter()
+            .map(|e| {
+                Ok((
+                    e.key.clone(),
+                    evaluate(&e.low[step])?,
+                    evaluate(&e.high[step])?,
+                ))
+            })
+            .collect()
     }
 }
 

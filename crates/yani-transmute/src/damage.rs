@@ -575,7 +575,7 @@ fn replicas(
             })
             .collect();
         let held = ensemble.replica_inventories(r);
-        let mut states = vec![initial];
+        let mut states = vec![ensemble.starts().get(r).unwrap_or(initial)];
         states.extend(held.iter());
         out.push(accumulate(&states, steps, &rates, request));
     }

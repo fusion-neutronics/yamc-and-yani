@@ -114,7 +114,7 @@ def test_all_is_defined_and_matches_the_module():
 
 
 def test_the_transmutation_surface_is_intact():
-    for name in ("Material", "Enriched", "enriched", "Pulse", "Cooldown",
+    for name in ("Material", "Enriched", "enriched", "Range", "Pulse", "Cooldown",
                  "PulseSchedule", "Processing", "NeutronSource", "TransmutationResults",
                  "convert_transmutation", "transmute", "data", "materials", "shapes",
                  "sources"):

@@ -184,6 +184,37 @@ enriched_li = yani.Material(
 breeder = yani.Material(composition={"Li4SiO4": 1.0}, density=2.4, volume=100.0)
 ```
 
+A specification often gives the limits of a fraction rather than its value.
+Give those as a `Range`:
+
+<!-- doctest: skip -->
+```python
+steel = yani.Material(
+    composition={
+        "Fe": 0.88,                         # the balance
+        "Cr": 0.09,
+        "W": yani.Range(0.02, 0.03),       # alloying range
+        "Co": yani.Range(0.0, 0.01),       # impurity, at most 1%
+    },
+    fraction_type="mass",
+    density=7.8,
+)
+```
+
+The material holds the middle of each range. The largest component given as a
+number is the balance: it takes up the change as a range moves, so the fractions
+keep their sum, and the density stays as given. With a `DataUncertainty`,
+`transmute` draws each ranged fraction uniformly over its range, and
+`get_composition_effect` gives the result at the two ends:
+
+<!-- doctest: skip -->
+```python
+results = steel.transmute(schedule, data_uncertainty=yani.DataUncertainty())
+results.get_contact_dose_uncertainty(steel.id, -1)   # composition included
+results.get_composition_effect(steel.id, -1, "contact_dose")
+# {"Co": (Gy/h without cobalt, Gy/h at 1%), "W": (at 2%, at 3%)}
+```
+
 For a standard shielding or structural material, the PNNL Compendium
 (PNNL-15870 Rev. 2) ships with the package, 410 materials keyed by the report's
 own names, so the composition and density come from a citable source rather
@@ -1968,7 +1999,7 @@ the 64 it is solving and returns results built from those done, with
 `stopped_early` set in `get_data_uncertainty_info` and `unconverged` saying how
 far each sigma got.
 
-Nine sources can be perturbed, and `DataUncertainty.available_sources()` names
+Ten sources can be perturbed, and `DataUncertainty.available_sources()` names
 them:
 
 - `cross_sections`: the activation cross sections, from their ENDF MF=33
@@ -2039,6 +2070,14 @@ them:
   that it carries under `cross_sections` alone, and can be the smaller. It
   applies on `Material.transmute` and on a transport run, where the tally
   scores each state's production on the covariance's intervals.
+- `composition`: every component of the material given as a `Range`
+  ([Materials](#materials)), drawn uniformly over it and independently of the
+  others, with the balance taking up the change. Only a range you give is drawn;
+  natural abundances and the density never are. It applies to
+  `Material.transmute` without self-shielding. A self-shielded solve and a
+  transport-coupled run have reaction rates that depend on the composition, so
+  they raise for a material with ranges unless `sources` leaves `composition`
+  out, which holds it at the middle of its ranges.
 - `statistical`: the Monte Carlo error of transport-tallied reaction rates, from
   their per-history covariance, on a yamc `Model.simulate_transmutation` run
   with the independent method. A spectrum run's rates are a deterministic
@@ -2048,7 +2087,7 @@ them:
 `sources=` restricts a run to some of them, which is how a contribution is
 measured. Naming a source this build cannot perturb raises. The decay branching
 ratios that source does not sample, the isomeric splits of reactions with no
-MF=40 covariance, the material composition and the
+MF=40 covariance, the fractions of the material not given as a `Range` and the
 other inputs listed under
 [What is not propagated](method.md#what-is-not-propagated) stay at their
 evaluated or nominal values.
@@ -2130,7 +2169,7 @@ if info is not None:               # None unless data_uncertainty was passed
 `not_perturbed` names every input held at nominal on every run, from any
 resonance-parameter covariance (MF=32) neither sampled nor in `covariance.arrow`
 and the MT=5 product multiplicities to the photon spectrum covariance, dose
-coefficients and the material composition, plus the run-dependent entries: a
+coefficients and the material composition not given as a `Range`, plus the run-dependent entries: a
 source the run switched off, spectra without a flux sigma, tallied-rate
 statistics a transport run did not draw, on a self-shielded run the cross
 sections of the nuclides it holds at nominal in the mixture total
@@ -2412,7 +2451,7 @@ those intensities enter. How well the sigma itself is settled is
   resonance-parameter covariance (MF=32) neither sampled nor in
   `covariance.arrow`, cross-material blocks to an evaluation the run does not
   hold, underivable NC, barn-stated lumped and partial-level MF=33 blocks, a product's cross sections in a self-shielded mixture total, the photon
-  spectrum covariance, the dose constants and the material composition are held at
+  spectrum covariance, the dose constants and the material composition not given as a `Range` are held at
   their evaluated or nominal values;
   [What is not propagated](method.md#what-is-not-propagated) says how much each
   can matter.

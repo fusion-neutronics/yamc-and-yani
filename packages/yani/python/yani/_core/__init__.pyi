@@ -28,6 +28,7 @@ __all__ = [
     "Processing",
     "Pulse",
     "PulseSchedule",
+    "Range",
     "Reaction",
     "TransmutationChain",
     "TransmutationResults",
@@ -381,6 +382,16 @@ class DataUncertainty:
       its mean can have (``sigma**2 >= b * (T - b)``), and a mode stating none
       otherwise, are held at their ratios and the rest share what is left.
       The report names every parent short of its stated sigmas by why;
+    - ``"composition"``: every component of the material given as a ``Range``,
+      drawn uniformly over it, the largest component without one taking up the
+      change. Only what the user gives as a range is drawn, never an isotopic
+      abundance. It applies to ``Material.transmute`` without self-shielding;
+      a self-shielded solve and every transport-coupled run raise for a
+      material with ranges, since there the reaction rates depend on the
+      composition, unless ``sources`` leaves ``"composition"`` out, which
+      holds the material at the middle of its ranges.
+      ``TransmutationResults.get_composition_effect`` gives the result at each
+      end of each range;
     - ``"statistical"``: the Monte Carlo uncertainty of transport-tallied
       reaction rates, from their per-history covariance, drawn independently
       for each material since their tallies are separate estimates. It
@@ -500,7 +511,8 @@ class DataUncertainty:
       LCOV, which no library states), photon attenuation (XCOM), air energy
       absorption (NIST SRD 126), the ICRP-116 fluence-to-dose coefficients and
       the contact-dose build-up factor;
-    - the material's composition, density, natural isotopic abundances and the
+    - the material's composition where it is not given as a ``Range``, its
+      density, natural isotopic abundances and the
       AME2020 atomic masses used to convert mass fractions;
     - any source switched off with ``sources``, or with nothing to act on (a
       spectrum given without ``flux_standard_deviation``). When only some of a material's
@@ -1410,10 +1422,11 @@ class Material:
         Create a new material with a declarative composition and density.
         
         Args:
-            composition (dict[str | Nuclide, float | Enriched]): Material composition.
+            composition (dict[str | Nuclide, float | Enriched | Range]): Material composition.
                 Keys are element symbols ("Fe"), nuclide names ("Fe56"),
                 chemical formulas ("H2O"), or ``yani.Nuclide`` objects.
-                Values are fractions (float) or enriched() objects.
+                Values are fractions (float), enriched() objects, or a
+                ``Range`` where only the limits of a fraction are known.
             density (float): Density value, interpreted per ``density_units``. For
                 ``density_units="atom/barn-cm"`` it is the total atom density and the
                 composition values are relative atom fractions.
@@ -2153,7 +2166,8 @@ class Material:
         Create a new material by mixing multiple materials.
         
         Args:
-            materials (List[Material]): Materials to mix.
+            materials (List[Material]): Materials to mix. One with a ``Range`` in
+                its composition is refused.
             fractions (List[float]): Mixing fractions (one per material).
             fraction_type (str): "atom", "mass", or "volume".
             name (Optional[str]): Name for the new material. If omitted, one
@@ -3112,6 +3126,50 @@ class PulseSchedule:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
+class Range:
+    r"""
+    A fraction known only to lie between two limits, for use as a value in a
+    Material composition dict: an alloying range or an impurity limit from a
+    specification.
+    
+    The material is built with the middle of the range. The largest component
+    given as a plain number is the balance: it takes up the change when the
+    range moves, so the fractions keep their sum, and the density stays as given.
+    
+    ``Material.transmute`` with a ``DataUncertainty`` draws the fraction
+    uniformly over the range (the ``"composition"`` source), and
+    ``TransmutationResults.get_composition_effect`` gives the result at each end
+    of it. A transport uses the middle.
+    
+    Examples:
+        >>> import yani
+        >>> steel = yani.Material(
+        ...     composition={"Fe": 0.88, "Cr": 0.09, "W": yani.Range(0.02, 0.03),
+        ...                  "Co": yani.Range(0.0, 0.01)},
+        ...     fraction_type="mass", density=7.8)
+    """
+    @property
+    def low(self) -> builtins.float:
+        r"""
+        Smallest fraction.
+        """
+    @property
+    def high(self) -> builtins.float:
+        r"""
+        Largest fraction.
+        """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __new__(cls, low: builtins.float, high: builtins.float) -> Range:
+        r"""
+        Create a range of fractions.
+        
+        Args:
+            low (float): Smallest fraction, 0 or more.
+            high (float): Largest fraction, above ``low``.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class Reaction:
     r"""
     Lightweight reaction summary exposed to Python.
@@ -3913,9 +3971,8 @@ class TransmutationResults:
         
         Returns:
             Standard deviation [atoms/barn-cm], or None if the transmutation was
-            run without ``data_uncertainty``. Step 0 is the initial composition
-            and always reports 0.0: it is an input, and perturbing cross sections
-            does not move it.
+            run without ``data_uncertainty``. Step 0 is the initial composition,
+            whose only spread is that of the components given as a ``Range``.
         
             A nuclide whose evaluation carries no covariance also reports 0.0.
             That is not a claim of certainty -- check
@@ -3940,7 +3997,7 @@ class TransmutationResults:
         Returns:
             The standard error [atoms/barn-cm], or None if the transmutation was
             run without ``data_uncertainty`` or with fewer than four replicas.
-            Step 0 reports 0.0.
+            Step 0 reports 0.0 unless the composition was drawn.
         """
     def get_nuclide_uncertainty_noise(self, material_id: builtins.int, nuclide: builtins.str, step: builtins.int) -> typing.Optional[tuple[builtins.float, builtins.float]]:
         r"""
@@ -3964,7 +4021,7 @@ class TransmutationResults:
         Returns:
             ``(replica_spread, noise)`` [atoms/barn-cm], noise 0.0 where it was
             not measured, or None if the transmutation was run without
-            ``data_uncertainty``. Step 0 reports zeros.
+            ``data_uncertainty``. Step 0 has no noise.
         """
     def get_nuclide_uncertainty_evolution(self, material_id: builtins.int, nuclide: builtins.str) -> typing.Optional[builtins.list[builtins.float]]:
         r"""
@@ -4024,7 +4081,8 @@ class TransmutationResults:
             step: Timestep index (0 = initial composition). The composition at
                 step 0 is an input, but each replica evaluates it with its own
                 sampled half-lives, so the activity at step 0 has a spread
-                whenever the ``"half_life"`` source is sampled.
+                whenever the ``"half_life"`` source is sampled, or the
+                composition was given with a ``Range``.
             by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
                 ``Estimate`` for the total. These do not add up to the total in
                 quadrature, and are not meant to.
@@ -4085,6 +4143,34 @@ class TransmutationResults:
         Raises:
             ValueError: if a total is asked for and the material has no
                 ``volume`` in cm^3, or ``units`` is not a power.
+        """
+    def get_composition_effect(self, material_id: builtins.int, step: builtins.int, quantity: builtins.str, *, units: typing.Optional[builtins.str] = None) -> typing.Optional[builtins.dict[builtins.str, tuple[builtins.float, builtins.float]]]:
+        r"""
+        What each composition range does to a result: its value with the
+        component at the low and at the high end of its ``Range``.
+        
+        The other ranges are at their middles and the nuclear data at its
+        nominal values, so the difference between the two is that component's
+        alone (and the balance's, which makes room for it). The two ends are
+        solved in full, so they are exact whatever the size of the range.
+        
+        Args:
+            material_id: Material ID number.
+            step: Timestep index (0 = initial composition).
+            quantity (str): ``"activity"``, ``"decay_heat"`` or
+                ``"contact_dose"``.
+            units (str | None): As ``Material.activity``, ``Material.decay_heat``
+                or ``Material.contact_dose`` takes it; ``None`` (the default)
+                for Bq, W or Gy/h.
+        
+        Returns:
+            dict[str, tuple[float, float]] | None: by composition key, the value
+            at the low and at the high end. ``None`` if the run drew no
+            composition range.
+        
+        Raises:
+            ValueError: if ``quantity`` or ``units`` is not one of these, or a
+                total in Bq or W is asked for and the material has no ``volume``.
         """
     def get_contact_dose_uncertainty(self, material_id: builtins.int, step: builtins.int, *, units: builtins.str = 'Gy/h', build_up: typing.Optional[builtins.float] = None, by_nuclide: builtins.bool = False) -> typing.Any:
         r"""
@@ -4225,14 +4311,14 @@ class TransmutationResults:
         on it.
         
         See ``get_gas_production`` for the quantity. Evaluated on every
-        replica's inventory against the one initial inventory, which is an
-        input and the same in each, and the totals ``"H"`` and ``"He"`` are
+        replica's inventory against the composition it started from, the same in
+        each unless one was given with a ``Range``, and the totals ``"H"`` and ``"He"`` are
         summed within a replica before the spread is taken, as
         ``get_activity_uncertainty`` does.
         
         Args:
             material_id: Material ID number.
-            step: Timestep index (0 = initial composition, which has no spread).
+            step: Timestep index (0 = initial composition).
             produced (bool): As in ``get_gas_production``.
         
         Returns:
@@ -4616,10 +4702,15 @@ class TransmutationResults:
           stay lognormal, so a pair no lognormal carries
           (``unattainable_pairs``) is where it is largest. Empty on a transport
           run, which keeps the rows.
+        - ``composition_ranges``: by composition key, the ``(low, high)`` each
+          component given as a ``Range`` was drawn over, and
+          ``composition_balance``, the component that takes up the change
+          (``None`` when none was drawn).
         - ``not_perturbed``: every input this run held at its nominal value,
           such as any MF=32 resonance-parameter covariance neither sampled nor
           in the library's ``covariance.arrow``, the photon and dose data, the
-          material composition, any source switched off, and, where they
+          material composition that was not given as a ``Range``, any source
+          switched off, and, where they
           applied, the cross sections a self-shielded run's mixture total holds
           at nominal (``shielding_rate_level``), the flux's response to a
           perturbed cross section on a transport run, and the per-branch decay

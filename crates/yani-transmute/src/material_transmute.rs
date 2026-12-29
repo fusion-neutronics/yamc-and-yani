@@ -649,6 +649,8 @@ struct Replicas<'a> {
     /// point by point ([`crate::shielded_replicas`]); empty on a run that
     /// shields no material.
     partials: &'a crate::covariance_fold::WholeNuclides,
+    /// The material as specified, when any of its composition is a range.
+    ranged: Option<&'a Material>,
 }
 
 /// What a shielded case needs to collapse a step at the composition the step
@@ -809,6 +811,7 @@ fn solve_case(
                 cross: r.cross,
                 damage: r.damage.as_ref(),
                 partials: r.partials,
+                ranged: r.ranged,
             }
             .run()
         })
@@ -1644,6 +1647,7 @@ pub fn transport_replicas(
         // Unshielded: the transport is the flux, shape and all.
         shielding: None,
         partials: &crate::covariance_fold::WholeNuclides::new(),
+        ranged: None,
         // No supplied flux, so only the MF=40 draw re-folds these.
         lists: &lists,
         isomer: isomer.map(|p| &*p.covariance),

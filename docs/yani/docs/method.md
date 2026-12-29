@@ -1057,11 +1057,12 @@ spectrum matches a line across replicas on its nominal energy.
 
 ### What is not propagated
 
-Nine sources are propagated: activation cross sections (with resonance
+Ten sources are propagated: activation cross sections (with resonance
 parameters where the library carries them), the flux spectrum (on
 `Material.transmute`), half-lives, decay branching ratios as described above,
 decay energies, decay photon lines and continua, independent fission yields,
-isomeric branching from MF=40, and the statistical error of tallies (on a
+isomeric branching from MF=40, composition fractions given as a `Range` (on an
+unshielded `Material.transmute`), and the statistical error of tallies (on a
 transport run). Everything listed below is held at its evaluated or nominal
 value in every replica. Most of these have their own uncertainty or model
 error, which is then missing from the sigma, so the sigma is underestimated,
@@ -1204,9 +1205,9 @@ raises it when the term is negative.
   tabulated build-up has a statistical error of 1.5 to 3% per element, and the
   equivalent-Z rule for mixtures up to 5% from 200 keV up and 15% below.
 - **Material composition and natural abundances.** Element and impurity
-  fractions, density and natural isotopic abundances are the same in every
-  replica. For activation driven by a trace impurity this is often the largest
-  missing term: in a 316L-like steel with 0.1 wt% cobalt, the contact dose at
+  fractions given as numbers, density and natural isotopic abundances are the
+  same in every replica. For activation driven by a trace impurity this is often
+  the largest missing term, so give its limits as a `Range`: in a 316L-like steel with 0.1 wt% cobalt, the contact dose at
   10 years is 99.6% Co60 and changes by 0.69% per 1% change in the cobalt
   fraction. A material contains only the elements it is given, and the bundled
   PNNL compendium's `Steel, Stainless 316L` has no cobalt, niobium, tantalum or
@@ -1228,7 +1229,7 @@ blocks, lumped MF=33 blocks stated in barns, resonance-parameter covariance
 (MF=32) neither sampled nor in `covariance.arrow`, the decay photon spectrum
 covariance and continuum shape, the photon attenuation, energy-absorption and
 fluence-to-dose coefficients, the contact-dose build-up factor, and the
-material composition, density, natural abundances and atomic masses. It also
+material composition not given as a `Range`, density, natural abundances and atomic masses. It also
 adds an entry for each source a run turns off (half-life, decay energy, decay
 photon lines, fission yield, decay branching, isomeric branching, activation
 cross section), the per-branch decay emission of a parent whose branching was

@@ -46,6 +46,8 @@ pub struct SmoothFlight {
 use std::sync::Arc;
 
 mod composition;
+mod composition_range;
+pub use composition_range::{CompositionEntry, CompositionRange};
 mod id;
 pub use id::IdAllocator;
 mod loading;
@@ -300,6 +302,8 @@ pub struct Material {
     /// are ordered alphabetically within their parent input key. None when not tracked
     /// (e.g. constructed directly from the Rust API).
     pub nuclide_input_order: Option<Vec<String>>,
+    /// The components given as ranges ([`Material::composition_ranges`]).
+    composition_ranges: Vec<CompositionRange>,
     /// Whether nuclide fractions are atom or weight fractions. Default [`FractionType::Atom`].
     /// Must not be changed once nuclides have been added.
     pub fraction_type: FractionType,
@@ -615,6 +619,8 @@ pub struct MaterialSerde {
     pub s_alpha_beta: Vec<(String, f64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_mass_density: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub composition_ranges: Vec<CompositionRange>,
 }
 
 impl From<Material> for MaterialSerde {
@@ -632,6 +638,7 @@ impl From<Material> for MaterialSerde {
             transmutable: m.transmutable,
             s_alpha_beta: m.s_alpha_beta,
             reference_mass_density: m.reference_mass_density,
+            composition_ranges: m.composition_ranges,
         }
     }
 }
@@ -650,6 +657,7 @@ impl TryFrom<MaterialSerde> for Material {
             m.set_material_id(id);
         }
         m.nuclide_input_order = spec.nuclide_input_order;
+        m.composition_ranges = spec.composition_ranges;
         m.volume(spec.volume)?;
         m.reference_mass_density = spec.reference_mass_density;
         m.set_temperature(&spec.temperature);
@@ -722,6 +730,7 @@ impl Material {
             material_id: None,
             nuclides,
             nuclide_input_order: None,
+            composition_ranges: Vec::new(),
             fraction_type,
             density: density_value,
             density_units,
@@ -793,6 +802,7 @@ impl Material {
             material_id: template.material_id,
             nuclides: nuclide_densities,
             nuclide_input_order: template.nuclide_input_order.clone(),
+            composition_ranges: Vec::new(),
             fraction_type: FractionType::Atom,
             density: None,
             density_units: DensityUnits::Sum,
@@ -2406,6 +2416,7 @@ mod tests {
             transmutable: false,
             s_alpha_beta: Vec::new(),
             reference_mass_density: None,
+            composition_ranges: Vec::new(),
         };
         assert!(Material::try_from(bad).is_err());
     }

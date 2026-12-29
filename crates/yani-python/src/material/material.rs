@@ -3,7 +3,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
 use std::collections::HashMap;
-use yamc_materials::material::Material;
+use yamc_materials::material::{CompositionEntry, CompositionRange, Material};
 use yamc_nuclide::config::ChainUse;
 use yani_transmute::intake_dose::Intake;
 
@@ -347,10 +347,11 @@ impl PyMaterial {
     /// Create a new material with a declarative composition and density.
     ///
     /// Args:
-    ///     composition (dict[str | Nuclide, float | Enriched]): Material composition.
+    ///     composition (dict[str | Nuclide, float | Enriched | Range]): Material composition.
     ///         Keys are element symbols ("Fe"), nuclide names ("Fe56"),
     ///         chemical formulas ("H2O"), or ``yamc.Nuclide`` objects.
-    ///         Values are fractions (float) or enriched() objects.
+    ///         Values are fractions (float), enriched() objects, or a
+    ///         ``Range`` where only the limits of a fraction are known.
     ///     density (float): Density value, interpreted per ``density_units``. For
     ///         ``density_units="atom/barn-cm"`` it is the total atom density and the
     ///         composition values are relative atom fractions.
@@ -414,6 +415,7 @@ impl PyMaterial {
         // earlier are skipped to keep names unique.
         let mut nuclides: HashMap<String, f64> = HashMap::new();
         let mut input_order: Vec<String> = Vec::new();
+        let mut entries: Vec<CompositionEntry> = Vec::new();
 
         for (key_obj, value_obj) in composition.iter() {
             let key: String = if let Ok(s) = key_obj.extract::<String>() {
@@ -429,28 +431,42 @@ impl PyMaterial {
                 ));
             };
 
-            // A plain fraction, or an Enriched. The latter is not read by
-            // `getattr`, which would accept any object carrying those four
+            // A plain fraction, a Range or an Enriched. The latter two are not
+            // read by `getattr`, which would accept any object carrying their
             // attributes and report a missing one as an AttributeError from
             // inside the constructor.
-            let entry_nuclides = if let Ok(frac_val) = value_obj.extract::<f64>() {
-                expand_composition_entry(&key, frac_val, &fraction_type, None)?
+            let mut range = None;
+            let (fraction, entry_nuclides) = if let Ok(frac_val) = value_obj.extract::<f64>() {
+                (
+                    frac_val,
+                    expand_composition_entry(&key, frac_val, &fraction_type, None)?,
+                )
+            } else if let Ok(super::PyRange { limits }) = value_obj.extract() {
+                range = Some(limits);
+                let middle = 0.5 * (limits.0 + limits.1);
+                (
+                    middle,
+                    expand_composition_entry(&key, middle, &fraction_type, None)?,
+                )
             } else {
                 let spec = value_obj.extract::<super::PyEnriched>().map_err(|_| {
                     PyValueError::new_err(format!(
-                        "composition value for '{key}' must be a float or enriched() object, got {}",
+                        "composition value for '{key}' must be a float, a Range or an enriched() object, got {}",
                         value_obj.get_type().name().map(|n| n.to_string())
                             .unwrap_or_else(|_| "an unknown type".to_string())
                     ))
                 })?;
                 let (frac_val, percent, target, etype) = spec.as_entry();
 
-                expand_composition_entry(
-                    &key,
+                (
                     frac_val,
-                    &fraction_type,
-                    Some((percent, target, etype)),
-                )?
+                    expand_composition_entry(
+                        &key,
+                        frac_val,
+                        &fraction_type,
+                        Some((percent, target, etype)),
+                    )?,
+                )
             };
 
             // Append this entry's nuclides (sorted alphabetically) to the
@@ -464,6 +480,12 @@ impl PyMaterial {
             }
 
             yamc_nuclide::composition::merge_nuclides(&mut nuclides, &entry_nuclides);
+            entries.push(CompositionEntry {
+                key,
+                fraction,
+                range,
+                nuclides: entry_nuclides,
+            });
         }
 
         // `density` is always a numeric value; its meaning is set by `density_units`.
@@ -472,6 +494,8 @@ impl PyMaterial {
         let mut internal = Material::new(nuclides, &fraction_type, &density_units, Some(density))
             .map_err(PyValueError::new_err)?;
         internal.nuclide_input_order = Some(input_order);
+        internal
+            .set_composition_ranges(CompositionRange::of(&entries).map_err(PyValueError::new_err)?);
 
         // Set optional fields
         if let Some(n) = name {
@@ -676,6 +700,15 @@ impl PyMaterial {
         if left_out > 0 {
             out.push_str(&format!("    ... and {left_out} more\n"));
         }
+        for r in m.composition_ranges() {
+            out.push_str(&format!(
+                "  Range: {} {} to {}, balanced by {}\n",
+                r.key,
+                num(r.low),
+                num(r.high),
+                r.balance
+            ));
+        }
         out
     }
 
@@ -739,6 +772,10 @@ impl PyMaterial {
         }
         if let Some(v) = self.internal.volume {
             meta.push(("volume", format!("{} cm³", num(v))));
+        }
+        for r in self.internal.composition_ranges() {
+            let limits = format!("{} {} to {}", esc(&r.key), num(r.low), num(r.high));
+            meta.push(("range", limits));
         }
 
         let mut comp_rows: Vec<Vec<String>> = Vec::new();
@@ -1994,7 +2031,8 @@ impl PyMaterial {
     /// Create a new material by mixing multiple materials.
     ///
     /// Args:
-    ///     materials (List[Material]): Materials to mix.
+    ///     materials (List[Material]): Materials to mix. One with a ``Range`` in
+    ///         its composition is refused.
     ///     fractions (List[float]): Mixing fractions (one per material).
     ///     fraction_type (str): "atom", "mass", or "volume".
     ///     name (Optional[str]): Name for the new material. If omitted, one

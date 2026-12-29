@@ -1106,7 +1106,7 @@ pub fn simulate_decay_photons(
     // each replica's own time correction factors: one fixed sample count.
     let (settings, data) = match data {
         Some(d) => {
-            let (transport, d) = dose_data_uncertainty(d)?;
+            let (transport, d) = dose_data_uncertainty(d, model)?;
             let settings = TransportSettings {
                 data_uncertainty: Some(transport),
                 ..settings.clone()
@@ -1176,6 +1176,7 @@ const DOSE_REPLICAS: usize = 32;
 /// with, both with the one sample count.
 pub(crate) fn dose_data_uncertainty(
     d: &DataUncertainty,
+    model: &Model,
 ) -> Result<(crate::model::TransportDataUncertainty, DataUncertainty), String> {
     use yani_transmute::uncertainty::Source;
     if d.attribution {
@@ -1189,6 +1190,11 @@ pub(crate) fn dose_data_uncertainty(
                 .into(),
         );
     }
+    yani_transmute::uncertainty::refuse_composition_ranges(
+        Some(d),
+        model.geometry.materials().iter().map(|m| &**m),
+        "a shutdown dose",
+    )?;
     let replicas = d.samples.unwrap_or(DOSE_REPLICAS);
     Ok((
         crate::model::TransportDataUncertainty {
