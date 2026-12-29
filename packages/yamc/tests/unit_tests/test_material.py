@@ -1,5 +1,6 @@
 import inspect
 import math
+import re
 from pathlib import Path
 
 import yamc
@@ -316,10 +317,19 @@ def test_isomer_keys_match_the_decay_chain_in_both_constructors():
     relative = Material({"Tc99_m1": 1}, density=1e-15, density_units="atom/barn-cm", volume=1)
     absolute = Material.from_atom_densities({"Tc99_m1": 1e-15}, volume=1)
     assert relative.activity() == absolute.activity() > 0
-    with pytest.raises(ValueError, match="Tc99_m1"):
-        Material({"Tc99m": 1}, density=1)
-    with pytest.raises(ValueError, match="Tc99_m1"):
-        Material.from_atom_densities({"Tc99m": 1e-15})
+
+
+@pytest.mark.parametrize("name, meant", [
+    ("Tc99m", "Tc99_m1"), ("Tc99m1", "Tc99_m1"), ("Tc99_m", "Tc99_m1"),
+    ("Tc-99m", "Tc99_m1"), ("tc99m", "Tc99_m1"), ("99mTc", "Tc99_m1"),
+    ("Am242m1", "Am242_m1"), ("Hf178m2", "Hf178_m2"),
+])
+def test_a_misspelled_isomer_is_told_its_name(name, meant):
+    message = f"Invalid nuclide name '{name}'. Did you mean '{meant}'?"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        Material({name: 1}, density=1)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        Material.from_atom_densities({name: 1e-15})
 
 
 def test_decay_heat_total_from_atom_densities():
