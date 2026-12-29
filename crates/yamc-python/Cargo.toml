@@ -38,16 +38,6 @@ rand.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
 png = "0.17"
-# HDF5 output for the VTK-HDF exporters (src/hdf5_writer.rs). Pure Rust, so the
-# wheel needs no HDF5 C library and still builds for Pyodide. `deflate` is left
-# off: nothing is written compressed, and it would pull in a compression crate.
-# 0.49 is the first release with `with_data_producer` and `CreationOrder`. This
-# is its release candidate; move to 0.49.0 once it is out.
-hdf5-pure = { version = "0.49.0-rc.1", default-features = false, features = ["std"] }
-# Reads the numpy arrays the exporters hand over without copying them.
-numpy.workspace = true
-# Views those arrays as the little-endian bytes the HDF5 writer reads.
-bytemuck.workspace = true
 getrandom.workspace = true
 getrandom_v04.workspace = true
 
@@ -59,6 +49,7 @@ yamc-physics = { path = "../yamc-physics" }
 yamc-source = { path = "../yamc-source" }
 yamc-tallies = { path = "../yamc-tallies", features = ["mesh"] }
 yamc-plot = { path = "../yamc-plot" }
+yamc-vtkhdf = { path = "../yamc-vtkhdf" }
 yamt = { path = "../yamt" }
 # yamm meshing core (crates/yamm): the scene surface mesher + Rust tet mesher,
 # used from src/geometry/cad.rs and src/geometry/cad_scene.rs behind the `cad` feature. Shared

@@ -835,10 +835,8 @@ its source's index as ``source_id``.
 
 <!-- doctest: skip -->
 ```python
-from yamc.vtkhdf import source_to_vtkhdf
-
 source.to_vtkhdf("source_points.vtkhdf", samples=1000)
-source_to_vtkhdf("plasma_points.vtkhdf", plasma_sources, samples=50_000)
+yamc.sources.to_vtkhdf(plasma_sources, "plasma_points.vtkhdf", samples=50_000)
 ```
 
 The viewer below is rendered live when these docs are built: it samples a tokamak-like cylindrical-ring plasma source, writes ``source_points.vtkhdf``, reads it back, and shows the sampled emission sites as a point cloud coloured by energy (drag to rotate, scroll to zoom).

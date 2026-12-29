@@ -472,6 +472,18 @@ impl Tally {
         1
     }
 
+    /// Volume in cm3 of each mesh bin; `None` without a mesh filter.
+    pub fn mesh_volumes(&self) -> Option<Vec<f64>> {
+        if let Some(f) = self.get_mesh_filter() {
+            return Some((0..f.num_bins()).map(|b| f.get_element_volume(b)).collect());
+        }
+        #[cfg(feature = "mesh")]
+        if let Some(f) = self.get_unstructured_mesh_filter() {
+            return Some((0..f.num_bins()).map(|b| f.get_element_volume(b)).collect());
+        }
+        None
+    }
+
     /// Get the energy-function filter if present (`energy_function=` /
     /// `dose_coefficients=`).
     ///

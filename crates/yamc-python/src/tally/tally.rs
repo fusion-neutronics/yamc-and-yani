@@ -230,6 +230,32 @@ fn mesh_filter(mesh: &Bound<'_, PyAny>) -> PyResult<Filter> {
     ))
 }
 
+/// A score of `to_vtkhdf`'s `scores=`, by index or name.
+#[derive(FromPyObject)]
+pub enum ScoreArg {
+    Index(i64),
+    Name(String),
+}
+
+/// The arrays a tally's `to_vtkhdf` is asked for.
+pub fn tally_arrays(
+    scores: Option<Vec<ScoreArg>>,
+    datasets: Option<Vec<String>>,
+    sum_energy: bool,
+    sum_nuclides: bool,
+) -> yamc_vtkhdf::TallyArrays {
+    let key = |score| match score {
+        ScoreArg::Index(index) => yamc_vtkhdf::ScoreKey::Index(index),
+        ScoreArg::Name(name) => yamc_vtkhdf::ScoreKey::Name(name),
+    };
+    yamc_vtkhdf::TallyArrays {
+        scores: scores.map(|scores| scores.into_iter().map(key).collect()),
+        datasets,
+        sum_energy,
+        sum_nuclides,
+    }
+}
+
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyTally {
@@ -769,9 +795,58 @@ impl PyTally {
         Ok(())
     }
 
-    // -----------------------------------------------------------------------
-    // Internal helpers for vtkhdf.py
-    // -----------------------------------------------------------------------
+    /// Write this mesh tally's last run to a VTK-HDF file for ParaView, as
+    /// cell data on its mesh.
+    ///
+    /// Values are per source particle. For physical units such as W/m3 write
+    /// the result instead:
+    /// ``results.with_source_strength(s)[tally].to("W/m3").to_vtkhdf(...)``.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     scores: Scores to write, by name or index. Default: every score.
+    ///     datasets: Statistics to write, any of ``"mean"``,
+    ///         ``"standard_deviation"`` and ``"relative_error"``. Default:
+    ///         all three. The error of a sum over bins needs the tally's
+    ///         ``covariance=True``.
+    ///     sum_energy: Sum over the energy bins, rather than write an array
+    ///         for each (``flux_E0_mean``, ...).
+    ///     sum_nuclides: Sum over the parent nuclides, rather than write an
+    ///         array for each (``heating_Co60_mean``, ...).
+    ///     volume_normalization: Divide by the volume of each mesh element.
+    ///     scaling_factor: Multiplies means and standard deviations, after
+    ///         the volume normalization.
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         values stay per cm3 and do not change with it.
+    #[pyo3(signature = (path, *, scores=None, datasets=None, sum_energy=true, sum_nuclides=true, volume_normalization=true, scaling_factor=1.0, length_unit="cm"))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[builtins.int | builtins.str] | None"
+        ))]
+        scores: Option<Vec<ScoreArg>>,
+        datasets: Option<Vec<String>>,
+        sum_energy: bool,
+        sum_nuclides: bool,
+        volume_normalization: bool,
+        scaling_factor: f64,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        let arrays = tally_arrays(scores, datasets, sum_energy, sum_nuclides);
+        yamc_vtkhdf::write_tally(
+            &path,
+            &self.inner,
+            &arrays,
+            volume_normalization,
+            scaling_factor,
+            length_unit,
+        )
+        .map_err(yani_python::vtkhdf_error)
+    }
 
     /// Number of energy bins (1 if no energy filter).
     #[getter]
@@ -820,20 +895,7 @@ impl PyTally {
             .unwrap_or(0)
     }
 
-    /// Whether this tally uses an unstructured mesh.
-    #[getter]
-    pub fn has_unstructured_mesh(&self) -> bool {
-        self.inner.filters.iter().any(|f| {
-            #[cfg(feature = "mesh")]
-            if matches!(f, Filter::UnstructuredMesh(_)) {
-                return true;
-            }
-            let _ = f;
-            false
-        })
-    }
-
-    /// Unstructured mesh vertices (for vtkhdf export). None if no unstructured mesh.
+    /// Unstructured mesh vertices in cm. None if no unstructured mesh.
     #[getter]
     pub fn unstructured_mesh_vertices(&self) -> Option<Vec<[f64; 3]>> {
         #[cfg(feature = "mesh")]
@@ -845,7 +907,7 @@ impl PyTally {
         None
     }
 
-    /// Unstructured mesh connectivity (for vtkhdf export), one tet per bin.
+    /// Unstructured mesh connectivity, one tet per bin.
     /// None if no unstructured mesh.
     #[getter]
     pub fn unstructured_mesh_connectivity(&self) -> Option<Vec<[u32; 4]>> {
@@ -853,30 +915,6 @@ impl PyTally {
         for f in &self.inner.filters {
             if let Filter::UnstructuredMesh(umf) = f {
                 return Some(umf.tets());
-            }
-        }
-        None
-    }
-
-    /// Volumes of every mesh cell in cm³, in one call, for any mesh filter
-    /// (rectangular, cylindrical, or unstructured). ``None`` if the tally has
-    /// no mesh filter.
-    pub fn mesh_element_volumes(&self) -> Option<Vec<f64>> {
-        for f in &self.inner.filters {
-            if let Filter::Mesh(mf) = f {
-                return Some(
-                    (0..mf.num_bins())
-                        .map(|b| mf.get_element_volume(b))
-                        .collect(),
-                );
-            }
-            #[cfg(feature = "mesh")]
-            if let Filter::UnstructuredMesh(umf) = f {
-                return Some(
-                    (0..umf.num_bins())
-                        .map(|b| umf.get_element_volume(b))
-                        .collect(),
-                );
             }
         }
         None

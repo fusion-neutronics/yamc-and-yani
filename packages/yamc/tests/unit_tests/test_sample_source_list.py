@@ -45,10 +45,9 @@ def test_bad_input_raises():
 
 def test_vtkhdf_samples_is_the_total(tmp_path):
     h5py = pytest.importorskip("h5py")
-    from yamc.vtkhdf import source_to_vtkhdf
 
     path = tmp_path / "sources.vtkhdf"
-    source_to_vtkhdf(str(path), _pair(), samples=4000)
+    yamc.sources.to_vtkhdf(_pair(), path, samples=4000)
     with h5py.File(path, "r") as f:
         root = f["VTKHDF"]
         assert root["NumberOfPoints"][0] == 4000

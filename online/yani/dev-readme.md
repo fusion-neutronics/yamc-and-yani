@@ -718,7 +718,7 @@ the folder.
   that is fixed.
 - yamc-core 0.16.3's `Tally.units` says a mesh tally's flux is per cm3, but its
   mean is the track length in each bin; the generator divides by
-  `mesh_element_volumes()` itself.
+  the result's `bin_volumes` itself.
 
 ### Regenerating
 

@@ -189,8 +189,32 @@ impl PyRegion {
         Ok(crate::slice::rows(inside, grid.pixels[0]))
     }
 
-    /// Rasterize this region onto a 3D voxel grid (the compiled core of
-    /// ``Region.to_vtkhdf``).
+    /// Write the region to a VTK-HDF file for ParaView: a regular grid of
+    /// voxels over its bounding box, whose ``region`` is 1 where the voxel's
+    /// centre is inside and 0 outside.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     resolution: About how many voxels, in all.
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, resolution=10000, length_unit="cm"))]
+    pub fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[pyo3(from_py_with = yani_python::args::voxel_count)] resolution: usize,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        let region = &self.region;
+        let bounds = region.bounding_box();
+        yamc_vtkhdf::Block::region(&bounds, resolution, |point| region.contains(point))
+            .and_then(|block| yamc_vtkhdf::write_blocks(&path, vec![block], length_unit))
+            .map_err(yani_python::vtkhdf_error)
+    }
+
+    /// Rasterize this region onto a 3D voxel grid.
     ///
     /// Args:
     ///     lower_left: Grid minimum corner ``(x, y, z)``.
@@ -342,6 +366,16 @@ impl PyHalfspace {
             is_above: false,
         }
     }
+
+    /// Whether `point` is on this side of `surface`, which is the halfspace's.
+    fn is_inside(&self, surface: &yamc::geo::Surface, point: (f64, f64, f64)) -> bool {
+        let value = surface.evaluate(point);
+        if self.is_above {
+            value > 0.0
+        } else {
+            value < 0.0
+        }
+    }
 }
 
 #[gen_stub_pymethods]
@@ -370,11 +404,7 @@ impl PyHalfspace {
     pub fn contains(&self, point: (f64, f64, f64)) -> bool {
         Python::attach(|py| {
             let surface = self.surface.bind(py);
-            if self.is_above {
-                surface.borrow().inner.evaluate(point) > 0.0
-            } else {
-                surface.borrow().inner.evaluate(point) < 0.0
-            }
+            self.is_inside(&surface.borrow().inner, point)
         })
     }
 
@@ -386,8 +416,33 @@ impl PyHalfspace {
         })
     }
 
-    /// Rasterize this halfspace onto a 3D voxel grid (the compiled core of
-    /// ``Halfspace.to_vtkhdf``).
+    /// Write the halfspace to a VTK-HDF file for ParaView: a regular grid of
+    /// voxels over its bounding box, whose ``region`` is 1 where the voxel's
+    /// centre is inside and 0 outside.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     resolution: About how many voxels, in all.
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, resolution=10000, length_unit="cm"))]
+    pub fn to_vtkhdf(
+        &self,
+        py: Python<'_>,
+        path: std::path::PathBuf,
+        #[pyo3(from_py_with = yani_python::args::voxel_count)] resolution: usize,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        let surface = std::sync::Arc::clone(&self.surface.borrow(py).inner);
+        let bounds = surface.halfspace_bounding_box(self.is_above);
+        yamc_vtkhdf::Block::region(&bounds, resolution, |point| self.is_inside(&surface, point))
+            .and_then(|block| yamc_vtkhdf::write_blocks(&path, vec![block], length_unit))
+            .map_err(yani_python::vtkhdf_error)
+    }
+
+    /// Rasterize this halfspace onto a 3D voxel grid.
     ///
     /// Args:
     ///     lower_left: Grid minimum corner ``(x, y, z)``.
@@ -406,12 +461,7 @@ impl PyHalfspace {
         Python::attach(|py| {
             let surface = std::sync::Arc::clone(&self.surface.borrow(py).inner);
             crate::slice::voxel_mask(lower_left, spacing, shape, |point| {
-                let v = surface.evaluate(point);
-                if self.is_above {
-                    v > 0.0
-                } else {
-                    v < 0.0
-                }
+                self.is_inside(&surface, point)
             })
         })
     }

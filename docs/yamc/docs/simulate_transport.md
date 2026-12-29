@@ -316,7 +316,7 @@ tracks.to_vtkhdf("tracks.vtkhdf")
 model.to_vtkhdf("model.vtkhdf")  # the geometry and source to show them in
 ```
 
-Each point carries ``energy`` (eV, after the event), ``weight``, ``event_type`` and ``cell_id`` (-1 where unknown), and each line carries ``particle_type``, ``particle_id``, ``parent_id`` (-1 for a source particle), ``generation`` and ``history``, so the tracks can be coloured by any of them. ``event_type`` and ``particle_type`` are stored as integer codes, which ParaView can colour by; the names they stand for are in the file's root attributes ``event_type_names`` and ``particle_type_names``. ``tracks.polylines()`` returns the same arrays as a dict, and ``yamc.vtkhdf.polylines_to_vtkhdf(filename, points, offsets, point_data=..., cell_data=...)`` writes any set of polylines in the same format.
+Each point carries ``energy`` (eV, after the event), ``weight``, ``event_type`` and ``cell_id`` (-1 where unknown), and each line carries ``particle_type``, ``particle_id``, ``parent_id`` (-1 for a source particle), ``generation`` and ``history``, so the tracks can be coloured by any of them. ``event_type`` and ``particle_type`` are stored as integer codes, which ParaView can colour by; the names they stand for are in the file's root attributes ``event_type_names`` and ``particle_type_names``. ``tracks.polylines()`` returns the same arrays as a dict.
 
 ### Lost particles and geometry debugging
 

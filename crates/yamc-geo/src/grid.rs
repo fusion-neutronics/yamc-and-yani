@@ -178,6 +178,21 @@ pub struct VoxelGrid {
 }
 
 impl VoxelGrid {
+    /// About `total` voxels over `bbox`, as near cubes as its size allows.
+    pub fn fit(bbox: &BoundingBox, total: usize) -> Result<Self, String> {
+        let (width, volume) = (bbox.width(), bbox.volume());
+        if volume.is_nan() || volume <= 0.0 {
+            return Err("Bounding box has zero or negative volume".to_string());
+        }
+        let voxel = (volume / total as f64).powf(1.0 / 3.0);
+        let counts = width.map(|w| (w / voxel).round_ties_even().max(1.0));
+        Ok(VoxelGrid {
+            lower_left: bbox.lower_left,
+            spacing: [0, 1, 2].map(|i| width[i] / counts[i]),
+            shape: counts.map(|n| n as usize),
+        })
+    }
+
     /// `f` at the centre of every voxel, x varying fastest and z slowest: the
     /// C order of an array indexed `[iz, iy, ix]`.
     pub fn sample<T: Send>(&self, f: impl Fn(Point) -> T + Sync) -> Vec<T> {
@@ -226,6 +241,18 @@ mod tests {
                 assert_eq!(p[axes[2]], bbox().center()[axes[2]]);
             }
         }
+    }
+
+    #[test]
+    fn a_voxel_budget_follows_the_shape_of_the_box() {
+        let bbox = BoundingBox::new([1.0, 2.0, 3.0], [5.0, 4.0, 4.0]);
+        let grid = VoxelGrid::fit(&bbox, 64).unwrap();
+        assert_eq!(grid.shape, [8, 4, 2]);
+        assert_eq!(grid.spacing, [0.5; 3]);
+        assert_eq!(grid.lower_left, bbox.lower_left);
+        assert_eq!(VoxelGrid::fit(&bbox, 1).unwrap().shape, [2, 1, 1]);
+        let flat = BoundingBox::new([0.0; 3], [1.0, 1.0, 0.0]);
+        assert!(VoxelGrid::fit(&flat, 8).is_err());
     }
 
     #[test]

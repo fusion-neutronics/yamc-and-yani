@@ -863,6 +863,52 @@ impl PyWeightWindowBounds {
         self.inner.energy_bins.clone()
     }
 
+    /// Write the windows to a VTK-HDF file for ParaView, as cell data on their
+    /// mesh, NaN where a voxel has no window.
+    ///
+    /// Windows with energy bins get a set of arrays per group
+    /// (``lower_bound_E0``, ...), with the group's edges as attributes.
+    /// Beside ``lower_bound`` and ``upper_bound``, windows from
+    /// ``Model.generate_weight_windows`` have ``window_relative_error``, how
+    /// uncertain each window's flux is. Windows with ``direction_lobes`` have
+    /// ``lobe_direction``, the unit vector each bin's importance peaks in
+    /// (zero without a lobe, so ParaView's glyphs show the rest as arrows),
+    /// ``lobe_concentration``, ``lobe_scale`` and ``lobe_share``.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     results: A run with ``weight_window_maps=True`` that used these
+    ///         windows. Its map is written beside them, an array per counter
+    ///         (``checks``, ``split_copies``, ``roulette_kills``, ...), and
+    ///         per tally where its scores came from (``second_moment_share
+    ///         <tally>`` and ``mean_share <tally>``).
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    ///
+    /// Raises:
+    ///     ValueError: ``results`` has no map for these windows' particle, or
+    ///         its run used other windows.
+    #[pyo3(signature = (path, *, results=None, length_unit="cm"))]
+    pub fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        results: Option<PyRef<'_, crate::simulation::PyTransportResults>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        let relative_error = self.generation.as_ref().and_then(|g| {
+            let errors = g.report.window_relative_error.get(g.field)?;
+            (!errors.is_empty()).then_some(errors.as_slice())
+        });
+        let run = results.as_ref().map(|results| {
+            let maps = results.weight_window_maps.as_slice();
+            (maps, results.inner.runs.as_slice())
+        });
+        yamc_vtkhdf::write_weight_windows(&path, &self.inner, relative_error, run, length_unit)
+            .map_err(yani_python::vtkhdf_error)
+    }
+
     /// The window a particle at ``position`` with ``energy`` gets, as
     /// ``(lower, upper)``, or ``None`` where it gets none: outside the mesh or
     /// the energy bins, or in a voxel without a window. With ``interpolated``

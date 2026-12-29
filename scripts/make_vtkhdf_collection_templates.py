@@ -3,10 +3,10 @@
 A VTK-HDF ``PartitionedDataSetCollection`` needs an ``Assembly`` group of soft
 links to its blocks, and the pure-Rust ``hdf5-pure`` crate cannot yet create a
 soft link (https://github.com/CramBL/hdf5-pure/issues/1541). It can copy a
-group that holds them from another file, so ``crates/yamc-python`` embeds one
+group that holds them from another file, so ``crates/yamc-vtkhdf`` embeds one
 tiny skeleton per block order and copies its ``/VTKHDF/Assembly`` into each
-collection it writes (see ``blocks`` in
-``crates/yamc-python/src/hdf5_writer.rs``). This script writes the skeletons.
+collection it writes (see ``write_blocks`` in
+``crates/yamc-vtkhdf/src/blocks.rs``). This script writes the skeletons.
 It needs h5py, which yamc itself does not.
 
 Delete this script and the skeletons once soft links can be created and a
@@ -23,7 +23,7 @@ from pathlib import Path
 import h5py
 
 BLOCKS = ("geometry", "source")
-OUT = Path(__file__).resolve().parent.parent / "crates/yamc-python/src/vtkhdf_templates"
+OUT = Path(__file__).resolve().parent.parent / "crates/yamc-vtkhdf/src/templates"
 
 
 def write_skeleton(path, order):

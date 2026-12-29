@@ -470,6 +470,8 @@ yamc-and-yani/
                        yani's material outputs
     yamc-plot/      -- Shared interactive-plot HTML/JS templating used by
                        Python's Model.plot() and the browser editor
+    yamc-vtkhdf/    -- What every to_vtkhdf writes: the VTK-HDF files ParaView
+                       opens
     yamc-gpu/       -- GPU compute infra (Vulkan via cubecl, f64 required)
     yamc-convert/   -- Converts ENDF and ACE evaluations into transport Arrow
                data, and preserves evaluated photonuclear data
@@ -510,7 +512,6 @@ yamc-and-yani/
       python/
         yamc/       -- Python package (re-exports from yamc._core)
           cad/      -- CAD meshing pipeline behind MeshGeometry.from_cadquery
-          vtkhdf.py -- VTKHDF mesh-result export
       tests/        -- Python tests for transport (unit_tests/,
                        integration_tests/, regression_tests/, cad/ and
                        typing/)

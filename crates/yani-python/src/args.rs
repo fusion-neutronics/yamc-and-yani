@@ -34,6 +34,16 @@ pub fn sample_count(value: &Bound<'_, PyAny>) -> PyResult<usize> {
     whole_number(value, "n", 0)
 }
 
+/// A `samples=` argument.
+pub fn samples(value: &Bound<'_, PyAny>) -> PyResult<usize> {
+    whole_number(value, "samples", 0)
+}
+
+/// A `resolution=` argument given as a number of voxels.
+pub fn voxel_count(value: &Bound<'_, PyAny>) -> PyResult<usize> {
+    whole_number(value, "resolution", 1)
+}
+
 /// The items of `value`, or `value` itself when it is a single one. A string
 /// or a mapping is a single item.
 pub fn one_or_many<'py>(value: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {

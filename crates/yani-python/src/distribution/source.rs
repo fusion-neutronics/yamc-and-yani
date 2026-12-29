@@ -301,9 +301,7 @@ macro_rules! particle_source_pyclass {
             /// Sample ``n`` particles at once, returning their birth positions
             /// and energies.
             ///
-            /// The compiled batch form of calling :meth:`sample` in a loop:
-            /// used by the VTK-HDF source export to avoid one Python<->Rust
-            /// crossing per sample.
+            /// The compiled batch form of calling :meth:`sample` in a loop.
             ///
             /// Args:
             ///     n: Number of particles to sample.
@@ -326,6 +324,33 @@ macro_rules! particle_source_pyclass {
                     energies.push(p.energy);
                 }
                 (positions, energies)
+            }
+
+            #[cfg(feature = "transport")]
+            /// Write sampled source points to a VTK-HDF file for ParaView,
+            /// each with its ``energy`` in eV.
+            ///
+            /// :func:`yamc.sources.to_vtkhdf` writes the points of a list of
+            /// sources.
+            ///
+            /// Args:
+            ///     path: Output file path (recommended extension: ``.vtkhdf``).
+            ///     samples: Number of points to sample.
+            ///     length_unit: Unit of the written positions.
+            #[pyo3(signature = (path, *, samples=1000, length_unit="cm"))]
+            pub fn to_vtkhdf(
+                &self,
+                path: std::path::PathBuf,
+                #[pyo3(from_py_with = crate::args::samples)] samples: usize,
+                #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+                length_unit: &str,
+            ) -> PyResult<()> {
+                write_sources(
+                    std::slice::from_ref(&self.inner),
+                    &path,
+                    samples,
+                    length_unit,
+                )
             }
 
             /// Spatial distribution describing where particles are sampled.
@@ -500,44 +525,6 @@ fn extract_source_list(sources: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSourc
     Ok(list)
 }
 
-/// Draw `n` particles from `sources`, each from a source picked by strength
-/// with the same selector transport uses, returning their birth positions,
-/// energies and the index of the source each came from.
-#[cfg(feature = "transport")]
-fn sample_by_strength(
-    sources: &[ParticleSource],
-    n: usize,
-    seed: Option<u64>,
-) -> PyResult<(Vec<[f64; 3]>, Vec<f64>, Vec<u32>)> {
-    use rand::{RngExt, SeedableRng};
-    let selector = yamc_source::source::SourceSelector::new(sources);
-    let total = selector.total();
-    if total.is_nan() || total <= 0.0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "the sources' strengths add up to zero, so none can be picked",
-        ));
-    }
-    let mut rng = match seed {
-        Some(seed) => rand::rngs::StdRng::seed_from_u64(seed),
-        None => rand::rngs::StdRng::from_rng(&mut rand::rng()),
-    };
-    let mut positions = Vec::with_capacity(n);
-    let mut energies = Vec::with_capacity(n);
-    let mut source_ids = Vec::with_capacity(n);
-    for _ in 0..n {
-        let index = if sources.len() == 1 {
-            0
-        } else {
-            selector.index_for(rng.random::<f64>() * selector.total())
-        };
-        let particle = sources[index].sample(&mut rng);
-        positions.push(particle.position);
-        energies.push(particle.energy);
-        source_ids.push(index as u32);
-    }
-    Ok((positions, energies, source_ids))
-}
-
 /// Sample ``n`` particles from a list of sources, sharing them out by
 /// strength as transport does.
 ///
@@ -577,20 +564,50 @@ pub fn py_sample_n(
     seed: Option<u64>,
 ) -> PyResult<(Vec<[f64; 3]>, Vec<f64>)> {
     let sources = extract_source_list(sources)?;
-    let (positions, energies, _) = sample_by_strength(&sources, n, seed)?;
+    let (positions, energies, _) = yamc_source::source::sample_by_strength(&sources, n, seed)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
     Ok((positions, energies))
 }
 
-/// [`py_sample_n`] that also returns the index of the source each particle
-/// came from, for the VTK-HDF source export's ``source_id`` array.
+/// Write points sampled from a list of sources to a VTK-HDF file for ParaView.
+///
+/// The points are shared out by strength as :func:`sample_n` does, so the
+/// cloud follows the emission. Each carries its ``energy`` in eV and
+/// ``source_id``, the index of its source in the list.
+///
+/// Args:
+///     sources: A ``NeutronSource`` or ``PhotonSource``, or a list of them.
+///     path: Output file path (recommended extension: ``.vtkhdf``).
+///     samples: Number of points, in all.
+///     length_unit: Unit of the written positions.
+///
+/// Examples:
+///     >>> yamc.sources.to_vtkhdf(plasma, "plasma.vtkhdf", samples=50_000)
 #[cfg(feature = "transport")]
-#[pyfunction(name = "_sample_n_by_source")]
-#[pyo3(signature = (sources, n, seed=None))]
-pub fn py_sample_n_by_source(
+#[crate::stub::gen_stub_pyfunction]
+#[pyfunction(name = "to_vtkhdf")]
+#[pyo3(signature = (sources, path, *, samples=1000, length_unit="cm"))]
+pub fn py_sources_to_vtkhdf(
+    #[gen_stub(override_type(
+        type_repr = "NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource]"
+    ))]
     sources: &Bound<'_, PyAny>,
-    n: usize,
-    seed: Option<u64>,
-) -> PyResult<(Vec<[f64; 3]>, Vec<f64>, Vec<u32>)> {
-    let sources = extract_source_list(sources)?;
-    sample_by_strength(&sources, n, seed)
+    path: std::path::PathBuf,
+    #[pyo3(from_py_with = crate::args::samples)] samples: usize,
+    #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+    length_unit: &str,
+) -> PyResult<()> {
+    write_sources(&extract_source_list(sources)?, &path, samples, length_unit)
+}
+
+#[cfg(feature = "transport")]
+fn write_sources(
+    sources: &[ParticleSource],
+    path: &std::path::Path,
+    samples: usize,
+    length_unit: &str,
+) -> PyResult<()> {
+    yamc_vtkhdf::Block::source(sources, samples)
+        .and_then(|points| yamc_vtkhdf::write_blocks(path, vec![points], length_unit))
+        .map_err(crate::vtkhdf_error)
 }

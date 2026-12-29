@@ -19,7 +19,6 @@ use pyo3::wrap_pyfunction;
 use yani_python::stub::gen_stub_pyfunction;
 
 pub mod geometry;
-pub mod hdf5_writer;
 pub mod lost_particle;
 pub mod simulation;
 pub mod slice;
@@ -30,7 +29,6 @@ pub mod tally;
 // Re-exported under their original paths so the rest of this crate, and any
 // `yamc_python::material::...` user, is unaffected by where they live.
 pub use yani_python::{distribution, element, html_repr, material, particle};
-pub mod tally_reduce;
 pub mod ui;
 pub mod variance_reduction;
 
@@ -149,9 +147,6 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(simulation::combine_results, m)?)?;
     m.add_function(wrap_pyfunction!(simulation::simulate_decay_photons, m)?)?;
     m.add_class::<simulation::PyDecayPhotonWeightWindows>()?;
-    m.add_class::<hdf5_writer::PyHdf5File>()?;
-    m.add_class::<hdf5_writer::PyHdf5Group>()?;
-    m.add_function(wrap_pyfunction!(tally_reduce::reduce_mesh_tally_block, m)?)?;
     m.add_class::<variance_reduction::PySurvivalBiasing>()?;
     m.add_class::<variance_reduction::PyWeightWindowBounds>()?;
     m.add_class::<variance_reduction::PyWeightWindowGeneratorDeGVR>()?;

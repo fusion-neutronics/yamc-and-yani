@@ -450,13 +450,24 @@ class Cell:
         Returns:
             GeometrySliceData
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, resolution: builtins.int = 10000, datasets: typing.Optional[typing.Sequence[builtins.str]] = None, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the cell to a VTK-HDF file for ParaView: a regular grid of
+        voxels over its bounding box, each with the cell's id and its
+        material's where the voxel's centre is in the cell, or -1.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            resolution: About how many voxels, in all.
+            datasets: The arrays to write: ``"material_id"``, ``"cell_id"`` or
+                both, the default.
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def voxelize(self, lower_left: typing.Sequence[builtins.float], spacing: typing.Sequence[builtins.float], shape: tuple[builtins.int, builtins.int, builtins.int]) -> builtins.list[builtins.int]:
         r"""
-        Rasterize this cell onto a 3D voxel grid (the compiled core of
-        ``Cell.to_vtkhdf``).
-        
-        The caller resolves the cell / material id; this returns only the
-        inside/outside mask so the hot ``contains`` loop runs in Rust.
+        Rasterize this cell onto a 3D voxel grid.
         
         Args:
             lower_left: Grid minimum corner ``(x, y, z)``.
@@ -466,8 +477,6 @@ class Cell:
         Returns:
             Flat mask in (nz, ny, nx) C-order: 1 inside, 0 outside.
         """
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this cell. See the docs for keyword arguments."""
 
@@ -1717,10 +1726,24 @@ class Geometry:
             ``h_edges``, ``v_edges``, ``extent``, ``h_label``, ``v_label``, and
             an ``edges()`` method.
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, resolution: builtins.int = 10000, datasets: typing.Optional[typing.Sequence[builtins.str]] = None, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the geometry to a VTK-HDF file for ParaView: a regular grid of
+        voxels, each with the ids of the cell and the material at its centre
+        (-1 where there is none).
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            resolution: About how many voxels, in all.
+            datasets: The arrays to write: ``"material_id"``, ``"cell_id"`` or
+                both, the default.
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def voxelize(self, lower_left: typing.Sequence[builtins.float], spacing: typing.Sequence[builtins.float], shape: tuple[builtins.int, builtins.int, builtins.int]) -> VoxelData:
         r"""
-        Rasterize this geometry onto a 3D voxel grid (the compiled core of
-        ``Geometry.to_vtkhdf``).
+        Rasterize this geometry onto a 3D voxel grid.
         
         Args:
             lower_left: Grid minimum corner ``(x, y, z)``.
@@ -1731,8 +1754,6 @@ class Geometry:
             VoxelData with flat ``cell_ids`` / ``material_ids`` in (nz, ny, nx)
             C-order (``-1`` where no cell is present).
         """
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive geometry slice plot. See the docs for keyword arguments."""
 
@@ -1782,10 +1803,22 @@ class Halfspace:
     def __invert__(self) -> Region: ...
     def contains(self, point: tuple[builtins.float, builtins.float, builtins.float]) -> builtins.bool: ...
     def bounding_box(self) -> BoundingBox: ...
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, resolution: builtins.int = 10000, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the halfspace to a VTK-HDF file for ParaView: a regular grid of
+        voxels over its bounding box, whose ``region`` is 1 where the voxel's
+        centre is inside and 0 outside.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            resolution: About how many voxels, in all.
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def voxelize(self, lower_left: typing.Sequence[builtins.float], spacing: typing.Sequence[builtins.float], shape: tuple[builtins.int, builtins.int, builtins.int]) -> builtins.list[builtins.int]:
         r"""
-        Rasterize this halfspace onto a 3D voxel grid (the compiled core of
-        ``Halfspace.to_vtkhdf``).
+        Rasterize this halfspace onto a 3D voxel grid.
         
         Args:
             lower_left: Grid minimum corner ``(x, y, z)``.
@@ -1797,8 +1830,6 @@ class Halfspace:
         """
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class InteractivePlot:
@@ -3572,6 +3603,21 @@ class MeshGeometry:
         Returns:
             bytes | None: The file's bytes when ``path`` is None.
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the mesh's triangles and tets to a VTK-HDF file for ParaView.
+        
+        Each has ``volume_id``: the 1-based volume it belongs to (the solid id
+        the mesher gave it), or -1 for a triangle in no volume. A surface two
+        volumes share is written once, with the first of them. Its
+        ``material_id`` is the 0-based index into ``volume_names``, or -1.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def exterior_surface_ids(self) -> builtins.list[builtins.int]:
         r"""
         Surface ids (1-based, as the mesh file numbers them) on the model's
@@ -3636,8 +3682,6 @@ class MeshGeometry:
     def __repr__(self) -> builtins.str: ...
     def add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, threads: typing.Optional[builtins.int] = None) -> MeshGeometry:
         r"""A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged."""
-    def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this mesh geometry. See the docs for keyword arguments."""
 
@@ -4091,6 +4135,28 @@ class Model:
         
         Raises:
             ValueError: If either source is unset, naming it.
+        """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, include: builtins.str | typing.Sequence[builtins.str] | None = None, resolution: builtins.int = 10000, datasets: typing.Optional[typing.Sequence[builtins.str]] = None, samples: builtins.int = 1000, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the geometry and points sampled from the source to one VTK-HDF
+        file, to open together in ParaView (5.12 or later).
+        
+        The geometry is a block of voxels as ``Geometry.to_vtkhdf`` writes it,
+        and the source a block of points as ``yamc.sources.to_vtkhdf`` does.
+        With only one of the two in ``include``, the file holds it alone, as
+        those methods write it.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            include: ``"geometry"``, ``"source"`` or both, the default.
+            resolution: About how many voxels, in all.
+            datasets: The geometry's arrays to write: ``"material_id"``,
+                ``"cell_id"`` or both, the default.
+            samples: Number of source points, in all, shared out between the
+                sources by strength.
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
         """
     def generate_weight_windows(self, generator: typing.Optional[WeightWindowGeneratorDeGVR] = None, total_particles: typing.Optional[builtins.int] = None, seed: builtins.int = 1, threads: typing.Optional[builtins.int] = None, max_runtime: typing.Optional[typing.Any] = None, compute: builtins.str = 'cpu', relative_error: typing.Optional[builtins.float] = 0.1, schedule: typing.Optional[PulseSchedule] = None, tallies: typing.Optional[typing.Sequence[Tally]] = None) -> typing.Any:
         r"""
@@ -4708,8 +4774,6 @@ class Model:
             >>> results.get_data_uncertainty_info(steel.id)["flux_response"]
             'replica_weights'
         """
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
     def to_html(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, embed_cross_sections: builtins.bool | typing.Iterable[builtins.str] = False, **kwargs: typing.Any) -> typing.Optional[bytes]:
         r"""Export a self-contained, browser-runnable interactive HTML page to path, or return its bytes when path is None."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
@@ -4873,9 +4937,7 @@ class NeutronSource:
         Sample ``n`` particles at once, returning their birth positions
         and energies.
         
-        The compiled batch form of calling :meth:`sample` in a loop:
-        used by the VTK-HDF source export to avoid one Python<->Rust
-        crossing per sample.
+        The compiled batch form of calling :meth:`sample` in a loop.
         
         Args:
             n: Number of particles to sample.
@@ -4885,9 +4947,20 @@ class NeutronSource:
             list of ``[x, y, z]`` (length ``n``) and ``energies`` is a
             list of floats in eV (length ``n``).
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, samples: builtins.int = 1000, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write sampled source points to a VTK-HDF file for ParaView,
+        each with its ``energy`` in eV.
+        
+        :func:`yamc.sources.to_vtkhdf` writes the points of a list of
+        sources.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            samples: Number of points to sample.
+            length_unit: Unit of the written positions.
+        """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class Nuclide:
@@ -5487,9 +5560,7 @@ class PhotonSource:
         Sample ``n`` particles at once, returning their birth positions
         and energies.
         
-        The compiled batch form of calling :meth:`sample` in a loop:
-        used by the VTK-HDF source export to avoid one Python<->Rust
-        crossing per sample.
+        The compiled batch form of calling :meth:`sample` in a loop.
         
         Args:
             n: Number of particles to sample.
@@ -5499,9 +5570,20 @@ class PhotonSource:
             list of ``[x, y, z]`` (length ``n``) and ``energies`` is a
             list of floats in eV (length ``n``).
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, samples: builtins.int = 1000, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write sampled source points to a VTK-HDF file for ParaView,
+        each with its ``energy`` in eV.
+        
+        :func:`yamc.sources.to_vtkhdf` writes the points of a list of
+        sources.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            samples: Number of points to sample.
+            length_unit: Unit of the written positions.
+        """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
 
 @typing.final
 class Processing:
@@ -5910,10 +5992,22 @@ class Region:
         Returns:
             A 2D list of ints where 1 means inside, -1 means outside.
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, resolution: builtins.int = 10000, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the region to a VTK-HDF file for ParaView: a regular grid of
+        voxels over its bounding box, whose ``region`` is 1 where the voxel's
+        centre is inside and 0 outside.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            resolution: About how many voxels, in all.
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def voxelize(self, lower_left: typing.Sequence[builtins.float], spacing: typing.Sequence[builtins.float], shape: tuple[builtins.int, builtins.int, builtins.int]) -> builtins.list[builtins.int]:
         r"""
-        Rasterize this region onto a 3D voxel grid (the compiled core of
-        ``Region.to_vtkhdf``).
+        Rasterize this region onto a 3D voxel grid.
         
         Args:
             lower_left: Grid minimum corner ``(x, y, z)``.
@@ -5925,8 +6019,6 @@ class Region:
         """
     def __and__(self, other: typing.Any) -> Region: ...
     def __or__(self, other: typing.Any) -> Region: ...
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot:
         r"""Render an interactive plot of this region. See the docs for keyword arguments."""
 
@@ -6692,19 +6784,14 @@ class Tally:
         Number of mesh bins (0 if no mesh filter).
         """
     @property
-    def has_unstructured_mesh(self) -> builtins.bool:
-        r"""
-        Whether this tally uses an unstructured mesh.
-        """
-    @property
     def unstructured_mesh_vertices(self) -> typing.Optional[builtins.list[builtins.list[builtins.float]]]:
         r"""
-        Unstructured mesh vertices (for vtkhdf export). None if no unstructured mesh.
+        Unstructured mesh vertices in cm. None if no unstructured mesh.
         """
     @property
     def unstructured_mesh_connectivity(self) -> typing.Optional[builtins.list[builtins.list[builtins.int]]]:
         r"""
-        Unstructured mesh connectivity (for vtkhdf export), one tet per bin.
+        Unstructured mesh connectivity, one tet per bin.
         None if no unstructured mesh.
         """
     @property
@@ -6872,11 +6959,32 @@ class Tally:
             Flat bin layout (slowest → fastest varying) is:
             ``score → cell → material → nuclide → parent_nuclide → energy → mesh``.
         """
-    def mesh_element_volumes(self) -> typing.Optional[builtins.list[builtins.float]]:
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, scores: typing.Sequence[builtins.int | builtins.str] | None = None, datasets: typing.Optional[typing.Sequence[builtins.str]] = None, sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, volume_normalization: builtins.bool = True, scaling_factor: builtins.float = 1.0, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
         r"""
-        Volumes of every mesh cell in cm³, in one call, for any mesh filter
-        (rectangular, cylindrical, or unstructured). ``None`` if the tally has
-        no mesh filter.
+        Write this mesh tally's last run to a VTK-HDF file for ParaView, as
+        cell data on its mesh.
+        
+        Values are per source particle. For physical units such as W/m3 write
+        the result instead:
+        ``results.with_source_strength(s)[tally].to("W/m3").to_vtkhdf(...)``.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            scores: Scores to write, by name or index. Default: every score.
+            datasets: Statistics to write, any of ``"mean"``,
+                ``"standard_deviation"`` and ``"relative_error"``. Default:
+                all three. The error of a sum over bins needs the tally's
+                ``covariance=True``.
+            sum_energy: Sum over the energy bins, rather than write an array
+                for each (``flux_E0_mean``, ...).
+            sum_nuclides: Sum over the parent nuclides, rather than write an
+                array for each (``heating_Co60_mean``, ...).
+            volume_normalization: Divide by the volume of each mesh element.
+            scaling_factor: Multiplies means and standard deviations, after
+                the volume normalization.
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                values stay per cm3 and do not change with it.
         """
     def mesh_element_volume(self, bin: builtins.int) -> typing.Optional[builtins.float]:
         r"""
@@ -6913,8 +7021,6 @@ class Tally:
         """
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
-    def to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None:
-        r"""Write to a VTK-HDF file for ParaView."""
     def plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot:
         r"""Render an interactive mesh-tally plot. See the docs for keyword arguments."""
 
@@ -7238,6 +7344,31 @@ class TallyResult:
             >>> heating = results.with_source_strength(5e15)[tally]
             >>> heating.to("W/cm3").mean
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, scores: typing.Sequence[builtins.int | builtins.str] | None = None, datasets: typing.Optional[typing.Sequence[builtins.str]] = None, sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write this mesh tally result to a VTK-HDF file for ParaView, as cell
+        data on the tally's mesh.
+        
+        Values are in this result's units, which each array carries as a
+        ``units`` attribute, so convert first for physical ones:
+        ``results.with_source_strength(1e20)[tally].to("W/m3")``. A per-m3
+        unit goes with ``length_unit="m"``; the two are independent.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            scores: Scores to write, by name or index. Default: every score.
+            datasets: Statistics to write, any of ``"mean"``,
+                ``"standard_deviation"`` and ``"relative_error"``. Default:
+                all three. The error of a sum over bins needs the tally's
+                ``covariance=True``.
+            sum_energy: Sum over the energy bins, rather than write an array
+                for each (``flux_E0_mean``, ...).
+            sum_nuclides: Sum over the parent nuclides, rather than write an
+                array for each (``heating_Co60_mean``, ...).
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def summary(self) -> builtins.str:
         r"""
         A human-readable multi-line summary: mean +/- std, figure of merit,
@@ -7303,8 +7434,6 @@ class TallyResult:
         r"""Return one tally field as a labelled xarray.DataArray, its unit in attrs['units']. Requires xarray (pip install yamc[xarray])."""
     def to_dataset(self) -> typing.Any:
         r"""Return mean/standard_deviation/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray."""
-    def to_vtkhdf(self, path: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units']."""
 
 @typing.final
 class TrackEvent:
@@ -7396,6 +7525,24 @@ class Tracks:
             df = pd.DataFrame(tracks.to_dataframe_records())
             photons = df[df.particle_type == "photon"]
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the tracks to a VTK-HDF file for ParaView, one polyline each,
+        to open beside ``model.to_vtkhdf(...)`` output.
+        
+        Each point has ``energy`` (eV, after the event), ``weight``,
+        ``event_type`` and ``cell_id`` (-1 if unknown); each line has
+        ``particle_type``, ``particle_id``, ``parent_id`` (-1 for source
+        particles), ``generation`` and ``history``. The types are integer
+        codes, as ParaView colours by numbers: the file's root attributes
+        ``event_type_names`` and ``particle_type_names`` name them.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def polylines(self) -> dict:
         r"""
         Flatten the tracks into polylines, one per particle track.
@@ -7410,8 +7557,6 @@ class Tracks:
         are integer codes indexing ``event_type_names`` and
         ``particle_type_names``.
         """
-    def to_vtkhdf(self, path: builtins.str, *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."""
 
 @typing.final
 class TransmutationChain:
@@ -9797,10 +9942,19 @@ class UnstructuredMesh:
         Number of cells.
         """
     def __new__(cls, vertices: typing.Sequence[typing.Sequence[builtins.float]], cells: typing.Sequence[typing.Sequence[builtins.int]], cell_regions: typing.Optional[typing.Sequence[builtins.str]] = None, length_unit: builtins.str = 'cm') -> UnstructuredMesh: ...
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the cells to a VTK-HDF file for ParaView, each with its
+        ``region_id``, the 0-based index into ``regions``.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        """
     def __len__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView."""
 
 @typing.final
 class VolumeResult:
@@ -10182,6 +10336,35 @@ class WeightWindowBounds:
         (``analog_break_even``). Returns findings, the dicts
         ``TransportResults.diagnose()`` describes.
         """
+    def to_vtkhdf(self, path: builtins.str | os.PathLike | pathlib.Path, *, results: typing.Optional[TransportResults] = None, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+        r"""
+        Write the windows to a VTK-HDF file for ParaView, as cell data on their
+        mesh, NaN where a voxel has no window.
+        
+        Windows with energy bins get a set of arrays per group
+        (``lower_bound_E0``, ...), with the group's edges as attributes.
+        Beside ``lower_bound`` and ``upper_bound``, windows from
+        ``Model.generate_weight_windows`` have ``window_relative_error``, how
+        uncertain each window's flux is. Windows with ``direction_lobes`` have
+        ``lobe_direction``, the unit vector each bin's importance peaks in
+        (zero without a lobe, so ParaView's glyphs show the rest as arrows),
+        ``lobe_concentration``, ``lobe_scale`` and ``lobe_share``.
+        
+        Args:
+            path: Output file path (recommended extension: ``.vtkhdf``).
+            results: A run with ``weight_window_maps=True`` that used these
+                windows. Its map is written beside them, an array per counter
+                (``checks``, ``split_copies``, ``roulette_kills``, ...), and
+                per tally where its scores came from (``second_moment_share
+                <tally>`` and ``mean_share <tally>``).
+            length_unit: Unit of the written positions, which files written
+                with the same unit share when they are opened together. The
+                data arrays do not change with it.
+        
+        Raises:
+            ValueError: ``results`` has no map for these windows' particle, or
+                its run used other windows.
+        """
     def window(self, position: typing.Sequence[builtins.float], energy: builtins.float) -> typing.Optional[tuple[builtins.float, builtins.float]]:
         r"""
         The window a particle at ``position`` with ``energy`` gets, as
@@ -10216,8 +10399,6 @@ class WeightWindowBounds:
                 ``to_arrow()`` returned.
         """
     def __repr__(self) -> builtins.str: ...
-    def to_vtkhdf(self, path: builtins.str, *, results: TransportResults | None = None, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None:
-        r"""Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel."""
 
 @typing.final
 class WeightWindowGeneratorDeGVR:
@@ -10451,89 +10632,6 @@ class _FaceVolumeMesh:
     def stats(self) -> builtins.list[tuple[builtins.str, builtins.int]]:
         r"""
         Counts of what the moves did: ``[(name, count), ...]``.
-        """
-
-@typing.final
-class _Hdf5File:
-    r"""
-    An HDF5 file being written to `filename`, replacing any file already there.
-    
-    Use it as a context manager: leaving the block closes the file, and
-    leaving it on an exception gives it up instead. Nothing is written until
-    the file is closed, and then all of it at once.
-    
-    With `blocks`, the file is a VTK-HDF PartitionedDataSetCollection. It must
-    then hold one top-level group, `VTKHDF`, whose member groups are exactly
-    those blocks in that order. The writer adds what the collection layout
-    needs around them: link creation-order tracking on `VTKHDF` and on each
-    block, and an `Assembly` group with a soft link to each block. Only
-    `geometry` and `source`, one of each in either order, are supported,
-    because `Assembly` is copied from a skeleton made for those two. The
-    comment at the top of `hdf5_writer.rs` explains why, and when that limit
-    can go.
-    
-    Private to yamc: the VTK-HDF exporters are its only users, and it covers
-    only what they need.
-    """
-    def __new__(cls, filename: builtins.str | os.PathLike | pathlib.Path, blocks: typing.Optional[typing.Sequence[builtins.str]] = None) -> _Hdf5File: ...
-    def create_group(self, name: builtins.str) -> _Hdf5Group:
-        r"""
-        Add a group at the top of the file and return it.
-        """
-    def close(self) -> None:
-        r"""
-        Write the file and finish it.
-        
-        Closing a closed file does nothing. Nothing can be added afterwards.
-        """
-    def abort(self) -> None:
-        r"""
-        Give the file up: write nothing, and release its arrays.
-        """
-    def __enter__(self) -> _Hdf5File: ...
-    def __exit__(self, exc_type: typing.Optional[typing.Any], _exc_value: typing.Optional[typing.Any], _traceback: typing.Optional[typing.Any]) -> builtins.bool: ...
-
-@typing.final
-class _Hdf5Group:
-    r"""
-    A group of an HDF5 file being written (see `_Hdf5File`).
-    """
-    def create_group(self, name: builtins.str) -> _Hdf5Group:
-        r"""
-        Add a group inside this one and return it.
-        """
-    def create_dataset(self, name: builtins.str, data: typing.Any, dtype: typing.Optional[builtins.str] = None, attrs: typing.Optional[dict] = None) -> None:
-        r"""
-        Add a dataset holding `data`.
-        
-        `data` is anything `numpy.ascontiguousarray` accepts, converted to
-        `dtype` when one is given. Pass `dtype` whenever `data` is not already
-        an array of the intended type: it is what fixes the type on disk, and
-        VTK-HDF readers require particular ones. The supported types are
-        float64, float32 and the 8, 16, 32 and 64-bit signed and unsigned
-        integers.
-        
-        The array is held, and read when the file is closed, so it must not be
-        modified until then. `attrs` maps attribute names to values, with the
-        types `set_attr` accepts. A dataset's attributes can only be given here.
-        """
-    def set_attr(self, name: builtins.str, value: typing.Any) -> None:
-        r"""
-        Set an attribute on this group, replacing one of the same name.
-        
-        A `str` is stored as a variable-length UTF-8 string, an `int` as a
-        64-bit integer, a `float` as a 64-bit float, and a contiguous 1-D numpy
-        array of int64, int32 or float64 as an array of that type.
-        """
-    def set_fixed_ascii_attr(self, name: builtins.str, value: builtins.str) -> None:
-        r"""
-        Set a fixed-length ASCII string attribute, as wide as `value`.
-        
-        This is the form VTK-HDF requires for a group's `Type`.
-        """
-    def set_ascii_strings_attr(self, name: builtins.str, values: typing.Sequence[builtins.str]) -> None:
-        r"""
-        Set an attribute holding an array of variable-length ASCII strings.
         """
 
 @typing.final
@@ -11011,26 +11109,6 @@ def _mesh_to_arrow(path: builtins.str, vertices: typing.Sequence[builtins.float]
     ``separated`` lists ``(a, b)`` pairs of 0-based volume ids whose surfaces
     come within the contact tolerance although the solids do not touch, so the
     gap between them is kept rather than filled.
-    """
-
-def _reduce_mesh_tally_block(block_mean: typing.Sequence[builtins.float], block_std: typing.Optional[typing.Sequence[builtins.float]], n_parent: builtins.int, n_energy: builtins.int, n_mesh: builtins.int, parent_iter: typing.Sequence[typing.Optional[builtins.int]], energy_iter: typing.Sequence[typing.Optional[builtins.int]], vol: typing.Optional[typing.Sequence[builtins.float]] = None, scaling: builtins.float = 1.0, source: typing.Optional[typing.Any] = None, score_index: builtins.int = 0) -> builtins.list[tuple[builtins.list[builtins.float], builtins.list[builtins.float], builtins.list[builtins.float]]]:
-    r"""
-    Reduce one score block of a mesh tally over parent/energy bins.
-    
-    The block is laid out `[parent][energy][mesh]` (mesh fastest), matching the
-    tally's flat result order. For every `(parent_index, energy_index)` pair in
-    the cartesian product of `parent_iter` x `energy_iter` (parent outer, energy
-    inner), a `None` index sums that axis. Summed errors require the original
-    tally or result as `source` with recorded covariance. Pass `block_std=None`
-    for means only; the two error arrays are then empty.
-    
-    When `vol` is given (length `n_mesh`), mean and std are divided by the
-    per-voxel volume; `scaling` then multiplies both. Relative error is
-    `std/abs(mean)` where mean is non-zero, else 0 (both volume and scaling cancel in
-    the ratio, matching the pure-numpy path).
-    
-    Returns one `(mean, std, relative_error)` triple per combination, in the
-    same parent-outer/energy-inner order the caller iterates.
     """
 
 def _solid_overlaps(vertices: typing.Sequence[typing.Sequence[builtins.float]], solids: typing.Sequence[tuple[builtins.int, typing.Sequence[typing.Sequence[builtins.int]]]], depth_tolerance: builtins.float, threads: typing.Optional[builtins.int] = None) -> builtins.list[tuple[builtins.int, builtins.int, builtins.float, builtins.float]]:
