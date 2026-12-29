@@ -1644,12 +1644,14 @@ impl PyModel {
     /// Returns:
     ///     List of LostParticle objects
     #[getter]
-    pub fn lost_particles(&self) -> Vec<crate::lost_particle::PyLostParticle> {
-        self.inner
+    pub fn lost_particles(slf: &Bound<'_, Self>) -> Vec<crate::lost_particle::PyLostParticle> {
+        slf.borrow()
+            .inner
             .lost_particles
             .iter()
-            .cloned()
-            .map(crate::lost_particle::PyLostParticle::from)
+            .map(|lost| {
+                crate::lost_particle::PyLostParticle::new(lost.clone(), slf.clone().unbind())
+            })
             .collect()
     }
 

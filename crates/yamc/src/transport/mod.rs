@@ -148,13 +148,11 @@ pub(crate) struct TransportCtx<'a> {
     /// Per-nuclide N1S decay-photon data, indexed by nuclide slot.
     pub(crate) decay_photon_nuclide_data:
         &'a [Vec<yamc_physics::photon::decay_photon_production::DecayPhotonNuclideData>],
-    /// Running count of lost (geometry-gap) particles.
-    pub(crate) lost_particle_count: &'a std::sync::atomic::AtomicUsize,
-    /// Collected lost-particle records (capped at `max_lost`).
-    pub(crate) lost_particles_collected:
-        &'a std::sync::Mutex<Vec<crate::util::lost_particle::LostParticle>>,
-    /// Maximum number of lost particles to collect before dropping.
-    pub(crate) max_lost: usize,
+    /// The particles lost so far.
+    pub(crate) lost: &'a crate::util::lost_particle::LostParticles,
+    /// The run's settings, kept with a lost particle so that its history can
+    /// be replayed; `None` when it cannot be.
+    pub(crate) replay_settings: Option<&'a Arc<crate::model::TransportSettings>>,
     /// Weight-window maps (one per particle type at most) applied at
     /// collisions. Empty when no weight windows are configured. CPU-only
     /// (the GPU dispatch refuses weight windows).
@@ -274,28 +272,17 @@ pub(crate) fn sample_distance_to_collision<'a>(
     }
 }
 
-/// Resolve which cell currently contains `particle`. Uses the cached
-/// `current_cell_index` first (set after the previous transport step),
-/// then the learned neighbour list keyed by `previous_cell_index`, then
-/// finally the geometry's BVH lookup. On a hit, caches the result on
-/// the particle and returns `Some(idx)`. On a miss (geometry gap),
-/// records a lost-particle event via [`handle_lost_particle`] and
-/// returns `None` -- the caller is expected to treat that as
-/// "particle is dead, continue to the next one".
+/// The cell that holds `particle`: the cached `current_cell_index` (set by the
+/// previous step), else the learned neighbours of `previous_cell_index`, else
+/// the geometry's own lookup. The cell found is cached on the particle; `None`
+/// where no cell holds it, a geometry gap.
 ///
-/// Called from the inner transport loop. Hot path: this fires every
-/// particle step that
-/// crosses a surface (i.e. typically once per collision / surface
-/// crossing). The `#[inline]` annotation lets LLVM merge the body back
-/// into `simulate` so the function-call boundary is free at runtime.
+/// Hot path: called at every step.
 #[inline(always)]
-pub(crate) fn find_or_lose_cell(
+pub(crate) fn find_cell(
     particle: &mut yamc_particle::particle::Particle,
     geometry: &GeometryKind,
     neighbor_lists: &mut NeighborLists,
-    lost_particle_count: &std::sync::atomic::AtomicUsize,
-    lost_particles_collected: &std::sync::Mutex<Vec<crate::util::lost_particle::LostParticle>>,
-    max_lost: usize,
 ) -> Option<usize> {
     if particle.current_cell_index != yamc_particle::particle::NO_CELL {
         return Some(particle.current_cell_index as usize);
@@ -317,71 +304,10 @@ pub(crate) fn find_or_lose_cell(
     } else {
         geometry.find_cell_index_along_in(pos, particle.direction, particle.configuration as usize)
     };
-    match found {
-        Some(idx) => {
-            particle.current_cell_index = idx as u32;
-            Some(idx)
-        }
-        None => {
-            handle_lost_particle(
-                particle,
-                geometry.cells(),
-                lost_particle_count,
-                lost_particles_collected,
-                max_lost,
-            );
-            None
-        }
+    if let Some(idx) = found {
+        particle.current_cell_index = idx as u32;
     }
-}
-
-/// Record a lost-particle event when cell-finding fails for `particle`'s
-/// position (geometry gap). Pushes a `LostParticle` to the per-batch list,
-/// increments the atomic counter and kills the particle. The run stops at the
-/// end of the chunk once the count passes `max_lost` ([`too_many_lost`]).
-///
-/// Extracted from the inner transport loop in `Model::simulate` as part
-/// of the GPU-prep work -- the eventual WGSL kernel will need a
-/// self-contained "transport one particle" entry-point with no closures
-/// over outer scope, and this is the cold-path bookkeeping piece of that.
-/// Cold path: only fires for geometries with cell-cover gaps, so the
-/// extraction is zero CPU cost on healthy geometries.
-#[inline(always)]
-pub(crate) fn handle_lost_particle(
-    particle: &mut yamc_particle::particle::Particle,
-    cells: &[crate::geometry::cell::Cell],
-    lost_particle_count: &std::sync::atomic::AtomicUsize,
-    lost_particles_collected: &std::sync::Mutex<Vec<crate::util::lost_particle::LostParticle>>,
-    max_lost: usize,
-) {
-    let prev_cell = yamc_particle::particle::cell_index_to_option(particle.previous_cell_index)
-        .map(|idx| &cells[idx]);
-    let lost = crate::util::lost_particle::LostParticle {
-        particle_type: particle.particle_type,
-        position: particle.position,
-        direction: particle.direction,
-        energy: particle.energy,
-        last_cell_index: yamc_particle::particle::cell_index_to_option(
-            particle.previous_cell_index,
-        ),
-        last_cell_id: prev_cell.and_then(|c| c.cell_id),
-        last_cell_name: prev_cell.and_then(|c| c.name.clone()),
-        surface_id: yamc_particle::particle::surface_id_to_option(particle.last_surface_id),
-    };
-    particle.alive = false;
-
-    // The first one is printed; `Model::lost_particles` holds the rest, up to
-    // the one that stops the run.
-    let count = lost_particle_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    if count == 1 {
-        yamc_nuclide::output::warn(lost.diagnostic());
-    }
-    if count <= max_lost.saturating_add(1) {
-        lost_particles_collected
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(lost);
-    }
+    found
 }
 
 /// The error of a run that lost more than `max` particles.
@@ -395,77 +321,6 @@ pub(crate) fn too_many_lost(count: u64, max: usize) -> String {
          particle was last located), or pass `max_lost_particles=` to `Model(...)` if \
          leakage is expected and acceptable."
     )
-}
-
-/// Record a particle that is inside `cell_index` but has nothing ahead
-/// of it: `closest_boundary` found no surface along its direction. A
-/// healthy geometry never gets here, since every ray eventually meets a
-/// vacuum surface (a whole-model mesh without one gets a vacuum box from
-/// the model before transport). It is how a missing vacuum boundary shows
-/// up when the outermost cell is unbounded (an implicit complement or a
-/// half-space void), and how a particle tracked in a mesh volume it is
-/// not inside shows up. Goes through [`handle_lost_particle`] so it is
-/// counted, printed and checked against `max_lost`, with the diagnostic
-/// naming the cell the particle is in rather than the one it came from.
-#[cold]
-#[inline(never)]
-fn handle_no_boundary_ahead(
-    ctx: &TransportCtx,
-    particle: &mut yamc_particle::particle::Particle,
-    cell_index: usize,
-) {
-    particle.previous_cell_index = cell_index as u32;
-    handle_lost_particle(
-        particle,
-        ctx.geometry.cells(),
-        ctx.lost_particle_count,
-        ctx.lost_particles_collected,
-        ctx.max_lost,
-    );
-}
-
-/// Spatial tracking verification: before accepting a
-/// surface crossing, check that no surface FOREIGN to the current cell
-/// intersects the open segment between the particle and the crossing.
-/// The adjacency tracker resolves crossings against the current
-/// volume's own surfaces only and never re-locates a particle in
-/// space, so a mesh whose volumes overlap or self-intersect, or a
-/// tracking state corrupted by an earlier mis-resolved crossing, is
-/// otherwise transported through silently, producing confident wrong
-/// tallies with zero lost particles. A blocked segment goes through
-/// the normal lost-particle path (diagnostics, `model.lost_particles`,
-/// `max_lost_particles` abort) and returns true so the caller skips
-/// the bogus crossing.
-///
-/// Runs on every transmission crossing: the foreign-surface query is a
-/// bounded any-hit BVH traversal (seeded at the crossing distance, so
-/// it only ever visits the segment's neighbourhood) and is free at the
-/// measured level on both flat and 1.5M-triangle curved meshes. CSG
-/// geometries skip it entirely inside `crossing_blocked`.
-#[inline(always)]
-fn verify_crossing(
-    ctx: &TransportCtx,
-    particle: &mut yamc_particle::particle::Particle,
-    cell_index: usize,
-    dist_surface: f64,
-) -> bool {
-    if ctx.geometry.crossing_blocked(
-        cell_index,
-        particle.position,
-        particle.direction,
-        dist_surface,
-        particle.configuration as usize,
-    ) {
-        handle_lost_particle(
-            particle,
-            ctx.geometry.cells(),
-            ctx.lost_particle_count,
-            ctx.lost_particles_collected,
-            ctx.max_lost,
-        );
-        return true;
-    }
-    false
 }
 
 /// How far a transmission crossing moves the particle past the surface,
@@ -495,7 +350,7 @@ pub(crate) fn on_surface(particle: &yamc_particle::particle::Particle) -> Option
 ///   sits `SURFACE_TOLERANCE` inside it.
 /// - A transmission surface: the particle moves `SURFACE_TOLERANCE` past the
 ///   surface, and the `previous_cell_index` / `current_cell_index` hints are
-///   set so the next [`find_or_lose_cell`] starts from the right place.
+///   set so the next [`find_cell`] starts from the right place.
 ///
 /// Hot path: fires at every boundary a particle reaches.
 #[inline(always)]

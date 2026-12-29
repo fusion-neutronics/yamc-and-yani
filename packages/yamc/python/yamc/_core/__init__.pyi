@@ -2020,6 +2020,7 @@ class LostParticle:
         ...     print(f"Lost {lp.particle_type} at {lp.position}, E={lp.energy} eV")
         ...     print(f"  Last cell: {lp.last_cell_name} (ID: {lp.last_cell_id})")
         ...     print(f"  Surface crossed: {lp.surface_id}")
+        >>> model.lost_particles[0].track().to_vtkhdf("lost_particle.vtkhdf")
     """
     @property
     def particle_type(self) -> builtins.str:
@@ -2055,6 +2056,35 @@ class LostParticle:
     def surface_id(self) -> typing.Optional[builtins.int]:
         r"""
         Surface ID of the surface that was crossed when the particle got lost.
+        """
+    @property
+    def history(self) -> typing.Optional[builtins.int]:
+        r"""
+        Index of the source history it was lost in, as ``capture_tracks`` of
+        ``simulate_transport`` counts them. ``None`` for a particle lost on the
+        GPU, or among the photons of a shutdown dose or R2S run.
+        """
+    @property
+    def seed(self) -> typing.Optional[builtins.int]:
+        r"""
+        Seed of the run it was lost in; ``None`` where ``history`` is.
+        """
+    def track(self) -> Tracks:
+        r"""
+        Rerun the history it was lost in and return its tracks.
+        
+        Only that one history is transported. The model's tallies and lost
+        particles are left as they are. The lost particle's own track runs
+        from its birth to a ``"lost"`` event at ``position``; the history's
+        other particles have tracks too.
+        
+        Raises:
+            ValueError: If ``history`` is ``None``, or if the model was changed
+                since the run and the history no longer loses the particle.
+        
+        Examples:
+            >>> tracks = model.lost_particles[0].track()
+            >>> tracks.to_vtkhdf("lost_particle.vtkhdf")
         """
     def __repr__(self) -> builtins.str: ...
 

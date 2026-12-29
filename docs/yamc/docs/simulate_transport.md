@@ -298,7 +298,7 @@ print(df[["particle_type", "event_type", "energy_in", "energy_out", "x", "y", "z
 photons = df[df.particle_type == "photon"]
 ```
 
-Each ``TrackEvent`` includes: ``particle_type``, ``event_type``, ``position``, ``direction``, ``energy_in``, ``energy_out``, ``weight``, ``cell_id``, ``reaction_mt``, ``nuclide``, and ``birth_reaction``. A track starts with a ``source_birth`` or a ``secondary_birth`` event, and the other event types are ``collision``, ``surface_crossing``, ``absorption``, ``russian_roulette`` and ``leak``.
+Each ``TrackEvent`` includes: ``particle_type``, ``event_type``, ``position``, ``direction``, ``energy_in``, ``energy_out``, ``weight``, ``cell_id``, ``reaction_mt``, ``nuclide``, and ``birth_reaction``. A track starts with a ``source_birth`` or a ``secondary_birth`` event, and the other event types are ``collision``, ``surface_crossing``, ``absorption``, ``russian_roulette``, ``leak`` and ``lost``.
 
 Five histories of a D-T source in a spherical blanket, from the example
 [What happens to a 14 MeV neutron in a blanket?](examples/blanket_histories.md),
@@ -345,6 +345,12 @@ model.simulate_transport(total_particles=1000)
 # Inspect lost particles
 for lp in model.lost_particles:
     print(f"Position: {lp.position}, Surface: {lp.surface_id}")
+
+# The path of the first one, from its birth to where it was lost
+model.lost_particles[0].track().to_vtkhdf("lost_particle.vtkhdf")
+model.to_vtkhdf("model.vtkhdf")  # the geometry to show it in
 ```
+
+``track()`` reruns the one history the particle was lost in (``lp.history``, from the run's ``lp.seed``) with tracking on, and returns its [``Tracks``](#particle-tracking). The lost particle's track ends in a ``lost`` event at ``lp.position``. It works after a run that stopped at ``max_lost_particles`` too, and leaves the model's results as they are. It needs the model as it was in the run: if a material's temperature or density, the tracking mode or the variance reduction has been changed since, so that the history goes another way, it raises ``ValueError``. A particle lost on the GPU, or among the photons of a shutdown dose or R2S run, has a ``history`` of ``None`` and no track.
 
 

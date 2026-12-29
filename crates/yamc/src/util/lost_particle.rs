@@ -1,4 +1,16 @@
+use crate::model::TransportSettings;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use yamc_particle::particle::ParticleType;
+
+/// The source history a particle was lost in, and the run it was part of:
+/// what replaying it needs beside the model.
+#[derive(Debug, Clone)]
+pub struct LostHistory {
+    /// Its index in the whole run, counted from 0.
+    pub index: u64,
+    pub settings: Arc<TransportSettings>,
+}
 
 /// Information about a particle that was lost during transport.
 ///
@@ -26,6 +38,10 @@ pub struct LostParticle {
     pub last_cell_name: Option<String>,
     /// Surface ID of the surface that was crossed
     pub surface_id: Option<usize>,
+    /// The history it was lost in, for [`Model::track_lost_particle`](crate::model::Model::track_lost_particle).
+    /// `None` when its history cannot be replayed: it was lost on the GPU, or
+    /// in a run of a shutdown dose schedule's or activated regions' photons.
+    pub history: Option<LostHistory>,
 }
 
 impl LostParticle {
@@ -49,6 +65,13 @@ impl LostParticle {
         let [x, y, z] = self.position;
         let [u, v, w] = self.direction;
         let energy = self.energy;
+        let track = if self.history.is_some() {
+            "
+  To see its path from birth, find it in model.lost_particles:
+    lost.track().to_vtkhdf(\"lost_particle.vtkhdf\")"
+        } else {
+            ""
+        };
         format!(
             "{kind} lost at ({x:?}, {y:?}, {z:?}) cm
   Last cell:       {cell}
@@ -58,8 +81,66 @@ impl LostParticle {
         position=({x:?}, {y:?}, {z:?}),
         energy={energy:?},
         direction=yamc.sources.Monodirectional(({u:?}, {v:?}, {w:?})),
-    )"
+    ){track}"
         )
+    }
+}
+
+/// The particles a run lost (thread-safe).
+pub(crate) struct LostParticles {
+    count: AtomicUsize,
+    collected: Mutex<Vec<LostParticle>>,
+    /// The most a run may lose; one more stops it at the end of its chunk.
+    max: usize,
+    /// Print the first one.
+    print: bool,
+}
+
+impl LostParticles {
+    pub(crate) fn new(max: usize) -> Self {
+        Self {
+            count: AtomicUsize::new(0),
+            collected: Mutex::default(),
+            max,
+            print: true,
+        }
+    }
+
+    /// Keeps every particle a replayed history loses, and prints none: the
+    /// run did.
+    pub(crate) fn of_replay() -> Self {
+        Self {
+            print: false,
+            ..Self::new(usize::MAX)
+        }
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.count.load(Relaxed)
+    }
+
+    pub(crate) fn too_many(&self) -> bool {
+        self.count() > self.max
+    }
+
+    /// Count a lost particle and keep it, up to the one that stops the run.
+    pub(crate) fn record(&self, lost: LostParticle) {
+        let count = self.count.fetch_add(1, Relaxed) + 1;
+        if count == 1 && self.print {
+            yamc_nuclide::output::warn(lost.diagnostic());
+        }
+        if count <= self.max.saturating_add(1) {
+            self.collected
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(lost);
+        }
+    }
+
+    pub(crate) fn into_collected(self) -> Vec<LostParticle> {
+        self.collected
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -80,8 +161,10 @@ mod tests {
             last_cell_id: Some(3),
             last_cell_name: Some("moderator".to_string()),
             surface_id: Some(10),
+            history: None,
         };
         let text = lost.diagnostic();
+        assert!(!text.contains(".track()"), "{text}");
         for expected in [
             "\"moderator\" (ID: 3)",
             "Surface crossed: ID: 10",
@@ -96,8 +179,13 @@ mod tests {
         assert!(lost.diagnostic().contains("Last cell:       ID: 3"));
         lost.last_cell_id = None;
         lost.surface_id = None;
+        lost.history = Some(LostHistory {
+            index: 0,
+            settings: Default::default(),
+        });
         let text = lost.diagnostic();
         assert!(text.contains("Last cell:       unknown"));
         assert!(text.contains("Surface crossed: unknown"));
+        assert!(text.contains("lost.track()"));
     }
 }

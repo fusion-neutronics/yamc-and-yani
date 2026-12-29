@@ -113,7 +113,7 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
             // No surface ahead: no vacuum boundary closes the geometry in
             // this direction, or the particle is in a mesh volume it is not
             // inside. Report it as lost rather than ending it silently.
-            handle_no_boundary_ahead(ctx, w.particle, here.index);
+            w.lose_in(here.index);
             return;
         };
         let dist_surface = hit.distance;
@@ -235,7 +235,7 @@ impl<'w, T: Tracker> SurfaceWalk<'w, T> {
         let ctx = w.ctx;
         let distance = hit.distance;
         count_unchecked_crossings(ctx, w.particle, distance);
-        if verify_crossing(ctx, w.particle, here.index, distance) {
+        if w.lose_blocked(here.index, distance) {
             return;
         }
         ctx.geometry.resolve_crossing(

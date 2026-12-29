@@ -505,6 +505,7 @@ impl LostTracker {
                 // step, and the loss is detected at the next cell-find rather
                 // than at the crossing itself.
                 surface_id: None,
+                history: None,
             };
             if self.records.is_empty() {
                 yamc_nuclide::output::warn(record.diagnostic());

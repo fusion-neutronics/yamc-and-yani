@@ -62,3 +62,20 @@ def test_vacuum_boundary_loses_nothing():
     model = _model("vacuum", outer_cell=False)
     model.simulate_transport(total_particles=20, seed=1)
     assert len(model.lost_particles) == 0
+
+
+def test_the_track_of_a_lost_particle_runs_from_birth_to_the_loss(tmp_path):
+    model = _model("transmission", outer_cell=True)
+    with pytest.raises(ValueError, match="Maximum lost particles exceeded"):
+        model.simulate_transport(total_particles=20, seed=7, threads=1)
+    lost = model.lost_particles[-1]
+    assert (lost.seed, lost.history) == (7, 10)
+    tracks = lost.track()
+    (track,) = tracks.tracks
+    assert track.history == lost.history
+    assert [e.event_type for e in track.events] == ["source_birth", "surface_crossing", "lost"]
+    assert tuple(track.events[0].position) == (0, 0, 0)
+    assert tuple(track.events[-1].position) == tuple(lost.position)
+    assert len(model.lost_particles) == 11
+    tracks.to_vtkhdf(tmp_path / "lost.vtkhdf")
+    assert (tmp_path / "lost.vtkhdf").exists()
