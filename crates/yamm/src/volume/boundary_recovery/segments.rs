@@ -41,7 +41,9 @@ struct Budget {
     /// (the EllipticCylinder proxy drains ~180 splits to full conformity). It
     /// scales with the segments MISSING at the start: NestedCylinder has 5112
     /// segments of which 1367 are missing, more than any fraction of the
-    /// total would cover.
+    /// total would cover. One split for each is enough: past that the caller's
+    /// fallback, a surface split until it conforms, is far cheaper (0.1 s
+    /// where a tube took 17 s to run out of four for each).
     max_splits: usize,
     /// The test for convergence. An unproductive split is one placed where the
     /// segment crosses no usable face. A boundary that local refinement can
@@ -116,7 +118,7 @@ impl<'a> SegmentRecovery<'a> {
             .filter(|&&(a, b)| !edge_exists_in_tets(tets, a, b))
             .count();
         let budget = Budget {
-            max_splits: (segments.len() / 8).max(4 * missing).clamp(256, 8192),
+            max_splits: (segments.len() / 8).max(missing).clamp(256, 8192),
             max_unproductive: (segments.len() / 256).clamp(32, 96),
             max_queue: segments.len().max(512),
             n_tets: tets.tets.len().max(1) as u64,
