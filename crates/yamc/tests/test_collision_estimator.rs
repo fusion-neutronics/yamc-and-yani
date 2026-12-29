@@ -53,7 +53,7 @@ fn build_sphere_model_with_score(estimator: Estimator, score: Score) -> Model {
     Model::new(geometry, vec![source], vec![Arc::new(tally)])
 }
 
-/// Backwards-compatible shim -- most tests just want flux.
+/// The sphere model scoring flux, which most tests want.
 fn build_sphere_model(estimator: Estimator) -> Model {
     build_sphere_model_with_score(estimator, Score::Flux(FluxScore))
 }

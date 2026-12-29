@@ -10,7 +10,7 @@
 //!
 //! The struct is `pub(crate)` on purpose: it is an implementation detail,
 //! not part of the public Rust or Python API.
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, OnceLock};
 
 use crate::tally::OverlayXsData;
@@ -42,13 +42,6 @@ pub(crate) struct TallyAccumulator {
     /// the convergence/trend diagnostics. Empty until the run records it.
     pub(crate) convergence_history: Mutex<Vec<crate::result::ConvergencePoint>>,
 
-    /// Number of source histories behind the variance estimate, saturating
-    /// at u32::MAX (the exact u64 count is in the Welford state). Kept on
-    /// the accumulator
-    /// rather than `Tally` so the simulation loop can update it
-    /// without taking a mutable reference to the tally.
-    pub(crate) n_realizations: AtomicU32,
-
     /// Pre-loaded overlay microscopic XS data. Populated by
     /// `Tally::prepare_overlay_xs()` when `multiply_density = false`.
     pub(crate) cached_overlay_xs: OnceLock<Option<OverlayXsData>>,
@@ -60,7 +53,6 @@ impl TallyAccumulator {
             values: Vec::new(),
             welford_finalized: Mutex::new(None),
             convergence_history: Mutex::new(Vec::new()),
-            n_realizations: AtomicU32::new(0),
             cached_overlay_xs: OnceLock::new(),
         }
     }
@@ -77,13 +69,11 @@ impl Default for TallyAccumulator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering;
 
     #[test]
     fn new_accumulator_is_empty() {
         let acc = TallyAccumulator::new();
         assert!(acc.values.is_empty());
-        assert_eq!(acc.n_realizations.load(Ordering::Relaxed), 0);
         assert!(acc.cached_overlay_xs.get().is_none());
     }
 
@@ -92,6 +82,5 @@ mod tests {
         use crate::tally::Tally;
         let tally = Tally::new();
         assert!(tally.accumulator.values.is_empty());
-        assert_eq!(tally.accumulator.n_realizations.load(Ordering::Relaxed), 0);
     }
 }
