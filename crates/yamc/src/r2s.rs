@@ -629,7 +629,10 @@ fn r2s(
 ) -> Result<ShutdownDose, String> {
     check_inputs(configurations.len(), steps, tallies, settings)?;
     let windows = schedule_windows(model, configurations, steps)?;
-    let (weights, data) = data.map(dose_data_uncertainty).transpose()?.unzip();
+    let (weights, data) = data
+        .map(|d| dose_data_uncertainty(d, model))
+        .transpose()?
+        .unzip();
     let (mut model, order) = irradiated_model(model, configurations, sources, steps)?;
     let config_of = |c: usize| order.iter().position(|&i| i == c).expect("a permutation");
     // One neutron transport, then up to one photon transport per step.
@@ -1605,7 +1608,7 @@ mod tests {
             sources: vec![yani_transmute::uncertainty::Source::CrossSections],
             ..Default::default()
         };
-        let (weights, request) = dose_data_uncertainty(&request).expect("request");
+        let (weights, request) = dose_data_uncertainty(&request, &model).expect("request");
         let cells = activate(
             &mut model.clone(),
             Regions::Cells,

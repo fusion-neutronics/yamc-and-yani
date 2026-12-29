@@ -1038,9 +1038,8 @@ impl TransmutationResults {
     /// where it was measured (see [`Self::get_nuclide_uncertainty_noise`]).
     ///
     /// `None` when uncertainty was not asked for. Indexed exactly like
-    /// [`Self::get_nuclide_density`], so step 0 is the initial composition and
-    /// answers zero: the starting inventory is an input, not a result, and
-    /// perturbing cross sections does not move it.
+    /// [`Self::get_nuclide_density`], so step 0 is the initial composition,
+    /// which has a spread only from the ranges it was given with.
     pub fn get_nuclide_uncertainty(
         &self,
         material_id: u32,
@@ -1049,7 +1048,7 @@ impl TransmutationResults {
     ) -> Option<f64> {
         let ensemble = self.uncertainty.get(&material_id)?;
         if step == 0 {
-            return Some(0.0);
+            return Some(ensemble.start_standard_deviation(nuclide));
         }
         Some(
             ensemble
@@ -1063,7 +1062,8 @@ impl TransmutationResults {
     /// The standard error of [`Self::get_nuclide_uncertainty`]: how far
     /// another ensemble of the same size could put that sigma. `None` when
     /// uncertainty was not asked for or the ensemble holds fewer than four
-    /// replicas; zero at step 0, which carries no spread.
+    /// replicas; zero at step 0 when every replica starts from the nominal
+    /// composition.
     pub fn get_nuclide_uncertainty_standard_error(
         &self,
         material_id: u32,
@@ -1072,7 +1072,11 @@ impl TransmutationResults {
     ) -> Option<f64> {
         let ensemble = self.uncertainty.get(&material_id)?;
         if step == 0 {
-            return Some(0.0);
+            let starts = ensemble.start_samples(nuclide);
+            return match starts.is_empty() {
+                true => Some(0.0),
+                false => crate::uncertainty::standard_deviation_standard_error(&starts),
+            };
         }
         ensemble.standard_deviation_standard_error_at(step - 1, nuclide)
     }
@@ -1082,7 +1086,7 @@ impl TransmutationResults {
     /// standard deviations, with `sigma^2 = spread^2 - noise^2` floored at
     /// zero. The noise is zero where it was not measured (see
     /// [`crate::uncertainty::Info::noise_removed`]). `None` when uncertainty
-    /// was not asked for; zeros at step 0.
+    /// was not asked for; no noise at step 0.
     pub fn get_nuclide_uncertainty_noise(
         &self,
         material_id: u32,
@@ -1091,7 +1095,7 @@ impl TransmutationResults {
     ) -> Option<(f64, f64)> {
         let ensemble = self.uncertainty.get(&material_id)?;
         if step == 0 {
-            return Some((0.0, 0.0));
+            return Some((ensemble.start_standard_deviation(nuclide), 0.0));
         }
         let at = |v: Vec<f64>| v.get(step - 1).copied().unwrap_or(0.0);
         Some((
@@ -1102,15 +1106,15 @@ impl TransmutationResults {
 
     /// The standard deviation of a nuclide's density at every step.
     ///
-    /// Parallel to [`Self::get_nuclide_evolution`], leading zero included, so
-    /// the two can be zipped without an index correction.
+    /// Parallel to [`Self::get_nuclide_evolution`], step 0 included, so the
+    /// two can be zipped without an index correction.
     pub fn get_nuclide_uncertainty_evolution(
         &self,
         material_id: u32,
         nuclide: &str,
     ) -> Option<Vec<f64>> {
         let ensemble = self.uncertainty.get(&material_id)?;
-        let mut out = vec![0.0];
+        let mut out = vec![ensemble.start_standard_deviation(nuclide)];
         out.extend(ensemble.standard_deviation_evolution(nuclide));
         Some(out)
     }
@@ -1125,6 +1129,8 @@ impl TransmutationResults {
     /// per-nuclide sigmas in quadrature assumes an independence the resampling
     /// exists to avoid assuming.
     ///
+    /// Empty at step 0 when every replica starts from the nominal composition.
+    ///
     /// The ensemble holds the replicas compactly, so each inventory is built
     /// here, on asking.
     pub fn uncertainty_inventories(
@@ -1134,7 +1140,7 @@ impl TransmutationResults {
     ) -> Option<Vec<HashMap<String, f64>>> {
         let ensemble = self.uncertainty.get(&material_id)?;
         if step == 0 {
-            return Some(Vec::new());
+            return Some(ensemble.starts().to_vec());
         }
         Some(ensemble.inventories_at(step - 1))
     }

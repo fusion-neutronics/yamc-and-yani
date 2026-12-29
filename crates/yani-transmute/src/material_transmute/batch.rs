@@ -399,6 +399,13 @@ impl Batch<'_> {
         case: &mut TransmuteCase<'_>,
         brought: &BTreeSet<String>,
     ) -> Result<(Material, ProductScreening, Vec<CollapseMemo>), BoxError> {
+        if case.shielding.is_some() {
+            crate::uncertainty::refuse_composition_ranges(
+                self.uncertainty,
+                [&*case.material],
+                "a self-shielded solve",
+            )?;
+        }
         check_chain_drives(case.material, &case.steps, self.chain)?;
         warn_lithium_breeds_nothing(case.material, &case.steps, self.chain);
         check_cross_sections_found(case.material, &case.steps, self.chain)?;
@@ -586,6 +593,7 @@ impl Batch<'_> {
             isomer: data.isomer.as_ref(),
             damage,
             partials: &data.partials,
+            ranged: (!case.material.composition_ranges().is_empty()).then_some(&*case.material),
         })
     }
 

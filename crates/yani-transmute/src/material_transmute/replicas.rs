@@ -13,8 +13,10 @@ use crate::flux_uncertainty::{FluxCoverage, FluxError, PerGroupLists, PerGroupRa
 use crate::isomer_branching_uncertainty::{Clipped, IsomerDraw, IsomerReport, StatedCurves};
 use crate::resonance_rates::{ReplicaShifts, ResonanceRun, WeightSpectrum};
 use crate::shielded_replicas::{Moved, ShieldedReplicas};
-use crate::uncertainty::{Attribution, FluxResponseReport, Source};
+use crate::uncertainty::{Attribution, CompositionEnds, FluxResponseReport, Source};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use yamc_materials::material::CompositionRange;
 
 /// Every list of a chain folded, in [`Lists`] order.
 type ListFolds = HashMap<String, Vec<Option<ListRates>>>;
@@ -57,6 +59,9 @@ pub(super) struct ReplicaInputs<'a> {
     pub(super) cross: &'a CrossMaterial,
     pub(super) damage: Option<&'a crate::damage::ReplicaDamage<'a>>,
     pub(super) partials: &'a WholeNuclides,
+    /// The material as the user specified it, when they gave any of its
+    /// composition as a range. `initial` holds the middle of each.
+    pub(super) ranged: Option<&'a Material>,
 }
 
 impl<'a> ReplicaInputs<'a> {
@@ -78,6 +83,7 @@ impl<'a> ReplicaInputs<'a> {
             plan.repeat_nominal(&mut ensemble, &mut info)?;
             return Ok((ensemble, info));
         }
+        ensemble.composition_ends = plan.composition_ends()?;
         plan.sample(&mut ensemble, &mut info)?;
         if self.request.attribution {
             ensemble.attribution = Some(plan.attribute(&ensemble, &info)?);
@@ -132,6 +138,7 @@ impl<'a> ReplicaInputs<'a> {
             Source::Statistical => self.transport(),
             Source::FluxSpectrum => !self.transport(),
             Source::IsomerBranching => !self.transport() || self.transport_isomer.is_some(),
+            Source::Composition => self.ranged.is_some(),
             _ => true,
         }
     }
@@ -183,18 +190,24 @@ impl<'a> ReplicaInputs<'a> {
         fluence
     }
 
-    /// The schedule solved with `per_spectrum` and `chain`: the inventory at
-    /// each step.
+    /// The user's material when its composition ranges are drawn.
+    fn sampled_ranges(&self) -> Option<&'a Material> {
+        self.ranged.filter(|_| self.wants(Source::Composition))
+    }
+
+    /// The schedule solved from `start` with `per_spectrum` and `chain`: the
+    /// inventory at each step.
     ///
     /// `Box<dyn Error>` is not `Send`, so it cannot come back out of a
     /// parallel map; the driver puts the message back into one.
     fn solve(
         &self,
+        start: &Material,
         per_spectrum: &[PerSpectrum],
         chain: &Arc<HashMap<String, ChainNuclide>>,
     ) -> Result<Vec<HashMap<String, f64>>, String> {
         replica_steps(
-            self.initial,
+            start,
             self.steps,
             per_spectrum,
             chain,
@@ -714,6 +727,37 @@ impl<'a> ReplicaPlan<'a> {
             && self.isomer.run.is_none()
             && self.inputs.sampled_statistics().is_none()
             && self.inputs.replica_tallies().is_none()
+            && self.inputs.sampled_ranges().is_none()
+    }
+
+    /// Each range's two ends solved, every other input at nominal.
+    fn composition_ends(&self) -> Result<Vec<CompositionEnds>, String> {
+        let inputs = self.inputs;
+        let Some(material) = inputs.sampled_ranges() else {
+            return Ok(Vec::new());
+        };
+        let ranges = material.composition_ranges();
+        let nominal: Vec<f64> = ranges.iter().map(CompositionRange::nominal).collect();
+        let end = |i: usize, fraction: f64| -> Result<Vec<HashMap<String, f64>>, String> {
+            let mut fractions = nominal.clone();
+            fractions[i] = fraction;
+            let start = material.atoms_per_barn_cm_at(&fractions)?;
+            let from = Material::from_nuclide_densities_without_data(start.clone(), inputs.initial);
+            let mut states = vec![start];
+            states.extend(inputs.solve(&from, inputs.per_spectrum, inputs.chain)?);
+            Ok(states)
+        };
+        ranges
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                Ok(CompositionEnds {
+                    key: r.key.clone(),
+                    low: end(i, r.low)?,
+                    high: end(i, r.high)?,
+                })
+            })
+            .collect()
     }
 
     /// An ensemble with no replicas yet.
@@ -748,7 +792,9 @@ impl<'a> ReplicaPlan<'a> {
         info.converged = true;
         info.convergence = request.convergence;
         if !self.decay_energy.0.is_empty() || !self.decay_photons.0.is_empty() {
-            let nominal = self.inputs.solve(per_spectrum, chain)?;
+            let nominal = self
+                .inputs
+                .solve(self.inputs.initial, per_spectrum, chain)?;
             let cap = request.samples.unwrap_or(MAX_SAMPLES);
             while ensemble.replicas() < cap {
                 let end = (ensemble.replicas() + BLOCK).min(cap);
@@ -890,6 +936,9 @@ impl<'a> ReplicaPlan<'a> {
             *info.isomer_branchings_clipped.entry(key).or_insert(0) += n;
         }
         ensemble.push_with_half_lives(outcome.densities, outcome.half_lives);
+        if let Some(start) = outcome.start {
+            ensemble.push_start(start);
+        }
         if self.inputs.damage.is_some() {
             ensemble.damage_factors.push(outcome.damage);
         }
@@ -923,7 +972,23 @@ impl<'a> ReplicaPlan<'a> {
             Some(c) if !draws.edits.is_empty() => Arc::new(draws.edits.apply(&c.base)),
             _ => Arc::clone(self.inputs.chain),
         };
-        out.densities = self.inputs.solve(&perturbed, &base_chain)?;
+        let initial = self.inputs.initial;
+        let start = match self.inputs.sampled_ranges() {
+            Some(material) => {
+                let fractions = crate::uncertainty::sample_composition(
+                    material.composition_ranges(),
+                    self.inputs.request.seed,
+                    replica,
+                );
+                let start = material.atoms_per_barn_cm_at(&fractions)?;
+                out.start = Some(start.clone());
+                Cow::Owned(Material::from_nuclide_densities_without_data(
+                    start, initial,
+                ))
+            }
+            None => Cow::Borrowed(initial),
+        };
+        out.densities = self.inputs.solve(&start, &perturbed, &base_chain)?;
         out.decay_branchings_sampled = draws.edits.decay_branchings.len();
         out.half_lives = draws.edits.half_lives;
         Ok(out)
@@ -1427,6 +1492,7 @@ impl<'a> ReplicaPlan<'a> {
         self.report_splits(&mut info);
         self.report_rates(&mut info);
         self.report_decay_emission(&mut info);
+        self.report_composition(&mut info);
         info.add_flux_coverage(&self.flux_coverage);
         let request = self.inputs.request;
         let requested: &[Source] = if request.sources.is_empty() {
@@ -1687,6 +1753,25 @@ impl<'a> ReplicaPlan<'a> {
     }
 
     /// The decay energies and photon lines.
+    fn report_composition(&self, info: &mut Info) {
+        let Some(material) = self.inputs.sampled_ranges() else {
+            return;
+        };
+        let ranges = material.composition_ranges();
+        info.composition_ranges = ranges
+            .iter()
+            .map(|r| (r.key.clone(), (r.low, r.high)))
+            .collect();
+        info.composition_balance = ranges.first().map(|r| r.balance.clone());
+        if let Some(held) = info
+            .not_perturbed
+            .iter_mut()
+            .find(|held| *held == "material composition")
+        {
+            *held = "material composition not given as a range".to_string();
+        }
+    }
+
     fn report_decay_emission(&self, info: &mut Info) {
         let (perturbed, without, not_carried) = self.decay_energy.clone();
         info.decay_energies_perturbed = perturbed;
@@ -1758,6 +1843,8 @@ struct ReplicaOutcome {
     /// The half-lives this replica was solved with, for the nuclides whose
     /// half-life was perturbed; empty when none were.
     half_lives: HashMap<String, f64>,
+    /// The composition this replica started from, when it was perturbed.
+    start: Option<HashMap<String, f64>>,
     /// Decay-branching draws made, and those clamped to `[0, T]`.
     decay_branchings_sampled: usize,
     decay_branchings_floored: usize,
@@ -1848,6 +1935,7 @@ mod tests {
             cross: &cross,
             damage: None,
             partials: &partials,
+            ranged: None,
         })
         .expect("plan");
         check(&plan);

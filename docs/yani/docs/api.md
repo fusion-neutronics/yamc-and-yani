@@ -16,6 +16,7 @@ listed below under the names used in examples, such as
 ::: yani.Material
 ::: yani.Enriched
 ::: yani.enriched
+::: yani.Range
 ::: yani.transmute
 
 ## Irradiation schedules

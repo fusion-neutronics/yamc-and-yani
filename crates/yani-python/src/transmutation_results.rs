@@ -837,9 +837,8 @@ impl PyTransmutationResults {
     ///
     /// Returns:
     ///     Standard deviation [atoms/barn-cm], or None if the transmutation was
-    ///     run without ``data_uncertainty``. Step 0 is the initial composition
-    ///     and always reports 0.0: it is an input, and perturbing cross sections
-    ///     does not move it.
+    ///     run without ``data_uncertainty``. Step 0 is the initial composition,
+    ///     whose only spread is that of the components given as a ``Range``.
     ///
     ///     A nuclide whose evaluation carries no covariance also reports 0.0.
     ///     That is not a claim of certainty -- check
@@ -874,7 +873,7 @@ impl PyTransmutationResults {
     /// Returns:
     ///     The standard error [atoms/barn-cm], or None if the transmutation was
     ///     run without ``data_uncertainty`` or with fewer than four replicas.
-    ///     Step 0 reports 0.0.
+    ///     Step 0 reports 0.0 unless the composition was drawn.
     fn get_nuclide_uncertainty_standard_error(
         &self,
         material_id: u32,
@@ -908,7 +907,7 @@ impl PyTransmutationResults {
     /// Returns:
     ///     ``(replica_spread, noise)`` [atoms/barn-cm], noise 0.0 where it was
     ///     not measured, or None if the transmutation was run without
-    ///     ``data_uncertainty``. Step 0 reports zeros.
+    ///     ``data_uncertainty``. Step 0 has no noise.
     fn get_nuclide_uncertainty_noise(
         &self,
         material_id: u32,
@@ -993,7 +992,8 @@ impl PyTransmutationResults {
     ///     step: Timestep index (0 = initial composition). The composition at
     ///         step 0 is an input, but each replica evaluates it with its own
     ///         sampled half-lives, so the activity at step 0 has a spread
-    ///         whenever the ``"half_life"`` source is sampled.
+    ///         whenever the ``"half_life"`` source is sampled, or the
+    ///         composition was given with a ``Range``.
     ///     by_nuclide (bool): Return a ``dict[str, Estimate]`` instead of one
     ///         ``Estimate`` for the total. These do not add up to the total in
     ///         quadrature, and are not meant to.
@@ -1089,6 +1089,52 @@ impl PyTransmutationResults {
             Derived::DecayHeat,
             Some(units),
         )
+    }
+
+    /// What each composition range does to a result: its value with the
+    /// component at the low and at the high end of its ``Range``.
+    ///
+    /// The other ranges are at their middles and the nuclear data at its
+    /// nominal values, so the difference between the two is that component's
+    /// alone (and the balance's, which makes room for it). The two ends are
+    /// solved in full, so they are exact whatever the size of the range.
+    ///
+    /// Args:
+    ///     material_id: Material ID number.
+    ///     step: Timestep index (0 = initial composition).
+    ///     quantity (str): ``"activity"``, ``"decay_heat"`` or
+    ///         ``"contact_dose"``.
+    ///     units (str | None): As ``Material.activity``, ``Material.decay_heat``
+    ///         or ``Material.contact_dose`` takes it; ``None`` (the default)
+    ///         for Bq, W or Gy/h.
+    ///
+    /// Returns:
+    ///     dict[str, tuple[float, float]] | None: by composition key, the value
+    ///     at the low and at the high end. ``None`` if the run drew no
+    ///     composition range.
+    ///
+    /// Raises:
+    ///     ValueError: if ``quantity`` or ``units`` is not one of these, or a
+    ///         total in Bq or W is asked for and the material has no ``volume``.
+    #[pyo3(signature = (material_id, step, quantity, *, units=None))]
+    fn get_composition_effect(
+        &self,
+        material_id: u32,
+        step: isize,
+        quantity: &str,
+        units: Option<&str>,
+    ) -> PyResult<Option<std::collections::BTreeMap<String, (f64, f64)>>> {
+        let step = self.state(material_id, step)?;
+        let chain = crate::distribution::resolve_chain(ChainUse::Decay)?.chain;
+        let ends = self
+            .inner
+            .composition_effect(material_id, step, &chain, quantity, units)
+            .map_err(PyValueError::new_err)?;
+        Ok((!ends.is_empty()).then(|| {
+            ends.into_iter()
+                .map(|(key, low, high)| (key, (low, high)))
+                .collect()
+        }))
     }
 
     /// Contact dose rate at one timestep, with the nuclear-data spread on it.
@@ -1275,14 +1321,14 @@ impl PyTransmutationResults {
     /// on it.
     ///
     /// See ``get_gas_production`` for the quantity. Evaluated on every
-    /// replica's inventory against the one initial inventory, which is an
-    /// input and the same in each, and the totals ``"H"`` and ``"He"`` are
+    /// replica's inventory against the composition it started from, the same in
+    /// each unless one was given with a ``Range``, and the totals ``"H"`` and ``"He"`` are
     /// summed within a replica before the spread is taken, as
     /// ``get_activity_uncertainty`` does.
     ///
     /// Args:
     ///     material_id: Material ID number.
-    ///     step: Timestep index (0 = initial composition, which has no spread).
+    ///     step: Timestep index (0 = initial composition).
     ///     produced (bool): As in ``get_gas_production``.
     ///
     /// Returns:
@@ -1683,10 +1729,15 @@ impl PyTransmutationResults {
     ///   stay lognormal, so a pair no lognormal carries
     ///   (``unattainable_pairs``) is where it is largest. Empty on a transport
     ///   run, which keeps the rows.
+    /// - ``composition_ranges``: by composition key, the ``(low, high)`` each
+    ///   component given as a ``Range`` was drawn over, and
+    ///   ``composition_balance``, the component that takes up the change
+    ///   (``None`` when none was drawn).
     /// - ``not_perturbed``: every input this run held at its nominal value,
     ///   such as any MF=32 resonance-parameter covariance neither sampled nor
     ///   in the library's ``covariance.arrow``, the photon and dose data, the
-    ///   material composition, any source switched off, and, where they
+    ///   material composition that was not given as a ``Range``, any source
+    ///   switched off, and, where they
     ///   applied, the cross sections a self-shielded run's mixture total holds
     ///   at nominal (``shielding_rate_level``), the flux's response to a
     ///   perturbed cross section on a transport run, and the per-branch decay

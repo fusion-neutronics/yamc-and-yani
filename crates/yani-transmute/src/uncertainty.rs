@@ -144,6 +144,17 @@ pub enum Source {
     /// segment's energy, and the draw re-splits the tallied partials with
     /// those weights in place of the spectrum's group fold.
     IsomerBranching,
+    /// The composition, where the user gave a component as a range
+    /// ([`yamc_materials::material::CompositionRange`]): each replica starts
+    /// from every ranged fraction drawn uniformly over its range, the balance
+    /// taking up the change. Nothing without a range is drawn, natural
+    /// abundances included.
+    ///
+    /// Applies to a material irradiated in a given, unshielded flux, where the
+    /// reaction rates per atom do not depend on the composition. Where they do
+    /// (self-shielding, a transport) a material with ranges is refused rather
+    /// than drawn at the nominal rates.
+    Composition,
 }
 
 impl Source {
@@ -159,6 +170,7 @@ impl Source {
         Source::DecayPhotonLines,
         Source::FissionYield,
         Source::IsomerBranching,
+        Source::Composition,
     ];
 
     /// The name used in the API and in the coverage report.
@@ -173,6 +185,7 @@ impl Source {
             Source::DecayPhotonLines => "decay_photon_lines",
             Source::FissionYield => "fission_yield",
             Source::IsomerBranching => "isomer_branching",
+            Source::Composition => "composition",
         }
     }
 
@@ -1052,6 +1065,10 @@ pub struct Info {
     /// MT=600-849 is reached, and its blocks folded and counted, when an LTY=0
     /// NC block names it.
     pub not_perturbed: Vec<String>,
+    /// The range each component given as one was drawn over, by its key.
+    pub composition_ranges: BTreeMap<String, (f64, f64)>,
+    /// The component that takes up what the ranges move, when any was drawn.
+    pub composition_balance: Option<String>,
     /// Which sources this run perturbed, by name.
     pub sources: Vec<String>,
 }
@@ -1283,6 +1300,11 @@ pub struct Ensemble {
     /// nuclides whose half-life was perturbed. Empty maps when half-lives were
     /// not perturbed.
     half_lives: Vec<HashMap<String, f64>>,
+    /// `[replica]`: the composition that replica started from. Empty when the
+    /// composition was not perturbed, and every replica starts at the nominal.
+    starts: Vec<HashMap<String, f64>>,
+    /// The inventories at the ends of each composition range.
+    pub(crate) composition_ends: Vec<CompositionEnds>,
     /// `[replica][step]`: the activity, decay heat and decay photon line rate
     /// per cm^3 the stopping rule tracks, for the replicas evaluated so far.
     tracked: Vec<Vec<[f64; 3]>>,
@@ -1311,6 +1333,16 @@ pub struct Ensemble {
     /// not change the inventory, so they are drawn where the photon spectrum
     /// and contact dose are evaluated.
     pub decay_photon_seed: Option<u64>,
+}
+
+/// The inventories with one ranged component at each end of its range, the
+/// other ranges at their middles and the nuclear data at nominal.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+pub(crate) struct CompositionEnds {
+    pub(crate) key: String,
+    /// `[state][nuclide]`, the starting composition first.
+    pub(crate) low: Vec<HashMap<String, f64>>,
+    pub(crate) high: Vec<HashMap<String, f64>>,
 }
 
 /// Where an inventory's uncertainty comes from.
@@ -1409,6 +1441,8 @@ impl Ensemble {
             samples: Default::default(),
             damage_factors: Vec::new(),
             half_lives: Vec::new(),
+            starts: Vec::new(),
+            composition_ends: Vec::new(),
             tracked: Vec::new(),
             even: Default::default(),
             tracked_even: Vec::new(),
@@ -1445,6 +1479,34 @@ impl Ensemble {
             }
         }
         self.samples.push(&per_step);
+    }
+
+    /// Record the composition the replica pushed last started from.
+    pub(crate) fn push_start(&mut self, start: HashMap<String, f64>) {
+        self.starts.push(start);
+    }
+
+    /// `[replica]`: the composition each replica started from, empty when they
+    /// all started from the nominal one.
+    pub fn starts(&self) -> &[HashMap<String, f64>] {
+        &self.starts
+    }
+
+    /// Every replica's starting density of `nuclide`; empty as
+    /// [`Self::starts`] is.
+    pub(crate) fn start_samples(&self, nuclide: &str) -> Vec<f64> {
+        let at = |s: &HashMap<String, f64>| s.get(nuclide).copied().unwrap_or(0.0);
+        self.starts.iter().map(at).collect()
+    }
+
+    /// The standard deviation of the starting density of `nuclide`: zero when
+    /// every replica starts from the nominal composition.
+    pub(crate) fn start_standard_deviation(&self, nuclide: &str) -> f64 {
+        let mut moments = Moments::default();
+        self.start_samples(nuclide)
+            .into_iter()
+            .for_each(|x| moments.update(x));
+        moments.standard_deviation()
     }
 
     /// Keep, for the replica pushed next (or last), its inventories solved from
@@ -1923,6 +1985,57 @@ pub(crate) fn half_life_candidates(
     }
     with.sort_by(|a, b| a.0.cmp(&b.0));
     (with, without, not_carried)
+}
+
+/// Refuse a request that would draw the composition ranges of any of
+/// `materials` in `run`, whose reaction rates depend on the composition.
+pub fn refuse_composition_ranges<'a>(
+    request: Option<&DataUncertainty>,
+    materials: impl IntoIterator<Item = &'a Material>,
+    run: &str,
+) -> Result<(), String> {
+    if !request.is_some_and(|r| r.wants(Source::Composition)) {
+        return Ok(());
+    }
+    let ranged = materials
+        .into_iter()
+        .find_map(|m| Some((m, m.composition_ranges().first()?)));
+    match ranged {
+        None => Ok(()),
+        Some((material, range)) => Err(format!(
+            "{} gives '{}' as a Range, and {run} cannot draw it yet: its reaction rates depend \
+             on the composition. Name the sources to draw without \"composition\" to hold the \
+             material at the middle of its ranges",
+            material
+                .get_name()
+                .map_or("a material".to_string(), |n| format!("material '{n}'")),
+            range.key
+        )),
+    }
+}
+
+/// Keeps the composition stream clear of every other keyed stream.
+const COMPOSITION_STREAM: u32 = 0xC03B_0517;
+
+/// One replica's fraction of each ranged component, uniform over its range,
+/// from a stream keyed on `(seed, replica, key)`.
+pub(crate) fn sample_composition(
+    ranges: &[yamc_materials::material::CompositionRange],
+    base_seed: u64,
+    replica: u64,
+) -> Vec<f64> {
+    let replica_seed = yamc_rng::history_seed(base_seed, replica);
+    ranges
+        .iter()
+        .map(|r| {
+            let seed = yamc_rng::secondary_seed(
+                replica_seed,
+                crate::covariance_sample::name_ordinal(&r.key) ^ COMPOSITION_STREAM,
+            );
+            let mut state = yamc_rng::expand_seed(seed);
+            r.low + (r.high - r.low) * yamc_rng::next_xi(&mut state)
+        })
+        .collect()
 }
 
 /// One replica's half-lives, from a stream keyed on `(seed, replica, nuclide)`.

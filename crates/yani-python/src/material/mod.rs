@@ -3,6 +3,7 @@
 mod chain;
 mod clearance;
 mod collection;
+mod composition_range;
 mod data;
 mod dose;
 mod enrichment;
@@ -16,6 +17,7 @@ mod reaction_product;
 pub use chain::*;
 pub use clearance::PyClearanceResult;
 pub use collection::*;
+pub use composition_range::PyRange;
 pub use data::*;
 pub use dose::*;
 pub use enrichment::*;

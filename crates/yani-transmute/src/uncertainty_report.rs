@@ -121,6 +121,8 @@ impl Serialize for InfoReport<'_> {
             statistical_floored,
             statistical_sampled,
             not_perturbed,
+            composition_ranges,
+            composition_balance,
             sources,
         });
         // How many replicas the transport carried when it tallied them itself.

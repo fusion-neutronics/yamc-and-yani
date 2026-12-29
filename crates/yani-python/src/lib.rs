@@ -101,6 +101,7 @@ pub fn register_classes(py: Python<'_>, m: &Bound<'_, PyModule>, package: &str) 
     m.add_class::<material::PyClearanceResult>()?;
     m.add_class::<material::PyPhotonContinuum>()?;
     m.add_class::<material::PyEnriched>()?;
+    m.add_class::<material::PyRange>()?;
     m.add_function(wrap_pyfunction!(material::enriched, m)?)?;
     m.add_class::<material::PyNuclide>()?;
     m.add_class::<material::PyReaction>()?;
@@ -397,7 +398,7 @@ mod _core {
     #[pymodule_export]
     use crate::material::{
         enriched, PyChain, PyClearanceResult, PyDoseCoefficients, PyEnriched, PyMaterial,
-        PyNuclide, PyPhotonCoefficients, PyPhotonContinuum, PyReaction,
+        PyNuclide, PyPhotonCoefficients, PyPhotonContinuum, PyRange, PyReaction,
     };
     #[pymodule_export]
     use crate::processing::PyProcessing;

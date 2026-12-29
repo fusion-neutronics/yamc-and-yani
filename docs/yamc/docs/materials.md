@@ -153,6 +153,39 @@ mat = yamc.Material(
 )
 ```
 
+### Composition ranges
+
+A specification often gives the limits of a fraction rather than its value. Give
+those as a ``Range``:
+
+```python
+steel = yamc.Material(
+    composition={
+        "Fe": 0.88,                         # the balance
+        "Cr": 0.09,
+        "W": yamc.Range(0.02, 0.03),       # alloying range
+        "Co": yamc.Range(0.0, 0.01),       # impurity, at most 1%
+    },
+    fraction_type="mass",
+    density=7.8,
+)
+```
+
+The material holds the middle of each range, which is also what a transport
+uses. The largest component given as a number is the balance: it takes up the
+change as a range moves, so the fractions keep their sum, and the density stays
+as given. With ``data_uncertainty``, ``Material.transmute()`` draws each ranged
+fraction uniformly over its range, and ``get_composition_effect`` gives the
+result at the two ends:
+
+<!-- doctest: skip -->
+```python
+results = steel.transmute(schedule, data_uncertainty=yamc.DataUncertainty())
+results.get_contact_dose_uncertainty(steel.id, -1)   # composition included
+results.get_composition_effect(steel.id, -1, "contact_dose")
+# {"Co": (Gy/h without cobalt, Gy/h at 1%), "W": (at 2%, at 3%)}
+```
+
 ### Material properties
 
 The constructor accepts several optional keyword arguments for naming, identification, temperature selection, and transmutation.
@@ -1049,7 +1082,7 @@ is folded or factorized, and the inventories are bit-identical.
 
 ##### Choosing what to perturb
 
-Nine sources can be perturbed, and by default every one that applies to the call
+Ten sources can be perturbed, and by default every one that applies to the call
 is:
 
 <!-- doctest: skip -->
@@ -1057,7 +1090,7 @@ is:
 yamc.DataUncertainty.available_sources()
 # ['cross_sections', 'flux_spectrum', 'half_life', 'decay_branching',
 #  'statistical', 'decay_energy', 'decay_photon_lines', 'fission_yield',
-#  'isomer_branching']
+#  'isomer_branching', 'composition']
 
 # isolate one contribution
 xs_only = yamc.DataUncertainty(seed=42, sources=["cross_sections"])
@@ -1110,6 +1143,14 @@ xs_only = yamc.DataUncertainty(seed=42, sources=["cross_sections"])
   short of its stated sigmas (``decay_branchings_partly_held``,
   ``decay_branchings_sigma_adjusted``). Only the inventory moves: a drawn
   parent's lines and decay energy per decay follow its nominal branching.
+- ``composition``: every component of the material given as a
+  [``Range``](#composition-ranges), drawn uniformly over it and independently of
+  the others, with the balance taking up the change. Only a range you give is
+  drawn; natural abundances and the density never are. It applies to
+  ``Material.transmute()`` without self-shielding. A self-shielded solve and
+  every transport-coupled run have reaction rates that depend on the
+  composition, so they raise for a material with ranges unless ``sources`` leaves
+  ``composition`` out, which holds it at the middle of its ranges.
 - ``statistical``: the Monte Carlo uncertainty of transport-tallied reaction
   rates, from their per-history covariance, so rates scored by the same
   histories move together.
@@ -1504,10 +1545,9 @@ of a sum. Each item says which way it goes, and where.
 - **Atomic masses.** Each nuclide's mass, from AME2020, converts between mass and
   atoms the same way in every sample. AME2020 states an uncertainty on every
   mass, and the bundled table does not carry it.
-- **Element fractions and density.** These are your input and start every sample
-  at the values you gave. There is no argument to give their uncertainty, so it
-  is not perturbed, and propagating it means sampling compositions yourself, one
-  run per composition. For dose from a trace impurity it can outweigh everything
+- **Element fractions and density.** These are your input, and what you give as
+  a number starts every sample at that value. Give a fraction's limits as a
+  [``Range``](#composition-ranges) to propagate them. For dose from a trace impurity it can outweigh everything
   above: in a 316L-type steel with 0.1 wt% cobalt, irradiated for five years at
   1e14 n/cm^2/s in an illustrative first-wall spectrum, the contact dose at ten
   years' cooling is almost all Co60, about 70% of it made from the cobalt itself,
@@ -1520,7 +1560,7 @@ MF=33 blocks that are not used (with an evaluation the run does not hold, a
 partner that is not a cross section, NC blocks that cannot be derived, and lumps
 stated in barns), MF=32 neither sampled nor in ``covariance.arrow``, the decay
 photon spectrum covariance and continuum shape, the three dose tables and the
-build-up factor, material composition and density, natural isotopic abundance
+build-up factor, material composition not given as a ``Range``, density, natural isotopic abundance
 and atomic mass (AME2020). The rest depend on the run. Half-life, decay
 branching, decay energy, decay photon lines, fission yield, isomeric branching
 and the activation cross sections are named when ``sources`` leaves them out,

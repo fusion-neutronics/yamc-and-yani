@@ -53,6 +53,16 @@ use yani_transmute::uncertainty::{
 ///   its mean can have (``sigma**2 >= b * (T - b)``), and a mode stating none
 ///   otherwise, are held at their ratios and the rest share what is left.
 ///   The report names every parent short of its stated sigmas by why;
+/// - ``"composition"``: every component of the material given as a ``Range``,
+///   drawn uniformly over it, the largest component without one taking up the
+///   change. Only what the user gives as a range is drawn, never an isotopic
+///   abundance. It applies to ``Material.transmute`` without self-shielding;
+///   a self-shielded solve and every transport-coupled run raise for a
+///   material with ranges, since there the reaction rates depend on the
+///   composition, unless ``sources`` leaves ``"composition"`` out, which
+///   holds the material at the middle of its ranges.
+///   ``TransmutationResults.get_composition_effect`` gives the result at each
+///   end of each range;
 /// - ``"statistical"``: the Monte Carlo uncertainty of transport-tallied
 ///   reaction rates, from their per-history covariance, drawn independently
 ///   for each material since their tallies are separate estimates. It
@@ -172,7 +182,8 @@ use yani_transmute::uncertainty::{
 ///   LCOV, which no library states), photon attenuation (XCOM), air energy
 ///   absorption (NIST SRD 126), the ICRP-116 fluence-to-dose coefficients and
 ///   the contact-dose build-up factor;
-/// - the material's composition, density, natural isotopic abundances and the
+/// - the material's composition where it is not given as a ``Range``, its
+///   density, natural isotopic abundances and the
 ///   AME2020 atomic masses used to convert mass fractions;
 /// - any source switched off with ``sources``, or with nothing to act on (a
 ///   spectrum given without ``flux_standard_deviation``). When only some of a material's

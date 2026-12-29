@@ -361,6 +361,16 @@ impl Material {
         if materials.is_empty() {
             return Err("At least one material is required".into());
         }
+        if let Some(range) = materials
+            .iter()
+            .find_map(|m| m.composition_ranges().first())
+        {
+            return Err(format!(
+                "'{}' is given as a Range, which a mixture cannot carry; mix the material at a \
+                 fixed fraction",
+                range.key
+            ));
+        }
         for (i, &f) in fractions.iter().enumerate() {
             if !f.is_finite() {
                 return Err(format!("Fraction at index {i} must be finite"));

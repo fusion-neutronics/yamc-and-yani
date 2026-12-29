@@ -898,6 +898,7 @@ fn initial_state(template: &Material) -> Result<Material, String> {
     state.density_units = yamc_materials::material::DensityUnits::Sum;
     state.fraction_type = yamc_materials::material::FractionType::Atom;
     state.density = None;
+    state.set_composition_ranges(Vec::new());
     Ok(state)
 }
 

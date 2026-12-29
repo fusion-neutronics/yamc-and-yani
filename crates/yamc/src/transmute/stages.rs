@@ -58,6 +58,11 @@ impl<'a> Plan<'a> {
         if processing.is_some() && uncertainty.is_some() {
             return Err("data_uncertainty is not yet supported together with processing".into());
         }
+        yani_transmute::uncertainty::refuse_composition_ranges(
+            uncertainty,
+            model.geometry.materials().iter().map(|m| &**m),
+            "a transport run",
+        )?;
         let independent = match method {
             "independent" => true,
             "coupled" => false,
@@ -477,6 +482,7 @@ impl Model {
                 material.density_units = DensityUnits::Sum;
                 material.fraction_type = FractionType::Atom;
                 material.density = None;
+                material.set_composition_ranges(Vec::new());
                 material.volume = Some(self.transmutable_volume(cells));
                 #[cfg(feature = "debug_transmutation")]
                 debug_composition(&format!("Initial composition for material {id}"), &material);

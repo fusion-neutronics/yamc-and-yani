@@ -68,6 +68,14 @@ fn gas_appm(
     ])
 }
 
+/// The atoms of an inventory, summed in name order, so the total is the same
+/// to the last bit on every run rather than following `HashMap` order.
+fn atoms(inventory: &HashMap<String, f64>) -> f64 {
+    let mut names: Vec<&String> = inventory.keys().collect();
+    names.sort();
+    names.into_iter().map(|name| inventory[name]).sum()
+}
+
 impl TransmutationResults {
     /// Refuse when the chain the solve was driven with cannot hold the gas.
     ///
@@ -101,11 +109,7 @@ impl TransmutationResults {
             return Ok(None);
         };
         let initial = initial.get_atoms_per_barn_cm()?;
-        // Summed in name order, so the denominator is the same to the last bit
-        // on every run rather than following `HashMap` order.
-        let mut names: Vec<&String> = initial.keys().collect();
-        names.sort();
-        let total: f64 = names.into_iter().map(|name| initial[name]).sum();
+        let total = atoms(&initial);
         if total <= 0.0 {
             return Err(format!(
                 "material {material_id} starts with no atoms, so appm has no denominator"
@@ -149,11 +153,10 @@ impl TransmutationResults {
     /// Gas production in appm at `step`, keyed as [`GAS_KEYS`], each with the
     /// nuclear-data ensemble's spread.
     ///
-    /// Evaluated on every replica's inventory against the one initial
-    /// inventory, which is an input and the same in all of them. Each total is
-    /// summed within a replica before the spread is taken, the same rule the
-    /// activity follows. Step 0 has no spread: it is the starting inventory
-    /// in every replica.
+    /// Evaluated on every replica's inventory against the composition it
+    /// started from, the same in all of them unless it was given with ranges.
+    /// Each total is summed within a replica before the spread is taken, the
+    /// same rule the activity follows.
     ///
     /// `Ok(None)` when the run carried no uncertainty for this material. See
     /// [`Self::gas_production`] for `produced` and for when this refuses.
@@ -174,21 +177,28 @@ impl TransmutationResults {
             .get_material(material_id, step)
             .ok_or_else(|| format!("no material {material_id} at step {step}"))?
             .get_atoms_per_barn_cm()?;
-        let held = if step == 0 {
-            Vec::new()
-        } else {
-            self.uncertainty_inventories(material_id, step)
-                .unwrap_or_default()
-        };
-        let inventories: Vec<&HashMap<String, f64>> = if step == 0 {
+        let held = self
+            .uncertainty_inventories(material_id, step)
+            .unwrap_or_default();
+        let inventories: Vec<&HashMap<String, f64>> = if step == 0 && held.is_empty() {
             vec![&nominal; ensemble.replicas()]
         } else {
             held.iter().collect()
         };
+        // A replica of a composition given with ranges is per its own atoms.
+        let starts: Vec<(&HashMap<String, f64>, f64)> = ensemble
+            .starts()
+            .iter()
+            .map(|start| (start, atoms(start)))
+            .collect();
         let appm = |inventories: Vec<&HashMap<String, f64>>| -> Vec<BTreeMap<String, f64>> {
             inventories
                 .into_iter()
-                .map(|inventory| gas_appm(inventory, &initial, total, produced))
+                .enumerate()
+                .map(|(r, inventory)| match starts.get(r) {
+                    Some((start, total)) => gas_appm(inventory, start, *total, produced),
+                    None => gas_appm(inventory, &initial, total, produced),
+                })
                 .collect()
         };
         let per_replica = appm(inventories);
