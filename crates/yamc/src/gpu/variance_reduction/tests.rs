@@ -1,4 +1,5 @@
 use super::*;
+use crate::gpu::dispatch::gpu_window_refusal;
 
 /// Neutron windows over two voxels, with every setting the kernel
 /// cannot play turned on, as generation makes them.

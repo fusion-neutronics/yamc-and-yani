@@ -10,10 +10,10 @@
 //! build there without a Vulkan SDK), so a run ends with `GpuUnavailable`.
 
 use super::error::{GpuDispatchError, GpuTranslateError};
-use super::variance_reduction::gpu_window_refusal;
 use crate::geometry::backend::GeometryKind;
 use crate::model::{Model, TransportSettings};
-use crate::variance_reduction::VarianceReduction;
+use crate::options::TrackingMode;
+use crate::variance_reduction::{VarianceReduction, WeightWindowBounds};
 
 /// Aggregate result from a GPU run. Per-particle diagnostics surfaced
 /// for completeness; tally outputs are written into each tally's
@@ -229,6 +229,23 @@ fn run_on_gpu_dispatch(
     return Err(yamc_gpu::GpuInitError::NoF64Adapter.into());
     #[cfg(not(target_os = "macos"))]
     super::launch::run(model, device, settings)
+}
+
+/// Why the kernel cannot honour weight windows `w`, naming the setting to
+/// change, or `None` when it can: windows checked at collisions, or
+/// there and on entering a voxel, but not on leaving one (under `tracking`,
+/// the model's mode, as the CPU decides it). Scatters go
+/// unaimed on the GPU whatever `scatter_aim` says, as they do under delta tracking.
+pub(super) fn gpu_window_refusal(w: &WeightWindowBounds, tracking: TrackingMode) -> Option<String> {
+    let checks = w.checks_for(tracking);
+    if !checks.collision || checks.exit {
+        return Some(
+            "the kernel checks at collisions, and on entering a voxel; set \
+             windows.checks to [\"collision\"] or [\"collision\", \"entry\"]"
+                .into(),
+        );
+    }
+    None
 }
 
 /// Warn when several MPI ranks will auto-select the same GPU.

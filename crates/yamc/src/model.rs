@@ -15,7 +15,7 @@ pub use generation::{
     WINDOW_MESH_PROBE_EXPLORE_SHARE, WINDOW_MESH_PROBE_IMPORTANCE_TARGET,
     WINDOW_MESH_PROBE_RELATIVE_ERROR, WINDOW_MESH_PROBE_SHARE, WINDOW_MESH_PROBE_VOXELS,
 };
-#[cfg(feature = "gpu")]
+#[cfg(all(feature = "gpu", not(target_os = "macos")))]
 pub(crate) use run::convergence_targets_met;
 pub use run::StopReason;
 

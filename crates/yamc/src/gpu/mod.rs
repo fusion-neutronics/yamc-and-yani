@@ -60,6 +60,7 @@ mod photon_production;
 mod tallies;
 pub mod translate;
 pub mod translate_photon;
+#[cfg(not(target_os = "macos"))]
 mod variance_reduction;
 
 pub use dispatch::{run_on_gpu, run_on_gpu_with_device, GpuRunResult};

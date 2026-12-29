@@ -6,25 +6,7 @@ use yamc_gpu::neutron::variance_reduction::{
 use yamc_particle::particle::ParticleType;
 
 use crate::model::Model;
-use crate::options::TrackingMode;
-use crate::variance_reduction::{VarianceReduction, WeightWindowBounds, LOBE_MAX_RAISE};
-
-/// Why the kernel cannot honour weight windows `w`, naming the setting to
-/// change, or `None` when it can: windows checked at collisions, or
-/// there and on entering a voxel, but not on leaving one (under `tracking`,
-/// the model's mode, as the CPU decides it). Scatters go
-/// unaimed on the GPU whatever `scatter_aim` says, as they do under delta tracking.
-pub(super) fn gpu_window_refusal(w: &WeightWindowBounds, tracking: TrackingMode) -> Option<String> {
-    let checks = w.checks_for(tracking);
-    if !checks.collision || checks.exit {
-        return Some(
-            "the kernel checks at collisions, and on entering a voxel; set \
-             windows.checks to [\"collision\"] or [\"collision\", \"entry\"]"
-                .into(),
-        );
-    }
-    None
-}
+use crate::variance_reduction::{VarianceReduction, LOBE_MAX_RAISE};
 
 /// Build the kernel's variance-reduction input buffer from the model's
 /// config: survival biasing, and the first neutron weight windows (the
@@ -116,5 +98,5 @@ pub(super) fn windowed(model: &Model, particle: Option<ParticleType>) -> bool {
     })
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 mod tests;
