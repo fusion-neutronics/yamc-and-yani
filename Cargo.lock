@@ -6369,6 +6369,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "yamc-xs-wasm"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "yamc-materials",
+ "yamc-nuclide",
+ "yamc-test-cache",
+]
+
+[[package]]
 name = "yamm"
 version = "0.1.7"
 dependencies = [

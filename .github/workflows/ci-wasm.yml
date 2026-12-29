@@ -107,6 +107,8 @@ jobs:
   # wasm32 there, but `yani-wasm` is a separate crate with its own dependency
   # set, and nothing gated it.
   #
+  # `yamc-xs-wasm`, which the cross-section plotters use, is built here too.
+  #
   # yani-online (online/yani) builds its form's solver from this crate the same
   # way, in ci-pyodide.yml and when the docs deploy.
   yani_wasm:
@@ -164,15 +166,16 @@ jobs:
             fi
             sleep "$((attempt * 5))"
           done
-          cd crates/yani-wasm
-          wasm-pack build --target web --out-dir pkg
+          (cd crates/yani-wasm && wasm-pack build --target web --out-dir pkg)
+          # The plotters on xsplot.com vendor this one.
+          (cd crates/yamc-xs-wasm && wasm-pack build --target web --out-dir pkg)
 
       # `--target web` only. A classic Worker needs a classic script, which is
       # what `--target no-modules` emits, but a front end can convert the module
       # form at load time -- yani-online does -- so a second artifact would be
       # two things to keep in step for no gain.
-      - name: Test the binding natively
-        run: cargo test -p yani-wasm --locked
+      - name: Test the bindings natively
+        run: cargo test -p yani-wasm -p yamc-xs-wasm --locked
 
       - uses: actions/upload-artifact@v7
         with:

@@ -507,6 +507,10 @@ yamc-and-yani/
                        inventories), shared by both wheels
     yani-wasm/      -- WebAssembly bindings for yani (transmutation and
                        activation in the browser)
+    yamc-xs-wasm/   -- WebAssembly bindings the xsplot.com plotters build
+                       heating-local (MT 901) and a material's macroscopic
+                       cross sections with. Each plotter vendors a build of it
+                       in its `pkg/`, whose `CORE_COMMIT` names the commit
   packages/
     yamc/           -- The yamc wheel: pyproject.toml, README.md, licences
       python/
