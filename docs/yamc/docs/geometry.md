@@ -987,6 +987,10 @@ every face once with the yamm mesher, optionally fills volumes with tetrahedra
 with the yamm tet mesher, and returns the geometry, ready for transport. The
 materials are keyed by the assembly's part names.
 
+STEP export cannot write offset curves, such as ``offset2D`` makes from a spline,
+so YAMC turns parts that have them into splines, within 1e-6 of the units they are
+drawn in.
+
 <!-- doctest: skip -->
 ```python
 import yamc

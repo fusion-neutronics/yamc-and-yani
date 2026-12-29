@@ -166,6 +166,11 @@ mod tests {
         let err = PNNL.material("Steel, Stainless 999").unwrap_err();
         assert!(err.contains("did you mean"), "unhelpful error: {err}");
         assert!(err.contains("Stainless"), "unhelpful error: {err}");
+        let err = PNNL.material("steel 316").unwrap_err();
+        assert!(
+            err.contains("'Steel, Stainless 316'"),
+            "unhelpful error: {err}"
+        );
     }
 
     #[test]
