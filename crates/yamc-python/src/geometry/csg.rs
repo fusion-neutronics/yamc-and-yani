@@ -229,6 +229,21 @@ pub struct PyGeometry {
     pub inner: geometry::Geometry,
 }
 
+impl PyGeometry {
+    /// The ids of the cells and materials in about `resolution` voxels over
+    /// the geometry, or those of the two that `datasets` names.
+    pub fn voxel_block(
+        &self,
+        resolution: usize,
+        datasets: Option<&[String]>,
+    ) -> yamc_vtkhdf::Result<yamc_vtkhdf::Block> {
+        let bounds = self.inner.bounding_box();
+        yamc_vtkhdf::Block::ids("Geometry", &bounds, resolution, datasets, |point| {
+            self.inner.ids_at(point)
+        })
+    }
+}
+
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyGeometry {
@@ -802,8 +817,33 @@ impl PyGeometry {
         }))
     }
 
-    /// Rasterize this geometry onto a 3D voxel grid (the compiled core of
-    /// ``Geometry.to_vtkhdf``).
+    /// Write the geometry to a VTK-HDF file for ParaView: a regular grid of
+    /// voxels, each with the ids of the cell and the material at its centre
+    /// (-1 where there is none).
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     resolution: About how many voxels, in all.
+    ///     datasets: The arrays to write: ``"material_id"``, ``"cell_id"`` or
+    ///         both, the default.
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, resolution=10000, datasets=None, length_unit="cm"))]
+    pub fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[pyo3(from_py_with = yani_python::args::voxel_count)] resolution: usize,
+        datasets: Option<Vec<String>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        self.voxel_block(resolution, datasets.as_deref())
+            .and_then(|block| yamc_vtkhdf::write_blocks(&path, vec![block], length_unit))
+            .map_err(yani_python::vtkhdf_error)
+    }
+
+    /// Rasterize this geometry onto a 3D voxel grid.
     ///
     /// Args:
     ///     lower_left: Grid minimum corner ``(x, y, z)``.

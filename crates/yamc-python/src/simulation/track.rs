@@ -306,6 +306,32 @@ impl PyTracks {
         Ok(list)
     }
 
+    /// Write the tracks to a VTK-HDF file for ParaView, one polyline each,
+    /// to open beside ``model.to_vtkhdf(...)`` output.
+    ///
+    /// Each point has ``energy`` (eV, after the event), ``weight``,
+    /// ``event_type`` and ``cell_id`` (-1 if unknown); each line has
+    /// ``particle_type``, ``particle_id``, ``parent_id`` (-1 for source
+    /// particles), ``generation`` and ``history``. The types are integer
+    /// codes, as ParaView colours by numbers: the file's root attributes
+    /// ``event_type_names`` and ``particle_type_names`` name them.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, length_unit="cm"))]
+    fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        yamc_vtkhdf::write_tracks(&path, &self.inner, length_unit)
+            .map_err(yani_python::vtkhdf_error)
+    }
+
     /// Flatten the tracks into polylines, one per particle track.
     ///
     /// Returns a dict of flat lists: ``points`` (``[x, y, z]`` per event, cm)

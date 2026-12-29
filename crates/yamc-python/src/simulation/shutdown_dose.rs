@@ -280,8 +280,8 @@ pub fn simulate_decay_photons(
                     d.by_nuclide,
                     dose.times.clone(),
                     yamc_tallies::units::result_units(&tally.inner, Some(per_second)),
-                    tally
-                        .mesh_element_volumes()
+                    (tally.inner)
+                        .mesh_volumes()
                         .or_else(|| cell_bin_volumes(model, &tally.inner)),
                 )?
                 .with_run(

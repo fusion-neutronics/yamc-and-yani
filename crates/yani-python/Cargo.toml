@@ -58,6 +58,7 @@ nuclear-data-schema = { path = "../nuclear-data-schema" }
 yani-transmute = { path = "../yani-transmute", features = ["download"] }
 yani-decay = { path = "../yani-decay" }
 yamc-units = { path = "../yamc-units" }
+yamc-vtkhdf = { path = "../yamc-vtkhdf", optional = true }
 # Clearance indexes for Material. Only here, not in yani-decay, so the wasm
 # build and the transport crates do not carry the regulatory tables.
 radiological-material-clearance-finder.workspace = true
@@ -90,7 +91,7 @@ stub-gen = ["dep:pyo3-stub-gen"]
 # The transport-only Python surface: particle sampling, the source shapes a
 # transport run is built from, and the N1S time correction. Enabled by the yamc
 # wheel only; an inventory calculation never uses any of it.
-transport = []
+transport = ["dep:yamc-vtkhdf"]
 # Collision-history tracking, mirrored from yamc-particle so a workspace-level
 # build with the flag on still compiles this crate.
 debug_history = ["yamc-particle/debug_history"]

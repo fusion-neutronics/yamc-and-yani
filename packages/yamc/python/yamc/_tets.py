@@ -120,27 +120,3 @@ def add_tets(
     report = dict(self.mesh_report or {})
     report["conform"] = conform | {"reverted": bool(conform["reverted"])}
     return geometry._with_report(report)
-
-
-def unstructured_mesh_to_vtkhdf(self, path, *, length_unit="cm") -> None:
-    """Write the cells, with each one's ``region_id`` (0-based index into
-    ``regions``), to a VTKHDF UnstructuredGrid file for ParaView.
-    ``length_unit`` is the unit of the written coordinates, ``"cm"``
-    (default), ``"m"``, ``"mm"`` or ``"km"``."""
-    import os
-
-    import numpy as np
-
-    from yamc._vtkhdf_writer import tet_to_vtkhdf
-    from yamc.vtkhdf import _length_scale
-
-    path = os.fspath(path)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    index = {r: i for i, r in enumerate(self.regions)}
-    tet_to_vtkhdf(
-        path,
-        np.asarray(self.vertices, dtype="float64") * _length_scale(length_unit),
-        self.cells,
-        cell_data={"region_id": [index[r] for r in self.cell_regions]},
-        length_unit=length_unit,
-    )

@@ -702,6 +702,75 @@ impl PyModel {
         yani_python::distribution::get_radionuclides_from_chain(self.inner.required_nuclides())
     }
 
+    /// Write the geometry and points sampled from the source to one VTK-HDF
+    /// file, to open together in ParaView (5.12 or later).
+    ///
+    /// The geometry is a block of voxels as ``Geometry.to_vtkhdf`` writes it,
+    /// and the source a block of points as ``yamc.sources.to_vtkhdf`` does.
+    /// With only one of the two in ``include``, the file holds it alone, as
+    /// those methods write it.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     include: ``"geometry"``, ``"source"`` or both, the default.
+    ///     resolution: About how many voxels, in all.
+    ///     datasets: The geometry's arrays to write: ``"material_id"``,
+    ///         ``"cell_id"`` or both, the default.
+    ///     samples: Number of source points, in all, shared out between the
+    ///         sources by strength.
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, include=None, resolution=10000, datasets=None, samples=1000, length_unit="cm"))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[gen_stub(override_type(
+            type_repr = "builtins.str | typing.Sequence[builtins.str] | None"
+        ))]
+        include: Option<&Bound<'_, PyAny>>,
+        #[pyo3(from_py_with = yani_python::args::voxel_count)] resolution: usize,
+        datasets: Option<Vec<String>>,
+        #[pyo3(from_py_with = yani_python::args::samples)] samples: usize,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        use pyo3::exceptions::PyValueError;
+        let mut names = Vec::new();
+        for name in match include {
+            Some(include) => yani_python::args::one_or_many(include)?
+                .iter()
+                .map(|name| name.extract())
+                .collect::<PyResult<Vec<String>>>()?,
+            None => vec!["geometry".to_string(), "source".to_string()],
+        } {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if names.is_empty() {
+            return Err(PyValueError::new_err(
+                "include must contain 'geometry' and/or 'source'",
+            ));
+        }
+        // Everything is sampled before the file is touched.
+        let mut blocks = Vec::new();
+        for name in &names {
+            let block = match name.as_str() {
+                "geometry" => (self.geometry()?).voxel_block(resolution, datasets.as_deref()),
+                "source" => yamc_vtkhdf::Block::source(&self.inner.sources, samples),
+                _ => {
+                    return Err(PyValueError::new_err(format!(
+                        "Unknown include entry {name:?}. Valid options: 'geometry', 'source'"
+                    )));
+                }
+            };
+            blocks.push(block.map_err(yani_python::vtkhdf_error)?);
+        }
+        yamc_vtkhdf::write_blocks(&path, blocks, length_unit).map_err(yani_python::vtkhdf_error)
+    }
+
     /// Geometry defining the problem's spatial domain.
     ///
     /// Returns:

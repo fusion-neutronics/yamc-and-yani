@@ -10,8 +10,6 @@ import sys
 import pytest
 
 import yamc
-from yamc import _vtkhdf_writer
-from yamc.vtkhdf import polylines_to_vtkhdf
 
 HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
 
@@ -38,7 +36,7 @@ def test_every_kind_of_file_is_written_without_h5py(tmp_path):
     model = yamc.Model(geometry=geometry, source=source)
     mesh = yamc.RegularRectangularMesh(lower_left=[0, 0, 0], upper_right=[2, 1, 1], shape=[2, 1, 1])
     windows = yamc.WeightWindowBounds(mesh=mesh, lower_bounds=[0.5, 0.25], ratio=4.0)
-    points = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    tally = yamc.Tally(scores=["flux"], mesh=mesh)
 
     written = {
         "geometry": lambda p: geometry.to_vtkhdf(p, resolution=27),
@@ -48,9 +46,11 @@ def test_every_kind_of_file_is_written_without_h5py(tmp_path):
         # ImageData, UnstructuredGrid and the two-block collection in turn.
         "model": lambda p: model.to_vtkhdf(p, resolution=27, samples=5),
         "windows": lambda p: windows.to_vtkhdf(p),
-        "lines": lambda p: polylines_to_vtkhdf(p, points, [0, 2, 4]),
-        "tets": lambda p: _vtkhdf_writer.tet_to_vtkhdf(p, points, [[0, 1, 2, 3]]),
+        "tally": lambda p: tally.to_vtkhdf(p),
     }
+    if hasattr(yamc, "UnstructuredMesh"):  # not in a build without the mesh feature
+        tets = yamc.UnstructuredMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 2, 3]])
+        written["tets"] = tets.to_vtkhdf
     for name, write in written.items():
         path = str(tmp_path / f"{name}.vtkhdf")
         write(path)

@@ -2,6 +2,8 @@
 # Relocated from _core/__init__.pyi to match the runtime submodule layout.
 # ruff: noqa: E501, F401, F403, F405
 import builtins
+import os
+import pathlib
 import typing
 from yamc._core import (
     DoseCoefficients,
@@ -22,6 +24,7 @@ __all__ = [
     "MeshDistribution",
     "fusion_neutron_spectrum",
     "sample_n",
+    "to_vtkhdf",
     "TokamakShape",
     "tokamak_source",
     "tokamak_ion_density",
@@ -532,6 +535,24 @@ def sample_n(sources: NeutronSource | PhotonSource | typing.Sequence[NeutronSour
     
     Examples:
         >>> positions, energies = yamc.sources.sample_n(plasma, 40_000, seed=1)
+    """
+
+def to_vtkhdf(sources: NeutronSource | PhotonSource | typing.Sequence[NeutronSource | PhotonSource], path: builtins.str | os.PathLike | pathlib.Path, *, samples: builtins.int = 1000, length_unit: typing.Literal['mm', 'cm', 'm', 'km'] = "cm") -> None:
+    r"""
+    Write points sampled from a list of sources to a VTK-HDF file for ParaView.
+    
+    The points are shared out by strength as :func:`sample_n` does, so the
+    cloud follows the emission. Each carries its ``energy`` in eV and
+    ``source_id``, the index of its source in the list.
+    
+    Args:
+        sources: A ``NeutronSource`` or ``PhotonSource``, or a list of them.
+        path: Output file path (recommended extension: ``.vtkhdf``).
+        samples: Number of points, in all.
+        length_unit: Unit of the written positions.
+    
+    Examples:
+        >>> yamc.sources.to_vtkhdf(plasma, "plasma.vtkhdf", samples=50_000)
     """
 
 @typing.final

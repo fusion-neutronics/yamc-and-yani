@@ -283,6 +283,43 @@ impl SourceSelector {
     }
 }
 
+/// Birth positions (cm), energies (eV) and the index of the source each came
+/// from, of `n` particles drawn from `sources`: each from a source picked by
+/// strength with the selector transport uses. Without a `seed` each call
+/// differs.
+#[allow(clippy::type_complexity)]
+pub fn sample_by_strength(
+    sources: &[ParticleSource],
+    n: usize,
+    seed: Option<u64>,
+) -> Result<(Vec<[f64; 3]>, Vec<f64>, Vec<u32>), String> {
+    use rand::{RngExt, SeedableRng};
+    let selector = SourceSelector::new(sources);
+    let total = selector.total();
+    if total.is_nan() || total <= 0.0 {
+        return Err("the sources' strengths add up to zero, so none can be picked".to_string());
+    }
+    let mut rng = match seed {
+        Some(seed) => rand::rngs::StdRng::seed_from_u64(seed),
+        None => rand::rngs::StdRng::from_rng(&mut rand::rng()),
+    };
+    let mut positions = Vec::with_capacity(n);
+    let mut energies = Vec::with_capacity(n);
+    let mut source_ids = Vec::with_capacity(n);
+    for _ in 0..n {
+        let index = if sources.len() == 1 {
+            0
+        } else {
+            selector.index_for(rng.random::<f64>() * total)
+        };
+        let particle = sources[index].sample(&mut rng);
+        positions.push(particle.position);
+        energies.push(particle.energy);
+        source_ids.push(index as u32);
+    }
+    Ok((positions, energies, source_ids))
+}
+
 /// A particle source: distributions of one particle type, or the particles
 /// another run recorded at a surface.
 #[derive(Debug, Clone, Serialize, Deserialize)]

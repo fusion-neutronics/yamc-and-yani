@@ -180,6 +180,25 @@ impl PyUnstructuredMesh {
             .collect()
     }
 
+    /// Write the cells to a VTK-HDF file for ParaView, each with its
+    /// ``region_id``, the 0-based index into ``regions``.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, length_unit="cm"))]
+    fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        yamc_vtkhdf::write_tally_mesh(&path, &self.mesh, length_unit)
+            .map_err(yani_python::vtkhdf_error)
+    }
+
     /// Number of cells.
     #[getter]
     fn num_cells(&self) -> usize {

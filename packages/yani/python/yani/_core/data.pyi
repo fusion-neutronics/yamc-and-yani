@@ -2,6 +2,8 @@
 # Relocated from _core/__init__.pyi to match the runtime submodule layout.
 # ruff: noqa: E501, F401, F403, F405
 import builtins
+import os
+import pathlib
 import typing
 from yani._core import (
     DoseCoefficients,

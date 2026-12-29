@@ -333,15 +333,7 @@ impl TallyResult {
                 "tally {name}: a mesh tally split by cell has no bin volumes, so it cannot be converted to a per-volume unit"
             ));
         }
-        let mesh: Option<Vec<f64>> = t
-            .get_mesh_filter()
-            .map(|m| (0..m.num_bins()).map(|b| m.get_element_volume(b)).collect());
-        #[cfg(feature = "mesh")]
-        let mesh = mesh.or_else(|| {
-            t.get_unstructured_mesh_filter()
-                .map(|m| (0..m.num_bins()).map(|b| m.get_element_volume(b)).collect())
-        });
-        match (mesh, t.get_cell_filter()) {
+        match (t.mesh_volumes(), t.get_cell_filter()) {
             (Some(_), Some(_)) => Err(format!(
                 "tally {name} has both a mesh and a cell filter, so the volume of each bin is not known; drop one to convert to a per-volume unit"
             )),

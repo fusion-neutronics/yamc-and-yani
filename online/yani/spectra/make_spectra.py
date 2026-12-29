@@ -293,13 +293,13 @@ def midplane_tally(energy_bins=None) -> yamc.Tally:
     return yamc.Tally(mesh=mesh, scores=["flux"], particle="neutron", name=name, energy_bins=energy_bins)
 
 
-def profile_of(tally: yamc.Tally, result, grouped=None) -> dict:
+def profile_of(result, grouped=None) -> dict:
     """A midplane tally's flux per cm3 per source neutron, ring by ring, and,
     from ``grouped`` (the same rings in PEAK_ENERGIES' groups), each ring's
     share in every group."""
     # A mesh tally's mean is the track length in each bin, so the bin volume
     # comes off here.
-    volumes = np.array(tally.mesh_element_volumes())
+    volumes = np.array(result.bin_volumes)
     nbins = len(volumes)
     profile = {"phi": np.array(result.mean) / volumes, "err": np.array(result.relative_error),
                "edges": np.linspace(CALIBRATION_R[0], CALIBRATION_R[1], nbins + 1)}
@@ -317,7 +317,7 @@ def midplane_profile(tok: tm.Tokamak, sources, threads: int, histories: int, see
                        variance_reduction=[ww] if ww else [])
     started = time.time()
     results = model.simulate_transport(total_particles=histories, seed=seed, threads=threads)
-    return dict(profile_of(tally, results[tally]), histories=histories, seed=seed, wall_s=time.time() - started)
+    return dict(profile_of(results[tally]), histories=histories, seed=seed, wall_s=time.time() - started)
 
 
 def fit_lambdas(tok: tm.Tokamak, profile: dict) -> dict:
@@ -875,7 +875,7 @@ def main() -> None:
                     f"{seed_range([seed for seed, *_ in seeds])}), windows calibrated on "
                     f"{stages[0]['histories']:,} analog (seed {stages[0]['seed']}) and {stages[1]['histories']:,} "
                     f"windowed (seed {stages[1]['seed']})")
-        peaks = midplane_peaks(tok, profile_of(midplane_tally(), pooled["midplane"], pooled["midplane by energy"]))
+        peaks = midplane_peaks(tok, profile_of(pooled["midplane"], pooled["midplane by energy"]))
         rings[blanket] = {place: [None if r is None else dict(r, phi=r["phi"] * rate) for r in sides]
                           for place, sides in peaks.items()}
         for structure in STRUCTURES:

@@ -22,7 +22,7 @@ use yamc_tallies::transport_results::TransportResults;
 use yamc_tallies::{ConvergencePoint, ScorePdf, SourceStrength, StatisticalChecks, StrengthPer};
 
 use crate::simulation::PyTracks;
-use crate::tally::PyTally;
+use crate::tally::{tally_arrays, PyTally, ScoreArg};
 
 /// Python-visible wrapper over `Arc<TallyResult>`.
 #[gen_stub_pyclass]
@@ -129,6 +129,48 @@ impl PyTallyResult {
             .to_units(&units)
             .map(|r| Self { inner: Arc::new(r) })
             .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// Write this mesh tally result to a VTK-HDF file for ParaView, as cell
+    /// data on the tally's mesh.
+    ///
+    /// Values are in this result's units, which each array carries as a
+    /// ``units`` attribute, so convert first for physical ones:
+    /// ``results.with_source_strength(1e20)[tally].to("W/m3")``. A per-m3
+    /// unit goes with ``length_unit="m"``; the two are independent.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     scores: Scores to write, by name or index. Default: every score.
+    ///     datasets: Statistics to write, any of ``"mean"``,
+    ///         ``"standard_deviation"`` and ``"relative_error"``. Default:
+    ///         all three. The error of a sum over bins needs the tally's
+    ///         ``covariance=True``.
+    ///     sum_energy: Sum over the energy bins, rather than write an array
+    ///         for each (``flux_E0_mean``, ...).
+    ///     sum_nuclides: Sum over the parent nuclides, rather than write an
+    ///         array for each (``heating_Co60_mean``, ...).
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, scores=None, datasets=None, sum_energy=true, sum_nuclides=true, length_unit="cm"))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[gen_stub(override_type(
+            type_repr = "typing.Sequence[builtins.int | builtins.str] | None"
+        ))]
+        scores: Option<Vec<ScoreArg>>,
+        datasets: Option<Vec<String>>,
+        sum_energy: bool,
+        sum_nuclides: bool,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        let arrays = tally_arrays(scores, datasets, sum_energy, sum_nuclides);
+        yamc_vtkhdf::write_tally_result(&path, &self.inner, &arrays, length_unit)
+            .map_err(yani_python::vtkhdf_error)
     }
 
     /// Volume in cm3 of each bin, flat in the same order as ``mean``: the

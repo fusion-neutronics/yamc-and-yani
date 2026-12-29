@@ -63,6 +63,17 @@ pub mod warnings;
 
 pub use transmutation_results::PyTransmutationResults;
 
+/// The Python exception for a VTK-HDF file that was not written.
+#[cfg(feature = "transport")]
+pub fn vtkhdf_error(error: yamc_vtkhdf::Error) -> PyErr {
+    use pyo3::exceptions::{PyNotImplementedError, PyValueError};
+    match error {
+        yamc_vtkhdf::Error::Invalid(message) => PyValueError::new_err(message),
+        yamc_vtkhdf::Error::Unsupported(message) => PyNotImplementedError::new_err(message),
+        yamc_vtkhdf::Error::Io(error) => error.into(),
+    }
+}
+
 /// Every class and function both wheels expose, added to `module`.
 ///
 /// Also builds the runtime submodules (`sources`, `data`, `materials`,

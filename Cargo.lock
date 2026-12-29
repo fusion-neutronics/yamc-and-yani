@@ -6280,11 +6280,8 @@ dependencies = [
 name = "yamc-python"
 version = "0.21.0"
 dependencies = [
- "bytemuck",
  "getrandom 0.3.4",
  "getrandom 0.4.2",
- "hdf5-pure",
- "numpy",
  "png",
  "pyo3",
  "pyo3-stub-gen",
@@ -6301,6 +6298,7 @@ dependencies = [
  "yamc-plot",
  "yamc-source",
  "yamc-tallies",
+ "yamc-vtkhdf",
  "yamm",
  "yamt",
  "yani-python",
@@ -6355,6 +6353,20 @@ dependencies = [
 [[package]]
 name = "yamc-units"
 version = "0.1.0"
+
+[[package]]
+name = "yamc-vtkhdf"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "hdf5-pure",
+ "tempfile",
+ "yamc",
+ "yamc-geo",
+ "yamc-source",
+ "yamc-tallies",
+ "yamt",
+]
 
 [[package]]
 name = "yamm"
@@ -6446,6 +6458,7 @@ dependencies = [
  "yamc-particle",
  "yamc-source",
  "yamc-units",
+ "yamc-vtkhdf",
  "yani",
  "yani-convert",
  "yani-decay",
