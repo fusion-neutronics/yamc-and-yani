@@ -1417,7 +1417,7 @@ class Material:
         r"""
         Sorted list of all unique MT reaction numbers present.
         """
-    def __new__(cls, composition: dict[str | Nuclide, float | Enriched], density: builtins.float, *, density_units: builtins.str = 'g/cm3', name: typing.Optional[builtins.str] = None, id: typing.Optional[builtins.int] = None, fraction_type: builtins.str = 'atom', transmutable: builtins.bool = False, volume: typing.Optional[builtins.float] = None, temperature: typing.Optional[builtins.float] = None, s_alpha_beta: str | list[str] | dict[str, float] | None = None) -> Material:
+    def __new__(cls, composition: dict[str | Nuclide, float | Enriched | Range], density: builtins.float, *, density_units: builtins.str = 'g/cm3', name: typing.Optional[builtins.str] = None, id: typing.Optional[builtins.int] = None, fraction_type: builtins.str = 'atom', transmutable: builtins.bool = False, volume: typing.Optional[builtins.float] = None, temperature: typing.Optional[builtins.float] = None, s_alpha_beta: str | list[str] | dict[str, float] | None = None) -> Material:
         r"""
         Create a new material with a declarative composition and density.
         

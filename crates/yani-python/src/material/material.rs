@@ -390,7 +390,7 @@ impl PyMaterial {
         // `Enriched` is a pyclass in this crate, so it needs no package
         // qualifier and no cross-package import: naming one wheel here made the
         // other wheel's stub depend on a package it does not install.
-        #[gen_stub(override_type(type_repr = "dict[str | Nuclide, float | Enriched]"))]
+        #[gen_stub(override_type(type_repr = "dict[str | Nuclide, float | Enriched | Range]"))]
         composition: &Bound<'_, pyo3::types::PyDict>,
         density: f64,
         density_units: String,
