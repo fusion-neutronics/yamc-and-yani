@@ -117,6 +117,13 @@ impl Material {
         0.0
     }
 
+    /// Whether [`Self::lookup_xs_by_mt`] gives `mt` a cross section at any energy.
+    pub fn has_reaction(&self, mt: i32) -> bool {
+        self.unified_energy_grid_neutron
+            .iter()
+            .any(|&energy| self.lookup_xs_by_mt(mt, energy) > 0.0)
+    }
+
     /// Build a unified energy grid for all nuclides for neutrons across all MT reactions
     /// This method also stores the result in the material's unified_energy_grid_neutron property
     pub fn unified_energy_grid_neutron(&mut self) -> Vec<f64> {

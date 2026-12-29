@@ -65,6 +65,9 @@ impl Material {
                 continue;
             }
             let nuclide = get_or_load_nuclide(&nuclide_name, source_map, &scope)?;
+            if let Some(source) = source_map.get(&nuclide_name) {
+                yamc_nuclide::storage::library_contents::warn_known_gap(source, &nuclide_name);
+            }
             self.nuclide_data.insert(nuclide_name, nuclide);
         }
 
@@ -650,6 +653,9 @@ impl Material {
             whole.clone()
         };
         for (nuclide_name, source) in to_load {
+            if let Some(source) = &source {
+                yamc_nuclide::storage::library_contents::warn_known_gap(source, &nuclide_name);
+            }
             let source_map: HashMap<String, String> = source
                 .map(|path| HashMap::from([(nuclide_name.clone(), path)]))
                 .unwrap_or_default();

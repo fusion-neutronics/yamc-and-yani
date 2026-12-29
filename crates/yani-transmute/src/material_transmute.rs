@@ -1067,6 +1067,11 @@ pub fn preload_activation_data(
         // ("Nuclide 'Os190' is not available in 'fendl-3.2d'.") and was being
         // discarded by the `.ok()` this replaces.
         let composition: HashSet<&str> = material.nuclides.keys().map(|s| s.as_str()).collect();
+        for (name, path, _) in &to_load {
+            if composition.contains(name.as_str()) {
+                yamc_nuclide::storage::library_contents::warn_known_gap(path, name);
+            }
+        }
         // The downloads behind the loads below go out together first, with a
         // count of nuclides as they arrive. Without threads (wasm32) the loads
         // are one at a time and so were the hundreds of downloads behind them.

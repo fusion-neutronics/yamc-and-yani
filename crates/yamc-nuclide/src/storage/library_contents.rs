@@ -185,6 +185,30 @@ pub fn available_libraries() -> Vec<(&'static str, Result<LibraryContents, Strin
         .collect()
 }
 
+/// Warn, once per process, when a material takes `nuclide` from a library
+/// known to get it wrong in a way that changes answers: TENDL-2025's lithium,
+/// which has no triton channel below 30 MeV. For what a material is made of,
+/// not the traces of lithium an irradiation makes.
+pub fn warn_known_gap(keyword: &str, nuclide: &str) {
+    static LITHIUM: std::sync::Once = std::sync::Once::new();
+    if let Some(message) = known_gap(keyword, nuclide) {
+        LITHIUM.call_once(|| crate::output::warn(message));
+    }
+}
+
+fn known_gap(keyword: &str, nuclide: &str) -> Option<&'static str> {
+    (keyword == "tendl-2025" && matches!(nuclide, "Li6" | "Li7")).then_some(
+        "tendl-2025's Li6 and Li7 have no triton channel below 30 MeV, so lithium \
+         loaded from it breeds no tritium: a 100 cm sphere of natural lithium around a \
+         14.06 MeV source has a tritium breeding ratio of 0 on tendl-2025 against 1.217 on \
+         endf-b8.1, and its lithium absorbs almost no neutrons. TENDL-2025 replaced the \
+         ENDF/B-VIII.0 lithium of earlier TENDL releases with TALYS output that lacks (n,t). \
+         For a breeder, blanket or lithium-bearing shield, take lithium from another \
+         library and keep tendl-2025 for the rest: \
+         set_neutron_cross_section_data_entry(\"Li6\", \"endf-b8.1\") and the same for Li7.",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +293,19 @@ mod tests {
     fn an_unknown_keyword_is_refused_naming_the_libraries() {
         let e = library_contents("jeff-9").unwrap_err();
         assert!(e.contains("tendl-2025"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod known_gap_tests {
+    use super::known_gap;
+
+    #[test]
+    fn only_tendl_2025_lithium_neutron_data_warns() {
+        assert!(known_gap("tendl-2025", "Li6").is_some());
+        assert!(known_gap("tendl-2025", "Li7").is_some());
+        assert!(known_gap("tendl-2025", "Fe56").is_none());
+        assert!(known_gap("endf-b8.1", "Li6").is_none());
+        assert!(known_gap("tendl-2017", "Li6").is_none());
     }
 }

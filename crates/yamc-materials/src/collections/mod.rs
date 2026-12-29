@@ -91,20 +91,26 @@ impl Collection {
         self.lookup(name)?.to_material()
     }
 
+    /// The names sharing the most words with `name` are its near matches, so
+    /// "Steel 316" suggests "Steel, Stainless 316".
     fn unknown_name_error(&self, name: &str) -> String {
-        let mut hits = self.search(name);
-        if hits.is_empty() {
-            // Retry on the longest word, so "stainless 304" still suggests
-            // something when the full string matches nothing.
-            if let Some(word) = name
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|w| w.len() > 2)
-                .max_by_key(|w| w.len())
-            {
-                hits = self.search(word);
-            }
-        }
-        hits.truncate(5);
+        let query = name.to_lowercase();
+        let words: Vec<&str> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 2)
+            .collect();
+        let shared = |entry: &CollectionEntry| {
+            let entry = entry.name.to_lowercase();
+            words.iter().filter(|w| entry.contains(**w)).count()
+        };
+        let most = self.entries().iter().map(shared).max().unwrap_or(0);
+        let hits: Vec<String> = self
+            .entries()
+            .iter()
+            .filter(|e| most > 0 && shared(e) == most)
+            .take(5)
+            .map(|e| format!("'{}'", e.name))
+            .collect();
         if hits.is_empty() {
             format!(
                 "no material named '{name}' in the {} collection ({} entries); \
