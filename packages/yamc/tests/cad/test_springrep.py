@@ -174,35 +174,53 @@ def test_overlapping_solids_are_refused():
         yamc.MeshGeometry.from_cadquery(assembly, {"a": _steel()})
 
 
-def _offset_spline():
-    """A prism whose outline is an offset spline, a curve STEP has no writer for."""
+def _blade():
+    """A prism of 9 faces whose outline is an offset spline, a curve STEP has no writer for."""
     points = [(0, 0), (10, 2), (14, 9), (6, 13), (-3, 7)]
     outline = cq.Workplane().spline(points, periodic=True).close()
-    return outline.offset2D(-1).extrude(5).val()
+    return outline.offset2D(-1).extrude(5)
 
 
-def test_a_part_with_offset_curves_is_whole_or_refused_by_name(tmp_path):
-    blade = _offset_spline()
+def test_parts_with_offset_curves_keep_their_faces():
+    blade = _blade()
+    sub = cq.Assembly(name="sub").add(blade, name="again", loc=cq.Location((60, 0, 0)))
     assembly = cq.Assembly().add(cq.Workplane().box(1, 1, 1), name="box")
-    assembly.add(blade, name="blade", loc=cq.Location((20, 0, 0)))
-    assembly.add(cq.Assembly(name="sub").add(blade, name="again", loc=cq.Location((60, 0, 0))))
+    assembly.add(blade, name="blade", loc=cq.Location((20, 0, 0)), color=cq.Color("red"))
+    assembly.add(sub)
+    geometry = yamc.MeshGeometry.from_cadquery(assembly, {}, tolerance=0.01)
+    assert len(geometry.exterior_surface_ids()) == 6 + 9 + 9
+    assert geometry.volume_names == ["box", "blade", "again"]
+    exact = blade.val().Volume()
+    assert geometry.volume_measures == pytest.approx([1, exact, exact], rel=1e-3)
+    # The assembly itself is left as it was.
+    assert [part.name for part in assembly.children] == ["box", "blade", "sub"]
+    assert assembly.children[1].obj is blade
+
+
+def test_a_part_made_into_splines_still_shares_its_contact_faces():
+    hole = cq.Workplane().center(6, 6).circle(1.5).extrude(5)
+    blade = _blade().cut(hole)
+    frame = cq.Workplane().center(5, 6).rect(40, 40).extrude(5).cut(_blade())
+    floor = cq.Workplane().center(5, 6).rect(40, 40).extrude(-1)
+    assembly = cq.Assembly()
+    # The pin and the floor have no offset curve, so they are written as they are.
+    for name, part in {"blade": blade, "frame": frame, "pin": hole, "floor": floor}.items():
+        assembly.add(part, name=name)
+    geometry = yamc.MeshGeometry.from_cadquery(assembly, {})
+    # Outside are three tops, and the four sides of the frame, and five faces of the floor.
+    assert len(geometry.exterior_surface_ids()) == 3 + 4 + 5
+
+
+def test_faces_lost_even_as_splines_are_refused_by_part(monkeypatch, tmp_path):
+    blade = _blade()
+    assembly = cq.Assembly().add(cq.Workplane().box(1, 1, 1), name="box")
+    assembly.add(cq.Assembly(name="sub").add(blade, name="blade"))
     with open(_step(assembly, tmp_path), "rb") as f:
-        whole = f.read().count(b"ADVANCED_FACE(") == 6 + 9
-    if whole:  # a cadquery that writes offset curves
-        geometry = yamc.MeshGeometry.from_cadquery(assembly, {})
-        assert len(geometry.exterior_surface_ids()) == 6 + 9 + 9
-    else:
-        lost = r"lost faces of 'blade' \(9 of 9 faces\)\. .*toSplines"
-        with pytest.raises(ValueError, match=lost):
-            yamc.MeshGeometry.from_cadquery(assembly, {})
-
-
-def test_the_advice_for_lost_faces_works():
-    shape = _offset_spline()
-    geometry = yamc.MeshGeometry.from_cadquery(
-        cq.Assembly().add(shape.toSplines(9, 1e-6), name="blade"), {}
-    )
-    assert len(geometry.exterior_surface_ids()) == 9
+        if f.read().count(b"ADVANCED_FACE(") == 6 + 9:
+            pytest.skip("this cadquery writes offset curves")
+    monkeypatch.setattr(cq.Shape, "toSplines", lambda shape, *_: shape)
+    with pytest.raises(ValueError, match=r"loses faces of 'blade' \(9 of 9 faces\)$"):
+        yamc.MeshGeometry.from_cadquery(assembly, {})
 
 
 def test_a_shape_used_many_times_is_exported_once(monkeypatch):

@@ -322,29 +322,35 @@ def _step_of(export):
             return f.read()
 
 
-def _check_no_lost_faces(assembly, step):
-    """Refuse an assembly that lost faces on the way to *step*, naming the parts.
+def _step_of_assembly(assembly):
+    """The STEP text of a cadquery assembly, with every face of its parts.
 
-    cadquery's STEP writer leaves out, without a word, every face with a curve it cannot write.
+    cadquery's STEP writer leaves out, without a word, every face with an offset curve for an
+    edge (https://github.com/Open-Cascade-SAS/OCCT/issues/1968), so the parts that lose faces are
+    written as splines.
     """
-    parts = {}
-    for shape, name, _, color in assembly:
-        # cadquery writes a shape once per color, however many parts share it.
-        key = frozenset(shape.Faces()), color and color.toTuple()
-        parts.setdefault(key, (name.rsplit("/", 1)[-1], shape))
-    if _faces_in(step) >= sum(len(faces) for faces, _ in parts):
-        return
-    lost = []
-    for (faces, _), (name, shape) in parts.items():
-        missing = len(faces) - _faces_in(_step_of(shape.exportStep))
-        if missing > 0:
-            lost.append(f"{name!r} ({missing} of {len(faces)} faces)")
+    step = _step_of(assembly.export)
+    # cadquery writes a shape once per color, however many parts share it.
+    parts = [
+        ((frozenset(shape.Faces()), color and color.toTuple()), shape, name, location, color)
+        for shape, name, location, color in assembly
+    ]
+    if _faces_in(step) >= sum(len(faces) for faces, _ in {key for key, *_ in parts}):
+        return step
+    whole, splines, lost = type(assembly)(), {}, []
+    for number, (key, shape, name, location, color) in enumerate(parts):
+        if key not in splines:
+            faces = len(key[0])
+            if _faces_in(_step_of(shape.exportStep)) < faces:
+                shape = shape.toSplines(9, 1e-6)
+                missing = faces - _faces_in(_step_of(shape.exportStep))
+                if missing > 0:
+                    lost.append(f"{name.rsplit('/', 1)[-1]!r} ({missing} of {faces} faces)")
+            splines[key] = shape
+        whole.add(splines[key], loc=location, name=str(number), color=color)
     if lost:
-        raise ValueError(
-            f"cadquery's STEP export lost faces of {', '.join(lost)}. It cannot write "
-            "offset curves, such as offset2D makes from a spline. Turn them into splines before "
-            "adding the part to the assembly: shape = shape.toSplines(9, 1e-6)"
-        )
+        raise ValueError(f"cadquery's STEP export loses faces of {', '.join(lost)}")
+    return _step_of(whole.export)
 
 
 def _mesh_geometry_from_cadquery(
@@ -359,11 +365,9 @@ def _mesh_geometry_from_cadquery(
     since cadquery's STEP writer drops the material of a part made by a boolean or a fillet.
     """
     tags = _solid_tags(assembly, material_tags)
-    step = _step_of(assembly.export)
-    _check_no_lost_faces(assembly, step)
     # cadquery writes the numbers the assembly was drawn with as millimetres.
     return _mesh_geometry_from_step(
-        step,
+        _step_of_assembly(assembly),
         materials,
         material_tags=tags,
         cm_per_unit=cm_per_unit,
