@@ -105,6 +105,18 @@ def test_no_stop_condition_without_tallies_raises():
         model.simulate_transport()
 
 
+def test_no_stop_condition_with_a_tally_that_can_only_be_zero_raises():
+    # Lithium has no fission, so the tally would hold the run open for ever.
+    def fission(cell):
+        return [yamc.Tally(name="fissions", scores=["fission"], cells=cell)]
+
+    model = _build_model(tallies=fission)
+    with pytest.raises(ValueError, match="'fissions' can only be zero.*fission"):
+        model.simulate_transport()
+    results = model.simulate_transport(total_particles=100, seed=1)
+    assert results["fissions"].mean == [0.0]
+
+
 def test_total_particles_zero_raises():
     # 0 is an error, not "unlimited" (that is None).
     model = _build_model()

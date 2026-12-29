@@ -149,6 +149,8 @@ pub struct ConvergenceStatus {
     /// not pass (fails, or cannot judge yet): tally index, bin index and the
     /// check's name. `None` once every scored bin passes every check.
     pub holding: Option<(usize, usize, &'static str)>,
+    /// The first tally with no scored bin.
+    pub unscored: Option<usize>,
 }
 
 /// Per-bin convergence history of every tally of a run, and the decision at
@@ -209,6 +211,7 @@ impl BinConvergence {
             needed: Some(0),
             worst: None,
             holding: None,
+            unscored: None,
         };
         let mut worst_needed = 0u64;
         for (ti, hist) in self.tallies.iter_mut().enumerate() {
@@ -295,6 +298,7 @@ impl BinConvergence {
             if !any_scored {
                 status.converged = false;
                 status.needed = None;
+                status.unscored.get_or_insert(ti);
             }
         }
         if let Some(needed) = status.needed.as_mut() {

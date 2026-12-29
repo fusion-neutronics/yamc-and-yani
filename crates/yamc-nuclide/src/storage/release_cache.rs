@@ -579,7 +579,6 @@ impl Registry {
         ranging: Ranged<'_>,
         what: &str,
     ) -> Result<PathBuf, String> {
-        warn_known_gap(keyword, dir);
         let library = self.library(keyword)?;
         match &*library {
             Library::Online { release, base_url } => {
@@ -1745,29 +1744,6 @@ fn hold_pointer(library_dir: &Path, held_path: &Path, bytes: &[u8]) {
     }
 }
 
-/// Warn, once per process, when a run loads data the library is known to get
-/// wrong in a way that changes answers: TENDL-2025's lithium, which has no
-/// triton channel below 30 MeV. Only the runs that load it are told.
-fn warn_known_gap(keyword: &str, dir: &str) {
-    static LITHIUM: std::sync::Once = std::sync::Once::new();
-    if let Some(message) = known_gap(keyword, dir) {
-        LITHIUM.call_once(|| crate::output::warn(message));
-    }
-}
-
-fn known_gap(keyword: &str, dir: &str) -> Option<&'static str> {
-    (keyword == "tendl-2025" && matches!(dir, "neutron/Li6.arrow" | "neutron/Li7.arrow")).then_some(
-        "tendl-2025's Li6 and Li7 have no triton channel below 30 MeV, so lithium \
-         loaded from it breeds no tritium: a 100 cm sphere of natural lithium around a \
-         14.06 MeV source has a tritium breeding ratio of 0 on tendl-2025 against 1.217 on \
-         endf-b8.1, and its lithium absorbs almost no neutrons. TENDL-2025 replaced the \
-         ENDF/B-VIII.0 lithium of earlier TENDL releases with TALYS output that lacks (n,t). \
-         For a breeder, blanket or lithium-bearing shield, take lithium from another \
-         library and keep tendl-2025 for the rest: \
-         set_neutron_cross_section_data_entry(\"Li6\", \"endf-b8.1\") and the same for Li7.",
-    )
-}
-
 fn log_from_cache(keyword: &str, release: &str, what: &str, local: &Path) {
     if crate::output::verbose().nuclear_data() {
         println!(
@@ -1931,18 +1907,3 @@ pub(crate) fn fetch_subsection(
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod known_gap_tests {
-    use super::known_gap;
-
-    #[test]
-    fn only_tendl_2025_lithium_neutron_data_warns() {
-        assert!(known_gap("tendl-2025", "neutron/Li6.arrow").is_some());
-        assert!(known_gap("tendl-2025", "neutron/Li7.arrow").is_some());
-        assert!(known_gap("tendl-2025", "neutron/Fe56.arrow").is_none());
-        assert!(known_gap("tendl-2025", "photon/Li.arrow").is_none());
-        assert!(known_gap("endf-b8.1", "neutron/Li6.arrow").is_none());
-        assert!(known_gap("tendl-2017", "neutron/Li6.arrow").is_none());
-    }
-}

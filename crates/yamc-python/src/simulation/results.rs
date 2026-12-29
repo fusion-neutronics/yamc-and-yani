@@ -971,7 +971,7 @@ impl PyTransportResults {
                 }
             }
             return Err(PyKeyError::new_err(
-                "Tally not found in results (was it passed to simulate()?)",
+                "Tally not found in results (was it in the model that ran?)",
             ));
         }
 

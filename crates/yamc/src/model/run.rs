@@ -359,6 +359,9 @@ impl Model {
                 .map_err(|e| format!("Tally validation error: {e}"))?;
         }
         self.prepare_overlay_tallies(&mt_filter)?;
+        if run.until_converged && run.transmutation.is_none() {
+            self.check_tallies_can_score()?;
+        }
 
         // Under N1S, chain data replaces prompt photon yields with decay photon
         // yields here, avoiding per-collision chain lookups during transport.
@@ -766,6 +769,57 @@ impl Model {
                     "transport-coupled transmutation does not yet support per-tet fields"
                         .to_string(),
                 );
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuse a run with no stop condition holding a tally of reactions that
+    /// no material it covers has: it stays at zero, so its statistical checks
+    /// never pass and the run would never stop.
+    fn check_tallies_can_score(&self) -> Result<(), String> {
+        use yamc_tallies::{filter::Filter, score::Score};
+        if self.geometry.has_tet_fields() {
+            return Ok(());
+        }
+        for tally in self.tallies.iter().filter(|t| t.multiply_density) {
+            let covers = |cell: &&crate::Cell| {
+                tally.filters.iter().all(|f| match f {
+                    Filter::Cell(f) => cell.cell_id.is_some_and(|id| f.matches(id)),
+                    Filter::Material(f) => f
+                        .get_bin(
+                            self.geometry
+                                .material_for(cell)
+                                .and_then(|m| m.get_material_id()),
+                        )
+                        .is_some(),
+                    _ => true,
+                })
+            };
+            let can_score = |score: &Score| match score {
+                Score::Production(_) | Score::ReactionRate(_) => score.mt().is_none_or(|mt| {
+                    // A photon scores a total too, off its own data.
+                    mt.as_i32() == 1
+                        || self
+                            .geometry
+                            .cells()
+                            .iter()
+                            .filter(covers)
+                            .filter_map(|cell| self.geometry.material_for(cell))
+                            .any(|material| material.has_reaction(mt.as_i32()))
+                }),
+                _ => true,
+            };
+            if !tally.scores.iter().any(can_score) {
+                let scores: Vec<String> = tally.scores.iter().map(Score::name).collect();
+                return Err(format!(
+                    "Tally '{}' can only be zero: no material it covers has a cross section \
+                     for {}. A run with no stop condition waits for every tally to score, so \
+                     it would never stop. Remove the tally, or set total_particles or \
+                     max_runtime.",
+                    tally.name.as_deref().unwrap_or("(unnamed)"),
+                    scores.join(", ")
+                ));
             }
         }
         Ok(())
@@ -2582,6 +2636,7 @@ struct UntilConverged<'a> {
     /// line.
     state: Option<(yamc_tallies::ConvergenceStatus, usize)>,
     hard_warned: bool,
+    unscored_warned: bool,
     /// When every scored bin's error first projected as converged.
     errors_met_at: Option<u64>,
     /// Whether the run has warned that a check still holds it.
@@ -2604,6 +2659,7 @@ impl<'a> UntilConverged<'a> {
             streak: 0,
             state: None,
             hard_warned: false,
+            unscored_warned: false,
             errors_met_at: None,
             held_warned: false,
             verbose,
@@ -2659,6 +2715,19 @@ impl<'a> UntilConverged<'a> {
                 convergence_eta((status, n_checks), done, elapsed)
             );
             *next_status = (elapsed * 2.0).max(elapsed + 1.0).min(elapsed + 60.0);
+        }
+        if let (false, Some(ti)) = (self.unscored_warned, status.unscored)
+            && self.is_root
+            && elapsed >= 60.0
+        {
+            self.unscored_warned = true;
+            let name = tallies[ti].name.as_deref().unwrap_or("(unnamed)");
+            self.say_now(format!(
+                "tally '{name}' has not scored in {done} particles, and the run goes on until \
+                 every tally does. If few particles reach it, variance reduction (weight \
+                 windows) helps; if none can, stop the run and set total_particles or \
+                 max_runtime."
+            ));
         }
         // Warn once when the projection says the run will
         // take ten times as long again as it has so far.
