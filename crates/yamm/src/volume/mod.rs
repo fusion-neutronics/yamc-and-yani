@@ -13,6 +13,7 @@ pub(crate) mod dethash;
 mod mesh_improve;
 pub mod optimize;
 mod point_storage;
+mod slivers;
 pub mod solids;
 
 use self::dethash::{HashMap, HashSet};
@@ -28,34 +29,6 @@ use delaunay3d::Delaunay3D;
 /// The most interior points one solid may imply: about 120M tets, already an
 /// enormous mesh.
 const MAX_INTERIOR_POINTS: f64 = 20e6;
-
-/// Relative mismatch between the legacy/boundary-only tet-sum and the
-/// boundary-enclosed volume at which a conforming carve is attempted.
-///
-/// Both use sites take the absolute difference, so this fires on overshoot
-/// as well as undershoot. Undershoot is unfilled space; overshoot is tets
-/// crossing the boundary and spilling outside it, which for DAGMC is space
-/// claimed by a solid that its own surface does not enclose.
-///
-/// The trigger is far below any fill tolerance because the legacy mesh is
-/// either exact or visibly wrong, with nothing in between: over the fill
-/// sweep, 146 of 175 solid measurements are exact to 1e-9, and every model
-/// that misses sits in the 1.6e-6 to 4.3e-3 band. A looser trigger stays
-/// silent on precisely the solids the carve exists to fix: 0.4% is above
-/// that whole band, and 1% also misses the sub-1% under-fills (e.g.
-/// NestedCylinder legacy fill 99.49% vs the suite's 99.5% floor). With the
-/// trigger here the carve runs on them and 8 of the 11 single-body cases
-/// land at machine precision (1e-13 to 1e-15).
-///
-/// 1e-8 is set from that same measurement: the largest genuine round-off in
-/// the sweep is 1.4e-9 (SimpleTokamak, whose ~1200-unit coordinates give it
-/// the biggest absolute error), and the smallest real defect is 1.6e-6. The
-/// trigger sits in that gap, so an already-exact solid still pays nothing
-/// and everything inexact gets the attempt. The attempt remains free of
-/// correctness risk in either direction: the carve self-validates against
-/// the boundary-enclosed volume and falls back to the legacy mesh, so a
-/// solid never ends up worse than the legacy mesh.
-const CONFORMING_TRIGGER: f64 = 1e-8;
 
 /// Reuse a combined `boundary ++ interior` allocation for the returned
 /// interior-only vertex list, releasing boundary-sized spare capacity.
@@ -140,10 +113,12 @@ fn orient_tets(points: &[[f64; 3]], tets: &mut [[usize; 4]]) {
 }
 
 /// Improve the tets, preserving the boundary and the volume, and drop those
-/// that stay degenerate. `pinned` marks vertices on the boundary beyond the
-/// input's own.
+/// that stay degenerate. `surface` is the boundary's triangles, or the pieces
+/// recovery split them into: they stay faces of the tets. `pinned` marks
+/// vertices on the boundary beyond the input's own.
 fn improve(
     input: &VolumeInputRef<'_>,
+    surface: &[[usize; 3]],
     points: &mut Vec<[f64; 3]>,
     tets: &mut Vec<[usize; 4]>,
     pinned: Option<&[bool]>,
@@ -154,7 +129,7 @@ fn improve(
         tets,
         input.boundary_vertices.len(),
         input.boundary_vertices,
-        input.boundary_triangles,
+        surface,
         input.target_edge_length,
         10,
         pinned,
@@ -173,7 +148,7 @@ fn improve(
 ///
 /// Every emitted tet is POSITIVELY ORIENTED (signed volume
 /// `det([v1-v0, v2-v0, v3-v0]) / 6 > 0`). Each internal pipeline
-/// (legacy Delaunay filter, conforming carve, boundary-only) ends in
+/// (conforming carve, clip, boundary-only) ends in
 /// `mesh_improve::improve_mesh`, which re-orients every tet and drops the
 /// degenerate remainder; this function then RE-CHECKS the result at the single
 /// emission boundary so a pipeline that stops maintaining the orientation fails
@@ -267,65 +242,30 @@ fn check_input(input: &VolumeInputRef<'_>) -> Result<()> {
     Ok(())
 }
 
-/// How many times the split threshold a triangle's longest edge must be for
-/// [`refine_boundary`] to refine it before meshing. The plate that ran away
-/// had edges 50 times the threshold; the solids of the CAD tests, which
-/// improvement refines fine, have them up to 7 times.
-const COARSE: f64 = 8.0;
-
-/// Split the long edges of a boundary's coarse triangles before meshing, each
-/// down to the length mesh improvement splits at for the triangle's target.
+/// Split the long edges of a boundary before meshing, each down to the length
+/// mesh improvement splits at for the target of the triangles on it.
 ///
-/// Mesh improvement splits any edge longer than its threshold, boundary edges
-/// included, but each split of an edge between the lattice and a distant
-/// boundary corner adds a vertex that is still far from the coarse boundary,
-/// so a coarse surface around a dense lattice multiplies the work every pass:
-/// a 2 x 100 x 100 box with 12 triangles grew to 8 million tets at a 2
-/// target. A triangle is coarse when its longest edge is over 8
-/// times that threshold. Finer ones are left to improvement, which refines
-/// them a few times over without the runaway; refining them here too changes
-/// the points a Delaunay mesh starts from, and around a curved, concave
-/// surface the conforming carve then leaves faces off the surface.
+/// Left to mesh improvement, each split of an edge between the lattice and a
+/// distant boundary corner adds a vertex that is still far from the coarse
+/// boundary, so a coarse surface around a dense lattice multiplies the work
+/// every pass: a 2 x 100 x 100 box with 12 triangles grew to 8 million tets at
+/// a 2 target. And its splits keep the small angles of long, thin triangles
+/// (the sides of a cylinder), which make slivers of the tets on them.
 /// [`mesh_volume`] calls this with one target, and [`solids::mesh_solids`]
 /// with the finest target of the solids each triangle bounds.
 ///
 /// Points on a facet's edges lie on that facet, so the surface does not
 /// move. Returns `(vertices, triangles, parent)` as
-/// [`crate::utils::refine_surface_to_edge_lengths`]; an infinite target
-/// leaves a triangle to its neighbours.
+/// [`crate::utils::refine_surface_to_edge_lengths`].
 pub fn refine_boundary(
     vertices: &[[f64; 3]],
     triangles: &[[usize; 3]],
     target_edge_lengths: &[f64],
     groups: &[usize],
 ) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>) {
-    refine_boundary_where(|_| COARSE, vertices, triangles, target_edge_lengths, groups)
-}
-
-/// [`refine_boundary`], a triangle being coarse when its longest edge is over
-/// `coarse(triangle)` times the split threshold.
-fn refine_boundary_where(
-    coarse: impl Fn(usize) -> f64,
-    vertices: &[[f64; 3]],
-    triangles: &[[usize; 3]],
-    target_edge_lengths: &[f64],
-    groups: &[usize],
-) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<usize>) {
-    let limits: Vec<f64> = triangles
+    let limits: Vec<f64> = target_edge_lengths
         .iter()
-        .zip(target_edge_lengths)
-        .enumerate()
-        .map(|(i, (t, &target))| {
-            let limit = mesh_improve::SPLIT_FACTOR * target;
-            let longest = (0..3)
-                .map(|i| predicates3d::dist_sq_3d(vertices[t[i]], vertices[t[(i + 1) % 3]]))
-                .fold(0.0, f64::max);
-            if longest > (coarse(i) * limit).powi(2) {
-                limit
-            } else {
-                f64::INFINITY
-            }
-        })
+        .map(|target| mesh_improve::SPLIT_FACTOR * target)
         .collect();
     crate::utils::refine_surface_to_edge_lengths(vertices, triangles, &limits, groups)
 }
@@ -358,36 +298,6 @@ fn faces_off_boundary(
         })
         .count();
     (off, faces.len())
-}
-
-/// How many boundary triangles are not a face of any tet.
-///
-/// The legacy filter keeps whole Delaunay tets, and where boundary points are
-/// cocircular (a grid of right triangles on a refined planar face) Delaunay is
-/// free to cut a quad along the other diagonal. The fill is still exact, so the
-/// volume trigger misses it, but the tets no longer present the surface and the
-/// solid cannot be made conformal with its neighbours.
-fn boundary_faces_missing(tets: &[[usize; 4]], boundary_triangles: &[[usize; 3]]) -> usize {
-    let sorted = |mut f: [usize; 3]| {
-        f.sort_unstable();
-        f
-    };
-    let faces: HashSet<[usize; 3]> = tets
-        .iter()
-        .flat_map(|t| {
-            [
-                [t[0], t[1], t[2]],
-                [t[0], t[1], t[3]],
-                [t[0], t[2], t[3]],
-                [t[1], t[2], t[3]],
-            ]
-            .map(sorted)
-        })
-        .collect();
-    boundary_triangles
-        .iter()
-        .filter(|t| !faces.contains(&sorted(**t)))
-        .count()
 }
 
 /// Relative fill error above which [`mesh_volume`] refuses its mesh. A mesh the
@@ -587,8 +497,8 @@ fn describe_missing_segments(dt: &Delaunay3D, faces: &[[usize; 3]]) -> String {
 /// Conforming volume mesh: recover the boundary in a Delaunay of
 /// `all_points` (Steiner points on it subdivide the surface triangulation
 /// without moving it), then carve the interior by flood-fill.
-/// Self-validating: returns `None` (the caller falls back to the legacy
-/// filter path) unless every boundary segment was recovered AND the carved
+/// Self-validating: returns `None` (the caller falls back to the clip
+/// filter) unless every boundary segment was recovered AND the carved
 /// volume matches the boundary-enclosed volume, with `note` saying what it
 /// left missing. `note` is also set when the carve succeeds over partly
 /// recovered facets.
@@ -671,7 +581,6 @@ fn mesh_volume_conforming(
     // list - use it (not `all_points`) as the coordinate table.
     let mut pts = std::mem::take(&mut dt.vertices);
     drop(dt);
-    drop(cur_faces);
     orient_tets(&pts, &mut tets);
 
     // Self-validating volume gate: a correct carve exactly partitions the
@@ -713,7 +622,7 @@ fn mesh_volume_conforming(
     );
 
     // Boundary-preserving, volume-preserving quality improvement.
-    improve(input, &mut pts, &mut tets, None, "conforming");
+    improve(input, &cur_faces, &mut pts, &mut tets, None, "conforming");
 
     let interior_vertices = into_interior_vertices(pts, n_boundary);
     Some(VolumeOutput {
@@ -723,18 +632,11 @@ fn mesh_volume_conforming(
     })
 }
 
-/// Delaunay-based pipeline with iterative quality refinement, the interior
-/// points given.
-/// `carve_note` is set to what the conforming carve left unrecovered, when
-/// it is tried and does (see [`mesh_volume_conforming`]).
-///
-/// The tets whose centroid is inside are the fill, if they are exact. If not,
-/// the conforming carve is, and only where it declines are the tets that the
-/// boundary cuts clipped to it.
+/// The mesh of a boundary the conforming carve cannot recover, the interior
+/// points given: the tets the boundary cuts are clipped to it.
 fn mesh_volume_delaunay(
     input: &VolumeInputRef<'_>,
     interior: Vec<[f64; 3]>,
-    carve_note: &mut Option<String>,
 ) -> Result<VolumeOutput> {
     use std::time::Instant;
     let start = Instant::now();
@@ -742,27 +644,12 @@ fn mesh_volume_delaunay(
     let mut points = input.boundary_vertices.to_vec();
     points.extend(interior);
     if points.len() == n_boundary {
-        return Ok(mesh_without_interior_points(input, carve_note));
+        return Ok(mesh_boundary_only(input));
     }
     let (raw, mut stats) = recovered_delaunay(&points, input.boundary_triangles);
     let tetrahedralised = start.elapsed().as_secs_f64();
 
     let boundary = Boundary::new(input);
-    let mut tets = boundary.keep_inside(&points, &raw);
-    if tets.is_empty() {
-        return Ok(mesh_boundary_only(input).0);
-    }
-    if stats.faces_recovered > 0 {
-        remove_overlapping_tets(&points, &mut tets);
-    }
-    let missing = boundary_faces_missing(&tets, input.boundary_triangles);
-    let volume = total_volume(&points, &tets);
-    if let Some(out) = carve_if_inexact(input, &points, "legacy", volume, missing, carve_note) {
-        return Ok(out);
-    }
-
-    // The clip decides every raw tet afresh, so the kept ones are not needed.
-    drop(tets);
     let mut pinned = vec![false; points.len()];
     let mut tets = clip_filter::clip_to_boundary(&boundary, &raw, &mut points);
     // What the clip added lies on the boundary: a swap must not dismantle a
@@ -779,7 +666,18 @@ fn mesh_volume_delaunay(
     drop(raw);
     let Boundary { triangles, bvh } = boundary;
     drop(bvh);
-    improve(input, &mut points, &mut tets, Some(&pinned), "delaunay");
+    // Improvement moves no face that bounds the tets, so it cannot make a mesh
+    // with some off the boundary conformal, and that is refused.
+    if faces_off_boundary(&points, &tets, input.boundary_triangles).0 == 0 {
+        improve(
+            input,
+            input.boundary_triangles,
+            &mut points,
+            &mut tets,
+            Some(&pinned),
+            "delaunay",
+        );
+    }
     let total = start.elapsed().as_secs_f64();
     crate::progress!(
         "  [vol] Timing: Delaunay+recovery={tetrahedralised:.1}s Filter={:.1}s Improve={:.1}s \
@@ -827,72 +725,20 @@ fn recovered_delaunay(
     (dt.extract_tets(), stats)
 }
 
-/// Mesh a solid too thin for any interior point. A thin shell may be
-/// under-filled (Oktavian's outer one by 1.34%), so this too is checked and
-/// carved if inexact.
-fn mesh_without_interior_points(
-    input: &VolumeInputRef<'_>,
-    carve_note: &mut Option<String>,
-) -> VolumeOutput {
-    let (out, missing) = mesh_boundary_only(input);
-    if out.tetrahedra.is_empty() {
-        return out;
-    }
-    let volume = total_volume(&out.all_vertices(input.boundary_vertices), &out.tetrahedra);
-    let points = input.boundary_vertices;
-    carve_if_inexact(input, points, "boundary-only", volume, missing, carve_note).unwrap_or(out)
-}
-
-/// The conforming carve of `points`, if a mesh of theirs is wrong: its volume
-/// is off the boundary's by more than [`CONFORMING_TRIGGER`], or `missing`
-/// boundary triangles are not faces of its tets. `None` keeps that mesh, as
-/// it is exact or the carve declined. So a solid whose mesh is already right
-/// does not pay for the carve, and no solid ends up worse for it.
-fn carve_if_inexact(
-    input: &VolumeInputRef<'_>,
-    points: &[[f64; 3]],
-    label: &str,
-    volume: f64,
-    missing: usize,
-    carve_note: &mut Option<String>,
-) -> Option<VolumeOutput> {
-    let enclosed = boundary_enclosed_volume(input.boundary_vertices, input.boundary_triangles);
-    let inexact = (volume - enclosed).abs() > enclosed * CONFORMING_TRIGGER || missing > 0;
-    if enclosed <= 0.0 || !inexact {
-        return None;
-    }
-    crate::progress!(
-        "  [vol] {label} tet-sum {volume:.4} vs boundary {enclosed:.4} ({:+.2}%), {missing} \
-         boundary triangles not tet faces - attempting conforming carve",
-        (volume - enclosed) / enclosed * 100.0
-    );
-    let carved = mesh_volume_conforming(input, points, input.boundary_vertices.len(), carve_note);
-    if carved.is_none() {
-        crate::progress!("  [vol] conforming carve fell back - keeping {label} mesh");
-    }
-    carved
-}
-
 /// Mesh a very small volume with just boundary vertices (no interior points).
-///
-/// Also returns how many boundary triangles the Delaunay tets lacked before
-/// improvement, which may split boundary edges of its own.
-fn mesh_boundary_only(input: &VolumeInputRef<'_>) -> (VolumeOutput, usize) {
+fn mesh_boundary_only(input: &VolumeInputRef<'_>) -> VolumeOutput {
     if input.boundary_vertices.len() < 4 {
-        let out = VolumeOutput {
+        return VolumeOutput {
             interior_vertices: vec![],
             tetrahedra: vec![],
             boundary_recovery_stats: BoundaryRecoveryStats::default(),
         };
-        return (out, 0);
     }
 
     let raw = Delaunay3D::new(input.boundary_vertices).extract_tets();
     let mut tets = Boundary::new(input).keep_inside(input.boundary_vertices, &raw);
     drop(raw);
     orient_tets(input.boundary_vertices, &mut tets);
-
-    let missing = boundary_faces_missing(&tets, input.boundary_triangles);
 
     // Quality parity with the main pipeline: a Delaunay
     // of near-COSPHERICAL boundary points (thin spherical/cylindrical shells -
@@ -902,145 +748,21 @@ fn mesh_boundary_only(input: &VolumeInputRef<'_>) -> (VolumeOutput, usize) {
     // which heals slivers by swaps.
     let n_boundary = input.boundary_vertices.len();
     let mut pts: Vec<[f64; 3]> = input.boundary_vertices.to_vec();
-    improve(input, &mut pts, &mut tets, None, "boundary-only");
+    improve(
+        input,
+        input.boundary_triangles,
+        &mut pts,
+        &mut tets,
+        None,
+        "boundary-only",
+    );
 
     let interior_vertices = into_interior_vertices(pts, n_boundary);
-    let out = VolumeOutput {
+    VolumeOutput {
         interior_vertices,
         tetrahedra: tets,
         boundary_recovery_stats: BoundaryRecoveryStats::default(),
-    };
-    (out, missing)
-}
-
-fn remove_overlapping_tets(vertices: &[[f64; 3]], tets: &mut Vec<[usize; 4]>) {
-    if tets.len() < 2 {
-        return;
     }
-
-    // Precompute centroids and volumes
-    let data: Vec<([f64; 3], f64)> = tets
-        .iter()
-        .map(|t| (centroid(vertices, t), signed_volume(vertices, t).abs()))
-        .collect();
-
-    // Compute typical tet edge length for grid cell size.
-    // Use median of first 100 tets' max edge to avoid outliers.
-    let mut edge_samples: Vec<f64> = Vec::new();
-    for t in tets.iter().take(200.min(tets.len())) {
-        let mut mx = 0.0_f64;
-        for i in 0..4 {
-            for j in (i + 1)..4 {
-                let d = predicates3d::dist_sq_3d(vertices[t[i]], vertices[t[j]]).sqrt();
-                mx = mx.max(d);
-            }
-        }
-        edge_samples.push(mx);
-    }
-    edge_samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let typical_edge = if edge_samples.is_empty() {
-        1.0
-    } else {
-        edge_samples[edge_samples.len() / 2]
-    };
-    let cell_size = typical_edge * 2.0;
-    let inv_cell = 1.0 / cell_size;
-
-    // Hash centroids into spatial grid
-    let cell_key = |p: &[f64; 3]| -> (i64, i64, i64) {
-        (
-            (p[0] * inv_cell).floor() as i64,
-            (p[1] * inv_cell).floor() as i64,
-            (p[2] * inv_cell).floor() as i64,
-        )
-    };
-
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
-    for (i, (c, _)) in data.iter().enumerate() {
-        grid.entry(cell_key(c)).or_default().push(i);
-    }
-
-    // Phase 1 (parallel): collect every overlapping PAIR. The pair set is a
-    // pure geometric predicate (order-independent), so this parallelizes
-    // safely - it is the dominant cost (~370s serial on a 682k-tet mesh).
-    let cells: Vec<(&(i64, i64, i64), &Vec<usize>)> = grid.iter().collect();
-    let mut overlapping: Vec<(usize, usize)> = cells
-        .par_iter()
-        .flat_map_iter(|&(&(cx, cy, cz), indices)| {
-            let grid = &grid;
-            let data = &data;
-            let tets = &*tets;
-            let mut local: Vec<(usize, usize)> = Vec::new();
-            for dx in -1..=1_i64 {
-                for dy in -1..=1_i64 {
-                    for dz in -1..=1_i64 {
-                        let neighbor_key = (cx + dx, cy + dy, cz + dz);
-                        let neighbor_indices = match grid.get(&neighbor_key) {
-                            Some(v) => v.as_slice(),
-                            None => continue,
-                        };
-                        for &i in indices.iter() {
-                            for &j in neighbor_indices {
-                                if j <= i {
-                                    continue;
-                                }
-                                let ci_in_j = point_in_tet(&data[i].0, &tets[j], vertices);
-                                let cj_in_i = point_in_tet(&data[j].0, &tets[i], vertices);
-                                if ci_in_j || cj_in_i {
-                                    local.push((i, j));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            local.into_iter()
-        })
-        .collect();
-    // Phase 2 (serial, deterministic): greedy resolution in sorted pair order.
-    // Mirrors the previous serial semantics: a pair whose member was already
-    // removed is satisfied; otherwise remove the LARGER tet of the pair.
-    overlapping.sort_unstable();
-    overlapping.dedup();
-    let mut to_remove = HashSet::default();
-    for (i, j) in overlapping {
-        if to_remove.contains(&i) || to_remove.contains(&j) {
-            continue;
-        }
-        if data[i].1 >= data[j].1 {
-            to_remove.insert(i);
-        } else {
-            to_remove.insert(j);
-        }
-    }
-
-    if !to_remove.is_empty() {
-        let mut idx = 0;
-        tets.retain(|_| {
-            let keep = !to_remove.contains(&idx);
-            idx += 1;
-            keep
-        });
-    }
-}
-
-/// Test if a point is inside a tetrahedron using barycentric coordinates.
-fn point_in_tet(p: &[f64; 3], tet: &[usize; 4], vertices: &[[f64; 3]]) -> bool {
-    let a = vertices[tet[0]];
-    let b = vertices[tet[1]];
-    let c = vertices[tet[2]];
-    let d = vertices[tet[3]];
-
-    let o0 = predicates3d::orient_3d([p[0], p[1], p[2]], b, c, d);
-    let o1 = predicates3d::orient_3d(a, [p[0], p[1], p[2]], c, d);
-    let o2 = predicates3d::orient_3d(a, b, [p[0], p[1], p[2]], d);
-    let o3 = predicates3d::orient_3d(a, b, c, [p[0], p[1], p[2]]);
-
-    // All strictly positive or all strictly negative → inside (with margin)
-    // Use a margin to avoid false positives from near-face centroids
-    let eps = 1e-10;
-    (o0 > eps && o1 > eps && o2 > eps && o3 > eps)
-        || (o0 < -eps && o1 < -eps && o2 < -eps && o3 < -eps)
 }
 
 // ----------------------------- Tests -----------------------------
@@ -1053,27 +775,6 @@ mod common;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The carve is only paid for by a mesh that is wrong, in its volume or in
-    /// the faces it presents.
-    #[test]
-    fn only_an_inexact_mesh_is_carved() {
-        let (v, t) = common::cube(2.0);
-        let input = VolumeInputRef {
-            boundary_vertices: &v,
-            boundary_triangles: &t,
-            target_edge_length: 1.0,
-        };
-        let enclosed = boundary_enclosed_volume(&v, &t);
-        let carve = |volume, missing| {
-            carve_if_inexact(&input, &v, "test", volume, missing, &mut None).is_some()
-        };
-        assert!(!carve(enclosed, 0));
-        assert!(!carve(enclosed * (1.0 + 1e-9), 0));
-        assert!(carve(enclosed * 0.999, 0));
-        assert!(carve(enclosed * 1.001, 0));
-        assert!(carve(enclosed, 1));
-    }
 
     /// The carve cannot recover this pipe's boundary, so it is only meshed
     /// once its surface conforms.

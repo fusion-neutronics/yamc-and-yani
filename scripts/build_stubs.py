@@ -66,6 +66,7 @@ SUBMODULES: dict[str, list[str]] = {
         "MeshDistribution",
         "fusion_neutron_spectrum",
         "sample_n",
+        "to_vtkhdf",
         "TokamakShape",
         "tokamak_source",
         "tokamak_ion_density",
@@ -133,48 +134,29 @@ def _m(sig: str, doc: str) -> str:
     return f'    def {sig}:\n        r"""{doc}"""'
 
 
-_VTKHDF = ("to_vtkhdf", _m(
-    "to_vtkhdf(self, path: builtins.str, **kwargs: typing.Any) -> None",
-    "Write to a VTK-HDF file for ParaView."))
-
 # Methods added to _core classes at runtime in packages/yamc/python/yamc/__init__.py (monkey-
 # patched, so invisible to pyo3-stub-gen) plus the .plot()
 # methods skipped in Rust (pyo3-stub-gen Option<&str>-default bug). Injected
 # here with import-clean signatures. class -> [(method_name, source_block)].
 INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
-    "Geometry": [_VTKHDF, ("plot", _m(
+    "Geometry": [("plot", _m(
         "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot",
         "Render an interactive geometry slice plot. See the docs for keyword arguments."))],
-    "Cell": [_VTKHDF, ("plot", _m(
+    "Cell": [("plot", _m(
         "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot",
         "Render an interactive plot of this cell. See the docs for keyword arguments."))],
-    "Region": [_VTKHDF, ("plot", _m(
+    "Region": [("plot", _m(
         "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot",
         "Render an interactive plot of this region. See the docs for keyword arguments."))],
-    "Halfspace": [_VTKHDF],
     "MeshGeometry": [("add_tets", _m(
         'add_tets(self, volumes: typing.Optional[typing.Sequence[builtins.str]] = None, target_edge_length: builtins.float | dict[builtins.str, builtins.float] | None = None, *, threads: typing.Optional[builtins.int] = None) -> MeshGeometry',
-        "A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged.")), ("to_vtkhdf", _m(
-        'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write the mesh's triangles and tets, with each cell's volume_id and material_id, to a VTKHDF UnstructuredGrid file for ParaView.")), ("plot", _m(
+        "A copy of this geometry with the named volumes filled with tetrahedra, conformal with the surface and with each other. The geometry itself is unchanged.")), ("plot", _m(
         "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractivePlot",
         "Render an interactive plot of this mesh geometry. See the docs for keyword arguments."))],
-    "UnstructuredMesh": [("to_vtkhdf", _m(
-        'to_vtkhdf(self, path: builtins.str | os.PathLike[builtins.str], *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write the cells with each one's region_id to a VTKHDF UnstructuredGrid file for ParaView."))],
-    "NeutronSource": [_VTKHDF],
-    "PhotonSource": [_VTKHDF],
-    "WeightWindowBounds": [("to_vtkhdf", _m(
-        'to_vtkhdf(self, path: builtins.str, *, results: TransportResults | None = None, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write the lower and upper bounds to a VTK-HDF ImageData file for ParaView, one pair of arrays per energy group, NaN where a voxel has no window. With results from a run with weight_window_maps=True, also write what the windows did there, voxel by voxel."))],
-    "Tracks": [("to_vtkhdf", _m(
-        'to_vtkhdf(self, path: builtins.str, *, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-        "Write one polyline per particle track to a VTK-HDF PolyData file for ParaView."))],
-    "Tally": [_VTKHDF, ("plot", _m(
+    "Tally": [("plot", _m(
         "plot(self, *args: typing.Any, **kwargs: typing.Any) -> InteractiveTallyPlot",
         "Render an interactive mesh-tally plot. See the docs for keyword arguments."))],
     "Model": [
-        _VTKHDF,
         ("to_html", _m(
             "to_html(self, path: typing.Optional[builtins.str | os.PathLike | pathlib.Path] = None, embed_cross_sections: builtins.bool | typing.Iterable[builtins.str] = False, **kwargs: typing.Any) -> typing.Optional[bytes]",
             "Export a self-contained, browser-runnable interactive HTML page to path, or return its bytes when path is None.")),
@@ -191,9 +173,6 @@ INJECTED_METHODS: dict[str, list[tuple[str, str]]] = {
         ("to_dataset", _m(
             "to_dataset(self) -> typing.Any",
             "Return mean/standard_deviation/rel_err as one labelled xarray.Dataset, each with attrs['units']. Requires xarray.")),
-        ("to_vtkhdf", _m(
-            'to_vtkhdf(self, path: builtins.str, *, scores: typing.Optional[typing.Sequence[builtins.int | builtins.str]] = None, datasets: typing.Sequence[builtins.str] = ("mean", "standard_deviation", "relative_error"), sum_energy: builtins.bool = True, sum_nuclides: builtins.bool = True, length_unit: typing.Literal["mm", "cm", "m", "km"] = "cm") -> None',
-            "Write this mesh tally result to a VTK-HDF file for ParaView, values in this result's units (convert with to() first, e.g. to('W/m3')), each dataset with attrs['units'].")),
     ],
 }
 
@@ -202,6 +181,8 @@ SUBMOD_HEADER = (
     "# Relocated from _core/__init__.pyi to match the runtime submodule layout.\n"
     "# ruff: noqa: E501, F401, F403, F405\n"
     "import builtins\n"
+    "import os\n"
+    "import pathlib\n"
     "import typing\n"
     # Relocated submodule functions may reference _core classes in their
     # signatures (e.g. data.dose_coefficients -> DoseCoefficients,
@@ -273,7 +254,8 @@ OMITTED_METHODS: dict[str, dict[str, set[str]]] = {
             "sample_interacting_nuclide_neutron",
             "unified_energy_grid_neutron",
         },
-        "NeutronSource": {"sample", "sample_n"},
+        "NeutronSource": {"sample", "sample_n", "to_vtkhdf"},
+        "PhotonSource": {"sample", "sample_n", "to_vtkhdf"},
         "Nuclide": {"sample_reaction"},
         "PulseSchedule": {"time_correct_tally"},
     },
@@ -564,7 +546,7 @@ PACKAGES = [
         injected=INJECTED_METHODS,
     ),
     # yani has no transport, so no `parallel` submodule and none of the
-    # monkey-patched plotting/vtkhdf methods to declare.
+    # monkey-patched plotting methods to declare.
     Package(
         name="yani",
         core=ROOT / "packages" / "yani" / "python" / "yani" / "_core",

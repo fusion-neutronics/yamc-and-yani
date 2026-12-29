@@ -17,7 +17,7 @@ use super::boundary_recovery::{edge_exists_in_tets, face_exists_in_tets};
 use super::delaunay3d::Delaunay3D;
 use super::dethash::HashMap;
 use super::{corners, predicates3d};
-use crate::utils::{bisect_triangle, delaunay_flip_coplanar, split_point};
+use crate::utils::{bisect_triangle, coplanar, delaunay_flip_coplanar, split_point};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 
@@ -265,18 +265,6 @@ fn edges_to_split(verts: &[[f64; 3]], tris: &[[usize; 3]], labels: &[usize]) -> 
     longest.sort_unstable();
     longest.dedup();
     longest
-}
-
-/// Whether two triangles sharing an edge lie in one plane, to round-off.
-fn coplanar(verts: &[[f64; 3]], s: [usize; 3], t: [usize; 3]) -> bool {
-    let Some(&d) = t.iter().find(|v| !s.contains(v)) else {
-        return true;
-    };
-    let [a, b, c] = s.map(|v| verts[v]);
-    let n = predicates3d::cross(a, b, c);
-    let area2 = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-    let reach = predicates3d::dist_sq_3d(a, verts[d]).sqrt();
-    predicates3d::orient_3d(a, b, c, verts[d]).abs() <= 1e-10 * area2 * reach
 }
 
 /// Those of `interior` that can join the Delaunay mesh of a conforming surface

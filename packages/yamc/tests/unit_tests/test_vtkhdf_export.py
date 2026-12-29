@@ -1,4 +1,4 @@
-"""Tests for yamc.vtkhdf mesh tally VTK-HDF export."""
+"""What ``to_vtkhdf`` writes for tallies, geometries, sources and models."""
 
 import numpy as np
 import pytest
@@ -6,7 +6,6 @@ import pytest
 h5py = pytest.importorskip("h5py")
 
 import yamc  # noqa: E402
-from yamc.vtkhdf import mesh_tally_to_vtkhdf, source_to_vtkhdf  # noqa: E402
 
 
 def _keywords_available():
@@ -29,59 +28,6 @@ requires_keywords = pytest.mark.skipif(
 
 
 # ---------------------------------------------------------------------------
-# Helper: a lightweight stand-in for a scored Tally.
-#
-# mesh_tally_to_vtkhdf reads tally properties: .mesh, .has_unstructured_mesh,
-# .n_parent_bins, .n_energy_bins, .n_mesh_bins, .parent_nuclides, .energy_bins,
-# .scores, .mean, .standard_deviation -- so we construct a tiny object with those attrs.
-# ---------------------------------------------------------------------------
-
-
-class _MockTally:
-    """Minimal tally-like object with known data for testing."""
-
-    def __init__(self, scores, mesh, mean, standard_deviation, energy_bins=None):
-        self.scores = scores
-        self._mesh = mesh
-        self.mean = mean
-        self.standard_deviation = standard_deviation
-        self._energy_bins = energy_bins
-
-    @property
-    def mesh(self):
-        return self._mesh
-
-    @property
-    def has_unstructured_mesh(self):
-        return False
-
-    @property
-    def n_mesh_bins(self):
-        if self._mesh is None:
-            return 1
-        dim = self._mesh.shape
-        return dim[0] * dim[1] * dim[2]
-
-    @property
-    def n_energy_bins(self):
-        if self._energy_bins is None:
-            return 1
-        return len(self._energy_bins) - 1
-
-    @property
-    def n_parent_bins(self):
-        return 1
-
-    @property
-    def parent_nuclides(self):
-        return None
-
-    @property
-    def energy_bins(self):
-        return self._energy_bins
-
-
-# ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
@@ -96,96 +42,10 @@ def mesh_2x3x4():
     return mesh
 
 
-@pytest.fixture
-def simple_tally(mesh_2x3x4):
-    """Single-score tally with no energy/parent filters (24 mesh bins)."""
-    mesh = mesh_2x3x4
-    n = 2 * 3 * 4  # 24
-    mean = np.arange(1.0, n + 1.0)
-    standard_deviation = mean * 0.1
-    return _MockTally(
-        scores=["flux"],
-        mesh=mesh,
-        mean=mean.tolist(),
-        standard_deviation=standard_deviation.tolist())
-
-
-@pytest.fixture
-def energy_tally(mesh_2x3x4):
-    """Single-score tally with 3 energy bins (3 x 24 = 72 bins)."""
-    mesh = mesh_2x3x4
-    energy_bins = [0.0, 1e6, 10e6, 20e6]
-    n_mesh = 2 * 3 * 4  # 24
-    n_energy = 3
-    n = n_energy * n_mesh  # 72
-
-    mean = np.arange(1.0, n + 1.0)
-    standard_deviation = mean * 0.05
-    return _MockTally(
-        scores=["flux"],
-        mesh=mesh,
-        mean=mean.tolist(),
-        standard_deviation=standard_deviation.tolist(),
-        energy_bins=energy_bins)
-
-
-@pytest.fixture
-def multi_score_tally(mesh_2x3x4):
-    """Two-score tally with no energy/parent filters."""
-    mesh = mesh_2x3x4
-    n_mesh = 2 * 3 * 4  # 24
-    n = 2 * n_mesh  # 48
-
-    mean = np.arange(1.0, n + 1.0)
-    standard_deviation = mean * 0.1
-    return _MockTally(
-        scores=["flux", "heating"],
-        mesh=mesh,
-        mean=mean.tolist(),
-        standard_deviation=standard_deviation.tolist())
-
-
-@pytest.fixture
-def nonunit_mesh_tally():
-    """Tally on a 2x2x2 mesh where each voxel has volume 8 cm^3."""
-    mesh = yamc.RegularRectangularMesh(
-        lower_left=[0.0, 0.0, 0.0],
-        upper_right=[4.0, 4.0, 4.0],
-        shape=[2, 2, 2])
-    n = 2 * 2 * 2  # 8
-    mean = np.arange(1.0, n + 1.0)
-    standard_deviation = mean * 0.1
-    return _MockTally(
-        scores=["flux"],
-        mesh=mesh,
-        mean=mean.tolist(),
-        standard_deviation=standard_deviation.tolist())
-
-
 # ---------------------------------------------------------------------------
-# Tests -- simple (single score, mesh only)
+# Tests -- mesh tallies. What the values are, summed, scaled and per volume, is
+# tested in crates/yamc-vtkhdf.
 # ---------------------------------------------------------------------------
-
-
-def test_tally_to_vtkhdf_forwards_to_mesh_writer(monkeypatch):
-    """tally.to_vtkhdf forwards to yamc.vtkhdf.mesh_tally_to_vtkhdf."""
-    calls = []
-
-    def fake_writer(filename, tally, **kwargs):
-        calls.append((filename, tally, kwargs))
-
-    monkeypatch.setattr("yamc.vtkhdf.mesh_tally_to_vtkhdf", fake_writer)
-
-    tally = yamc.Tally(scores=["flux"])
-    tally.to_vtkhdf("flux.vtkhdf", sum_energy=False, scaling_factor=2.0)
-
-    assert calls == [
-        (
-            "flux.vtkhdf",
-            tally,
-            {"sum_energy": False, "scaling_factor": 2.0},
-        )
-    ]
 
 
 def test_tally_to_vtkhdf_per_nuclide_rejected(tmp_path, mesh_2x3x4):
@@ -255,286 +115,21 @@ def test_tally_to_vtkhdf_simulated(tmp_path):
     assert expected.any()  # simulation actually scored something
 
 
-def test_imagedata_structure(tmp_path, simple_tally):
-    """VTK-HDF ImageData has correct header and CellData datasets."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), simple_tally)
-
-    with h5py.File(str(path), "r") as f:
-        root = f["VTKHDF"]
-
-        # Header
-        assert list(root.attrs["Version"]) == [2, 1]
-        assert root.attrs["Type"] == b"ImageData"
-        np.testing.assert_array_equal(root.attrs["Origin"], [0.0, 0.0, 0.0])
-        np.testing.assert_array_equal(root.attrs["Spacing"], [1.0, 1.0, 1.0])
-        np.testing.assert_array_equal(
-            root.attrs["WholeExtent"], [0, 2, 0, 3, 0, 4]
-        )
-
-        # CellData
-        cd = root["CellData"]
-        assert "flux_mean" in cd
-        assert "flux_standard_deviation" in cd
-        assert "flux_relative_error" in cd
-
-        # Shape should be (nz=4, ny=3, nx=2)
-        assert cd["flux_mean"].shape == (4, 3, 2)
-        assert cd["flux_standard_deviation"].shape == (4, 3, 2)
-        assert cd["flux_relative_error"].shape == (4, 3, 2)
-
-
-def test_imagedata_values(tmp_path, simple_tally):
-    """Mean and standard_deviation are volume-normalised by default."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), simple_tally)
-
-    mean_flat = np.array(simple_tally.mean)
-    std_flat = np.array(simple_tally.standard_deviation)
-    # 2×3×4 mesh over [0,2]×[0,3]×[0,4] → dx=1, dy=1, dz=1 → vol=1
-    vol = 1.0 * 1.0 * 1.0
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        np.testing.assert_allclose(
-            cd["flux_mean"][()], (mean_flat / vol).reshape(4, 3, 2)
-        )
-        np.testing.assert_allclose(
-            cd["flux_standard_deviation"][()], (std_flat / vol).reshape(4, 3, 2)
-        )
-        expected_rel = np.where(
-            mean_flat != 0, std_flat / mean_flat, 0.0
-        ).reshape(4, 3, 2)
-        np.testing.assert_allclose(cd["flux_relative_error"][()], expected_rel)
-
-
-def test_imagedata_values_no_volume_normalization(tmp_path, simple_tally):
-    """With volume_normalization=False, raw values are written."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), simple_tally, volume_normalization=False)
-
-    mean_flat = np.array(simple_tally.mean)
-    std_flat = np.array(simple_tally.standard_deviation)
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        np.testing.assert_allclose(
-            cd["flux_mean"][()], mean_flat.reshape(4, 3, 2)
-        )
-        np.testing.assert_allclose(
-            cd["flux_standard_deviation"][()], std_flat.reshape(4, 3, 2)
-        )
-        expected_rel = np.where(
-            mean_flat != 0, std_flat / mean_flat, 0.0
-        ).reshape(4, 3, 2)
-        np.testing.assert_allclose(cd["flux_relative_error"][()], expected_rel)
-
-
-def test_volume_normalization_nonunit(tmp_path, nonunit_mesh_tally):
-    """Volume normalization divides by voxel volume (dx*dy*dz = 8)."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), nonunit_mesh_tally)
-
-    mean_flat = np.array(nonunit_mesh_tally.mean)
-    std_flat = np.array(nonunit_mesh_tally.standard_deviation)
-    vol = 2.0 * 2.0 * 2.0  # dx=dy=dz=2
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        np.testing.assert_allclose(
-            cd["flux_mean"][()], (mean_flat / vol).reshape(2, 2, 2)
-        )
-        np.testing.assert_allclose(
-            cd["flux_standard_deviation"][()], (std_flat / vol).reshape(2, 2, 2)
-        )
-        # rel_error unchanged by volume normalization
-        expected_rel = np.where(
-            mean_flat != 0, std_flat / mean_flat, 0.0
-        ).reshape(2, 2, 2)
-        np.testing.assert_allclose(cd["flux_relative_error"][()], expected_rel)
-
-
-def test_scaling_factor(tmp_path, simple_tally):
-    """scaling_factor multiplies mean and standard_deviation but not rel_error."""
-    path = tmp_path / "test.vtkhdf"
-    factor = 1e10
-    mesh_tally_to_vtkhdf(
-        str(path), simple_tally, volume_normalization=False,
-        scaling_factor=factor)
-
-    mean_flat = np.array(simple_tally.mean)
-    std_flat = np.array(simple_tally.standard_deviation)
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        np.testing.assert_allclose(
-            cd["flux_mean"][()], (mean_flat * factor).reshape(4, 3, 2)
-        )
-        np.testing.assert_allclose(
-            cd["flux_standard_deviation"][()], (std_flat * factor).reshape(4, 3, 2)
-        )
-        # rel_error unchanged by scaling
-        expected_rel = np.where(
-            mean_flat != 0, std_flat / mean_flat, 0.0
-        ).reshape(4, 3, 2)
-        np.testing.assert_allclose(cd["flux_relative_error"][()], expected_rel)
-
-
-def test_values_subset(tmp_path, simple_tally):
-    """Only requested value types are written."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(
-        str(path), simple_tally, datasets=("mean",)
-    )
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        assert "flux_mean" in cd
-        assert "flux_standard_deviation" not in cd
-        assert "flux_relative_error" not in cd
-
-
-# ---------------------------------------------------------------------------
-# Tests -- energy bins
-# ---------------------------------------------------------------------------
-
-
-def test_energy_summed(tmp_path, energy_tally):
-    """With sum_energy=True (default), energy bins are summed."""
-    path = tmp_path / "test.vtkhdf"
-    with pytest.raises(NotImplementedError, match="covariance"):
-        mesh_tally_to_vtkhdf(str(path), energy_tally)
-    mesh_tally_to_vtkhdf(str(path), energy_tally, datasets=["mean"])
-
-    mean_4d = np.array(energy_tally.mean).reshape(1, 1, 3, 24)
-    expected = mean_4d.sum(axis=2).reshape(4, 3, 2)
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        assert "flux_mean" in cd
-        assert "flux_E0_mean" not in cd
-        np.testing.assert_allclose(cd["flux_mean"][()], expected)
-
-
-def test_energy_per_bin(tmp_path, energy_tally):
-    """With sum_energy=False, per-energy arrays are written."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), energy_tally, sum_energy=False)
-
-    mean_4d = np.array(energy_tally.mean).reshape(1, 1, 3, 24)
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        assert "flux_mean" not in cd
-
-        for i in range(3):
-            ds_name = f"flux_E{i}_mean"
-            assert ds_name in cd
-            expected = mean_4d[0, 0, i, :].reshape(4, 3, 2)
-            np.testing.assert_allclose(cd[ds_name][()], expected)
-
-            # Energy boundary attributes
-            ds = cd[ds_name]
-            assert "energy_low_eV" in ds.attrs
-            assert "energy_high_eV" in ds.attrs
-
-
-def test_energy_boundaries_correct(tmp_path, energy_tally):
-    """Per-energy datasets have correct energy boundary attributes."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), energy_tally, sum_energy=False)
-
-    bins = [0.0, 1e6, 10e6, 20e6]
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        for i in range(3):
-            ds = cd[f"flux_E{i}_mean"]
-            assert ds.attrs["energy_low_eV"] == pytest.approx(bins[i])
-            assert ds.attrs["energy_high_eV"] == pytest.approx(bins[i + 1])
-
-
-# ---------------------------------------------------------------------------
-# Tests -- multiple scores
-# ---------------------------------------------------------------------------
-
-
-def test_multi_score(tmp_path, multi_score_tally):
-    """Multiple scores produce separate datasets."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), multi_score_tally)
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        assert "flux_mean" in cd
-        assert "heating_mean" in cd
-        assert cd["flux_mean"].shape == (4, 3, 2)
-        assert cd["heating_mean"].shape == (4, 3, 2)
-
-
-def test_score_selection_by_name(tmp_path, multi_score_tally):
-    """Selecting a subset of scores by name works."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(
-        str(path), multi_score_tally, scores=["heating"]
-    )
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        assert "flux_mean" not in cd
-        assert "heating_mean" in cd
-
-
-def test_score_selection_by_index(tmp_path, multi_score_tally):
-    """Selecting a subset of scores by index works."""
-    path = tmp_path / "test.vtkhdf"
-    mesh_tally_to_vtkhdf(str(path), multi_score_tally, scores=[0])
-
-    with h5py.File(str(path), "r") as f:
-        cd = f["VTKHDF/CellData"]
-        assert "flux_mean" in cd
-        assert "heating_mean" not in cd
-
-
-# ---------------------------------------------------------------------------
-# Tests -- error handling
-# ---------------------------------------------------------------------------
-
-
-def test_no_mesh_filter_raises(tmp_path):
-    """Raises ValueError when tally has no mesh."""
-    tally = _MockTally(
-        scores=["flux"],
-        mesh=None,
-        mean=[1.0],
-        standard_deviation=[0.1])
+def test_bad_arguments_are_refused(tmp_path, mesh_2x3x4):
+    """Each raises ValueError, and leaves no file."""
+    path = tmp_path / "refused.vtkhdf"
+    tally = yamc.Tally(scores=["flux"], mesh=mesh_2x3x4)
     with pytest.raises(ValueError, match="mesh"):
-        mesh_tally_to_vtkhdf(str(tmp_path / "fail.vtkhdf"), tally)
-
-
-def test_bad_score_name_raises(tmp_path, simple_tally):
-    """Raises ValueError for unknown score name."""
-    with pytest.raises(ValueError, match="not found"):
-        mesh_tally_to_vtkhdf(
-            str(tmp_path / "fail.vtkhdf"),
-            simple_tally,
-            scores=["nonexistent"])
-
-
-def test_bad_score_index_raises(tmp_path, simple_tally):
-    """Raises ValueError for out-of-range score index."""
-    with pytest.raises(ValueError, match="out of range"):
-        mesh_tally_to_vtkhdf(
-            str(tmp_path / "fail.vtkhdf"), simple_tally, scores=[99]
-        )
-
-
-def test_bad_value_type_raises(tmp_path, simple_tally):
-    """Raises ValueError for unknown value type."""
-    with pytest.raises(ValueError, match="Unknown value type"):
-        mesh_tally_to_vtkhdf(
-            str(tmp_path / "fail.vtkhdf"),
-            simple_tally,
-            datasets=("mean", "bogus"))
+        yamc.Tally(scores=["flux"]).to_vtkhdf(path)
+    for arguments, message in [
+        ({"scores": ["nonexistent"]}, "not found"),
+        ({"scores": [99]}, "out of range"),
+        ({"datasets": ("mean", "bogus")}, "Unknown value type"),
+        ({"length_unit": "inch"}, "length_unit must be one of"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            tally.to_vtkhdf(path, **arguments)
+    assert not path.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -627,15 +222,13 @@ def test_geometry_voxelize_matches_find_cell():
     Uses an offset sphere and an asymmetric (nx != ny != nz) grid so a wrong
     axis order or index formula would show up.
     """
-    from yamc.vtkhdf import _check_finite_bbox
-
     sph = yamc.Sphere(x0=1.0, y0=-2.0, z0=0.5, radius=3.0, boundary="vacuum")
     mat = yamc.Material(composition={"H1": 1.0}, density=0.001, name="h", temperature=294)
     cell = yamc.Cell(name="s", region=sph.below, material=mat)
     geom = yamc.Geometry([cell])
 
     bb = geom.bounding_box()
-    ll, ur = _check_finite_bbox(bb, "Geometry")
+    ll, ur = tuple(bb.lower_left), tuple(bb.upper_right)
     nx, ny, nz = 5, 7, 9
     dx = (ur[0] - ll[0]) / nx
     dy = (ur[1] - ll[1]) / ny
@@ -707,7 +300,7 @@ def test_source_single(tmp_path):
         position=(1, 2, 3),
         energy=14.06e6)
     path = str(tmp_path / "source.vtkhdf")
-    source_to_vtkhdf(path, src, samples=50)
+    src.to_vtkhdf(path, samples=50)
 
     with h5py.File(path, "r") as f:
         root = f["VTKHDF"]
@@ -734,7 +327,7 @@ def test_source_multiple(tmp_path):
         yamc.NeutronSource(position=origins[2], energy=1e6, strength=1.0),
     ]
     path = str(tmp_path / "sources.vtkhdf")
-    source_to_vtkhdf(path, sources, samples=4000)
+    yamc.sources.to_vtkhdf(sources, path, samples=4000)
 
     with h5py.File(path, "r") as f:
         root = f["VTKHDF"]

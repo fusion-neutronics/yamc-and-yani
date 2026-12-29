@@ -18,6 +18,8 @@ mod common;
 mod adaptive_curved_faces;
 #[path = "fine_face_with_hole.rs"]
 mod fine_face_with_hole;
+#[path = "slivers.rs"]
+mod slivers;
 #[path = "tet_fill_exactness.rs"]
 mod tet_fill_exactness;
 #[path = "tet_orientation.rs"]

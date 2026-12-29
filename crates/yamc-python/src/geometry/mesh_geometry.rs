@@ -837,6 +837,29 @@ impl PyMeshGeometry {
         self.inner.mesh.topology.num_volumes
     }
 
+    /// Write the mesh's triangles and tets to a VTK-HDF file for ParaView.
+    ///
+    /// Each has ``volume_id``: the 1-based volume it belongs to (the solid id
+    /// the mesher gave it), or -1 for a triangle in no volume. A surface two
+    /// volumes share is written once, with the first of them. Its
+    /// ``material_id`` is the 0-based index into ``volume_names``, or -1.
+    ///
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, length_unit="cm"))]
+    pub fn to_vtkhdf(
+        &self,
+        path: std::path::PathBuf,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        yamc_vtkhdf::write_mesh_geometry(&path, &self.inner.mesh, length_unit)
+            .map_err(yani_python::vtkhdf_error)
+    }
+
     /// Material names for each volume, in volume-ID order.
     ///
     /// These are the names from ``mat:<name>`` physical groups.

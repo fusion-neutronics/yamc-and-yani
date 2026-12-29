@@ -73,6 +73,14 @@ impl PyCell {
         }
         Ok(views)
     }
+
+    /// The id of the cell's material, -1 for none.
+    fn material_id(&self, py: Python<'_>) -> PyResult<i32> {
+        match &self.py_material {
+            Some(material) => Ok(material.borrow(py).material_id()? as i32),
+            None => Ok(-1),
+        }
+    }
 }
 
 impl Clone for PyCell {
@@ -353,10 +361,7 @@ impl PyCell {
         let cell = &self.inner;
         let ids = [
             cell.cell_id.map_or(-1, |id| id as i32),
-            match &self.py_material {
-                Some(material) => material.borrow(py).material_id()? as i32,
-                None => -1,
-            },
+            self.material_id(py)?,
         ];
         let grid = crate::slice::slice_grid(
             origin,
@@ -375,11 +380,41 @@ impl PyCell {
         }))
     }
 
-    /// Rasterize this cell onto a 3D voxel grid (the compiled core of
-    /// ``Cell.to_vtkhdf``).
+    /// Write the cell to a VTK-HDF file for ParaView: a regular grid of
+    /// voxels over its bounding box, each with the cell's id and its
+    /// material's where the voxel's centre is in the cell, or -1.
     ///
-    /// The caller resolves the cell / material id; this returns only the
-    /// inside/outside mask so the hot ``contains`` loop runs in Rust.
+    /// Args:
+    ///     path: Output file path (recommended extension: ``.vtkhdf``).
+    ///     resolution: About how many voxels, in all.
+    ///     datasets: The arrays to write: ``"material_id"``, ``"cell_id"`` or
+    ///         both, the default.
+    ///     length_unit: Unit of the written positions, which files written
+    ///         with the same unit share when they are opened together. The
+    ///         data arrays do not change with it.
+    #[pyo3(signature = (path, *, resolution=10000, datasets=None, length_unit="cm"))]
+    pub fn to_vtkhdf(
+        &self,
+        py: Python<'_>,
+        path: std::path::PathBuf,
+        #[pyo3(from_py_with = yani_python::args::voxel_count)] resolution: usize,
+        datasets: Option<Vec<String>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal['mm', 'cm', 'm', 'km']"))]
+        length_unit: &str,
+    ) -> PyResult<()> {
+        let cell = &self.inner;
+        let ids = [
+            cell.cell_id.map_or(1, |id| id as i32),
+            self.material_id(py)?,
+        ];
+        let ids_at = |point| if cell.contains(point) { ids } else { [-1; 2] };
+        let bounds = cell.region.bounding_box();
+        yamc_vtkhdf::Block::ids("Cell", &bounds, resolution, datasets.as_deref(), ids_at)
+            .and_then(|block| yamc_vtkhdf::write_blocks(&path, vec![block], length_unit))
+            .map_err(yani_python::vtkhdf_error)
+    }
+
+    /// Rasterize this cell onto a 3D voxel grid.
     ///
     /// Args:
     ///     lower_left: Grid minimum corner ``(x, y, z)``.

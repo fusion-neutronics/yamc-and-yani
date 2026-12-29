@@ -73,7 +73,7 @@ geometry.hdf
 !crates/**/tests/**/*.h5
 # The HDF5 skeletons embedded in the wheel for the two-block Model.to_vtkhdf file
 # (see scripts/make_vtkhdf_collection_templates.py).
-!crates/yamc-python/src/vtkhdf_templates/*.h5
+!crates/yamc-vtkhdf/src/templates/*.h5
 
 # ... except the nuclear-data fixtures under crates/yamc/tests, which are
 # published data rather than source. `python scripts/fetch_test_fixtures.py`

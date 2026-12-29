@@ -319,19 +319,9 @@ fn nice_ticks(min_val: f64, max_val: f64, max_ticks: usize) -> Vec<f64> {
     ticks
 }
 
-/// The length units plot axes can be labelled in, with the factor from cm.
-pub const AXIS_UNITS: [(&str, f64); 4] = [("mm", 10.0), ("cm", 1.0), ("m", 0.01), ("km", 1e-5)];
-
-/// The factor from cm to `axis_units`, refusing a unit plots do not know
-/// rather than labelling cm values with it.
+/// The factor from cm to the length unit plot axes are labelled in.
 pub fn axis_unit_scale(axis_units: &str) -> Result<f64, String> {
-    AXIS_UNITS
-        .iter()
-        .find(|(name, _)| *name == axis_units)
-        .map(|(_, scale)| *scale)
-        .ok_or_else(|| {
-            format!("axis_units must be one of 'mm', 'cm', 'm' or 'km', got {axis_units:?}")
-        })
+    yamc_geo::length_unit_scale("axis_units", axis_units)
 }
 
 /// A plot's pixels with a border, ticks and axis labels around them, and a

@@ -2908,27 +2908,6 @@ class PhotonSource:
                 NaN, infinite or negative. The message names the parameter and its
                 value.
         """
-    def sample(self) -> Particle:
-        r"""
-        Sample a particle from the source.
-        """
-    def sample_n(self, n: builtins.int) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.float]]:
-        r"""
-        Sample ``n`` particles at once, returning their birth positions
-        and energies.
-        
-        The compiled batch form of calling :meth:`sample` in a loop:
-        used by the VTK-HDF source export to avoid one Python<->Rust
-        crossing per sample.
-        
-        Args:
-            n: Number of particles to sample.
-        
-        Returns:
-            A ``(positions, energies)`` tuple where ``positions`` is a
-            list of ``[x, y, z]`` (length ``n``) and ``energies`` is a
-            list of floats in eV (length ``n``).
-        """
     def __repr__(self) -> builtins.str: ...
 
 @typing.final

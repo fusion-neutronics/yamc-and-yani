@@ -186,7 +186,7 @@ pub fn register_distribution_classes(
             parent_module
         )?)?;
         parent_module.add_function(wrap_pyfunction!(
-            crate::distribution::source::py_sample_n_by_source,
+            crate::distribution::source::py_sources_to_vtkhdf,
             parent_module
         )?)?;
     }

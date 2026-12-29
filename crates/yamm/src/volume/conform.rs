@@ -15,8 +15,8 @@
 //! nodes), and in either case the tets' faces no longer match the surface
 //! triangles transport tracks against.
 //!
-//! [`make_conformal`] repairs this after all solids are meshed, using only the
-//! points the solids already added, by exact local operations:
+//! [`make_conformal`] repairs this after all solids are meshed, putting no
+//! points on the surface that the solids had not, by exact local operations:
 //!
 //! 1. **Edge points.** A point on a surface edge splits that edge everywhere:
 //!    every tet of every solid containing the edge, and every surface triangle
@@ -26,7 +26,8 @@
 //!    other did not, the refinement becomes the surface triangulation there,
 //!    and the other owner's single tet on that triangle is replaced by the cone
 //!    from its opposite vertex over the refined triangles. The cone tiles the
-//!    tet exactly, so this too preserves volume.
+//!    tet exactly, so this too preserves volume. A tet with several refined
+//!    triangles is coned from a new vertex at its centroid.
 //!
 //! A triangle refined differently by both owners is left as it is and counted
 //! in [`ConformStats::conflicts`]: this pass never moves a vertex or changes a
@@ -218,36 +219,33 @@ pub(super) fn locate(vertices: &[[f64; 3]], t: [usize; 3], p: [f64; 3]) -> Optio
 
 /// Split `elem` (a tet or a triangle, as its ordered vertex list) along every
 /// edge in `splits` that it contains, recursively, into elements over the
-/// sub-edges. Substituting the edge's ends keeps orientation and measure.
+/// sub-edges. Substituting the edge's ends keeps orientation and measure. The
+/// first edge in index order goes first, whatever the order of `elem`, so that
+/// two tets split the face between them the same way.
 fn split_by_edges<const N: usize>(
     elem: [usize; N],
     splits: &HashMap<(usize, usize), Vec<usize>>,
     out: &mut Vec<[usize; N]>,
 ) -> bool {
-    for i in 0..N {
-        for j in (i + 1)..N {
-            let (u, v) = (elem[i], elem[j]);
-            let key = (u.min(v), u.max(v));
-            if let Some(chain) = splits.get(&key) {
-                // chain runs from key.0 to key.1 through the points on the edge
-                let chain: Vec<usize> = if u == key.0 {
-                    chain.clone()
-                } else {
-                    chain.iter().rev().copied().collect()
-                };
-                for w in chain.windows(2) {
-                    let mut child = elem;
-                    child[i] = w[0];
-                    child[j] = w[1];
-                    if !split_by_edges(child, splits, out) {
-                        out.push(child);
-                    }
-                }
-                return true;
-            }
+    let first = (0..N)
+        .flat_map(|i| (i + 1..N).map(move |j| (i, j)))
+        .map(|(i, j)| ((elem[i].min(elem[j]), elem[i].max(elem[j])), i, j))
+        .filter(|(key, ..)| splits.contains_key(key))
+        .min();
+    let Some((key, i, j)) = first else {
+        return false;
+    };
+    // the chain runs from key.0 to key.1 through the points on the edge
+    let (i, j) = if elem[i] == key.0 { (i, j) } else { (j, i) };
+    for w in splits[&key].windows(2) {
+        let mut child = elem;
+        child[i] = w[0];
+        child[j] = w[1];
+        if !split_by_edges(child, splits, out) {
+            out.push(child);
         }
     }
-    false
+    true
 }
 
 /// True when `faces` tile triangle `t` exactly: their areas sum to its area,
@@ -315,23 +313,30 @@ fn shares_edge(vertices: &[[f64; 3]], t: [usize; 3], u: usize, v: usize) -> bool
 /// the original index of surface triangle `i` (pass `0..surface.len()`), and
 /// each solid lists the surface triangles bounding it. Surface triangles are
 /// refined in place, new ones appended with their parent recorded, and every
-/// solid's `surface` list is updated to the refined triangles.
+/// solid's `surface` list is updated to the refined triangles. Vertices are
+/// only added inside a solid.
 ///
 /// `labels`, one per surface triangle (the CAD face it meshes), lets a flat
 /// patch of one face that a solid's tets triangulate their own way take the
 /// tets' triangulation whole. A triangle of such a patch can then end with no
 /// part of the patch, so a parent index can be missing from `parent`.
 pub fn make_conformal(
-    vertices: &[[f64; 3]],
+    vertices: &mut Vec<[f64; 3]>,
     surface: &mut Vec<[usize; 3]>,
     parent: &mut Vec<usize>,
     solids: &mut [SolidTets],
     labels: Option<&[usize]>,
 ) -> ConformStats {
-    let (s0, p0, t0) = (surface.clone(), parent.clone(), solids.to_vec());
+    let (n, s0, p0, t0) = (
+        vertices.len(),
+        surface.clone(),
+        parent.clone(),
+        solids.to_vec(),
+    );
     let mut stats = repair(vertices, surface, parent, solids, labels);
     // the surface is what transport tracks against: it must stay closed
     if !solids.iter().all(|s| closed(surface, &s.surface)) {
+        vertices.truncate(n);
         *surface = s0;
         *parent = p0;
         solids.clone_from_slice(&t0);
@@ -529,7 +534,7 @@ fn tile_patch(
 }
 
 fn repair(
-    vertices: &[[f64; 3]],
+    vertices: &mut Vec<[f64; 3]>,
     surface: &mut Vec<[usize; 3]>,
     parent: &mut Vec<usize>,
     solids: &mut [SolidTets],
@@ -722,29 +727,42 @@ fn repair(
             list.iter().map(|(f, r)| (*f, r)).collect();
         let mut tets = Vec::with_capacity(s.tets.len() + list.len() * 4);
         for &t in &s.tets {
-            let hit = tet_faces(t)
-                .into_iter()
-                .enumerate()
-                .find_map(|(k, f)| by_face.get(&sorted3(f)).map(|c| (t[k], *c)));
-            match hit {
-                Some((apex, children)) => {
-                    for c in children {
-                        let mut nt = [c[0], c[1], c[2], apex];
-                        if orient_3d(
-                            vertices[nt[0]],
-                            vertices[nt[1]],
-                            vertices[nt[2]],
-                            vertices[nt[3]],
-                        ) < 0.0
-                        {
-                            nt.swap(0, 1);
-                        }
-                        tets.push(nt);
-                    }
-                    stats.cones += 1;
+            let faces = tet_faces(t);
+            let refined = |f: &[usize; 3]| by_face.get(&sorted3(*f)).copied();
+            let mut hits = (0..4).filter(|&k| refined(&faces[k]).is_some());
+            let mut cone = |f: [usize; 3], apex: usize, vertices: &[[f64; 3]]| {
+                let [a, b, c] = f;
+                let positive =
+                    orient_3d(vertices[a], vertices[b], vertices[c], vertices[apex]) >= 0.0;
+                tets.push(if positive {
+                    [a, b, c, apex]
+                } else {
+                    [b, a, c, apex]
+                });
+            };
+            match (hits.next(), hits.next()) {
+                (None, _) => {
+                    tets.push(t);
+                    continue;
                 }
-                None => tets.push(t),
+                (Some(k), None) => {
+                    let children = refined(&faces[k]).expect("a hit");
+                    children.iter().for_each(|&c| cone(c, t[k], vertices));
+                }
+                _ => {
+                    let apex = vertices.len();
+                    vertices.push([0, 1, 2].map(|k| t.iter().map(|&v| vertices[v][k] / 4.0).sum()));
+                    for f in faces {
+                        match refined(&f) {
+                            Some(children) => {
+                                children.iter().for_each(|&c| cone(c, apex, vertices));
+                            }
+                            None => cone(f, apex, vertices),
+                        }
+                    }
+                }
             }
+            stats.cones += 1;
         }
         s.tets = tets;
     }
@@ -902,7 +920,7 @@ mod tests {
 
     #[test]
     fn repairs_a_one_sided_refinement_exactly() {
-        let (v, mut surface, mut solids) = two_tets();
+        let (mut v, mut surface, mut solids) = two_tets();
         for s in &mut solids {
             for t in &mut s.tets {
                 if orient_3d(v[t[0]], v[t[1]], v[t[2]], v[t[3]]) < 0.0 {
@@ -912,7 +930,7 @@ mod tests {
         }
         let before: Vec<f64> = solids.iter().map(|s| volume(&v, &s.tets)).collect();
         let mut parent: Vec<usize> = (0..surface.len()).collect();
-        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, None);
+        let stats = make_conformal(&mut v, &mut surface, &mut parent, &mut solids, None);
         assert_eq!(stats.edges_split, 1, "{stats:?}");
         assert_eq!(stats.conflicts, 0);
         assert!(stats.cones >= 1);
@@ -948,6 +966,53 @@ mod tests {
         assert!(parent.iter().all(|&p| p < 7));
     }
 
+    /// A solid beyond two faces of a tet has split both, and the edge between
+    /// them, so no cone from one of the tet's corners matches both.
+    #[test]
+    fn a_tet_matches_the_refinement_of_two_of_its_faces() {
+        let mut v = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [-1.0, -1.0, -1.0],
+            [0.5, 0.0, 0.0],
+            [0.25, 0.25, 0.0],
+            [0.25, 0.0, 0.25],
+        ];
+        // each face about its new vertex, 6 or 7, with its edge (0,1) cut at 5
+        let ring = |w: usize, far: usize| [[0, 5, w], [5, 1, w], [1, far, w], [far, 0, w]];
+        let beyond: Vec<[usize; 4]> = [ring(6, 2), ring(7, 3)]
+            .concat()
+            .into_iter()
+            .map(|[a, b, c]| [a, b, c, 4])
+            .collect();
+        let mut surface = vec![[0, 1, 2], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+        surface.extend([[1, 2, 4], [2, 0, 4], [1, 3, 4], [3, 0, 4]]);
+        let mut solids = [
+            (vec![[0, 1, 2, 3]], vec![0, 1, 2, 3]),
+            (beyond, vec![0, 1, 4, 5, 6, 7]),
+        ]
+        .map(|(tets, surface)| SolidTets { tets, surface });
+        for t in solids.iter_mut().flat_map(|s| &mut s.tets) {
+            if orient_3d(v[t[0]], v[t[1]], v[t[2]], v[t[3]]) < 0.0 {
+                t.swap(0, 1);
+            }
+        }
+        let mut parent: Vec<usize> = (0..surface.len()).collect();
+        let stats = make_conformal(&mut v, &mut surface, &mut parent, &mut solids, None);
+        assert_eq!((stats.conflicts, stats.reverted), (0, false), "{stats:?}");
+        assert!((volume(&v, &solids[0].tets) - 1.0 / 6.0).abs() < 1e-15);
+        for s in &solids {
+            let mut surf: Vec<_> = s.surface.iter().map(|&i| sorted3(surface[i])).collect();
+            surf.sort_unstable();
+            assert_eq!(boundary_faces(&s.tets), surf);
+            for t in &s.tets {
+                assert!(orient_3d(v[t[0]], v[t[1]], v[t[2]], v[t[3]]) > 0.0);
+            }
+        }
+    }
+
     #[test]
     fn leaves_a_solid_alone_when_its_tets_leave_its_surface() {
         let (v, surface, mut solids) = two_tets();
@@ -965,7 +1030,7 @@ mod tests {
         let (s0, t0) = (surface.clone(), solids.clone());
         let mut surface = surface;
         let mut parent: Vec<usize> = (0..surface.len()).collect();
-        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, None);
+        let stats = make_conformal(&mut v, &mut surface, &mut parent, &mut solids, None);
         assert_eq!(stats.skipped_solids, 1, "{stats:?}");
         assert_eq!(stats.cones, 0);
         assert_eq!(surface, s0);
@@ -978,7 +1043,7 @@ mod tests {
     /// faces' centroids lie on its diagonal); without labels nothing changes.
     #[test]
     fn a_flat_patch_takes_the_tets_triangulation() {
-        let v = vec![
+        let mut v = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [1.0, 1.0, 0.0],
@@ -1007,13 +1072,19 @@ mod tests {
 
         let (mut surface, mut solids) = (surface0.clone(), solids0.clone());
         let mut parent: Vec<usize> = (0..6).collect();
-        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, None);
+        let stats = make_conformal(&mut v, &mut surface, &mut parent, &mut solids, None);
         assert_eq!(stats.patches_adopted, 0, "{stats:?}");
         assert_eq!(surface, surface0);
 
         let (mut surface, mut solids) = (surface0.clone(), solids0.clone());
         let mut parent: Vec<usize> = (0..6).collect();
-        let stats = make_conformal(&v, &mut surface, &mut parent, &mut solids, Some(&labels));
+        let stats = make_conformal(
+            &mut v,
+            &mut surface,
+            &mut parent,
+            &mut solids,
+            Some(&labels),
+        );
         assert_eq!(stats.patches_adopted, 1, "{stats:?}");
         assert!(!stats.reverted);
         assert_eq!(surface.len(), 6);
