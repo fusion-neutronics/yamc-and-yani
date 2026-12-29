@@ -1011,7 +1011,7 @@ impl PyTally {
     ///
     /// Raises:
     ///     ValueError: If the tally has no mesh or parameters are invalid
-    ///     NotImplementedError: If summing errors without recorded covariance.
+    ///     NotImplementedError: If summing errors of a GPU run.
     #[pyo3(signature = (basis="xy", slice_coord=None, score_index=0, energy_index=None, value="mean"))]
     pub fn extract_mesh_slice(
         &self,

@@ -10,6 +10,7 @@ pub mod filter;
 pub mod importance;
 pub mod mesh;
 pub mod mesh_parts;
+pub mod mesh_sums;
 pub mod mt;
 pub mod origins;
 pub mod result;

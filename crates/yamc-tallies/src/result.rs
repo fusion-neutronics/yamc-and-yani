@@ -122,6 +122,10 @@ pub struct TallyResult {
     /// [`TallyResult::covariance`], carried like `m2` so combined results keep
     /// it. Not written by the Arrow result writer.
     pub comoment: Option<Vec<f64>>,
+    /// The spread of each voxel's sums over energy and parent bins: the merge
+    /// state behind [`crate::Tally::mesh_sum_errors`]. `None` when there is
+    /// nothing to sum or the run kept none (GPU runs).
+    pub mesh_sums: Option<crate::mesh_sums::MeshSums>,
     /// Nuclear-data replica sums, when the run carried correlated replica
     /// weights: the merge state behind
     /// [`TallyResult::nuclear_data_standard_deviation`] and
@@ -558,6 +562,7 @@ impl TallyResult {
             agg: self.agg,
             score_pdf: crate::welford::ScorePdf::default(),
             comoment: self.comoment.clone(),
+            mesh_sums: None,
             replicas: None,
         };
         stats.covariance_of_mean()
@@ -1628,6 +1633,7 @@ mod tests {
             agg: crate::welford::AggMoments::ZERO,
             score_pdf: crate::welford::ScorePdf::default(),
             comoment: None,
+            mesh_sums: None,
             replicas: None,
         });
 

@@ -8,7 +8,7 @@ use yamc_tallies::tally::Score;
 use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 pub(crate) fn mesh_error(message: String) -> PyErr {
-    if message == yamc_tallies::tally::MISSING_MESH_COVARIANCE {
+    if message == yamc_tallies::tally::MISSING_MESH_SUMS {
         pyo3::exceptions::PyNotImplementedError::new_err(message)
     } else {
         pyo3::exceptions::PyValueError::new_err(message)

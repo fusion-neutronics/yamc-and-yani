@@ -623,6 +623,10 @@ impl Model {
         let plan = WorkerPlan {
             num_bins: &num_bins,
             covariance: &covariance,
+            mesh_sums: &tallies
+                .iter()
+                .map(|t| t.mesh_sum_axes())
+                .collect::<Vec<_>>(),
             replicas,
             modes: data.replica.as_ref().and_then(|r| r.modes.clone()),
             dose: data.dose.as_ref(),
@@ -1839,6 +1843,8 @@ fn fold_stats_across_ranks(
             mpi_ctx.reduce_sum_f64(&mut c, 0);
             c
         });
+        let mesh_sums = (stats.mesh_sums.as_ref())
+            .and_then(|sums| mpi_ctx.gather_f64(&sums.m2, 0).map(|m2| (sums.axes, m2)));
         // So are the nuclear-data replicas' sums: every rank
         // draws the same replicas from the same seed, and the
         // sums of their scores over each rank's histories add.
@@ -1876,6 +1882,13 @@ fn fold_stats_across_ranks(
                     agg,
                     score_pdf,
                     comoment: None,
+                    mesh_sums: mesh_sums.as_ref().map(|(axes, m2)| {
+                        let n = m2.len() / ranks;
+                        yamc_tallies::mesh_sums::MeshSums {
+                            axes: *axes,
+                            m2: m2[r * n..(r + 1) * n].to_vec(),
+                        }
+                    }),
                     replicas: None,
                 };
                 match &mut folded {
@@ -1898,6 +1911,9 @@ fn fold_stats_across_ranks(
         mpi_ctx.broadcast_f64(&mut stats.m4, 0);
         if let Some(c) = stats.comoment.as_mut() {
             mpi_ctx.broadcast_f64(c, 0);
+        }
+        if let Some(sums) = stats.mesh_sums.as_mut() {
+            mpi_ctx.broadcast_f64(&mut sums.m2, 0);
         }
         if let Some(r) = stats.replicas.as_mut() {
             mpi_ctx.broadcast_f64(&mut r.sums, 0);
@@ -2428,6 +2444,8 @@ struct WorkerPlan<'a> {
     num_bins: &'a [usize],
     /// Which tallies keep their covariance.
     covariance: &'a [bool],
+    /// The axes each mesh tally's voxels are summed over.
+    mesh_sums: &'a [Option<yamc_tallies::mesh_sums::MeshSumAxes>],
     replicas: Option<TransportDataUncertainty>,
     modes: Option<Arc<yamc_tallies::welford::ReplicaModes>>,
     dose: Option<&'a crate::shutdown_dose::DoseSetup<'a>>,
@@ -2465,6 +2483,7 @@ impl WorkerPlan<'_> {
             }
             (None, None) => state,
         };
+        let state = state.with_mesh_sums(self.mesh_sums);
         // A run stopping on convergence at the strict level keeps
         // each bin's largest scores for its tail slope.
         let state = if self.bin_tails {

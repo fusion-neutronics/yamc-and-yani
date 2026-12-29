@@ -8,6 +8,10 @@
 //!   `standard_deviation`, `rel_err`, `m2`, `m3`, `m4`, `count`. `m2` is the raw Welford
 //!   sum-of-squared-deviations: together with the history count it is
 //!   the exact merge state `combine_results` needs.
+//!   `sum_m2` lists, on the first parent nuclide and energy bin of each voxel
+//!   of a mesh tally, the same for the voxel's sums over those bins (each
+//!   parent over energy, each energy over parents, then all), and is null
+//!   elsewhere.
 //! - Schema-level metadata: format version, `yamc_version`, run-level
 //!   fields, the JSON-encoded run provenance list (`runs`), and per
 //!   tally the full JSON-encoded config (`tally.<i>.config`) plus
@@ -28,11 +32,13 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
-use arrow_array::{Array, Float64Array, RecordBatch, UInt64Array};
+use arrow_array::builder::{Float64Builder, ListBuilder};
+use arrow_array::{Array, Float64Array, ListArray, RecordBatch, UInt64Array};
 use arrow_ipc::reader::FileReader;
 use arrow_ipc::writer::FileWriter;
 use arrow_schema::{DataType, Field, Schema};
 
+use crate::mesh_sums::MeshSums;
 use crate::result::TallyResult;
 use crate::tally::Tally;
 use crate::transport_results::{RunProvenance, TransportResults};
@@ -46,6 +52,7 @@ const COL_M2: &str = "m2";
 const COL_M3: &str = "m3";
 const COL_M4: &str = "m4";
 const COL_COUNT: &str = "count";
+const COL_SUM_M2: &str = "sum_m2";
 
 /// Metadata keys used in the schema.
 const META_FORMAT: &str = "yamc_results_format";
@@ -55,7 +62,7 @@ const META_N_TALLIES: &str = "n_tallies";
 const META_RUNS: &str = "runs";
 
 /// Current on-disk format version. Readers refuse anything else.
-const FORMAT_VERSION: &str = "5";
+const FORMAT_VERSION: &str = "6";
 
 fn tally_schema() -> Schema {
     Schema::new(vec![
@@ -67,7 +74,54 @@ fn tally_schema() -> Schema {
         Field::new(COL_M3, DataType::Float64, false),
         Field::new(COL_M4, DataType::Float64, false),
         Field::new(COL_COUNT, DataType::Float64, false),
+        Field::new_list(
+            COL_SUM_M2,
+            Field::new_list_field(DataType::Float64, true),
+            true,
+        ),
     ])
+}
+
+/// The `sum_m2` column of `result`.
+fn sum_m2_column(result: &TallyResult) -> ListArray {
+    let mut column = ListBuilder::new(Float64Builder::new());
+    for bin in 0..result.mean.len() {
+        let sums =
+            (result.mesh_sums.as_ref()).and_then(|s| s.axes.of_first_bin(bin).map(|i| (s, i)));
+        if let Some((sums, indices)) = &sums {
+            for i in indices.clone() {
+                column.values().append_value(sums.m2[i]);
+            }
+        }
+        column.append(sums.is_some());
+    }
+    column.finish()
+}
+
+/// The voxel sums of `tally` from its `sum_m2` column.
+fn read_mesh_sums(tally: &Tally, column: &dyn Array) -> Result<Option<MeshSums>, String> {
+    let column = (column.as_any().downcast_ref::<ListArray>())
+        .ok_or_else(|| format!("column {COL_SUM_M2} is not a list"))?;
+    let Some(axes) = tally
+        .mesh_sum_axes()
+        .filter(|_| column.null_count() < column.len())
+    else {
+        return Ok(None);
+    };
+    let mut m2 = vec![0.0; axes.len(column.len())];
+    for bin in 0..column.len() {
+        let Some(indices) = axes.of_first_bin(bin) else {
+            continue;
+        };
+        let values = column.value(bin);
+        let values = (values.as_any().downcast_ref::<Float64Array>())
+            .filter(|v| v.len() == axes.per_voxel())
+            .ok_or_else(|| format!("column {COL_SUM_M2} does not match the tally's bins"))?;
+        for (i, value) in indices.zip(values.values()) {
+            m2[i] = *value;
+        }
+    }
+    Ok(Some(MeshSums { axes, m2 }))
 }
 
 fn tally_record_batch(result: &TallyResult) -> Result<RecordBatch, String> {
@@ -106,6 +160,7 @@ fn tally_record_batch(result: &TallyResult) -> Result<RecordBatch, String> {
             Arc::new(m3),
             Arc::new(m4),
             Arc::new(count),
+            Arc::new(sum_m2_column(result)),
         ],
     )
     .map_err(|e| format!("failed to build Arrow RecordBatch for tally: {e}"))
@@ -430,6 +485,7 @@ fn read_transport_results_ipc<R: std::io::Read + std::io::Seek>(
         let convergence_history = serde_json::from_str(required("convergence_history")?)
             .map_err(|e| format!("failed to parse tally {i} convergence history: {e}"))?;
 
+        let mesh_sums = read_mesh_sums(&tally_arc, col(COL_SUM_M2)?)?;
         let mut result = TallyResult {
             tally: tally_arc,
             mean,
@@ -445,6 +501,7 @@ fn read_transport_results_ipc<R: std::io::Read + std::io::Seek>(
             agg,
             score_pdf,
             comoment: None,
+            mesh_sums,
             replicas: None,
             convergence_history,
             shape,
