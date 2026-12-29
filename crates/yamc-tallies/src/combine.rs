@@ -385,6 +385,7 @@ fn entry_from_result(r: &Arc<TallyResult>, run_offset: usize) -> Result<Entry, S
             agg: r.agg,
             score_pdf: r.score_pdf.clone(),
             comoment: r.comoment.clone(),
+            mesh_sums: r.mesh_sums.clone(),
             replicas: r.replicas.clone(),
         },
         total_count: r.total_count.clone(),
@@ -564,6 +565,7 @@ fn finish_entry(entry: Entry) -> TallyResult {
         agg: entry.stats.agg,
         score_pdf: entry.stats.score_pdf,
         comoment: entry.stats.comoment,
+        mesh_sums: entry.stats.mesh_sums,
         replicas: entry.stats.replicas,
         // Per-run series is not merged across combine_results.
         convergence_history: Vec::new(),
@@ -633,6 +635,7 @@ mod tests {
             agg: crate::welford::AggMoments::ZERO,
             score_pdf: crate::welford::ScorePdf::default(),
             comoment: None,
+            mesh_sums: None,
             replicas: None,
             convergence_history: Vec::new(),
             shape: vec![1],

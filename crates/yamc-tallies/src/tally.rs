@@ -218,7 +218,8 @@ fn repeated<T: Eq + std::hash::Hash>(items: &[T]) -> Option<&T> {
 /// (a 709-group structure is 2 MB), not for meshes.
 pub const MAX_COVARIANCE_BINS: usize = 2048;
 
-pub const MISSING_MESH_COVARIANCE: &str = "uncertainty for summed mesh bins requires recorded covariance; use covariance=True, select individual bins, or request only the mean";
+/// Why a result has no error for a sum of mesh bins.
+pub const MISSING_MESH_SUMS: &str = "this result has no uncertainty for sums over energy or parent bins, which GPU runs do not record; run on the CPU, select individual bins, or request only the mean";
 
 /// On-disk shape of [`Tally`] -- only the user-supplied configuration.
 #[derive(PartialEq, serde::Serialize, serde::Deserialize)]
@@ -755,6 +756,30 @@ impl Tally {
             .and_then(|stats| stats.comoment.clone())
     }
 
+    /// The spread of each voxel's sums over energy and parent bins, when the
+    /// finished run recorded it.
+    pub fn get_mesh_sums(&self) -> Option<crate::mesh_sums::MeshSums> {
+        self.accumulator
+            .welford_finalized
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .and_then(|stats| stats.mesh_sums.clone())
+    }
+
+    /// The axes each voxel of a mesh tally is summed over; `None` without a
+    /// mesh, or with one parent and one energy bin.
+    pub fn mesh_sum_axes(&self) -> Option<crate::mesh_sums::MeshSumAxes> {
+        if !self.has_mesh_filter() {
+            return None;
+        }
+        crate::mesh_sums::MeshSumAxes::new(
+            self.num_parent_nuclide_bins(),
+            self.num_energy_bins(),
+            self.num_mesh_bins(),
+        )
+    }
+
     /// Covariance of the bin means, `num_bins x num_bins` row-major, when the
     /// tally asked for it ([`Tally::covariance`]) and a run has finished.
     pub fn get_covariance(&self) -> Option<Vec<f64>> {
@@ -895,6 +920,7 @@ impl Tally {
             agg: self.get_agg(),
             score_pdf: self.get_score_pdf(),
             comoment: self.get_comoment(),
+            mesh_sums: self.get_mesh_sums(),
             replicas: self.get_replica_sums(),
             convergence_history: self.get_convergence_history(),
             shape,
@@ -1467,6 +1493,7 @@ mod tests {
             agg: crate::welford::AggMoments::ZERO,
             score_pdf: crate::welford::ScorePdf::default(),
             comoment: None,
+            mesh_sums: None,
             replicas: None,
         };
         arc.install_finalized(stats);
@@ -1500,6 +1527,7 @@ mod tests {
             agg: crate::welford::AggMoments::ZERO,
             score_pdf: crate::welford::ScorePdf::default(),
             comoment: None,
+            mesh_sums: None,
             replicas: None,
         });
 

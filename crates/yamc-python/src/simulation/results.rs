@@ -531,7 +531,7 @@ impl PyTallyResult {
     /// Raises:
     ///     ValueError: If the tally has no rectangular mesh or an argument is
     ///         out of range.
-    ///     NotImplementedError: If summing errors without recorded covariance.
+    ///     NotImplementedError: If summing errors of a GPU run.
     ///
     /// Examples:
     ///     >>> s = results[flux].extract_mesh_slice(basis="xz")

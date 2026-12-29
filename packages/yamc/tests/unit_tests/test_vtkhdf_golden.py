@@ -256,7 +256,7 @@ def _unrun_binned_tally(path, **kwargs):
     ).to_vtkhdf(path, **kwargs)
 
 
-def _beam(energy_bins=None, covariance=False, tets=False):
+def _beam(energy_bins=None, tets=False):
     """The flux of a neutron beam in a vacuum, whose track lengths are exact."""
     if tets:
         mesh = yamc.UnstructuredMesh(
@@ -266,7 +266,7 @@ def _beam(energy_bins=None, covariance=False, tets=False):
         mesh = yamc.RegularRectangularMesh(
             lower_left=[0.0, 0.0, 0.0], upper_right=[4.0, 2.0, 2.0], shape=[2, 1, 2]
         )
-    tally = yamc.Tally(scores=["flux"], mesh=mesh, energy_bins=energy_bins, covariance=covariance)
+    tally = yamc.Tally(scores=["flux"], mesh=mesh, energy_bins=energy_bins)
     edge = yamc.Sphere(radius=16.0, boundary="vacuum")
     model = yamc.Model(
         geometry=yamc.Geometry([yamc.Cell(edge.below, id=1)]),
@@ -298,7 +298,7 @@ def _tally(path, **kwargs):
     {"summed": {}, "per energy": {"sum_energy": False}, "per energy, some": {"sum_energy": False, "datasets": ["mean"]}},
 )
 def _energy_tally(path, **kwargs):
-    _beam(energy_bins=[0.0, 1.0e6, 2.0e7], covariance=True)[0].to_vtkhdf(path, **kwargs)
+    _beam(energy_bins=[0.0, 1.0e6, 2.0e7])[0].to_vtkhdf(path, **kwargs)
 
 
 @variants("tet mesh tally", {"default": {}, "in mm": {"length_unit": "mm"}})

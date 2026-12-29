@@ -27,9 +27,9 @@ fractional weights and are independent of source strength and unit conversions.
 ``result.n_histories`` is the integer number of source histories.
 
 When a mesh slice, plot or VTK-HDF export sums several energy or parent
-bins, its uncertainty needs the correlations between those bins. Request
-``covariance=True`` on the tally. Without recorded covariance (including
-after an Arrow reload), asking for a summed error raises
+bins, its uncertainty is that of each history's sum, so it counts the
+correlation between the bins. Results keep it when saved, reloaded and
+combined. GPU runs do not record it, and asking them for a summed error raises
 ``NotImplementedError``. You can still select an individual energy bin,
 export separate bins with ``sum_energy=False`` and ``sum_nuclides=False``,
 or export just the summed mean with ``datasets=["mean"]``.

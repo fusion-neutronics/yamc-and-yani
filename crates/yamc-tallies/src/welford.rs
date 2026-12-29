@@ -50,6 +50,8 @@
 //! is ~1.3 GB of welford + negligible scratch; the previous dense
 //! scratch implementation added another ~288 MB on top.
 
+use crate::mesh_sums::{MeshSumAxes, MeshSumWorker, MeshSums};
+
 /// Welford state per bin: count of histories that touched the bin,
 /// running mean, and running sums of the second, third and fourth central
 /// moments (the last two for the bin's variance of the variance). AoS layout
@@ -85,26 +87,33 @@ impl WelfordBin {
             m4: self.m4,
         }
     }
-}
 
-/// One history's score `x` into a bin's Welford state.
-#[inline]
-fn welford_update(w: &mut WelfordBin, x: f64) {
-    // Higher-order Welford for M3/M4 first: both read the old M2 (and M4
-    // the old M3), as in `AggMoments::update`.
-    let n = (w.n_touched + 1) as f64;
-    let delta_n = (x - w.mean) / n;
-    let delta_n2 = delta_n * delta_n;
-    let term1 = (x - w.mean) * delta_n * (n - 1.0);
-    w.m4 +=
-        term1 * delta_n2 * (n * n - 3.0 * n + 3.0) + 6.0 * delta_n2 * w.m2 - 4.0 * delta_n * w.m3;
-    w.m3 += term1 * delta_n * (n - 2.0) - 3.0 * delta_n * w.m2;
-    w.n_touched += 1;
-    let n = w.n_touched as f64;
-    let delta = x - w.mean;
-    w.mean += delta / n;
-    let delta2 = x - w.mean;
-    w.m2 += delta * delta2;
+    /// `M2` over `n` histories, those that left the bin untouched scoring zero.
+    fn zero_folded_m2(&self, n: u64) -> f64 {
+        if self.n_touched == 0 {
+            return 0.0;
+        }
+        let (touched, n) = (self.n_touched as f64, n as f64);
+        self.m2 + self.mean * self.mean * touched * (n - touched) / n
+    }
+
+    /// Fold in one history's score.
+    #[inline]
+    pub fn update(&mut self, x: f64) {
+        // Higher-order Welford for M3/M4 first: both read the old M2 (and M4
+        // the old M3), as in `AggMoments::update`.
+        let n = (self.n_touched + 1) as f64;
+        let delta_n = (x - self.mean) / n;
+        let delta_n2 = delta_n * delta_n;
+        let term1 = (x - self.mean) * delta_n * (n - 1.0);
+        self.m4 += term1 * delta_n2 * (n * n - 3.0 * n + 3.0) + 6.0 * delta_n2 * self.m2
+            - 4.0 * delta_n * self.m3;
+        self.m3 += term1 * delta_n * (n - 2.0) - 3.0 * delta_n * self.m2;
+        self.n_touched += 1;
+        let delta = x - self.mean;
+        self.mean += delta / n;
+        self.m2 += delta * (x - self.mean);
+    }
 }
 
 /// `[M3, M4]` of the union of two sets, from each one's count, mean and
@@ -150,7 +159,7 @@ pub fn bin_relative_error_quantile(bins: &[WelfordBin], n_histories: u64, q: f64
         .map(|w| {
             let nt = w.n_touched as f64;
             let mean = w.mean * nt / n;
-            let m2 = w.m2 + w.mean * w.mean * nt * (n - nt) / n;
+            let m2 = w.zero_folded_m2(n_histories);
             let std = (m2 / ((n - 1.0) * n)).max(0.0).sqrt();
             if mean != 0.0 {
                 std / mean.abs()
@@ -935,7 +944,7 @@ impl ClassFold {
             let stripe = run[0].0 as usize / FOLD_STRIPE;
             let mut bins = self.bins[stripe].lock().unwrap_or_else(|p| p.into_inner());
             for &(b, x) in run {
-                welford_update(&mut bins[b as usize % FOLD_STRIPE], x);
+                bins[b as usize % FOLD_STRIPE].update(x);
             }
         }
     }
@@ -1043,6 +1052,9 @@ pub struct WelfordTallyWorker {
     /// Raw products change only where a history scored, add across workers,
     /// runs and ranks, and give the covariance once, at the end.
     pub comoment: Option<Vec<f64>>,
+    /// Each voxel's sums over energy and parent bins, on a mesh tally with
+    /// several of either.
+    pub mesh_sums: Option<MeshSumWorker>,
     /// Nuclear-data replica sums, and the current history's per-replica
     /// scratch, when the run carries correlated replica weights.
     pub replicas: Option<(ReplicaSums, rustc_hash::FxHashMap<u32, Vec<f64>>)>,
@@ -1071,6 +1083,7 @@ impl WelfordTallyWorker {
             agg: AggMoments::ZERO,
             score_pdf: ScorePdf::new(),
             comoment: None,
+            mesh_sums: None,
             replicas: None,
             fold: None,
             top: None,
@@ -1151,6 +1164,18 @@ impl WelfordWorkerState {
                 let n = t.welford.len();
                 t.comoment = Some(vec![0.0; packed_row(n, n)]);
             }
+        }
+        self
+    }
+
+    /// Follow each voxel's sums over energy and parent bins of the tallies
+    /// given axes, parallel to the tallies this state was built for. A
+    /// class-folded tally keeps none: its bins are laid out by the fold.
+    pub fn with_mesh_sums(mut self, axes: &[Option<MeshSumAxes>]) -> Self {
+        for (t, axes) in self.tallies.iter_mut().zip(axes) {
+            t.mesh_sums = axes
+                .filter(|_| t.fold.is_none())
+                .map(|axes| MeshSumWorker::new(axes, t.welford.len()));
         }
         self
     }
@@ -1400,6 +1425,9 @@ impl WelfordWorkerState {
                     }
                 }
             }
+            if let Some(sums) = t.mesh_sums.as_mut() {
+                sums.record(&t.scratch_map);
+            }
             // The replicas fold first: the control variate's linear predictor
             // starts from the bin's nominal score, which the scratch holds.
             if let Some((sums, scratch)) = t.replicas.as_mut() {
@@ -1414,7 +1442,7 @@ impl WelfordWorkerState {
                 let b = bin_u32 as usize;
                 match t.fold.as_mut() {
                     Some(f) => f.folded.push((bin_u32, x)),
-                    None => welford_update(&mut t.welford[b], x),
+                    None => t.welford[b].update(x),
                 }
                 if let Some(top) = t.top.as_mut() {
                     let a = x.abs();
@@ -1453,6 +1481,9 @@ impl WelfordWorkerState {
                 "per-tally bin counts must match"
             );
             combine_bins(&mut a.welford, &b.welford);
+            if let (Some(a), Some(b)) = (a.mesh_sums.as_mut(), b.mesh_sums.as_ref()) {
+                combine_bins(&mut a.welford, &b.welford);
+            }
             a.agg.combine(&b.agg);
             a.score_pdf.combine(&b.score_pdf);
             // Only a run's convergence checkpoints read these, never its
@@ -1504,6 +1535,14 @@ impl WelfordWorkerState {
                 let score_pdf = t.score_pdf;
                 let comoment = t.comoment;
                 let replicas = t.replicas.map(|(sums, _)| sums);
+                let mesh_sums = t.mesh_sums.map(|sums| MeshSums {
+                    axes: sums.axes,
+                    m2: sums
+                        .welford
+                        .iter()
+                        .map(|w| w.zero_folded_m2(n_hist))
+                        .collect(),
+                });
                 if n_hist == 0 {
                     return WelfordTallyStats {
                         mean,
@@ -1514,6 +1553,7 @@ impl WelfordWorkerState {
                         agg,
                         score_pdf,
                         comoment,
+                        mesh_sums,
                         replicas,
                     };
                 }
@@ -1556,6 +1596,7 @@ impl WelfordWorkerState {
                     agg,
                     score_pdf,
                     comoment,
+                    mesh_sums,
                     replicas,
                 }
             })
@@ -1598,6 +1639,9 @@ pub struct WelfordTallyStats {
     /// Raw per-history products, packed upper triangle, when the tally asked
     /// for its covariance. They sum across runs and ranks.
     pub comoment: Option<Vec<f64>>,
+    /// The spread of each voxel's sums over energy and parent bins. `None` when
+    /// there is nothing to sum or the producing path kept none (GPU runs).
+    pub mesh_sums: Option<MeshSums>,
     /// Nuclear-data replica sums, when the run carried replica weights. They
     /// sum across runs and ranks of the same draws.
     pub replicas: Option<ReplicaSums>,
@@ -1633,6 +1677,7 @@ impl WelfordTallyStats {
             self.agg = other.agg;
             self.score_pdf = other.score_pdf.clone();
             self.comoment.clone_from(&other.comoment);
+            self.mesh_sums.clone_from(&other.mesh_sums);
             self.replicas.clone_from(&other.replicas);
             return Ok(());
         }
@@ -1663,6 +1708,22 @@ impl WelfordTallyStats {
         let n_a = self.n_histories as f64;
         let n_b = other.n_histories as f64;
         let n_ab = n_a + n_b;
+        // The voxels' sums, before the bins' means they are taken from merge.
+        // They survive only when both sides kept them.
+        self.mesh_sums = match (self.mesh_sums.take(), &other.mesh_sums) {
+            (Some(mut a), Some(b)) if a.axes == b.axes => {
+                let means = a
+                    .axes
+                    .means(&self.mean)
+                    .into_iter()
+                    .zip(b.axes.means(&other.mean));
+                for ((m2, other), (mean, other_mean)) in a.m2.iter_mut().zip(&b.m2).zip(means) {
+                    *m2 += other + (other_mean - mean).powi(2) * n_a * n_b / n_ab;
+                }
+                Some(a)
+            }
+            _ => None,
+        };
         // Per-bin higher moments survive only when both sides kept them.
         let bins = self.mean.len();
         let higher = [&self.m3, &self.m4, &other.m3, &other.m4]

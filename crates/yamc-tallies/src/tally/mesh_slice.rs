@@ -1,8 +1,8 @@
 use super::*;
 
 impl Tally {
-    /// Standard and relative errors for a sum over energy or parent bins,
-    /// separately for each voxel. A snapshot must never read a later run.
+    /// Standard and relative error in each voxel of `score` summed over the
+    /// parent and energy bins left `None`, of `result` or the tally's last run.
     pub fn mesh_sum_errors(
         &self,
         result: Option<&crate::TallyResult>,
@@ -20,61 +20,48 @@ impl Tally {
                 );
             }
         }
-        let live_mean;
-        let live_products;
-        let (means, products, histories, agg) = match result {
-            Some(r) => (&r.mean, r.comoment.as_ref(), r.n_histories, r.agg),
+        let live;
+        let (means, m2, sums, histories) = match result {
+            Some(r) => (&r.mean, &r.m2, &r.mesh_sums, r.n_histories),
             None => {
-                live_mean = self.get_mean();
-                live_products = self.get_comoment();
-                (
-                    &live_mean,
-                    live_products.as_ref(),
-                    self.get_n_histories(),
-                    self.get_agg(),
-                )
+                live = (self.get_mean(), self.get_m2(), self.get_mesh_sums());
+                (&live.0, &live.1, &live.2, self.get_n_histories())
             }
         };
-        let products = products.ok_or(MISSING_MESH_COVARIANCE)?;
-        if means.len() != self.num_bins()
-            || products.len() != crate::welford::packed_row(means.len(), means.len())
-        {
-            return Err("mesh covariance does not match the tally bins".into());
-        }
+        let voxels = self.num_mesh_bins();
+        // One bin has its own spread, several that of their sum.
+        let m2 = if let [bin] = offsets[..] {
+            m2.get(bin..bin + voxels)
+        } else {
+            let sums = sums.as_ref().ok_or(MISSING_MESH_SUMS)?;
+            let sum = sums.axes.sum(parent, energy).ok_or("no such mesh sum")?;
+            let start = sums.axes.index(offsets[0], sum);
+            sums.m2.get(start..start + voxels)
+        };
+        let m2 = m2
+            .filter(|_| means.len() == self.num_bins())
+            .ok_or("the result does not match the tally's bins")?;
         if histories < 2 {
             return Err("a mesh uncertainty needs at least two histories".into());
         }
         let n = histories as f64;
         let scale = result.map_or(&[][..], |r| r.normalisation.scale.as_slice());
-        let mut std = Vec::with_capacity(self.num_mesh_bins());
-        let mut rel = Vec::with_capacity(self.num_mesh_bins());
-        for voxel in 0..self.num_mesh_bins() {
-            let mean = offsets.iter().map(|i| means[i + voxel]).sum::<f64>();
-            let m2 = if offsets.len() == means.len() && agg.n == histories {
-                // The whole-tally moment avoids cancellation for nearly constant totals.
-                agg.m2
-            } else {
-                let mut squares = 0.0;
-                for (k, &i) in offsets.iter().enumerate() {
-                    let row = crate::welford::packed_row(i + voxel, means.len());
-                    squares += products[row];
-                    for &j in &offsets[k + 1..] {
-                        squares += 2.0 * products[row + j - i];
-                    }
-                }
-                squares - n * mean * mean
-            };
-            let error = (m2 / ((n - 1.0) * n)).max(0.0).sqrt();
-            // At fixed score and voxel all parent/energy bins share a scale.
-            let factor = match scale {
-                [] => 1.0,
-                [s] => *s,
-                _ => scale[offsets[0] + voxel],
-            };
-            std.push(error * factor.abs());
-            rel.push(if mean == 0.0 { 0.0 } else { error / mean.abs() });
-        }
-        Ok((std, rel))
+        Ok(m2
+            .iter()
+            .enumerate()
+            .map(|(voxel, m2)| {
+                let mean = offsets.iter().map(|i| means[i + voxel]).sum::<f64>();
+                let error = (m2 / ((n - 1.0) * n)).max(0.0).sqrt();
+                // At fixed score and voxel all parent/energy bins share a scale.
+                let factor = match scale {
+                    [] => 1.0,
+                    [s] => *s,
+                    _ => scale[offsets[0] + voxel],
+                };
+                let relative = if mean == 0.0 { 0.0 } else { error / mean.abs() };
+                (error * factor.abs(), relative)
+            })
+            .unzip())
     }
 
     /// Extract a 2D slice of mesh tally data for a given basis plane.
@@ -347,8 +334,8 @@ impl Tally {
 mod tests {
     use crate::filter::{mesh::MeshFilter, Filter};
     use crate::mesh::RegularRectangularMesh;
-    use crate::welford::{packed_row, AggMoments, ScorePdf, WelfordTallyStats};
-    use crate::{EnergyFilter, FluxScore, Score, Tally};
+    use crate::welford::WelfordWorkerState;
+    use crate::{EnergyFilter, FluxScore, ParentNuclideFilter, Score, Tally};
 
     /// Two energy bins by two voxels, finalized from the given histories, each
     /// `[(e0, v0), (e0, v1), (e1, v0), (e1, v1)]`.
@@ -364,32 +351,20 @@ mod tests {
             ))),
         ];
         assert_eq!(tally.num_bins(), 4);
-        let n = histories.len() as f64;
-        let mean: Vec<f64> = (0..4)
-            .map(|i| histories.iter().map(|h| h[i]).sum::<f64>() / n)
-            .collect();
-        let m2 = (0..4)
-            .map(|i| histories.iter().map(|h| (h[i] - mean[i]).powi(2)).sum())
-            .collect();
-        let mut products = vec![0.0; packed_row(4, 4)];
-        for h in histories {
-            for i in 0..4 {
-                for j in i..4 {
-                    products[packed_row(i, 4) + j - i] += h[i] * h[j];
+        // Split between two workers, as a run's histories are.
+        let worker = |histories: &[[f64; 4]]| {
+            let mut state = WelfordWorkerState::new(&[4]).with_mesh_sums(&[tally.mesh_sum_axes()]);
+            for h in histories {
+                for (bin, &x) in h.iter().enumerate().filter(|(_, x)| **x != 0.0) {
+                    state.add_contribution(0, bin, x);
                 }
+                state.finish_history();
             }
-        }
-        tally.install_finalized(WelfordTallyStats {
-            mean,
-            m2,
-            m3: Vec::new(),
-            m4: Vec::new(),
-            n_histories: histories.len() as u64,
-            agg: AggMoments::ZERO,
-            score_pdf: ScorePdf::default(),
-            comoment: Some(products),
-            replicas: None,
-        });
+            state
+        };
+        let (a, b) = histories.split_at(histories.len() / 2);
+        let mut stats = worker(a).combine(worker(b)).finalize();
+        tally.install_finalized(stats.per_tally.remove(0));
         tally
     }
 
@@ -431,5 +406,69 @@ mod tests {
         let one_history = tally(&[[1.0; 4]]);
         let error = one_history.mesh_sum_errors(None, 0, None, None);
         assert!(error.unwrap_err().contains("two histories"));
+    }
+
+    /// Every choice of parent and energy bins, over two pooled runs, has the
+    /// error of its own per-history sums.
+    #[test]
+    fn pooled_sums_over_any_axes_match_two_passes() {
+        const HISTORIES: usize = 40;
+        let mut tally = Tally::new();
+        tally.scores = vec![Score::Flux(FluxScore); 2];
+        tally.filters = vec![
+            Filter::ParentNuclide(ParentNuclideFilter::new(vec!["Co60".into(), "Mn56".into()])),
+            Filter::Energy(EnergyFilter::new(vec![0.0, 1.0, 2.0, 3.0])),
+            Filter::Mesh(MeshFilter::new(RegularRectangularMesh::new(
+                [0.0; 3],
+                [2.0, 1.0, 1.0],
+                [2, 1, 1],
+            ))),
+        ];
+        let bins = tally.num_bins();
+        // Sparse, uneven scores: about a third of the bins each history.
+        let score = |h: usize, bin: usize| match (h * 7919 + bin * 104729) % 101 {
+            r if r < 34 => 1.0 + r as f64 * (1.0 + bin as f64),
+            _ => 0.0,
+        };
+        let run = |histories: std::ops::Range<usize>| {
+            let mut state =
+                WelfordWorkerState::new(&[bins]).with_mesh_sums(&[tally.mesh_sum_axes()]);
+            for h in histories {
+                for bin in (0..bins).filter(|&bin| score(h, bin) != 0.0) {
+                    state.add_contribution(0, bin, score(h, bin));
+                }
+                state.finish_history();
+            }
+            state.finalize().per_tally.remove(0)
+        };
+        let mut pooled = run(0..15);
+        pooled.combine(&run(15..HISTORIES)).unwrap();
+        tally.install_finalized(pooled);
+
+        let choices = |n: usize| (0..n).map(Some).chain([None]);
+        for (parent, energy) in choices(2).flat_map(|p| choices(3).map(move |e| (p, e))) {
+            let (std, rel) = tally.mesh_sum_errors(None, 1, parent, energy).unwrap();
+            for voxel in 0..2 {
+                let sums: Vec<f64> = (0..HISTORIES)
+                    .map(|h| {
+                        (0..6)
+                            .filter(|i| parent.is_none_or(|p| p == i / 3))
+                            .filter(|i| energy.is_none_or(|e| e == i % 3))
+                            .map(|i| score(h, 12 + 2 * i + voxel))
+                            .sum()
+                    })
+                    .collect();
+                let n = HISTORIES as f64;
+                let mean = sums.iter().sum::<f64>() / n;
+                let m2: f64 = sums.iter().map(|s| (s - mean).powi(2)).sum();
+                let want = (m2 / ((n - 1.0) * n)).sqrt();
+                assert!(want > 0.0);
+                assert!(
+                    (std[voxel] / want - 1.0).abs() < 1e-12,
+                    "{parent:?} {energy:?}"
+                );
+                assert!((rel[voxel] * mean / want - 1.0).abs() < 1e-12);
+            }
+        }
     }
 }

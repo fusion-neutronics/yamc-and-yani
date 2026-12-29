@@ -7081,7 +7081,7 @@ class Tally:
         
         Raises:
             ValueError: If the tally has no mesh or parameters are invalid
-            NotImplementedError: If summing errors without recorded covariance.
+            NotImplementedError: If summing errors of a GPU run.
         """
     def __repr__(self) -> builtins.str: ...
     def __str__(self) -> builtins.str: ...
@@ -7464,7 +7464,7 @@ class TallyResult:
         Raises:
             ValueError: If the tally has no rectangular mesh or an argument is
                 out of range.
-            NotImplementedError: If summing errors without recorded covariance.
+            NotImplementedError: If summing errors of a GPU run.
         
         Examples:
             >>> s = results[flux].extract_mesh_slice(basis="xz")
