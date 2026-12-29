@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::geometry::cell::Cell;
+use crate::util::lost_particle::{LostHistory, LostParticle};
 use yamc_particle::particle::Particle;
 use yamc_tallies::welford::WelfordWorkerState;
 
@@ -18,6 +19,8 @@ pub(crate) struct Walk<'w, T> {
     pub(crate) tracker: &'w mut T,
     pub(crate) neighbors: &'w mut NeighborLists,
     pub(crate) bank: &'w mut ParticleBank,
+    /// The history's index in the whole run.
+    pub(crate) history: u64,
     /// The history's place in its chunk, for the debug output.
     pub(crate) particle_idx: usize,
     pub(crate) stats: &'w mut WelfordWorkerState,
@@ -65,25 +68,92 @@ impl<'w, T: Tracker> Walk<'w, T> {
     /// The cell the particle is in, or `None` once it is lost.
     #[inline(always)]
     pub(super) fn locate(&mut self) -> Option<usize> {
-        find_or_lose_cell(
-            self.particle,
-            self.ctx.geometry,
-            self.neighbors,
-            self.ctx.lost_particle_count,
-            self.ctx.lost_particles_collected,
-            self.ctx.max_lost,
-        )
+        let found = find_cell(self.particle, self.ctx.geometry, self.neighbors);
+        if found.is_none() {
+            self.lose();
+        }
+        found
     }
 
-    #[inline]
+    /// Kill the particle as lost, and keep where it was and how to replay it.
+    /// Only a geometry with gaps gets here. The run stops at the end of its
+    /// chunk once too many are lost ([`too_many_lost`]).
+    #[cold]
+    #[inline(never)]
     pub(super) fn lose(&mut self) {
-        handle_lost_particle(
-            self.particle,
-            self.ctx.geometry.cells(),
-            self.ctx.lost_particle_count,
-            self.ctx.lost_particles_collected,
-            self.ctx.max_lost,
+        let last = yamc_particle::particle::cell_index_to_option(self.particle.previous_cell_index);
+        let cell = last.map(|i| &self.ctx.geometry.cells()[i]);
+        self.tracker.record_termination(
+            self.particle.position,
+            self.particle.direction,
+            self.particle.energy,
+            self.particle.weight,
+            cell.and_then(|c| c.cell_id),
+            TrackEventType::Lost,
         );
+        self.particle.alive = false;
+        self.ctx.lost.record(LostParticle {
+            particle_type: self.particle.particle_type,
+            position: self.particle.position,
+            direction: self.particle.direction,
+            energy: self.particle.energy,
+            last_cell_index: last,
+            last_cell_id: cell.and_then(|c| c.cell_id),
+            last_cell_name: cell.and_then(|c| c.name.clone()),
+            surface_id: yamc_particle::particle::surface_id_to_option(
+                self.particle.last_surface_id,
+            ),
+            history: self.ctx.replay_settings.map(|settings| LostHistory {
+                index: self.history,
+                settings: Arc::clone(settings),
+            }),
+        });
+    }
+
+    /// Lose a particle inside the cell `index` with no surface ahead of it. A
+    /// healthy geometry never gets here, since every ray eventually meets a
+    /// vacuum surface (a whole-model mesh without one gets a vacuum box
+    /// before transport). It is how a missing vacuum boundary shows up when
+    /// the outermost cell is unbounded, and how a particle tracked in a mesh
+    /// volume it is not inside does. The cell reported is the one it is in,
+    /// not the one it came from.
+    #[cold]
+    pub(super) fn lose_in(&mut self, index: usize) {
+        self.particle.previous_cell_index = index as u32;
+        self.lose();
+    }
+
+    /// Spatial tracking verification: before accepting a
+    /// surface crossing, check that no surface FOREIGN to the current cell
+    /// intersects the open segment between the particle and the crossing.
+    /// The adjacency tracker resolves crossings against the current
+    /// volume's own surfaces only and never re-locates a particle in
+    /// space, so a mesh whose volumes overlap or self-intersect, or a
+    /// tracking state corrupted by an earlier mis-resolved crossing, is
+    /// otherwise transported through silently, producing confident wrong
+    /// tallies with zero lost particles. A blocked segment goes through
+    /// the normal lost-particle path (diagnostics, `model.lost_particles`,
+    /// `max_lost_particles` abort) and returns true so the caller skips
+    /// the bogus crossing.
+    ///
+    /// Runs on every transmission crossing: the foreign-surface query is a
+    /// bounded any-hit BVH traversal (seeded at the crossing distance, so
+    /// it only ever visits the segment's neighbourhood) and is free at the
+    /// measured level on both flat and 1.5M-triangle curved meshes. CSG
+    /// geometries skip it entirely inside `crossing_blocked`.
+    #[inline(always)]
+    pub(super) fn lose_blocked(&mut self, index: usize, distance: f64) -> bool {
+        let blocked = self.ctx.geometry.crossing_blocked(
+            index,
+            self.particle.position,
+            self.particle.direction,
+            distance,
+            self.particle.configuration as usize,
+        );
+        if blocked {
+            self.lose();
+        }
+        blocked
     }
 
     #[inline]
@@ -405,8 +475,7 @@ pub(super) mod fixture {
         set: impl FnOnce(&mut TransportCtx),
         test: impl FnOnce(Walk<crate::track::NoOpTracker>),
     ) -> usize {
-        let count = std::sync::atomic::AtomicUsize::new(0);
-        let collected = std::sync::Mutex::new(Vec::new());
+        let lost = crate::util::lost_particle::LostParticles::new(10);
         let inelastic = InelasticFlatCache::default();
         let mut ctx = TransportCtx {
             geometry,
@@ -425,9 +494,8 @@ pub(super) mod fixture {
             window_factor: 1.0,
             transmutation_tallies: None,
             decay_photon_nuclide_data: &[],
-            lost_particle_count: &count,
-            lost_particles_collected: &collected,
-            max_lost: 10,
+            lost: &lost,
+            replay_settings: None,
             debug: false,
             inelastic_flat_cache: &inelastic,
             replica: None,
@@ -447,10 +515,11 @@ pub(super) mod fixture {
             tracker: &mut crate::track::NoOpTracker,
             neighbors: &mut NeighborLists::new(geometry.cells().len()),
             bank: &mut ParticleBank::new(),
+            history: 0,
             particle_idx: 0,
             stats: &mut WelfordWorkerState::new(&[]),
             photon_xs: &mut PhotonXsCache::default(),
         });
-        count.into_inner()
+        lost.count()
     }
 }

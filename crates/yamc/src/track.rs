@@ -85,11 +85,13 @@ pub enum TrackEventType {
     RussianRoulette,
     /// Particle leaked from geometry (vacuum boundary)
     Leak,
+    /// Particle lost: no cell holds it, or no surface lies ahead of it
+    Lost,
 }
 
 impl TrackEventType {
     /// Every variant, indexed by its discriminant (the polyline event code).
-    pub const ALL: [TrackEventType; 7] = [
+    pub const ALL: [TrackEventType; 8] = [
         TrackEventType::SourceBirth,
         TrackEventType::SecondaryBirth,
         TrackEventType::Collision,
@@ -97,6 +99,7 @@ impl TrackEventType {
         TrackEventType::Absorption,
         TrackEventType::RussianRoulette,
         TrackEventType::Leak,
+        TrackEventType::Lost,
     ];
 }
 
@@ -110,6 +113,7 @@ impl std::fmt::Display for TrackEventType {
             TrackEventType::Absorption => "absorption",
             TrackEventType::RussianRoulette => "russian_roulette",
             TrackEventType::Leak => "leak",
+            TrackEventType::Lost => "lost",
         })
     }
 }

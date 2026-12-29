@@ -49,7 +49,7 @@ pub(crate) fn cell_mean_chord(bbox: &crate::geo::BoundingBox) -> f64 {
 /// In the pure path this implementation does **not** call
 /// `closest_boundary` in the hot loop. The particle moves the full
 /// sampled flight distance and the new cell is found via
-/// `find_or_lose_cell` at the post-flight position. That is where the
+/// `find_cell` at the post-flight position. That is where the
 /// algorithmic win over surface tracking lives.
 ///
 /// To make rejection valid across cell crossings inside a flight, the
@@ -261,7 +261,7 @@ impl<'w, T: Tracker> DeltaWalk<'w, T> {
             }
             Some(_) => w.collide_in_cell(here, sampling, urr.as_ref()),
             // No surface ahead: lost, mirroring surface tracking.
-            None => handle_no_boundary_ahead(ctx, w.particle, here.index),
+            None => w.lose_in(here.index),
         }
         if !w.particle.alive {
             return None; // leaked / collided into death / killed
@@ -407,8 +407,7 @@ impl<'w, T: Tracker> DeltaWalk<'w, T> {
                 self.score_mesh_track(end, clipped);
             }
         }
-        self.walk.particle.previous_cell_index = here.index as u32;
-        self.walk.lose();
+        self.walk.lose_in(here.index);
     }
 
     /// Score the flight of `length` ending at `end` with the true track-length
@@ -579,7 +578,7 @@ impl<'w, T: Tracker> Walk<'w, T> {
         urr: Option<&UrrMacroXs>,
     ) -> bool {
         let geometry = self.ctx.geometry;
-        if verify_crossing(self.ctx, self.particle, here.index, hit.distance) {
+        if self.lose_blocked(here.index, hit.distance) {
             return false;
         }
         geometry.resolve_crossing(

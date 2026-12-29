@@ -6,8 +6,9 @@ mod chunks;
 mod history;
 
 use super::*;
+use crate::util::lost_particle::{LostParticle, LostParticles};
 use chunks::{ChunkSchedule, RunError};
-use history::{if_activation, HistorySetup, LostParticles};
+use history::{if_activation, HistoryId, HistorySetup, HistoryWorker};
 
 /// What a build without the `activation` feature answers to a run that needs it.
 const NO_ACTIVATION: &str = "this build has no shutdown dose, transmutation or nuclear-data \
@@ -160,7 +161,7 @@ impl Model {
         // `None` means "no explicit selection" -- the tracker type alone
         // decides whether anything is captured.
         let selection = selection.unwrap_or(HistorySelection::All);
-        let lost = LostParticles::default();
+        let lost = LostParticles::new(self.max_lost_particles);
         let transported = self.transport_histories::<T>(
             &run,
             &mpi_ctx,
@@ -215,6 +216,56 @@ impl Model {
                 tracks.total_events()
             );
         }
+        Ok(tracks)
+    }
+
+    /// Rerun the one history `lost` was lost in, and return the tracks of every
+    /// particle in it. The lost particle's own ends in a
+    /// [`TrackEventType::Lost`](crate::track::TrackEventType::Lost) event at
+    /// `lost.position`. The model, its tallies' results and its lost particles
+    /// are left as they are.
+    pub fn track_lost_particle(&self, lost: &LostParticle) -> Result<TrackStorage, String> {
+        let history = lost.history.as_ref().ok_or(
+            "this particle's history cannot be replayed: it was lost on the GPU, or among the \
+             photons of a shutdown dose or R2S run. A particle lost by simulate_transport on \
+             the CPU can be",
+        )?;
+        let mut model = Self {
+            // The tallies are shared with this model, which keeps its results.
+            tallies: self.fresh_tallies().unwrap_or_default(),
+            verbose: Verbose::silent(),
+            ..self.clone()
+        };
+        let (run, _) = RunRequest::new(&model, &history.settings, None, None)?;
+        model.check_run(&run)?;
+        let data = model.load_run_data(&run, false)?;
+        let replayed = LostParticles::of_replay();
+        // One thread, so that one set of statistics is allocated.
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().ok();
+        let setup = HistorySetup::new(&model, &run, &data, &replayed, pool.as_ref())?;
+        let id = HistoryId {
+            chunk: 0,
+            global: history.index,
+            in_chunk: 0,
+        };
+        let mut worker = HistoryWorker::<RealTracker>::new(&model, HistorySelection::All);
+        setup.histories().run(id, &mut worker);
+        drop(setup);
+        let same = |l: &LostParticle| {
+            l.particle_type == lost.particle_type
+                && l.position == lost.position
+                && l.direction == lost.direction
+                && l.energy == lost.energy
+        };
+        if !replayed.into_collected().iter().any(same) {
+            return Err(format!(
+                "replaying history {} did not lose this particle again, so the model is no \
+                 longer the one that lost it: run it again and track a particle that run loses",
+                history.index
+            ));
+        }
+        let mut tracks = worker.tracker.into_storage();
+        tracks.sort();
         Ok(tracks)
     }
 

@@ -230,6 +230,8 @@ mod interaction;
 mod isomer_shielding;
 #[path = "leakage_tally.rs"]
 mod leakage_tally;
+#[path = "lost_particle_track.rs"]
+mod lost_particle_track;
 #[path = "matched_stream_diff.rs"]
 mod matched_stream_diff;
 #[path = "matched_stream_localize.rs"]

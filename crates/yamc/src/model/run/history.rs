@@ -27,31 +27,15 @@ pub(super) fn if_activation<T>(staged: Option<T>) -> Option<T> {
     }
 }
 
-/// The particles a run lost (thread-safe).
-#[derive(Default)]
-pub(super) struct LostParticles {
-    pub(super) count: std::sync::atomic::AtomicUsize,
-    pub(super) collected: Mutex<Vec<crate::util::lost_particle::LostParticle>>,
-}
-
-impl LostParticles {
-    pub(super) fn count(&self) -> usize {
-        self.count.load(Relaxed)
-    }
-
-    pub(super) fn into_collected(self) -> Vec<crate::util::lost_particle::LostParticle> {
-        self.collected
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
-
 /// What the histories of a run read, and the statistics they fill.
 pub(super) struct HistorySetup<'a> {
     model: &'a Model,
     run: &'a RunRequest<'a>,
     data: &'a RunData<'a>,
     lost: &'a LostParticles,
+    /// Kept with each lost particle, unless the run is staged: its histories
+    /// need the schedule or the activated regions too.
+    replay_settings: Option<Arc<TransportSettings>>,
     pub(super) tallies: Vec<&'a Tally>,
     /// Each rayon thread's statistics, kept from one chunk to the next so
     /// they are allocated once per run. The mutex is never contended (each
@@ -159,6 +143,8 @@ impl<'a> HistorySetup<'a> {
             run,
             data,
             lost,
+            replay_settings: (run.dose_plan.is_none() && run.cell_source.is_none())
+                .then(|| Arc::new(run.settings.clone())),
             tallies,
             workers,
             histories_begun: Arc::new((0..n_threads).map(|_| CachePadded::default()).collect()),
@@ -266,9 +252,8 @@ impl<'a> HistorySetup<'a> {
             window_factor: self.replay.as_ref().map_or(1.0, |r| f64::from(r.replays())),
             transmutation_tallies: if_activation(self.run.transmutation.as_deref()),
             decay_photon_nuclide_data: &self.data.decay_photons,
-            lost_particle_count: &self.lost.count,
-            lost_particles_collected: &self.lost.collected,
-            max_lost: model.max_lost_particles,
+            lost: self.lost,
+            replay_settings: self.replay_settings.as_ref(),
             debug: self.run.debug,
             inelastic_flat_cache: &self.inelastic_flat_cache,
             replica: self.data.replica.as_ref(),
@@ -392,7 +377,7 @@ impl<'a> Histories<'a> {
     /// Whether the run has lost more particles than it may, and so stops at
     /// the end of its chunk.
     pub(super) fn too_many_lost(&self) -> bool {
-        self.setup.lost.count() > self.setup.model.max_lost_particles
+        self.setup.lost.too_many()
     }
 
     pub(super) fn lost_count(&self) -> usize {
@@ -674,6 +659,7 @@ impl<'a> Histories<'a> {
             tracker,
             neighbors,
             bank,
+            history: h.id.global,
             particle_idx: h.id.in_chunk,
             stats: h.stats,
             photon_xs,
@@ -876,7 +862,7 @@ mod tests {
         let settings = TransportSettings::default();
         let (run, _) = RunRequest::new(model, &settings, None, None).unwrap();
         let data = model.load_run_data(&run, true).unwrap();
-        let lost = LostParticles::default();
+        let lost = LostParticles::new(10);
         let setup = HistorySetup::new(model, &run, &data, &lost, None).unwrap();
         let histories = setup.histories();
         let mut worker = HistoryWorker::<RealTracker>::new(model, HistorySelection::All);
