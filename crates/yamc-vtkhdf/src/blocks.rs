@@ -3,7 +3,7 @@
 //! A file with both is a VTK-HDF `PartitionedDataSetCollection`. That needs
 //! groups that track link creation order, and an `Assembly` group with a soft
 //! link to each block. `hdf5-pure` creates the first ([`CreationOrder`]) but
-//! not yet the second (<https://github.com/CramBL/hdf5-pure/issues/1541>). It
+//! not yet the second (<https://github.com/hdf5-pure/hdf5-pure/issues/1541>). It
 //! can copy a group holding soft links from another file, though, so
 //! `Assembly` is copied in from a skeleton made once with h5py and embedded
 //! below.
