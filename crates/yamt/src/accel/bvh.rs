@@ -1158,7 +1158,7 @@ impl Bvh {
 
                 #[cfg(not(feature = "simd"))]
                 let (t4, tri_mask) = {
-                    const BARY_EPS: f64 = 1e-6;
+                    const BARY_EPS: f64 = 1e-9;
                     const PLUCKER_ZERO_TOL: f64 = 20.0 * f64::EPSILON;
 
                     let mut h = [[0.0; 4]; 3];
