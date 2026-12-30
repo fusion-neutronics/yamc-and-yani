@@ -221,10 +221,8 @@ fn _core(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(geometry::cad_mesh_to_arrow, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::cad_mesh_labels, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::solid_overlaps, m)?)?;
-        m.add_function(wrap_pyfunction!(geometry::assemble_face_meshes, m)?)?;
         m.add_function(wrap_pyfunction!(geometry::tet_mesh_solids, m)?)?;
         m.add_class::<geometry::SpringrepModel>()?;
-        m.add_class::<geometry::PyFaceVolumeMesh>()?;
     }
 
     let parallel_submodule = PyModule::new(_py, "parallel")?;
