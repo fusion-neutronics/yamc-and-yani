@@ -610,8 +610,10 @@ shape = yamc.sources.StellaratorShape(
 )
 ```
 
-The W7-X equilibrium that ships with DESC, converted this way, is in
-`docs/data/w7x_fourier_zernike.json`. Its flux surfaces at the start, a
+The W7-X equilibrium from
+[DESC's examples](https://github.com/PlasmaControl/DESC/blob/master/desc/examples/W7-X_output.h5)
+([MIT license](https://github.com/PlasmaControl/DESC/blob/master/LICENSE)),
+converted this way, is in `docs/data/w7x_fourier_zernike.json`. Its flux surfaces at the start, a
 quarter and half way through a field period, and where its neutrons are born:
 
 ```python exec="1" html="1" source="above"
@@ -689,8 +691,10 @@ The function below turns those arrays into a `StellaratorShape`. It splits
 each term into the product basis, then fits every $(m, n)$ coefficient across
 the surfaces with Zernike radial polynomials, choosing the degree by
 cross-validation on alternate surfaces. It needs only numpy; copy it as it
-stands. Here it runs on the arrays of VMEC++'s CTH-like example
-(`docs/data/cth_like_wout.json`), and the fitted surfaces (lines) are drawn
+stands. Here it runs on the arrays of the CTH-like equilibrium from
+[VMEC++'s examples](https://github.com/proximafusion/vmecpp/blob/main/examples/data/wout_cth_like_fixed_bdy.nc)
+([MIT license](https://github.com/proximafusion/vmecpp/blob/main/LICENSE.txt)),
+kept in `docs/data/cth_like_wout.json`, and the fitted surfaces (lines) are drawn
 over the wout's own (dots):
 
 ```python exec="1" html="1" source="above"
