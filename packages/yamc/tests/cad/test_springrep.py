@@ -12,7 +12,7 @@ import re
 import pytest
 
 import yamc
-from yamc.cad import MeshFidelityError, OverlappingSolidsError, _springrep
+from yamc.cad import OverlappingSolidsError, _springrep
 
 cq = pytest.importorskip("cadquery")
 
@@ -289,17 +289,13 @@ def test_a_finely_faceted_thin_wall_passes(imprint):
 
 
 @pytest.mark.parametrize("imprint", [True, False])
-def test_a_wall_whose_faces_cross_is_refused_unless_asked_not_to(imprint):
-    """Meshed far coarser than the wall is thick, its two faces cut through each other: the
-    volume hardly changes, and the crossing check finds it."""
-    options = {"tolerance": 10.0, "angular_tolerance": 1.0, "imprint": imprint}
-    with pytest.raises(MeshFidelityError) as err:
-        yamc.MeshGeometry.from_cadquery(_thin_wall(), {}, **options)
-    message = str(err.value)
-    assert "solid 1 ('wall'): its surface crosses itself" in message
-    assert "angular_tolerance tighter than 1" in message
-    assert "fidelity_check=False" in message
-    yamc.MeshGeometry.from_cadquery(_thin_wall(), {}, fidelity_check=False, **options)
+def test_a_coarse_thin_wall_does_not_cross_itself(imprint):
+    """Asked for far coarser than the wall is thick, its two faces would cut through each
+    other. Its edges are sampled finely enough that they do not."""
+    geometry = yamc.MeshGeometry.from_cadquery(
+        _thin_wall(), {}, tolerance=10.0, angular_tolerance=1.0, imprint=imprint
+    )
+    assert geometry.num_triangles > 0
 
 
 def test_a_file_that_is_not_step_is_refused():

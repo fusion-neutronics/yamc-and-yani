@@ -327,7 +327,7 @@ def test_smaller_wins_matches_the_cut_cad(tmp_path):
 
 def test_smaller_wins_takes_a_partial_overlap_off_the_larger_volume():
     """Box b (8 cm) pokes 3 cm into box a (10 cm): a gives up 3 x 8 x 8."""
-    with pytest.warns(UserWarning, match="sampled"):
+    with pytest.warns(UserWarning, match="shared 192.0000"):
         geometry = yamc.MeshGeometry.from_cadquery(
             _assembly(
                 a=cq.Workplane().box(10, 10, 10),

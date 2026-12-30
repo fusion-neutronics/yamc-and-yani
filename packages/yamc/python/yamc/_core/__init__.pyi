@@ -10758,8 +10758,8 @@ class _SpringrepModel:
             angular_tolerance (list[float]): Angular deflection of each solid, radians.
             boundary_tags (dict[str, list[int] | str] | None): Boundary conditions by name, each
                 to 1-based surface ids or to ``"exterior"`` for the faces only one solid has.
-            overlaps (str): ``"error"`` and ``"smaller_wins"`` look for solids whose meshes
-                overlap deeper than their facetings explain (twice the larger deflection of the
+            overlaps (str): ``"error"`` and ``"smaller_wins"`` look for solids that overlap
+                in the CAD deeper than their facetings explain (twice the larger deflection of the
                 two), or deeper than *contact_tolerance* when it is given; ``"smaller_wins"`` then
                 gives each overlap to the smaller solid of the pair. ``"ignore"`` skips the check.
             contact_tolerance (float | None): For a model not imprinted, the distance (cm) within
@@ -10771,8 +10771,8 @@ class _SpringrepModel:
                 against.
         
         Returns:
-            dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, exposure)``, 1-based, deeper than
-            allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
+            dict: ``overlaps`` (``(solid_a, solid_b, depth_cm, shared_cm3)``, 1-based, deeper
+            than allowed), ``smaller_wins`` (``(low, high)`` pairs, ``high`` taking the overlap) with
             ``smaller_wins_lines``, ``problems`` (what the fidelity check found),
             ``contact_tolerance`` (cm, for a model not imprinted), ``folds_refined`` (faces meshed
             again), ``face_volumes`` (what keeping the face volumes did, or None when it was off)

@@ -212,8 +212,8 @@ def _mesh_geometry_from_step(
                 if per_solid
                 else ""
             )
-            + f" (roughly {100 * exposure:.2g}% of tracks cross the overlap)"
-            for a, b, depth, exposure in result["overlaps"]
+            + f" and share {shared:.4g} cm3"
+            for a, b, depth, shared in result["overlaps"]
         )
         limit = (
             "twice the larger deflection of the two solids"
