@@ -105,8 +105,13 @@ const ICRP74_AMBIENT_PHOTONS: &str = include_str!("icrp74_ambient/photons.txt");
 /// ```
 ///
 /// # References
-/// - ICRP Publication 74: <https://doi.org/10.1016/S0146-6453(96)90010-X>
-/// - ICRP Publication 116: <https://doi.org/10.1016/j.icrp.2011.10.001>
+/// - ICRP Publication 74, Ann. ICRP 26(3-4) (1996),
+///   <https://doi.org/10.1016/S0146-6453(96)90010-X>: Table A.41 (neutrons),
+///   and Table A.17 times Table A.1 (photons)
+/// - ICRP Publication 116, Ann. ICRP 40(2-5) (2010),
+///   <https://doi.org/10.1016/j.icrp.2011.10.001>: Table A.5 (neutrons) and
+///   Table A.1 (photons), the latter as corrected in Ann. ICRP 44(1) (2015)
+///   128-135, <https://doi.org/10.1177/0146645315577925>
 pub fn dose_coefficients(
     particle: DoseParticle,
     geometry: DoseGeometry,
@@ -158,8 +163,9 @@ pub fn dose_coefficients(
 /// ```
 ///
 /// # References
-/// - ICRP Publication 74: <https://doi.org/10.1016/S0146-6453(96)90010-X>,
-///   Table A.21 (photons) and Table A.42 (neutrons)
+/// - ICRP Publication 74, Ann. ICRP 26(3-4) (1996),
+///   <https://doi.org/10.1016/S0146-6453(96)90010-X>: Table A.42 (neutrons)
+///   and Table A.21 (photons)
 pub fn ambient_dose_coefficients(
     particle: DoseParticle,
     data_source: DoseDataSource,

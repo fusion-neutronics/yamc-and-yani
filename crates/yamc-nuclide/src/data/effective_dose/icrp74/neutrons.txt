@@ -1,4 +1,4 @@
-Neutron effective dose per fluence, pSv cm². ICRP Publication 74, Ann. ICRP 26(3-4) (1996).
+Neutron effective dose per fluence, pSv cm². ICRP Publication 74, Ann. ICRP 26(3-4) (1996), Table A.41. https://doi.org/10.1016/S0146-6453(96)90010-X
 
 energy_MeV           AP         PA       LLAT       RLAT        ROT        ISO
 1e-09              5.24       3.52       1.68       1.36       2.99        2.4

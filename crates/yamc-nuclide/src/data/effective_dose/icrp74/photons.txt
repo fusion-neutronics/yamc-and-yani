@@ -1,4 +1,4 @@
-Photon effective dose per fluence, pSv cm². ICRP Publication 74, Ann. ICRP 26(3-4) (1996): Table A.17 (per air kerma) times Table A.1 (air kerma per fluence, linear in energy between its points).
+Photon effective dose per fluence, pSv cm². Calculated from ICRP Publication 74, Ann. ICRP 26(3-4) (1996): Table A.17 (per air kerma) times Table A.1 (air kerma per fluence, linear in energy between its points). https://doi.org/10.1016/S0146-6453(96)90010-X
 
 energy_MeV           AP         PA       LLAT       RLAT        ROT        ISO
 0.01          0.0485179  0.0184264  0.0127796  0.0127796  0.0242218  0.0201353

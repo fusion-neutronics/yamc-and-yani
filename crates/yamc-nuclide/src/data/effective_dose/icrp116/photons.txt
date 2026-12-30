@@ -1,4 +1,4 @@
-Photon effective dose per fluence, pSv cm². ICRP Publication 116, Ann. ICRP 40(2-5) (2010).
+Photon effective dose per fluence, pSv cm². ICRP Publication 116, Ann. ICRP 40(2-5) (2010), Table A.1, as corrected in Ann. ICRP 44(1) (2015) 128-135. https://doi.org/10.1016/j.icrp.2011.10.001 https://doi.org/10.1177/0146645315577925
 
 energy_MeV           AP         PA       LLAT       RLAT        ROT        ISO
 0.01             0.0685     0.0184     0.0189     0.0182     0.0337     0.0288

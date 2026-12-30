@@ -461,8 +461,10 @@ tally = yamc.Tally(
 
 ### Dose coefficients
 
-Apply effective dose conversion coefficients directly. They are ICRP-116 by default; add
-``"icrp74"`` as a third element, ``("neutron", "AP", "icrp74")``, for ICRP-74. They are
+Apply effective dose conversion coefficients directly. They are those of
+[ICRP Publication 116](https://doi.org/10.1016/j.icrp.2011.10.001) by default; add
+``"icrp74"`` as a third element, ``("neutron", "AP", "icrp74")``, for
+[ICRP Publication 74](https://doi.org/10.1016/S0146-6453(96)90010-X). They are
 interpolated log-log, as contact dose reads the same tables.
 
 <!-- doctest: skip -->
