@@ -85,9 +85,11 @@ plugins:
             - output: yani-documentation.pdf
               covers: none
 
-# Links the API names in the prose to the API reference.
+# Link the API names in the prose to the API reference, and write the fusion
+# materials table.
 hooks:
   - ../shared/api_links.py
+  - ../shared/fusion_table.py
 
 extra:
   generator: false
