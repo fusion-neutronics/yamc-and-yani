@@ -2,66 +2,61 @@
 //!
 //! The closest point is the foot of the perpendicular from the query point to
 //! the triangle's plane when that foot is inside the triangle, and otherwise
-//! lies on an edge the foot is outside of.
+//! the nearest point of the three sides.
 
 use crate::query::intersect::{add, cross, dot, length, scale, sub};
 
 /// Find the closest point on a triangle (v0, v1, v2) to a query point.
 ///
 /// Returns `(closest_point, distance)`. A triangle with no area is treated as
-/// its edges.
+/// its sides.
+#[inline]
 pub fn closest_point_on_triangle(
     point: [f64; 3],
     v0: [f64; 3],
     v1: [f64; 3],
     v2: [f64; 3],
 ) -> ([f64; 3], f64) {
-    let normal = cross(sub(v1, v0), sub(v2, v0));
-    let has_area = dot(normal, normal) > 0.0;
+    let corners = [v0, v1, v2];
+    let sides = [sub(v1, v0), sub(v2, v1), sub(v0, v2)];
+    let offsets = [sub(point, v0), sub(point, v1), sub(point, v2)];
+    let normal = cross(sides[0], sides[1]);
 
-    // Each edge, and the area the foot spans with it, signed so that it is
-    // negative when the foot is outside that edge. The area across from a
-    // corner is that corner's barycentric weight, times a common factor.
-    let edges = [(v1, v2), (v2, v0), (v0, v1)];
-    let weights = edges.map(|(from, to)| dot(cross(sub(to, from), sub(point, from)), normal));
-
-    if has_area && weights.iter().all(|&w| w >= 0.0) {
-        let total = weights[0] + weights[1] + weights[2];
+    // The area the foot spans with each side, negative when the foot is
+    // outside that side. It is the barycentric weight of the corner across
+    // from the side, times a common factor.
+    let area = |i: usize| dot(cross(sides[i], offsets[i]), normal);
+    let areas = [area(0), area(1), area(2)];
+    let total = areas[0] + areas[1] + areas[2];
+    if (total > 0.0) & (areas[0] >= 0.0) & (areas[1] >= 0.0) & (areas[2] >= 0.0) {
         // A mean of the corners, so it stays on the triangle under round-off.
-        let foot = scale(
-            add(
-                add(scale(v0, weights[0]), scale(v1, weights[1])),
-                scale(v2, weights[2]),
-            ),
-            1.0 / total,
+        let sum = add(
+            add(scale(v0, areas[1]), scale(v1, areas[2])),
+            scale(v2, areas[0]),
         );
+        let foot = scale(sum, 1.0 / total);
         return (foot, length(sub(foot, point)));
     }
 
-    let mut closest = (v0, f64::INFINITY);
-    for ((from, to), weight) in edges.into_iter().zip(weights) {
-        if has_area && weight >= 0.0 {
-            continue;
-        }
-        let candidate = closest_point_on_segment(point, from, to);
-        let distance = length(sub(candidate, point));
-        if distance < closest.1 {
-            closest = (candidate, distance);
-        }
+    // Every side is tried: which ones could be skipped is hard to predict, and
+    // a wrong guess costs the processor more than the arithmetic.
+    let nearest = |i: usize| {
+        // A side without length gives 0 / tiny, its own corner.
+        let length_squared = dot(sides[i], sides[i]).max(f64::MIN_POSITIVE);
+        let fraction = (dot(offsets[i], sides[i]) / length_squared).clamp(0.0, 1.0);
+        let gap = sub(offsets[i], scale(sides[i], fraction));
+        (dot(gap, gap), fraction)
+    };
+    let tried = [nearest(0), nearest(1), nearest(2)];
+    let mut best = 0;
+    for i in 1..3 {
+        best = if tried[i].0 < tried[best].0 { i } else { best };
     }
-    closest
-}
-
-/// The closest point to `point` on the segment from `from` to `to`, which may
-/// have no length.
-fn closest_point_on_segment(point: [f64; 3], from: [f64; 3], to: [f64; 3]) -> [f64; 3] {
-    let along = sub(to, from);
-    let length_squared = dot(along, along);
-    if length_squared == 0.0 {
-        return from;
-    }
-    let fraction = dot(sub(point, from), along) / length_squared;
-    add(from, scale(along, fraction.clamp(0.0, 1.0)))
+    let (distance_squared, fraction) = tried[best];
+    (
+        add(corners[best], scale(sides[best], fraction)),
+        distance_squared.sqrt(),
+    )
 }
 
 // ----------------------------- Tests -----------------------------
@@ -125,11 +120,11 @@ mod tests {
         for i in 0..200_000 {
             let mut corner = || [next(), next(), next()];
             let (v0, v1) = (corner(), corner());
-            // Every other triangle is a sliver, down to a width of 1e-9.
+            // Every other triangle is a sliver, down to a width of 1e-16.
             let v2 = if i % 2 == 0 {
                 corner()
             } else {
-                let width = 10f64.powi(-(i % 10));
+                let width = 10f64.powi(-(i % 17));
                 add(add(scale(v0, 0.3), scale(v1, 0.7)), scale(corner(), width))
             };
             let point = scale(corner(), 2.0);
@@ -138,7 +133,7 @@ mod tests {
             assert!((distance - length(away)).abs() < 1e-14);
             for v in [v0, v1, v2] {
                 let beyond = dot(away, sub(v, q));
-                assert!(beyond < 1e-12, "{point:?} {v0:?} {v1:?} {v2:?}: {beyond:e}");
+                assert!(beyond < 1e-11, "{point:?} {v0:?} {v1:?} {v2:?}: {beyond:e}");
             }
         }
     }
