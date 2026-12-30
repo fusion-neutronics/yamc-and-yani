@@ -4993,9 +4993,9 @@ dependencies = [
 
 [[package]]
 name = "transport-mesher"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c710956e27dd390951590031f92fe791e7cec66a49fe9a604b9fa2c0dfa68866"
+checksum = "f560ac8c0faed547cccaffb73a964779368207dfeebf7f663e38892e4bfa3272"
 dependencies = [
  "geometry-predicates",
  "log",
@@ -5007,8 +5007,8 @@ dependencies = [
 
 [[package]]
 name = "transport-mesher-cad"
-version = "0.8.0"
-source = "git+https://github.com/fusion-energy/transport-mesher?rev=c8a93936353d246bf94d9d8e73a4f8da27352a04#c8a93936353d246bf94d9d8e73a4f8da27352a04"
+version = "0.8.1"
+source = "git+https://github.com/fusion-energy/transport-mesher?rev=c00e11cc334ddc8ce5a132c5f427ec1d110dd6bd#c00e11cc334ddc8ce5a132c5f427ec1d110dd6bd"
 dependencies = [
  "rayon",
  "springrep",

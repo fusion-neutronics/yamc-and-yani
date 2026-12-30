@@ -52,11 +52,11 @@ yamc-plot = { path = "../yamc-plot" }
 yamc-vtkhdf = { path = "../yamc-vtkhdf" }
 yamt = { path = "../yamt" }
 # The surface and tet mesher, shared with cad-to-dagmc.
-transport-mesher = { version = "0.8.0", optional = true }
+transport-mesher = { version = "0.8.1", optional = true }
 # Its reader of STEP files, which crates.io cannot take until springrep has a release with what it
-# uses. This is the commit of 0.8.0. The [patch] in the workspace's Cargo.toml has it use the
+# uses. This is the commit of 0.8.1. The [patch] in the workspace's Cargo.toml has it use the
 # transport-mesher above.
-transport-mesher-cad = { git = "https://github.com/fusion-energy/transport-mesher", rev = "c8a93936353d246bf94d9d8e73a4f8da27352a04", optional = true }
+transport-mesher-cad = { git = "https://github.com/fusion-energy/transport-mesher", rev = "c00e11cc334ddc8ce5a132c5f427ec1d110dd6bd", optional = true }
 log = { version = "0.4", optional = true }
 yani-transmute = { path = "../yani-transmute", features = ["download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
