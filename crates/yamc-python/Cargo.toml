@@ -51,14 +51,13 @@ yamc-tallies = { path = "../yamc-tallies", features = ["mesh"] }
 yamc-plot = { path = "../yamc-plot" }
 yamc-vtkhdf = { path = "../yamc-vtkhdf" }
 yamt = { path = "../yamt" }
-# The surface and tet mesher, shared with cad-to-dagmc. To move to crates.io once released.
-transport-mesher = { git = "https://github.com/fusion-energy/transport-mesher", rev = "b4df318d2eb8ba92ab8686d88612c04f6954c27e", optional = true }
+# The surface and tet mesher, shared with cad-to-dagmc.
+transport-mesher = { version = "0.8.1", optional = true }
+# Its reader of STEP files, which crates.io cannot take until springrep has a release with what it
+# uses. This is the commit of 0.8.1. The [patch] in the workspace's Cargo.toml has it use the
+# transport-mesher above.
+transport-mesher-cad = { git = "https://github.com/fusion-energy/transport-mesher", rev = "c00e11cc334ddc8ce5a132c5f427ec1d110dd6bd", optional = true }
 log = { version = "0.4", optional = true }
-# CAD (STEP reading and imprinting; transport-mesher meshes). 2.6 is the first release with STEP
-# material reading, imprinting on more than one thread and a face's share of a solid's volume.
-# This commit of main has the imprint within a contact tolerance (springcraft-ai/springrep#1037):
-# back to crates.io once a release has it.
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "85490192529efa5f78f1225f2f22293d042d087b", optional = true }
 yani-transmute = { path = "../yani-transmute", features = ["download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
 # the `yani` wheel defines `PyInit__core`.
@@ -101,7 +100,7 @@ download-tls = [
 # Build gate for the `stub_gen` binary (see [[bin]] above).
 stub-gen = ["dep:pyo3-stub-gen", "yani-python/stub-gen"]
 mesh = ["yamc/mesh"]
-cad = ["mesh", "yamc/cad", "dep:transport-mesher", "dep:log", "dep:springrep"]
+cad = ["mesh", "yamc/cad", "dep:transport-mesher", "dep:transport-mesher-cad", "dep:log"]
 mpi = ["yamc/mpi"]
 gpu = ["yamc/gpu", "dep:yamc-gpu"]
 debug_sampling = ["yamc/debug_sampling"]
@@ -115,8 +114,8 @@ debug_diagnostics = ["yamc/debug_diagnostics"]
 [package.metadata.cargo-machete]
 # getrandom/getrandom_v04: declared only to enable the `wasm_js` entropy
 # backend for the transitive getrandom under wasm32 (no direct `use`).
-# transport-mesher, log: used behind the `cad` feature, which machete does not evaluate.
-ignored = ["getrandom", "getrandom_v04", "log", "transport-mesher"]
+# transport-mesher, transport-mesher-cad, log: used behind the `cad` feature, which machete does not evaluate.
+ignored = ["getrandom", "getrandom_v04", "log", "transport-mesher", "transport-mesher-cad"]
 
 [lints]
 workspace = true
