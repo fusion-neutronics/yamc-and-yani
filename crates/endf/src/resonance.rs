@@ -55,7 +55,7 @@ use rustjoy::reconr::{average_sigma, mlbw_terms, AverageWidths, MlbwResonance};
 /// `k = WAVE_NUMBER * A / (A + 1) * sqrt(E)`, `k` in 1/(1e-12 cm) for `E` in
 /// eV: `sqrt(2 m_n eV) 1e-12 cm / hbar` with the CODATA 2018 constants NJOY
 /// 2016 uses.
-pub const WAVE_NUMBER: f64 = 2.196_807_690_264e-3;
+pub const WAVE_NUMBER: f64 = 2.196_807_689_091_228e-3;
 
 /// The neutron mass in atomic mass units, as NJOY 2016 has it: the channel
 /// radius formula takes the target mass in amu, `AWRI` times this.
@@ -2573,6 +2573,13 @@ fn orbitals(rm: &ReichMoore, naps: i64) -> Result<Vec<RmOrbital>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The formulas here and the ones rustjoy has take the same wave number.
+    #[test]
+    fn the_wave_number_is_the_one_of_rustjoy() {
+        let njoy = rustjoy::reconr::cwaven();
+        assert!((WAVE_NUMBER / njoy - 1.0).abs() < 1e-15, "{njoy:e}");
+    }
     use crate::material::Material;
 
     const DY158: &[u8] = include_bytes!("../fixtures/n-066_Dy_158_mf2_mf32.endf.xz");
