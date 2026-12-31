@@ -233,8 +233,8 @@ pub fn parse_mf34(reader: &mut Reader, mt: i64) -> Result<Mf34> {
     for _ in 0..head.n2 {
         let c = reader.cont_record()?;
         let (mat1, mt1, nl, nl1) = (c.l1, c.l2, c.n1, c.n2);
-        // Of a reaction with itself, only the pairs with L1 >= L are there. Some
-        // files have a zero for its own MT.
+        // Of a reaction with itself, only the pairs with L1 >= L are there. A
+        // zero is taken as its own MT.
         let count = if mt1 == mt || mt1 == 0 {
             nl * (nl + 1) / 2
         } else {
