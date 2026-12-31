@@ -161,4 +161,5 @@ node build.mjs --wheel ../../packages/yamc/dist/yamc-<version>-cp310-abi3-pyemsc
 which build or work in Pyodide.
 
 `../vendor/codemirror.js` is rebuilt with `node scripts/vendor-codemirror.mjs`
-after bumping a CodeMirror package.
+after bumping a CodeMirror package. The script puts the licenses of the packages
+at the top of the bundle.
