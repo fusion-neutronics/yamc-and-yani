@@ -3,182 +3,97 @@
 
 use std::collections::BTreeMap;
 
-use crate::data::{gnds_name, ATOMIC_SYMBOL};
+use crate::data::{gnds_name, zam};
 use crate::error::{Error, Result};
 use crate::material::Material;
-use crate::mf::mf8::{ContinuousCovariance, DiscreteCovariance, WithUncertainty};
+use crate::mf::mf8::{Mf8Mt454, Spectrum, WithUncertainty};
+use crate::records::ListRecord;
 use crate::univariate::{Discrete, Interpolation, Tabular, Univariate};
 
-/// Each decay mode's name, and what it does to the mass and atomic numbers.
-///
-/// `None` for a mode whose products are not a single nuclide: spontaneous
-/// fission, and the catch-all for an unknown mode.
-pub const DECAY_MODES: [(&str, Option<(i64, i64)>); 11] = [
-    ("gamma", Some((0, 0))),
-    ("beta-", Some((0, 1))),
-    ("ec/beta+", Some((0, -1))),
-    ("IT", Some((0, 0))),
-    ("alpha", Some((-4, -2))),
-    ("n", Some((-1, 0))),
-    ("sf", None),
-    ("p", Some((-1, -1))),
-    ("e-", Some((0, 0))),
-    ("xray", Some((0, 0))),
-    ("unknown", None),
+/// The protons and nucleons a nucleus loses in one step of its decay.
+type Lost = Option<(i64, i64)>;
+
+/// The steps a decay can have (ENDF-102 section 8.4): the digit RTYP has for each,
+/// the name this package's chains have for it, and what the nucleus loses.
+/// Spontaneous fission and an unknown step leave no one nuclide.
+const STEPS: [(char, &str, Lost); 7] = [
+    ('1', "beta-", Some((-1, 0))),
+    ('2', "ec/beta+", Some((1, 0))),
+    ('3', "IT", Some((0, 0))),
+    ('4', "alpha", Some((2, 4))),
+    ('5', "n", Some((0, 1))),
+    ('6', "sf", None),
+    ('7', "p", Some((1, 1))),
+];
+const UNKNOWN: &str = "unknown";
+
+/// The kinds of spectrum (ENDF-102 section 8.4): STYP, this package's name for it,
+/// and the particle it is of.
+const RADIATION: [(i64, &str, &str); 11] = [
+    (0, "gamma", "photon"),
+    (1, "beta-", "electron"),
+    (2, "ec/beta+", "positron"),
+    (4, "alpha", "alpha"),
+    (5, "n", "neutron"),
+    (6, "sf", "fragment"),
+    (7, "p", "proton"),
+    (8, "e-", "electron"),
+    (9, "xray", "photon"),
+    (10, "anti-neutrino", "anti-neutrino"),
+    (11, "neutrino", "neutrino"),
 ];
 
-/// Which particle each radiation type emits, named as a source distribution
-/// keys them.
-///
-/// Several radiation types share a particle: gammas and x-rays are both
-/// photons, betas and Auger electrons both electrons.
-pub const SOURCE_PARTICLES: [(&str, &str); 11] = [
-    ("gamma", "photon"),
-    ("xray", "photon"),
-    ("beta-", "electron"),
-    ("e-", "electron"),
-    ("ec/beta+", "positron"),
-    ("alpha", "alpha"),
-    ("n", "neutron"),
-    ("sf", "fragment"),
-    ("p", "proton"),
-    ("anti-neutrino", "anti-neutrino"),
-    ("neutrino", "neutrino"),
-];
-
-/// The radiation type each STYP value names.
-pub const RADIATION_TYPES: [(i64, &str); 11] = [
-    (0, "gamma"),
-    (1, "beta-"),
-    (2, "ec/beta+"),
-    (4, "alpha"),
-    (5, "n"),
-    (6, "sf"),
-    (7, "p"),
-    (8, "e-"),
-    (9, "xray"),
-    (10, "anti-neutrino"),
-    (11, "neutrino"),
-];
-
-/// The forbiddenness of a discrete transition, as the TYPE field records it.
-const DISCRETE_TYPES: [&str; 7] = [
-    "allowed",
-    "first-forbidden",
-    "second-forbidden",
-    "third-forbidden",
-    "fourth-forbidden",
-    "fifth-forbidden",
-    "",
-];
-
-/// The three average decay energies that make up the recoverable heat.
-///
-/// `AVERAGE_ENERGY_NAMES` has seventeen entries, and the last fourteen are a
-/// FINER decomposition of these three, not additional terms: light is the
-/// betas, positrons, Auger and conversion electrons; electromagnetic is the
-/// gammas, x-rays, bremsstrahlung and annihilation; heavy is the alphas,
-/// recoils, spontaneous-fission fragments, neutrons and protons. Neutrinos are
-/// excluded from all of them because that energy leaves. Summing all seventeen
-/// roughly doubles the heat, and nothing in the type system stops you, so both
-/// the total and the split read this one list.
-pub const DECAY_HEAT_ENERGY_NAMES: [&str; 3] = ["light", "electromagnetic", "heavy"];
-
-/// The names of the average decay energies, in the order MT=457 stores them.
-///
-/// The first three are always given; the rest only when the evaluation writes
-/// the long form.
-pub const AVERAGE_ENERGY_NAMES: [&str; 17] = [
-    "light",
-    "electromagnetic",
-    "heavy",
-    "beta-",
-    "beta+",
-    "auger",
-    "conversion",
-    "gamma",
-    "xray",
-    "bremsstrahlung",
-    "annihilation",
-    "alpha",
-    "recoil",
-    "SF",
-    "neutron",
-    "proton",
-    "neutrino",
-];
-
-/// The chain of decay modes an RTYP value names, e.g. `1.5` is a beta- decay
-/// followed by neutron emission.
+/// The steps of a decay, which the digits of its RTYP give in order: 1.5 is a beta
+/// decay and then a neutron. RTYP=10 is a decay nobody knows the origin of.
 pub fn decay_modes(rtyp: f64) -> Vec<&'static str> {
-    crate::data::python_float_str(rtyp)
-        .trim_matches('0')
+    if rtyp >= 10.0 {
+        return vec![UNKNOWN];
+    }
+    let name = |digit| {
+        let step = STEPS.iter().find(|step| step.0 == digit);
+        step.map_or(UNKNOWN, |step| step.1)
+    };
+    let digits = rtyp.to_string();
+    digits
         .chars()
-        .filter(|c| *c != '.')
-        .filter_map(|c| {
-            c.to_digit(10)
-                .and_then(|d| DECAY_MODES.get(d as usize))
-                .map(|&(name, _)| name)
-        })
+        .filter(|c| !matches!(c, '0' | '.'))
+        .map(name)
         .collect()
 }
 
-/// One decay mode of a nuclide, and how much of the decay goes through it.
+/// One way a nuclide decays.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DecayMode {
-    /// The decaying nuclide, in GNDS convention.
+    /// The nuclide that decays, e.g. `"In116_m1"`.
     pub parent: String,
-    /// The chain of modes, e.g. `["beta-", "n"]`.
+    /// The steps, e.g. `["beta-", "n"]`.
     pub modes: Vec<&'static str>,
-    /// Metastable state of the daughter.
+    /// Which isomer is left, 0 for the ground state.
     pub daughter_state: i64,
-    /// Total decay energy available, in eV.
+    /// The energy the decay has to give, in eV.
     pub energy: WithUncertainty,
-    /// The fraction of decays that go this way.
+    /// The fraction of the decays that go this way.
     pub branching_ratio: WithUncertainty,
 }
 
 impl DecayMode {
     /// The nuclide this mode leaves behind.
     ///
-    /// `None` when the parent's name cannot be read. A mode with no single
-    /// daughter (spontaneous fission, or an unknown mode) moves neither
-    /// number, so on `sf` this is the parent's own Z and A at the daughter
-    /// state: Cf252 sf gives Cf252. That names no product, and yani's chain
-    /// reader treats it as none. `None` too when no nucleus is left: He5's
+    /// Spontaneous fission leaves two that the file does not name. It gives the
+    /// parent's own Z and A here, which yani's chain reader takes for no product.
+    /// `None` for a decay of unknown origin, and when no nucleus is left: He5's
     /// alpha leaves a free neutron, not a nuclide.
     pub fn daughter(&self) -> Option<String> {
-        let (symbol, a) = split_nuclide_name(&self.parent)?;
-        let mut z = ATOMIC_SYMBOL.iter().position(|&s| s == symbol)? as i64;
-        let mut a = a;
-
+        let (z, a, _) = zam(&self.parent).ok()?;
+        let (mut z, mut a) = (i64::from(z), i64::from(a));
         for mode in &self.modes {
-            let (_, changes) = DECAY_MODES.iter().find(|(name, _)| name == mode)?;
-            // A mode with no single daughter leaves the numbers alone.
-            if let Some((delta_a, delta_z)) = changes {
-                a += delta_a;
-                z += delta_z;
-            }
+            let (_, _, lost) = STEPS.iter().find(|step| step.1 == *mode)?;
+            let (protons, nucleons) = lost.unwrap_or_default();
+            z -= protons;
+            a -= nucleons;
         }
-
-        if z < 1 {
-            return None;
-        }
-        let symbol = ATOMIC_SYMBOL.get(z as usize)?;
-        Some(if self.daughter_state > 0 {
-            format!("{symbol}{a}_m{}", self.daughter_state)
-        } else {
-            format!("{symbol}{a}")
-        })
+        (z > 0).then(|| gnds_name(z as u32, a as u32, self.daughter_state.max(0) as u32))
     }
-}
-
-/// Split a GNDS name into its symbol and mass number, e.g. `"Am242_m1"`.
-fn split_nuclide_name(name: &str) -> Option<(&str, i64)> {
-    let split = name.find(|c: char| c.is_ascii_digit())?;
-    let (symbol, rest) = name.split_at(split);
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    Some((symbol, digits.parse().ok()?))
 }
 
 /// The nuclide a decay evaluation is about.
@@ -188,98 +103,26 @@ pub struct DecayNuclide {
     pub name: String,
     pub atomic_number: i64,
     pub mass_number: i64,
-    /// Isomeric state ordinal.
+    /// Which isomer it is, 0 for the ground state.
     pub isomeric_state: i64,
-    /// Nuclear level index, which is not the same thing.
+    /// Which level of the nucleus it is, isomer or not.
     pub excited_state: i64,
     /// Atomic mass in neutron masses.
     pub mass: f64,
     pub stable: bool,
-    /// `None` when the evaluation reports the spin as unknown.
+    /// `None` where the evaluation says it is unknown.
     pub spin: Option<f64>,
     pub parity: f64,
 }
 
-/// One discrete line of a decay spectrum.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DiscreteLine {
-    /// Energy of the emitted particle, in eV.
-    pub energy: WithUncertainty,
-    /// The decay chain this line comes from.
-    pub from_mode: Vec<&'static str>,
-    /// Forbiddenness, where the evaluation states one.
-    pub transition_type: Option<&'static str>,
-    pub intensity: WithUncertainty,
-    /// Positron intensity, for ec/beta+ spectra.
-    pub positron_intensity: Option<WithUncertainty>,
-    /// Internal pair formation coefficient, for gamma spectra.
-    pub internal_pair: Option<WithUncertainty>,
-    pub total_internal_conversion: Option<WithUncertainty>,
-    pub k_shell_conversion: Option<WithUncertainty>,
-    pub l_shell_conversion: Option<WithUncertainty>,
-}
-
-/// Whether a spectrum is given as lines, as a continuum, or as both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ContinuousFlag {
-    #[default]
-    Discrete,
-    Continuous,
-    Both,
-}
-
-impl ContinuousFlag {
-    pub fn name(self) -> &'static str {
-        match self {
-            ContinuousFlag::Discrete => "discrete",
-            ContinuousFlag::Continuous => "continuous",
-            ContinuousFlag::Both => "both",
-        }
-    }
-
-    fn from_lcon(lcon: i64) -> ContinuousFlag {
-        match lcon {
-            1 => ContinuousFlag::Continuous,
-            2 => ContinuousFlag::Both,
-            _ => ContinuousFlag::Discrete,
-        }
-    }
-}
-
-/// The spectrum of one radiation type.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DecaySpectrum {
-    /// The radiation type, e.g. `"gamma"`.
-    pub radiation: &'static str,
-    pub continuous_flag: ContinuousFlag,
-    /// Normalisation of the discrete lines.
-    pub discrete_normalization: WithUncertainty,
-    /// Average energy of this radiation type, in eV.
-    pub energy_average: WithUncertainty,
-    /// Normalisation of the continuum.
-    pub continuous_normalization: WithUncertainty,
-    pub discrete: Vec<DiscreteLine>,
-    /// The continuum, as a probability per eV against energy.
-    pub continuous: Option<crate::function::Tabulated1D>,
-    /// The decay chain the continuum comes from.
-    pub continuous_from_mode: Vec<&'static str>,
-    /// The covariance of the lines' intensities (LCOV 2 or 3), as written.
-    pub discrete_covariance: Option<DiscreteCovariance>,
-    /// The covariance of the continuum (LCOV 1 or 3), as written.
-    pub continuous_covariance: Option<ContinuousCovariance>,
-}
-
-/// A covariance an evaluation states for one spectrum's lines or continuum,
-/// as MF=8 MT=457 writes it.
+/// A covariance an evaluation states for one spectrum's lines or continuum, as
+/// MF=8 MT=457 writes it.
 ///
-/// Neither packing is unpacked. For the lines (LB=5) `energies` are the
-/// NERP values written before the packed matrix `values`, and `ls` is the
-/// symmetry flag. For a continuum (LB=2) `values` pairs one to one with
-/// `energies` and there is no `ls`. The LIST header can be rebuilt from the
-/// two lists, so nothing else is needed to write it back: for the lines NERP
-/// is `energies.len()` and NT is `energies.len() + values.len()`, and for a
-/// continuum NE is `energies.len()` and NPL is twice that. A tape whose NERP
-/// or NE says otherwise is refused on conversion.
+/// Neither packing is unpacked. For the lines (LB=5) `energies` are the NERP
+/// values written before the packed matrix `values`, and `ls` is the symmetry
+/// flag. For a continuum (LB=2) `values` pairs one to one with `energies` and
+/// there is no `ls`. The LIST header can be rebuilt from the two lists, so nothing
+/// else is needed to write it back.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SpectrumCovariance {
     /// The LB=5 symmetry flag LS; `None` on a continuum.
@@ -292,43 +135,41 @@ pub struct SpectrumCovariance {
     pub values: Vec<f64>,
 }
 
-/// A lines covariance as [`SpectrumCovariance`] keeps it.
-///
-/// Only the two lists are kept, so a LIST whose NERP is not the number of
-/// energies read (negative, or more than the list holds) is refused: it
-/// could not be written back as the tape states it. NT needs no check, since
-/// the reader splits exactly NT values between the two lists.
-fn lines_covariance(c: &DiscreteCovariance) -> Result<SpectrumCovariance> {
-    if usize::try_from(c.nerp).ok() != Some(c.ek.len()) {
-        return Err(Error::Unsupported {
-            what: "a decay lines covariance whose LIST header does not match its values",
-        });
+impl SpectrumCovariance {
+    /// The covariance of the lines. Its header has to count its energies right:
+    /// they could not be told from the matrix otherwise.
+    fn of_lines(list: &ListRecord) -> Result<SpectrumCovariance> {
+        let split = usize::try_from(list.cont.n2).ok();
+        let (energies, values) =
+            split
+                .and_then(|n| list.values.split_at_checked(n))
+                .ok_or(Error::Unsupported {
+                    what: "a decay lines covariance whose LIST header does not match its values",
+                })?;
+        Ok(SpectrumCovariance {
+            ls: Some(list.cont.l1),
+            lb: list.cont.l2,
+            energies: energies.to_vec(),
+            values: values.to_vec(),
+        })
     }
-    Ok(SpectrumCovariance {
-        ls: Some(c.ls),
-        lb: c.lb,
-        energies: c.ek.clone(),
-        values: c.fkk.clone(),
-    })
-}
 
-/// A continuum covariance as [`SpectrumCovariance`] keeps it.
-///
-/// The LIST holds NE (Ek, Fk) pairs. One whose NE disagrees with the pairs
-/// read, or whose NPL is odd so that an Ek has no Fk, is refused for the
-/// same reason as in [`lines_covariance`].
-fn continuum_covariance(c: &ContinuousCovariance) -> Result<SpectrumCovariance> {
-    if usize::try_from(c.ne).ok() != Some(c.ek.len()) || c.ek.len() != c.fk.len() {
-        return Err(Error::Unsupported {
-            what: "a decay continuum covariance whose LIST header does not match its values",
-        });
+    /// The covariance of the continuum, whose header has to count its pairs right.
+    fn of_continuum(list: &ListRecord) -> Result<SpectrumCovariance> {
+        let (pairs, rest) = list.values.as_chunks::<2>();
+        if !rest.is_empty() || pairs.len() as i64 != list.cont.n2 {
+            return Err(Error::Unsupported {
+                what: "a decay continuum covariance whose LIST header does not match its values",
+            });
+        }
+        let (energies, values) = pairs.iter().map(|&[energy, value]| (energy, value)).unzip();
+        Ok(SpectrumCovariance {
+            ls: None,
+            lb: list.cont.l2,
+            energies,
+            values,
+        })
     }
-    Ok(SpectrumCovariance {
-        ls: None,
-        lb: c.lb,
-        energies: c.ek.clone(),
-        values: c.fk.clone(),
-    })
 }
 
 /// One spectrum's lines, or its continuum, as an emission rate per atom,
@@ -337,9 +178,9 @@ fn continuum_covariance(c: &ContinuousCovariance) -> Result<SpectrumCovariance> 
 /// A spectrum with both lines and a continuum (LCON=2) gives one of each.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpectrumSource {
-    /// The radiation type, e.g. `"gamma"` or `"xray"`.
+    /// The kind of spectrum, e.g. `"gamma"` or `"xray"`.
     pub radiation: &'static str,
-    /// The particle it emits, e.g. `"photon"`.
+    /// The particle it is of, e.g. `"photon"`.
     pub particle: &'static str,
     /// The lines as a [`Discrete`], or the continuum as a [`Tabular`], in
     /// emitted particles per atom per second.
@@ -367,17 +208,22 @@ pub struct Decay {
     pub nuclide: DecayNuclide,
     /// Half-life in seconds. `None` for a stable nuclide.
     pub half_life: Option<WithUncertainty>,
-    /// Average decay energies by radiation type, in eV.
-    pub average_energies: BTreeMap<&'static str, WithUncertainty>,
+    /// The average energy per decay, in eV, of the light particles, of the
+    /// electromagnetic radiation and of the heavy particles. Together they are the
+    /// heat: a neutrino's energy is in none of them. `None` where the evaluation
+    /// gives none, which is not the same as zero.
+    ///
+    /// An evaluation can give fourteen more after these. Those are parts of these
+    /// three, so adding them would count the heat twice, and they are not kept.
+    pub average_energies: [Option<WithUncertainty>; 3],
     pub modes: Vec<DecayMode>,
-    /// The spectra, by radiation type. An evaluation gives at most one per
-    /// type, so a later one of the same type replaces the earlier.
-    pub spectra: BTreeMap<&'static str, DecaySpectrum>,
+    /// The spectra by radiation, as the file has them. An evaluation has at most
+    /// one of each kind; a second one replaces the first.
+    pub spectra: BTreeMap<&'static str, Spectrum>,
     /// Whether the average energies are a placeholder rather than an
     /// evaluation. See [`Decay::placeholder_mean_energies`].
     pub mean_energy_placeholder: bool,
 }
-
 /// Relative tolerance on "equal" average energies and on the Q/3 check.
 const PLACEHOLDER_TOLERANCE: f64 = 1.0e-3;
 
@@ -406,10 +252,7 @@ impl Decay {
     /// against 0.69 MeV from its decay scheme. A consumer summing decay heat
     /// needs to know which records these are.
     pub fn placeholder_mean_energies(&self) -> bool {
-        let (Some(&(light, _)), Some(&(electromagnetic, _))) = (
-            self.average_energies.get("light"),
-            self.average_energies.get("electromagnetic"),
-        ) else {
+        let [Some((light, _)), Some((electromagnetic, _)), _] = self.average_energies else {
             return false;
         };
         if light <= 0.0 || (light - electromagnetic).abs() > PLACEHOLDER_TOLERANCE * light {
@@ -503,8 +346,8 @@ impl Decay {
                 .iter()
                 .map(|m| m.branching_ratio.0 * m.energy.0)
                 .sum();
-            let average = |name| self.average_energies.get(name).map_or(0.0, |&(v, _)| v);
-            let recoverable = average("light") + average("electromagnetic");
+            let [light, electromagnetic, _] = self.average_energies;
+            let recoverable = light.map_or(0.0, |v| v.0) + electromagnetic.map_or(0.0, |v| v.0);
             if q > 0.0 && (recoverable - q).abs() > ISOMERIC_TRANSITION_ENERGY_TOLERANCE * q {
                 out.push(DecayInconsistency::IsomericTransitionEnergy { q, recoverable });
             }
@@ -519,92 +362,48 @@ impl Decay {
         let section = material.mf8_mt457().ok_or(Error::Unsupported {
             what: "an evaluation with no MF=8 MT=457 decay section",
         })?;
-
         let (z, a) = (section.za / 1000, section.za % 1000);
-        let stable = section.nst == 1;
+        let name = gnds_name(z as u32, a as u32, section.liso as u32);
+
+        // An energy of -1 is one the evaluator does not know (section 8.4).
+        let average = |i: usize| section.ex.get(i).copied().filter(|&(e, _)| e != -1.0);
+        let mode = |mode: &crate::mf::mf8::Mode| DecayMode {
+            parent: name.clone(),
+            modes: decay_modes(mode.rtyp),
+            daughter_state: mode.rfs,
+            energy: mode.q,
+            branching_ratio: mode.br,
+        };
+        let mut spectra = BTreeMap::new();
+        for spectrum in &section.spectra {
+            let (_, radiation, _) = RADIATION
+                .iter()
+                .find(|kind| kind.0 == spectrum.styp)
+                .ok_or(Error::Unsupported {
+                    what: "a decay radiation type the format does not define",
+                })?;
+            spectra.insert(*radiation, spectrum.clone());
+        }
+
         let mut decay = Decay {
+            half_life: section.half_life,
+            average_energies: std::array::from_fn(average),
+            modes: section.modes.iter().map(mode).collect(),
+            spectra,
+            mean_energy_placeholder: false,
             nuclide: DecayNuclide {
-                name: gnds_name(z as u32, a as u32, section.liso as u32),
+                name,
                 atomic_number: z,
                 mass_number: a,
                 isomeric_state: section.liso,
                 excited_state: section.lis,
                 mass: section.awr,
-                stable,
-                // ENDF-102 writes an unknown spin as -77.777.
+                stable: section.stable,
+                // -77.777 is the format's unknown spin.
                 spin: (section.spi != -77.777).then_some(section.spi),
                 parity: section.par,
             },
-            half_life: if stable { None } else { section.half_life },
-            ..Default::default()
         };
-
-        for (name, &value) in AVERAGE_ENERGY_NAMES.iter().zip(&section.ex) {
-            decay.average_energies.insert(name, value);
-        }
-
-        for mode in &section.modes {
-            decay.modes.push(DecayMode {
-                parent: decay.nuclide.name.clone(),
-                modes: decay_modes(mode.rtyp),
-                daughter_state: mode.rfs as i64,
-                energy: mode.q,
-                branching_ratio: mode.br,
-            });
-        }
-
-        for spectrum in &section.spectra {
-            let radiation = RADIATION_TYPES
-                .iter()
-                .find(|&&(styp, _)| styp == spectrum.styp as i64)
-                .map(|&(_, name)| name)
-                .ok_or(Error::Unsupported {
-                    what: "a decay radiation type the format does not define",
-                })?;
-            let continuous_flag = ContinuousFlag::from_lcon(spectrum.lcon);
-
-            let discrete = spectrum
-                .discrete
-                .iter()
-                .map(|line| DiscreteLine {
-                    energy: line.er,
-                    from_mode: decay_modes(line.rtyp),
-                    // A TYPE of zero means the evaluation did not say.
-                    transition_type: DISCRETE_TYPES
-                        .get(line.type_ as usize - usize::from(line.type_ >= 1.0))
-                        .filter(|_| line.type_ >= 1.0)
-                        .copied(),
-                    intensity: line.ri,
-                    // The same field is the positron intensity for ec/beta+
-                    // and the internal pair coefficient for gammas.
-                    positron_intensity: (radiation == "ec/beta+").then_some(line.ris).flatten(),
-                    internal_pair: (radiation == "gamma").then_some(line.ris).flatten(),
-                    total_internal_conversion: line.ricc,
-                    k_shell_conversion: line.rick,
-                    l_shell_conversion: line.ricl,
-                })
-                .collect();
-
-            decay.spectra.insert(
-                radiation,
-                DecaySpectrum {
-                    radiation,
-                    continuous_flag,
-                    discrete_normalization: spectrum.fd,
-                    energy_average: spectrum.er_av,
-                    continuous_normalization: spectrum.fc,
-                    discrete,
-                    continuous: spectrum.continuous.as_ref().map(|c| c.rp.clone()),
-                    continuous_from_mode: spectrum
-                        .continuous
-                        .as_ref()
-                        .map_or_else(Vec::new, |c| decay_modes(c.rtyp)),
-                    discrete_covariance: spectrum.discrete_covariance.clone(),
-                    continuous_covariance: spectrum.continuous_covariance.clone(),
-                },
-            );
-        }
-
         decay.mean_energy_placeholder = decay.placeholder_mean_energies();
         Ok(decay)
     }
@@ -613,52 +412,29 @@ impl Decay {
     ///
     /// `None` for a stable nuclide, and also for one whose half-life the
     /// evaluation gives as zero. Zero means the half-life was not evaluated,
-    /// not that the nuclide decays instantly, ENDF/B-VIII.0's Xe136 is
+    /// not that the nuclide decays instantly: ENDF/B-VIII.0's Xe136 is
     /// flagged unstable with a half-life of zero, its real one being some
-    /// 10^21 years. `Chain::from_endf` reads it the same way, and so does the
-    /// Python property.
+    /// 10^21 years. `Chain::from_endf` reads it the same way.
     pub fn decay_constant(&self) -> Option<WithUncertainty> {
-        let (t, sigma) = self.half_life?;
-        if t == 0.0 {
-            return None;
-        }
+        let (half_life, sigma) = self.half_life.filter(|&(t, _)| t != 0.0)?;
         let ln2 = std::f64::consts::LN_2;
-        Some((ln2 / t, ln2 / (t * t) * sigma))
+        Some((ln2 / half_life, ln2 / (half_life * half_life) * sigma))
     }
 
-    /// Average energy per decay available for decay heat, in eV.
-    pub fn decay_energy(&self) -> WithUncertainty {
-        let parts = self.decay_energy_components();
-        let value = parts.iter().map(|p| p.map_or(0.0, |(v, _)| v)).sum();
-        // The uncertainties add in quadrature, as the Python package's
-        // `uncertainties` does for a sum of independent terms. MT=457
-        // publishes no covariance between the three, so quadrature is the only
-        // defensible combination and the split must not be recombined by any
-        // other rule downstream.
-        let variance: f64 = parts.iter().map(|p| p.map_or(0.0, |(_, s)| s * s)).sum();
-        (value, variance.sqrt())
-    }
-
-    /// The three recoverable-heat components, in `DECAY_HEAT_ENERGY_NAMES`
-    /// order, or `None` per component where the evaluation stated nothing.
+    /// The heat of one decay, in eV: the sum of the average energies.
     ///
-    /// `None` and `Some((0.0, 0.0))` are different claims and both occur: a
-    /// stable nuclide writes no EX record at all, while plenty of unstable
-    /// ones write a component that is genuinely zero. Collapsing the first into
-    /// the second is what [`decay_energy`](Self::decay_energy) does on purpose,
-    /// because a sum needs a number; a consumer carrying the split into a
-    /// column must not, or the column reports "measured to be exact" for data
-    /// that was never given.
-    pub fn decay_energy_components(&self) -> [Option<WithUncertainty>; 3] {
-        let mut out = [None; 3];
-        for (slot, name) in out.iter_mut().zip(DECAY_HEAT_ENERGY_NAMES) {
-            *slot = self.average_energies.get(name).copied();
-        }
-        out
+    /// The evaluation gives no covariance between them, so their uncertainties are
+    /// taken as independent. Whoever adds them up again has to do the same.
+    pub fn decay_energy(&self) -> WithUncertainty {
+        let given = self.average_energies.iter().flatten();
+        let (heat, variance) = given.fold((0.0, 0.0), |(heat, variance), (e, sigma)| {
+            (heat + e, variance + sigma * sigma)
+        });
+        (heat, f64::sqrt(variance))
     }
 
     /// Every spectrum's lines and continuum as emission rates per atom, one
-    /// entry each, in radiation-type order with the lines before the
+    /// entry each, in the order of the radiation's name with the lines before the
     /// continuum.
     ///
     /// Nothing is merged, sorted or dropped: the lines are in the order the
@@ -669,97 +445,73 @@ impl Decay {
         let Some((decay_constant, _)) = self.decay_constant() else {
             return Ok(Vec::new());
         };
-
-        let mut out = Vec::new();
-        for (radiation, spectrum) in &self.spectra {
-            let particle = SOURCE_PARTICLES
-                .iter()
-                .find(|&&(r, _)| r == *radiation)
-                .map(|&(_, p)| p)
-                .ok_or(Error::Unsupported {
-                    what: "a decay radiation type with no source particle",
-                })?;
-
-            // The parser reads a lines covariance whenever LCOV says so, even
-            // for a spectrum with no lines (LCON=1, or NER=0). There are no
-            // lines to carry it, so it is refused rather than dropped.
-            if (spectrum.continuous_flag == ContinuousFlag::Continuous
-                || spectrum.discrete.is_empty())
-                && spectrum.discrete_covariance.is_some()
+        let mut sources = Vec::new();
+        for (name, spectrum) in &self.spectra {
+            let kind = RADIATION.iter().find(|kind| kind.1 == *name);
+            let &(_, radiation, particle) = kind.ok_or(Error::Unsupported {
+                what: "a decay radiation type with no source particle",
+            })?;
+            if let Some(lines) = &spectrum.lines {
+                let rate = decay_constant * spectrum.fd.0;
+                sources.push(SpectrumSource {
+                    radiation,
+                    particle,
+                    distribution: Univariate::Discrete(Discrete::new(
+                        lines.iter().map(|line| line.er.0).collect(),
+                        lines.iter().map(|line| rate * line.ri.0).collect(),
+                    )),
+                    normalization: spectrum.fd,
+                    intensity_uncertainties: Some(
+                        lines.iter().map(|line| rate * line.ri.1).collect(),
+                    ),
+                    energy_uncertainties: Some(lines.iter().map(|line| line.er.1).collect()),
+                    covariance: spectrum
+                        .lines_covariance
+                        .as_ref()
+                        .map(SpectrumCovariance::of_lines)
+                        .transpose()?,
+                });
+            }
+            // A covariance of lines there are none of has nowhere to go, so it is
+            // refused rather than dropped.
+            if spectrum.lines_covariance.is_some()
+                && spectrum.lines.as_ref().is_none_or(Vec::is_empty)
             {
                 return Err(Error::Unsupported {
                     what: "a lines covariance on a decay spectrum that has no lines",
                 });
             }
-
-            if spectrum.continuous_flag != ContinuousFlag::Continuous {
-                let norm = spectrum.discrete_normalization.0;
-                let lines = &spectrum.discrete;
-                out.push(SpectrumSource {
-                    radiation,
-                    particle,
-                    distribution: Univariate::Discrete(Discrete::new(
-                        lines.iter().map(|d| d.energy.0).collect(),
-                        lines
-                            .iter()
-                            .map(|d| decay_constant * norm * d.intensity.0)
-                            .collect(),
-                    )),
-                    normalization: spectrum.discrete_normalization,
-                    // Scaled exactly as the intensity is, so the ratio to it
-                    // is the tape's dRI/RI.
-                    intensity_uncertainties: Some(
-                        lines
-                            .iter()
-                            .map(|d| decay_constant * norm * d.intensity.1)
-                            .collect(),
-                    ),
-                    energy_uncertainties: Some(lines.iter().map(|d| d.energy.1).collect()),
-                    covariance: spectrum
-                        .discrete_covariance
-                        .as_ref()
-                        .map(lines_covariance)
-                        .transpose()?,
-                });
-            }
-
-            if spectrum.continuous_flag != ContinuousFlag::Discrete {
-                let f = spectrum.continuous.as_ref().ok_or(Error::Unsupported {
-                    what: "a spectrum that claims a continuum and gives none",
-                })?;
-                if f.interpolation.len() > 1 {
+            if let Some(continuum) = &spectrum.continuum {
+                let rate = decay_constant * spectrum.fc.0;
+                let density = &continuum.rp;
+                // The law is stored and integrated under downstream, so there has to
+                // be exactly one: none is not read as straight lines.
+                let [law] = density.interpolation[..] else {
                     return Err(Error::Unsupported {
-                        what: "a continuous decay spectrum with more than one interpolation region",
+                        what:
+                            "a continuous decay spectrum without exactly one interpolation region",
                     });
-                }
-                // The law is stored and integrated under downstream, so a
-                // TAB1 that states none is refused rather than read as
-                // linear-linear.
-                let code = f.interpolation.first().copied().ok_or(Error::Unsupported {
-                    what: "a continuous decay spectrum with no interpolation region",
-                })?;
-                let interpolation = Interpolation::from_endf_code(code)?;
-                let norm = spectrum.continuous_normalization.0;
-                out.push(SpectrumSource {
+                };
+                sources.push(SpectrumSource {
                     radiation,
                     particle,
                     distribution: Univariate::Tabular(Tabular::new(
-                        f.x.clone(),
-                        f.y.iter().map(|&y| decay_constant * norm * y).collect(),
-                        interpolation,
+                        density.x.clone(),
+                        density.y.iter().map(|y| rate * y).collect(),
+                        Interpolation::from_endf_code(law)?,
                     )),
-                    normalization: spectrum.continuous_normalization,
+                    normalization: spectrum.fc,
                     intensity_uncertainties: None,
                     energy_uncertainties: None,
                     covariance: spectrum
-                        .continuous_covariance
+                        .continuum_covariance
                         .as_ref()
-                        .map(continuum_covariance)
+                        .map(SpectrumCovariance::of_continuum)
                         .transpose()?,
                 });
             }
         }
-        Ok(out)
+        Ok(sources)
     }
 }
 
@@ -771,19 +523,16 @@ pub struct ProductYield {
     pub yield_: WithUncertainty,
 }
 
-/// The fissioning nuclide, as MF=1 MT=451 describes it.
-///
-/// Smaller than [`DecayNuclide`]: a yield evaluation has no MF=8 MT=457, so
-/// there is no spin, parity or mass to report.
+/// The nuclide that fissions, as MF=1 MT=451 describes it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FissioningNuclide {
     /// GNDS name, e.g. `"U235"`.
     pub name: String,
     pub atomic_number: i64,
     pub mass_number: i64,
-    /// Isomeric state ordinal.
+    /// Which isomer it is, 0 for the ground state.
     pub isomeric_state: i64,
-    /// Nuclear level index, which is not the same thing.
+    /// Which level of the nucleus it is, isomer or not.
     pub excited_state: i64,
 }
 
@@ -791,17 +540,16 @@ pub struct FissioningNuclide {
 /// MT=459.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FissionProductYields {
-    /// The fissioning nuclide.
     pub nuclide: FissioningNuclide,
     /// The incident energies the yields are given at, in eV.
     pub energies: Vec<f64>,
-    /// Yields before delayed decay, one map per incident energy.
+    /// The yields before any decay, at each energy.
     pub independent: Vec<Vec<ProductYield>>,
-    /// Yields after it.
+    /// The yields after it.
     pub cumulative: Vec<Vec<ProductYield>>,
     /// The ENDF interpolation law of the independent yields from the energy
     /// before each one to it, as MT=454 states it. `None` at the lowest
-    /// energy, whose LIST puts LE in the same field instead of a law.
+    /// energy, which has none before it.
     pub independent_interpolation: Vec<Option<i64>>,
     /// The same for the cumulative yields, from MT=459.
     pub cumulative_interpolation: Vec<Option<i64>>,
@@ -810,69 +558,51 @@ pub struct FissionProductYields {
 impl FissionProductYields {
     /// Read the fission product yields of a material.
     pub fn from_material(material: &Material) -> Result<FissionProductYields> {
-        let mut out = FissionProductYields::default();
-
-        // The fissioning nuclide comes from MF=1 MT=451, not from the yield
-        // sections, which only identify the products.
-        if let Some(info) = material.mf1_mt451() {
+        let nuclide = material.mf1_mt451().map(|info| {
             let (z, a) = (info.za / 1000, info.za % 1000);
-            out.nuclide = FissioningNuclide {
-                name: crate::gnds_name(z as u32, a as u32, info.liso as u32),
+            FissioningNuclide {
+                name: gnds_name(z as u32, a as u32, info.liso as u32),
                 atomic_number: z,
                 mass_number: a,
                 isomeric_state: info.liso,
                 excited_state: info.lis,
-            };
+            }
+        });
+        let (before, after) = (material.mf8_mt454(454), material.mf8_mt454(459));
+        let energies = |section: &Mf8Mt454| -> Vec<f64> {
+            section.sets.iter().map(|set| set.energy).collect()
+        };
+        if let (Some(before), Some(after)) = (before, after)
+            && energies(before) != energies(after)
+        {
+            return Err(Error::Mismatched {
+                what: "the incident energies of the independent and cumulative yields",
+            });
         }
-
-        for (mt, target) in [(454, true), (459, false)] {
-            let Some(section) = material.mf8_mt454(mt) else {
-                continue;
+        let yields = |section: Option<&Mf8Mt454>| {
+            let sets = section.map_or(&[][..], |section| &section.sets);
+            let named = |set: &crate::mf::mf8::YieldSet| {
+                let product = |p: &crate::mf::mf8::FissionProduct| ProductYield {
+                    name: gnds_name((p.zafp / 1000) as u32, (p.zafp % 1000) as u32, p.fps as u32),
+                    yield_: p.y,
+                };
+                (
+                    set.products.iter().map(product).collect(),
+                    set.interpolation,
+                )
             };
-            let mut energies = Vec::with_capacity(section.yields.len());
-            let mut yields = Vec::with_capacity(section.yields.len());
-            let mut interpolation = Vec::with_capacity(section.yields.len());
-            for (i, set) in section.yields.iter().enumerate() {
-                energies.push(set.energy);
-                interpolation.push((i > 0).then_some(set.le_or_interpolation));
-                yields.push(
-                    set.products
-                        .iter()
-                        .map(|p| ProductYield {
-                            name: product_name(p.zafp as i64, p.fps as i64),
-                            yield_: p.y,
-                        })
-                        .collect(),
-                );
-            }
-
-            if out.energies.is_empty() {
-                out.energies = energies;
-            } else if out.energies != energies {
-                return Err(Error::Mismatched {
-                    what: "the incident energies of the independent and cumulative yields",
-                });
-            }
-            if target {
-                out.independent = yields;
-                out.independent_interpolation = interpolation;
-            } else {
-                out.cumulative = yields;
-                out.cumulative_interpolation = interpolation;
-            }
-        }
-        Ok(out)
-    }
-}
-
-/// The name of a fission product, from its ZA and isomeric state.
-fn product_name(za: i64, isomeric_state: i64) -> String {
-    let (z, a) = (za / 1000, za % 1000);
-    let symbol = ATOMIC_SYMBOL.get(z as usize).copied().unwrap_or("?");
-    if isomeric_state > 0 {
-        format!("{symbol}{a}_m{isomeric_state}")
-    } else {
-        format!("{symbol}{a}")
+            sets.iter().map(named).unzip()
+        };
+        let (independent, independent_interpolation) = yields(before);
+        let (cumulative, cumulative_interpolation) = yields(after);
+        Ok(FissionProductYields {
+            nuclide: nuclide.unwrap_or_default(),
+            energies: before.or(after).map(energies).unwrap_or_default(),
+            independent,
+            cumulative,
+            independent_interpolation,
+            cumulative_interpolation,
+        })
     }
 }
 
@@ -888,6 +618,18 @@ mod tests {
         Decay::from_material(&m).unwrap()
     }
 
+    /// A covariance record, with LS, LB and the number of energies in its header.
+    fn list(l1: i64, l2: i64, n2: i64, values: Vec<f64>) -> ListRecord {
+        let cont = crate::records::Cont {
+            l1,
+            l2,
+            n1: values.len() as i64,
+            n2,
+            ..Default::default()
+        };
+        ListRecord { cont, values }
+    }
+
     #[test]
     fn decodes_a_chain_of_decay_modes_from_one_number() {
         // RTYP packs the chain as the digits of a decimal.
@@ -895,12 +637,10 @@ mod tests {
         assert_eq!(decay_modes(4.0), ["alpha"]);
         assert_eq!(decay_modes(1.5), ["beta-", "n"]);
         assert_eq!(decay_modes(2.4), ["ec/beta+", "alpha"]);
-        // Stripping the zeros is what the format's encoding amounts to, and
-        // it leaves gamma (mode zero) unrepresentable.
+        assert_eq!(decay_modes(1.555), ["beta-", "n", "n", "n"]);
+        // MT=457 has no use for a zero, and a ten is one mode, not two digits.
         assert!(decay_modes(0.0).is_empty());
-        // A ten is two digits, not the tenth mode, which is what the Python
-        // reader makes of it too.
-        assert_eq!(decay_modes(10.0), ["beta-", "gamma"]);
+        assert_eq!(decay_modes(10.0), ["unknown"]);
     }
 
     #[test]
@@ -946,6 +686,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(he5.daughter(), None);
+
+        // Nobody knows what a decay of unknown origin leaves.
+        let unknown = DecayMode {
+            parent: "In116".to_string(),
+            modes: decay_modes(10.0),
+            ..Default::default()
+        };
+        assert_eq!(unknown.daughter(), None);
     }
 
     #[test]
@@ -972,10 +720,7 @@ mod tests {
             d.spectra.keys().copied().collect::<Vec<_>>(),
             ["beta-", "e-", "gamma", "xray"]
         );
-        let sum: f64 = ["light", "electromagnetic", "heavy"]
-            .iter()
-            .map(|k| d.average_energies[k].0)
-            .sum();
+        let sum: f64 = d.average_energies.iter().map(|e| e.unwrap().0).sum();
         assert_eq!(d.decay_energy().0, sum);
     }
 
@@ -994,18 +739,18 @@ mod tests {
         let (lambda, _) = d.decay_constant().unwrap();
         for source in photons {
             let spectrum = &d.spectra[source.radiation];
-            assert_eq!(source.normalization, spectrum.discrete_normalization);
+            assert_eq!(source.normalization, spectrum.fd);
             let Univariate::Discrete(lines) = &source.distribution else {
                 panic!("{} is lines", source.radiation);
             };
-            let norm = spectrum.discrete_normalization.0;
+            let norm = spectrum.fd.0;
             let sigmas = source.intensity_uncertainties.as_ref().unwrap();
             let energy_sigmas = source.energy_uncertainties.as_ref().unwrap();
-            for (i, line) in spectrum.discrete.iter().enumerate() {
-                assert_eq!(lines.x[i], line.energy.0);
-                assert_eq!(lines.p[i], lambda * norm * line.intensity.0);
-                assert_eq!(sigmas[i], lambda * norm * line.intensity.1);
-                assert_eq!(energy_sigmas[i], line.energy.1);
+            for (i, line) in spectrum.lines.iter().flatten().enumerate() {
+                assert_eq!(lines.x[i], line.er.0);
+                assert_eq!(lines.p[i], lambda * norm * line.ri.0);
+                assert_eq!(sigmas[i], lambda * norm * line.ri.1);
+                assert_eq!(energy_sigmas[i], line.er.1);
             }
             assert_eq!(source.covariance, None);
         }
@@ -1020,21 +765,9 @@ mod tests {
         const CF252: &[u8] = include_bytes!("../fixtures/dec-098_Cf_252.jeff40.endf.xz");
         let mut d = decay(CF252);
         let gamma = d.spectra.get_mut("gamma").unwrap();
-        assert_eq!(gamma.continuous_flag, ContinuousFlag::Both);
-        gamma.discrete_covariance = Some(DiscreteCovariance {
-            ls: 1,
-            lb: 5,
-            ne: 5,
-            nerp: 2,
-            ek: vec![1.0e5, 2.0e6],
-            fkk: vec![1.0e-4, 2.0e-5, 3.0e-4],
-        });
-        gamma.continuous_covariance = Some(ContinuousCovariance {
-            lb: 2,
-            ne: 2,
-            ek: vec![0.0, 1.0e7],
-            fk: vec![0.01, 0.0],
-        });
+        assert!(gamma.lines.is_some() && gamma.continuum.is_some());
+        gamma.lines_covariance = Some(list(1, 5, 2, vec![1.0e5, 2.0e6, 1.0e-4, 2.0e-5, 3.0e-4]));
+        gamma.continuum_covariance = Some(list(0, 2, 2, vec![0.0, 0.01, 1.0e7, 0.0]));
         let sources = d.spectrum_sources().unwrap();
         let find = |radiation: &str, tabular: bool| {
             sources
@@ -1064,10 +797,7 @@ mod tests {
                 values: vec![0.01, 0.0],
             })
         );
-        assert_eq!(
-            continuum.normalization,
-            d.spectra["gamma"].continuous_normalization
-        );
+        assert_eq!(continuum.normalization, d.spectra["gamma"].fc);
         assert_eq!(continuum.intensity_uncertainties, None);
         assert_eq!(find("xray", false).covariance, None);
     }
@@ -1079,19 +809,14 @@ mod tests {
         const CF252: &[u8] = include_bytes!("../fixtures/dec-098_Cf_252.jeff40.endf.xz");
         let mut d = decay(CF252);
         let gamma = d.spectra.get_mut("gamma").unwrap();
-        gamma.continuous_flag = ContinuousFlag::Continuous;
-        gamma.discrete_covariance = Some(DiscreteCovariance {
-            ls: 0,
-            lb: 5,
-            ne: 2,
-            nerp: 2,
-            ek: vec![1.0e5, 2.0e6],
-            fkk: vec![1.0e-4],
-        });
-        assert!(matches!(
-            d.spectrum_sources(),
-            Err(Error::Unsupported { what }) if what.contains("no lines")
-        ));
+        gamma.lines_covariance = Some(list(0, 5, 2, vec![1.0e5, 2.0e6, 1.0e-4]));
+        for lines in [None, Some(Vec::new())] {
+            d.spectra.get_mut("gamma").unwrap().lines = lines;
+            assert!(matches!(
+                d.spectrum_sources(),
+                Err(Error::Unsupported { what }) if what.contains("no lines")
+            ));
+        }
     }
 
     /// Only the two lists are kept, so a LIST header they do not rebuild
@@ -1101,16 +826,8 @@ mod tests {
         const CF252: &[u8] = include_bytes!("../fixtures/dec-098_Cf_252.jeff40.endf.xz");
         let mut d = decay(CF252);
         let gamma = d.spectra.get_mut("gamma").unwrap();
-        // NERP=4 on a LIST of NT=3: the reader takes all three values as
-        // energies and leaves no matrix.
-        gamma.discrete_covariance = Some(DiscreteCovariance {
-            ls: 1,
-            lb: 5,
-            ne: 3,
-            nerp: 4,
-            ek: vec![1.0e5, 2.0e6, 3.0e6],
-            fkk: vec![],
-        });
+        // Four energies in a LIST of three numbers.
+        gamma.lines_covariance = Some(list(1, 5, 4, vec![1.0e5, 2.0e6, 3.0e6]));
         assert!(matches!(
             d.spectrum_sources(),
             Err(Error::Unsupported { what }) if what.contains("lines covariance whose LIST header")
@@ -1120,15 +837,14 @@ mod tests {
     #[test]
     fn a_continuum_covariance_whose_header_disagrees_is_refused() {
         const CF252: &[u8] = include_bytes!("../fixtures/dec-098_Cf_252.jeff40.endf.xz");
-        // An odd NPL leaves the last Ek without an Fk; a wrong NE is refused
-        // even when the pairs are whole.
-        for (ne, ek, fk) in [
-            (2, vec![0.0, 1.0e7], vec![0.01]),
-            (3, vec![0.0, 1.0e7], vec![0.01, 0.0]),
+        // The last Ek without an Fk, and then whole pairs but the wrong number.
+        for (pairs, values) in [
+            (2, vec![0.0, 0.01, 1.0e7]),
+            (3, vec![0.0, 0.01, 1.0e7, 0.0]),
         ] {
             let mut d = decay(CF252);
-            d.spectra.get_mut("gamma").unwrap().continuous_covariance =
-                Some(ContinuousCovariance { lb: 2, ne, ek, fk });
+            d.spectra.get_mut("gamma").unwrap().continuum_covariance =
+                Some(list(0, 2, pairs, values));
             assert!(matches!(
                 d.spectrum_sources(),
                 Err(Error::Unsupported { what })
@@ -1147,8 +863,6 @@ mod tests {
         assert_eq!(d.modes[0].daughter().as_deref(), Some("In116_m1"));
     }
 
-    /// A half-life of zero means "not evaluated", so there is no decay
-    /// constant and no source rates that scale with one.
     #[test]
     fn the_total_is_the_quadrature_of_the_components_it_reports() {
         // The split and the total must be the same fact, or a consumer that
@@ -1156,7 +870,7 @@ mod tests {
         // both look right. Reading them from one list is what guarantees it.
         let d = decay(IN116M1);
         let (total, sigma) = d.decay_energy();
-        let parts = d.decay_energy_components();
+        let parts = d.average_energies;
 
         let summed: f64 = parts.iter().map(|p| p.map_or(0.0, |(v, _)| v)).sum();
         let quadrature: f64 = parts
@@ -1166,18 +880,6 @@ mod tests {
             .sqrt();
         assert!((total - summed).abs() <= 1e-9 * total.abs().max(1.0));
         assert!((sigma - quadrature).abs() <= 1e-9 * sigma.abs().max(1.0));
-
-        // And they are the three recoverable ones by name, not the first three
-        // of whatever order the map happens to iterate in. This is the guard
-        // against the real hazard: AVERAGE_ENERGY_NAMES has seventeen entries
-        // and the last fourteen decompose the first three, so a consumer that
-        // sums the table rather than these names roughly doubles the heat.
-        // (In116_m1 writes only the short form, so here the two happen to be
-        // equal -- an evaluation writing the long form is where it would bite.)
-        assert_eq!(parts.len(), DECAY_HEAT_ENERGY_NAMES.len());
-        for (part, name) in parts.iter().zip(DECAY_HEAT_ENERGY_NAMES) {
-            assert_eq!(*part, d.average_energies.get(name).copied(), "{name}");
-        }
     }
 
     /// Xe136's zero half-life is the one thing wrong with its record, and an
@@ -1241,6 +943,8 @@ mod tests {
         }
     }
 
+    /// A half-life of zero means "not evaluated", so there is no decay
+    /// constant and no source rates that scale with one.
     #[test]
     fn a_zero_half_life_has_no_decay_constant() {
         const XE136: &[u8] = include_bytes!("../fixtures/dec-054_Xe_136.endf.xz");
@@ -1312,8 +1016,9 @@ mod tests {
         let d = Decay::from_material(&m).unwrap();
         assert!(d.mean_energy_placeholder);
         assert!(d.spectra.is_empty());
-        let (light, _) = d.average_energies["light"];
-        let (em, _) = d.average_energies["electromagnetic"];
+        let [Some((light, _)), Some((em, _)), _] = d.average_energies else {
+            panic!("{:?}", d.average_energies);
+        };
         assert_eq!(light, em);
         // 2451.824 keV of Q, a third each way, and the sum is what a heat
         // calculation would otherwise take at face value.
@@ -1345,8 +1050,9 @@ mod tests {
         const SN117M1: &[u8] = include_bytes!("../fixtures/dec-050_Sn_117m1.endf.xz");
         let m = Material::from_str(&crate::testdata::text(SN117M1)).unwrap();
         let d = Decay::from_material(&m).unwrap();
-        let (light, _) = d.average_energies["light"];
-        let (em, _) = d.average_energies["electromagnetic"];
+        let [Some((light, _)), Some((em, _)), _] = d.average_energies else {
+            panic!("{:?}", d.average_energies);
+        };
         assert!((light - em).abs() < 1.0e-3 * light, "{light} vs {em}");
         assert!(!d.spectra.is_empty());
         assert!(!d.mean_energy_placeholder);
@@ -1358,14 +1064,11 @@ mod tests {
     fn the_placeholder_rule_needs_equal_energies_and_a_reason() {
         let decay = |light: f64, em: f64, spectra: bool, modes: Vec<(&'static str, f64, f64)>| {
             let mut d = Decay {
-                average_energies: BTreeMap::from([
-                    ("light", (light, 0.0)),
-                    ("electromagnetic", (em, 0.0)),
-                ]),
+                average_energies: [Some((light, 0.0)), Some((em, 0.0)), None],
                 ..Default::default()
             };
             if spectra {
-                d.spectra.insert("gamma", DecaySpectrum::default());
+                d.spectra.insert("gamma", Spectrum::default());
             }
             for (mode, q, br) in modes {
                 d.modes.push(DecayMode {
@@ -1413,5 +1116,23 @@ mod tests {
         // Nothing stated.
         assert!(!decay(0.0, 0.0, false, vec![]).placeholder_mean_energies());
         assert!(!Decay::default().placeholder_mean_energies());
+    }
+
+    /// -1 is the format's way to say that an average energy is not known.
+    #[test]
+    fn an_unknown_average_energy_is_not_minus_one_ev() {
+        let text = crate::testdata::text(IN116M1);
+        let mut m = Material::from_str(&text).unwrap();
+        let Some(crate::Section::Mf8Mt457(section)) = m.section_data.get_mut(&(8, 457)) else {
+            panic!("a decay section");
+        };
+        section.ex[2] = (-1.0, 0.0);
+        let d = Decay::from_material(&m).unwrap();
+        assert_eq!(d.average_energies[2], None);
+        let (light, em) = (
+            d.average_energies[0].unwrap(),
+            d.average_energies[1].unwrap(),
+        );
+        assert_eq!(d.decay_energy().0, light.0 + em.0);
     }
 }

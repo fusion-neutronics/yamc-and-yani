@@ -506,7 +506,7 @@ fn parse_section(mf: i32, mt: i32, text: &str) -> Result<Section> {
         (8, 454) | (8, 459) => Section::Mf8Mt454(Box::new(mf::mf8::parse_mf8_mt454(&mut r)?)),
         (8, 457) => Section::Mf8Mt457(Box::new(mf::mf8::parse_mf8_mt457(&mut r)?)),
         (8, _) => Section::Mf8(Box::new(mf::mf8::parse_mf8(&mut r)?)),
-        (9, _) | (10, _) => Section::Mf9Mf10(Box::new(mf::mf8::parse_mf9_mf10(&mut r, mf as i64)?)),
+        (9, _) | (10, _) => Section::Mf9Mf10(Box::new(mf::mf8::parse_mf9_mf10(&mut r)?)),
         (12, _) => Section::Mf12(Box::new(mf::photon::parse_mf12(&mut r)?)),
         (13, _) => Section::Mf13(Box::new(mf::photon::parse_mf13(&mut r)?)),
         (14, _) => Section::Mf14(Box::new(mf::photon::parse_mf14(&mut r)?)),

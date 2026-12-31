@@ -855,15 +855,16 @@ fn dump_univariate(d: &mut Dump, p: &str, u: &Univariate) {
             d.text(format!("{p}/kind"), "discrete");
             d.floats(format!("{p}/x"), t.x.clone());
             d.floats(format!("{p}/p"), t.p.clone());
-            d.floats(format!("{p}/cdf"), t.cdf());
             &t.c
         }
         Univariate::Tabular(t) => {
             d.text(format!("{p}/kind"), "tabular");
-            d.text(format!("{p}/interpolation"), t.interpolation.name());
+            d.int(
+                format!("{p}/interpolation"),
+                t.interpolation.endf_code().into(),
+            );
             d.floats(format!("{p}/x"), t.x.clone());
             d.floats(format!("{p}/p"), t.p.clone());
-            d.floats(format!("{p}/cdf"), t.cdf());
             &t.c
         }
         Univariate::Uniform(t) => {
@@ -1253,8 +1254,11 @@ fn dump_decay_section(d: &mut Dump, path: &str, decay: &endf::Decay) {
         );
     }
     d.floats(format!("{path}/decay_energy"), pair(decay.decay_energy()));
-    for (key, value) in &decay.average_energies {
-        d.floats(format!("{path}/average_energies/{key}"), pair(*value));
+    let kinds = ["light", "electromagnetic", "heavy"];
+    for (key, value) in kinds.iter().zip(decay.average_energies) {
+        if let Some(value) = value {
+            d.floats(format!("{path}/average_energies/{key}"), pair(value));
+        }
     }
 
     for (i, mode) in decay.modes.iter().enumerate() {
@@ -1266,52 +1270,9 @@ fn dump_decay_section(d: &mut Dump, path: &str, decay: &endf::Decay) {
         d.floats(format!("{mp}/branching_ratio"), pair(mode.branching_ratio));
     }
 
-    for (radiation, spectrum) in &decay.spectra {
-        let sp = format!("{path}/spectra/{radiation}");
-        d.text(
-            format!("{sp}/continuous_flag"),
-            spectrum.continuous_flag.name(),
-        );
-        d.floats(
-            format!("{sp}/discrete_normalization"),
-            pair(spectrum.discrete_normalization),
-        );
-        d.floats(
-            format!("{sp}/energy_average"),
-            pair(spectrum.energy_average),
-        );
-        d.floats(
-            format!("{sp}/continuous_normalization"),
-            pair(spectrum.continuous_normalization),
-        );
-        for (j, line) in spectrum.discrete.iter().enumerate() {
-            let lp = format!("{sp}/discrete/{j}");
-            d.floats(format!("{lp}/energy"), pair(line.energy));
-            d.text(format!("{lp}/from_mode"), &line.from_mode.join(","));
-            if let Some(kind) = line.transition_type {
-                d.text(format!("{lp}/type"), kind);
-            }
-            d.floats(format!("{lp}/intensity"), pair(line.intensity));
-            for (key, value) in [
-                ("positron_intensity", line.positron_intensity),
-                ("internal_pair", line.internal_pair),
-                ("total_internal_conversion", line.total_internal_conversion),
-                ("k_shell_conversion", line.k_shell_conversion),
-                ("l_shell_conversion", line.l_shell_conversion),
-            ] {
-                if let Some(value) = value {
-                    d.floats(format!("{lp}/{key}"), pair(value));
-                }
-            }
-        }
-        if let Some(continuous) = &spectrum.continuous {
-            d.text(
-                format!("{sp}/continuous_from_mode"),
-                &spectrum.continuous_from_mode.join(","),
-            );
-            d.tab1(&format!("{sp}/continuous"), continuous);
-        }
-    }
+    // The spectra are the section's own, dumped with it.
+    let radiations: Vec<&str> = decay.spectra.keys().copied().collect();
+    d.text(format!("{path}/radiations"), &radiations.join(","));
 }
 
 fn dump_incident_neutron_endf(d: &mut Dump, path: &str, material: &Material) {
@@ -1886,7 +1847,11 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
         Section::Mf8(s) => {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
-            for (key, value) in [("LIS", s.lis), ("LISO", s.liso), ("NS", s.ns), ("NO", s.no)] {
+            for (key, value) in [
+                ("LIS", s.lis),
+                ("LISO", s.liso),
+                ("NS", s.subsections.len() as i64),
+            ] {
                 d.int(format!("{path}/{key}"), value);
             }
             for (i, sub) in s.subsections.iter().enumerate() {
@@ -1895,17 +1860,10 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
                 d.float(format!("{sp}/ELFS"), sub.elfs);
                 d.int(format!("{sp}/LMF"), sub.lmf);
                 d.int(format!("{sp}/LFS"), sub.lfs);
-                if let Some(nd) = sub.nd {
-                    d.int(format!("{sp}/ND"), nd);
-                    for (key, values) in [
-                        ("HL", &sub.hl),
-                        ("RTYP", &sub.rtyp),
-                        ("ZAN", &sub.zan),
-                        ("BR", &sub.br),
-                        ("END", &sub.end),
-                        ("CT", &sub.ct),
-                    ] {
-                        d.floats(format!("{sp}/{key}"), values.clone());
+                if let Some(decays) = &sub.decays {
+                    d.int(format!("{sp}/ND"), decays.len() as i64);
+                    for (i, key) in ["HL", "RTYP", "ZAN", "BR", "END", "CT"].iter().enumerate() {
+                        d.floats(format!("{sp}/{key}"), decays.iter().map(|v| v[i]).collect());
                     }
                 }
             }
@@ -1914,17 +1872,17 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
         Section::Mf8Mt454(s) => {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/LE"), s.le);
-            for (i, y) in s.yields.iter().enumerate() {
+            for (i, y) in s.sets.iter().enumerate() {
                 let yp = format!("{path}/yields/{i}");
                 d.float(format!("{yp}/E"), y.energy);
-                d.int(format!("{yp}/NN"), y.nn);
-                d.int(format!("{yp}/NFP"), y.nfp);
-                d.int(format!("{yp}/LE_or_I"), y.le_or_interpolation);
+                d.int(format!("{yp}/NFP"), y.products.len() as i64);
+                if let Some(law) = y.interpolation {
+                    d.int(format!("{yp}/I"), law);
+                }
                 for (j, p) in y.products.iter().enumerate() {
                     let pp = format!("{yp}/products/{j}");
-                    d.float(format!("{pp}/ZAFP"), p.zafp);
-                    d.float(format!("{pp}/FPS"), p.fps);
+                    d.float(format!("{pp}/ZAFP"), p.zafp as f64);
+                    d.float(format!("{pp}/FPS"), p.fps as f64);
                     d.floats(format!("{pp}/Y"), vec![p.y.0, p.y.1]);
                 }
             }
@@ -1936,75 +1894,75 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             for (key, value) in [
                 ("LIS", s.lis),
                 ("LISO", s.liso),
-                ("NST", s.nst),
-                ("NSP", s.nsp),
+                ("NST", i64::from(s.stable)),
+                ("NSP", s.spectra.len() as i64),
             ] {
                 d.int(format!("{path}/{key}"), value);
             }
             d.float(format!("{path}/SPI"), s.spi);
             d.float(format!("{path}/PAR"), s.par);
-            if s.nst == 1 {
+            if s.stable {
                 return;
             }
             if let Some(hl) = s.half_life {
                 d.floats(format!("{path}/T1_2"), vec![hl.0, hl.1]);
             }
-            d.int(format!("{path}/NC"), s.nc);
+            d.int(format!("{path}/NC"), s.ex.len() as i64);
             d.floats(
                 format!("{path}/Ex"),
                 s.ex.iter().flat_map(|&(a, b)| [a, b]).collect(),
             );
-            d.int(format!("{path}/NDK"), s.ndk);
+            d.int(format!("{path}/NDK"), s.modes.len() as i64);
             for (i, m) in s.modes.iter().enumerate() {
                 let mp = format!("{path}/modes/{i}");
                 d.float(format!("{mp}/RTYP"), m.rtyp);
-                d.float(format!("{mp}/RFS"), m.rfs);
+                d.float(format!("{mp}/RFS"), m.rfs as f64);
                 d.floats(format!("{mp}/Q"), vec![m.q.0, m.q.1]);
                 d.floats(format!("{mp}/BR"), vec![m.br.0, m.br.1]);
             }
             for (i, sp_) in s.spectra.iter().enumerate() {
                 let sp = format!("{path}/spectra/{i}");
-                d.float(format!("{sp}/STYP"), sp_.styp);
-                d.int(format!("{sp}/LCON"), sp_.lcon);
-                d.int(format!("{sp}/LCOV"), sp_.lcov);
-                d.int(format!("{sp}/NER"), sp_.ner);
+                d.float(format!("{sp}/STYP"), sp_.styp as f64);
+                let lcon = match (&sp_.lines, &sp_.continuum) {
+                    (Some(_), None) => 0,
+                    (None, _) => 1,
+                    (Some(_), Some(_)) => 2,
+                };
+                d.int(format!("{sp}/LCON"), lcon);
+                let lcov = i64::from(sp_.continuum_covariance.is_some())
+                    + 2 * i64::from(sp_.lines_covariance.is_some());
+                d.int(format!("{sp}/LCOV"), lcov);
+                let lines = sp_.lines.as_deref().unwrap_or_default();
+                d.int(format!("{sp}/NER"), lines.len() as i64);
                 d.floats(format!("{sp}/FD"), vec![sp_.fd.0, sp_.fd.1]);
                 d.floats(format!("{sp}/ER_AV"), vec![sp_.er_av.0, sp_.er_av.1]);
                 d.floats(format!("{sp}/FC"), vec![sp_.fc.0, sp_.fc.1]);
-                for (j, r) in sp_.discrete.iter().enumerate() {
+                for (j, r) in lines.iter().enumerate() {
                     let rp = format!("{sp}/discrete/{j}");
                     d.floats(format!("{rp}/ER"), vec![r.er.0, r.er.1]);
                     d.float(format!("{rp}/RTYP"), r.rtyp);
-                    d.float(format!("{rp}/TYPE"), r.type_);
+                    d.float(format!("{rp}/TYPE"), r.transition);
                     d.floats(format!("{rp}/RI"), vec![r.ri.0, r.ri.1]);
-                    for (key, value) in [
-                        ("RIS", r.ris),
-                        ("RICC", r.ricc),
-                        ("RICK", r.rick),
-                        ("RICL", r.ricl),
-                    ] {
-                        if let Some(v) = value {
+                    // Only gamma rays and positrons have an RIS.
+                    let ris = r.ris.filter(|_| sp_.styp == 0 || sp_.styp == 2);
+                    let [all, k, l] = r.conversion;
+                    for (key, v) in [("RIS", ris), ("RICC", all), ("RICK", k), ("RICL", l)] {
+                        if let Some(v) = v {
                             d.floats(format!("{rp}/{key}"), vec![v.0, v.1]);
                         }
                     }
                 }
-                if let Some(c) = &sp_.continuous {
+                if let Some(c) = &sp_.continuum {
                     d.float(format!("{sp}/continuous/RTYP"), c.rtyp);
                     d.tab1(&format!("{sp}/continuous/RP"), &c.rp);
                 }
-                if let Some(c) = &sp_.continuous_covariance {
-                    d.int(format!("{sp}/cont_cov/LB"), c.lb);
-                    d.int(format!("{sp}/cont_cov/NE"), c.ne);
-                    d.floats(format!("{sp}/cont_cov/Ek"), c.ek.clone());
-                    d.floats(format!("{sp}/cont_cov/Fk"), c.fk.clone());
-                }
-                if let Some(c) = &sp_.discrete_covariance {
-                    d.int(format!("{sp}/disc_cov/LS"), c.ls);
-                    d.int(format!("{sp}/disc_cov/LB"), c.lb);
-                    d.int(format!("{sp}/disc_cov/NE"), c.ne);
-                    d.int(format!("{sp}/disc_cov/NERP"), c.nerp);
-                    d.floats(format!("{sp}/disc_cov/Ek"), c.ek.clone());
-                    d.floats(format!("{sp}/disc_cov/Fkk"), c.fkk.clone());
+                for (key, list) in [
+                    ("cont_cov", &sp_.continuum_covariance),
+                    ("disc_cov", &sp_.lines_covariance),
+                ] {
+                    if let Some(list) = list {
+                        d.floats(format!("{sp}/{key}"), list.values.clone());
+                    }
                 }
             }
         }
@@ -2013,7 +1971,7 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
             d.int(format!("{path}/LIS"), s.lis);
-            d.int(format!("{path}/NS"), s.ns);
+            d.int(format!("{path}/NS"), s.levels.len() as i64);
             for (i, level) in s.levels.iter().enumerate() {
                 let lp = format!("{path}/levels/{i}");
                 d.float(format!("{lp}/QM"), level.qm);

@@ -182,10 +182,7 @@ fn placeholder_decay_energies_are_labelled_and_fillable() {
         sn111.decay_energy_uncertainty,
         Some(candidate.decay_energy().1)
     );
-    assert_eq!(
-        sn111.decay_energy_components,
-        candidate.decay_energy_components()
-    );
+    assert_eq!(sn111.decay_energy_components, candidate.average_energies);
 
     // Filling again finds nothing left to fill, and an evaluated record is
     // never touched.

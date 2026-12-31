@@ -1,461 +1,334 @@
-//! MF=8, radioactive decay, fission product yields and nuclide production.
-//!
-//! These are what a transmutation network is built from: MT=457 gives decay
-//! modes and spectra, MT=454/459 the fission yields, and the general MF=8
-//! sections the radioactive products of a reaction.
+//! MF=8, what fission and decay leave behind, and the production of isomers in
+//! MF=9 and MF=10. The layouts are those of ENDF-102 chapters 8 to 10, whose
+//! names the fields keep.
 
 use crate::error::Result;
 use crate::function::Tabulated1D;
-use crate::records::Reader;
+use crate::records::{ListRecord, Reader};
 
-/// A value with its uncertainty, as MF=8 stores most quantities.
+/// A value and its uncertainty of one standard deviation.
 pub type WithUncertainty = (f64, f64);
 
-/// MF=8 for a reaction: the radioactive nuclides it produces.
+/// The rows of `N` numbers a LIST record is made of. A last row that the record
+/// cuts short is completed with zeros, which is what a blank field means.
+fn rows<const N: usize>(values: &[f64]) -> Vec<[f64; N]> {
+    let row = |short: &[f64]| std::array::from_fn(|i| short.get(i).copied().unwrap_or(0.0));
+    values.chunks(N).map(row).collect()
+}
+
+/// The first `count` rows. A file with fewer has zeros for the rest.
+fn counted<const N: usize>(values: &[f64], count: i64) -> Vec<[f64; N]> {
+    let mut rows = rows(values);
+    rows.resize(count.max(0) as usize, [0.0; N]);
+    rows
+}
+
+/// The radioactive nuclides a reaction makes (section 8.2).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf8 {
     pub za: i64,
     pub awr: f64,
     pub lis: i64,
     pub liso: i64,
-    pub ns: i64,
-    /// 0 when the decay chain is given here, 1 when it is in MT=457.
-    pub no: i64,
     pub subsections: Vec<ProductionSubsection>,
 }
 
-/// One radioactive product of the reaction.
+/// One state of one nuclide that a reaction makes.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProductionSubsection {
     pub zap: f64,
+    /// How far the state is above the ground state, in eV.
     pub elfs: f64,
-    /// Which file the production cross section is in.
+    /// The file that says how much of it is made: 3, 6, 9 or 10.
     pub lmf: i64,
     pub lfs: i64,
-    /// Number of decay chain entries. `None` when NO=1 and the chain is
-    /// elsewhere.
-    pub nd: Option<i64>,
-    pub hl: Vec<f64>,
-    pub rtyp: Vec<f64>,
-    pub zan: Vec<f64>,
-    pub br: Vec<f64>,
-    pub end: Vec<f64>,
-    pub ct: Vec<f64>,
+    /// HL, RTYP, ZAN, BR, END and CT of each decay on the way to a stable nuclide.
+    /// `None` where the file leaves them to MT=457 of the decay data (NO=1).
+    pub decays: Option<Vec<[f64; 6]>>,
 }
 
-/// MF=8 MT=454 or MT=459: fission product yields, independent or cumulative.
+/// Read what a reaction makes.
+pub fn parse_mf8(reader: &mut Reader) -> Result<Mf8> {
+    let head = reader.head_record()?;
+    let subsection = |_| {
+        // Without the decays the record is a CONT, which is a LIST of nothing.
+        let list = reader.list_record()?;
+        Ok(ProductionSubsection {
+            zap: list.cont.c1,
+            elfs: list.cont.c2,
+            lmf: list.cont.l1,
+            lfs: list.cont.l2,
+            decays: (head.n2 == 0).then(|| rows(&list.values)),
+        })
+    };
+    Ok(Mf8 {
+        za: head.za,
+        awr: head.awr,
+        lis: head.l1,
+        liso: head.l2,
+        subsections: (0..head.n1).map(subsection).collect::<Result<_>>()?,
+    })
+}
+
+/// The yields of the products of fission, before their decay (MT=454) or after it
+/// (MT=459), from section 8.3.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf8Mt454 {
     pub za: i64,
     pub awr: f64,
-    /// One less than the number of incident energies.
-    pub le: i64,
-    pub yields: Vec<FissionYields>,
+    pub sets: Vec<YieldSet>,
 }
 
-/// The yields at one incident energy.
+/// The yields at one energy.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct FissionYields {
+pub struct YieldSet {
     pub energy: f64,
-    pub nn: i64,
-    pub nfp: i64,
-    /// LE for the first energy (the HEAD holds LE+1), the interpolation
-    /// scheme from the previous energy (I) for the rest. The format overloads
-    /// the same field.
-    pub le_or_interpolation: i64,
+    /// How to interpolate from the energy before. The first set has none, and the
+    /// file has the number of sets after it (LE) in the same place.
+    pub interpolation: Option<i64>,
     pub products: Vec<FissionProduct>,
 }
 
-/// One fission product and its yield.
+/// The yield of one state of one nuclide.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FissionProduct {
-    pub zafp: f64,
-    /// Isomeric state of the product.
-    pub fps: f64,
+    pub zafp: i64,
+    /// Which isomer it is, 0 for the ground state.
+    pub fps: i64,
     pub y: WithUncertainty,
 }
 
-/// MF=8 MT=457: radioactive decay data.
+/// Read the yields of the products of fission.
+pub fn parse_mf8_mt454(reader: &mut Reader) -> Result<Mf8Mt454> {
+    let head = reader.head_record()?;
+    let set = |i| {
+        let list = reader.list_record()?;
+        let product = |[zafp, fps, y, dy]: [f64; 4]| FissionProduct {
+            zafp: zafp as i64,
+            fps: fps as i64,
+            y: (y, dy),
+        };
+        let products = counted(&list.values, list.cont.n2);
+        Ok(YieldSet {
+            energy: list.cont.c1,
+            interpolation: (i > 0).then_some(list.cont.l1),
+            products: products.into_iter().map(product).collect(),
+        })
+    };
+    Ok(Mf8Mt454 {
+        za: head.za,
+        awr: head.awr,
+        sets: (0..head.l1).map(set).collect::<Result<_>>()?,
+    })
+}
+
+/// The decay of one state of one nuclide (section 8.4).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf8Mt457 {
     pub za: i64,
     pub awr: f64,
     pub lis: i64,
     pub liso: i64,
-    /// 1 when the nuclide is stable, in which case only the spin and parity
-    /// follow.
-    pub nst: i64,
-    pub nsp: i64,
+    pub stable: bool,
     pub spi: f64,
     pub par: f64,
-    /// Half-life in seconds. `None` for a stable nuclide.
+    /// In seconds. `None` for a stable nuclide.
     pub half_life: Option<WithUncertainty>,
-    pub nc: i64,
-    /// Average decay energies by radiation type.
+    /// The average energy of each kind of radiation, in the order of section 8.4.2:
+    /// three kinds, or those three and the fourteen they are made of.
     pub ex: Vec<WithUncertainty>,
-    pub ndk: i64,
-    pub modes: Vec<DecayMode>,
+    pub modes: Vec<Mode>,
     pub spectra: Vec<Spectrum>,
 }
 
-/// One decay mode and its branching ratio.
+/// One way a nuclide decays.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct DecayMode {
-    /// Decay type: 1 beta-, 2 beta+/EC, 3 IT, 4 alpha, and so on. A value like
-    /// 1.5 means a chain of two modes.
+pub struct Mode {
     pub rtyp: f64,
-    /// Isomeric state of the daughter.
-    pub rfs: f64,
+    /// Which isomer is left, 0 for the ground state.
+    pub rfs: i64,
     pub q: WithUncertainty,
     pub br: WithUncertainty,
 }
 
-/// The spectrum of one radiation type emitted in decay.
+/// The energies of one kind of radiation: lines, a continuum or both.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Spectrum {
-    /// Radiation type: 0 gamma, 1 beta-, 2 beta+, 4 alpha, and so on. Stored
-    /// as written, a float, because the format puts it in a C field.
-    pub styp: f64,
-    /// 0 discrete only, 1 continuous only, 2 both.
-    pub lcon: i64,
-    pub lcov: i64,
-    pub ner: i64,
-    /// Discrete normalisation factor.
+    pub styp: i64,
+    /// What the intensities of the lines are multiplied by.
     pub fd: WithUncertainty,
-    /// Average decay energy of this radiation type.
     pub er_av: WithUncertainty,
-    /// Continuum normalisation factor.
+    /// What the continuum is multiplied by.
     pub fc: WithUncertainty,
-    pub discrete: Vec<DiscreteRadiation>,
-    pub continuous: Option<ContinuousSpectrum>,
-    pub continuous_covariance: Option<ContinuousCovariance>,
-    pub discrete_covariance: Option<DiscreteCovariance>,
+    /// `None` where the file has only a continuum (LCON=1).
+    pub lines: Option<Vec<Line>>,
+    /// `None` where the file has only lines (LCON=0).
+    pub continuum: Option<Continuum>,
+    /// The covariance of the continuum, as the file has it (LCOV=1 or 3).
+    pub continuum_covariance: Option<ListRecord>,
+    /// The covariance of the lines, as the file has it (LCOV=2 or 3).
+    pub lines_covariance: Option<ListRecord>,
 }
 
-/// One discrete line.
+/// Radiation of one energy.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct DiscreteRadiation {
+pub struct Line {
     pub er: WithUncertainty,
+    /// The decay it comes from.
     pub rtyp: f64,
-    pub type_: f64,
-    /// Intensity.
+    /// 1 for an allowed transition, 2 for a first forbidden one and so on, 0 where
+    /// the file does not say.
+    pub transition: f64,
     pub ri: WithUncertainty,
-    /// Internal pair formation coefficient, for STYP 0 and 2.
+    /// The internal pair formation coefficient of a gamma ray, or the intensity of
+    /// the positrons.
     pub ris: Option<WithUncertainty>,
-    /// Total internal conversion coefficient, STYP 0 only.
-    pub ricc: Option<WithUncertainty>,
-    /// K-shell internal conversion coefficient.
-    pub rick: Option<WithUncertainty>,
-    /// L-shell internal conversion coefficient.
-    pub ricl: Option<WithUncertainty>,
+    /// The internal conversion coefficients: total, K shell and L shell.
+    ///
+    /// Each of these is `None` where the record ends before it, which is not the
+    /// same as zero. One spectrum can have records of different lengths.
+    pub conversion: [Option<WithUncertainty>; 3],
 }
 
-/// A continuous spectrum.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ContinuousSpectrum {
+/// Radiation of every energy, as a probability per eV.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Continuum {
     pub rtyp: f64,
     pub rp: Tabulated1D,
 }
 
-/// Covariance of a continuous spectrum.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ContinuousCovariance {
-    pub lb: i64,
-    /// NE, the number of (Ek, Fk) pairs the LIST header states.
-    pub ne: i64,
-    pub ek: Vec<f64>,
-    pub fk: Vec<f64>,
-}
-
-/// Covariance of the discrete lines.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DiscreteCovariance {
-    pub ls: i64,
-    pub lb: i64,
-    pub ne: i64,
-    pub nerp: i64,
-    pub ek: Vec<f64>,
-    /// Packed upper-triangular covariance; the format's packing order is not
-    /// unpacked here.
-    pub fkk: Vec<f64>,
-}
-
-fn pair(values: &[f64], i: usize) -> WithUncertainty {
-    (
-        values.get(i).copied().unwrap_or(0.0),
-        values.get(i + 1).copied().unwrap_or(0.0),
-    )
-}
-
-/// The same, but `None` when the record is too short to hold the pair.
-///
-/// MF=8 MT=457 discrete records are written with NT = 6 or NT = 12 depending
-/// on whether the internal conversion coefficients were evaluated, and the two
-/// lengths appear within a single spectrum. A missing coefficient is therefore
-/// kept distinct from a zero.
-fn opt_pair(values: &[f64], i: usize) -> Option<WithUncertainty> {
-    (values.len() >= i + 2).then(|| pair(values, i))
-}
-
-fn column(values: &[f64], offset: usize, stride: usize) -> Vec<f64> {
-    values
-        .iter()
-        .skip(offset)
-        .step_by(stride)
-        .copied()
-        .collect()
-}
-
-/// Parse a general MF=8 section.
-pub fn parse_mf8(reader: &mut Reader) -> Result<Mf8> {
-    let head = reader.head_record()?;
-    let no = head.n2;
-    let mut data = Mf8 {
-        za: head.za,
-        awr: head.awr,
-        lis: head.l1,
-        liso: head.l2,
-        ns: head.n1,
-        no,
-        subsections: Vec::new(),
-    };
-
-    for _ in 0..data.ns.max(0) {
-        let sub = if no == 0 {
-            let list = reader.list_record()?;
-            let v = &list.values;
-            ProductionSubsection {
-                zap: list.cont.c1,
-                elfs: list.cont.c2,
-                lmf: list.cont.l1,
-                lfs: list.cont.l2,
-                nd: Some((v.len() / 6) as i64),
-                hl: column(v, 0, 6),
-                rtyp: column(v, 1, 6),
-                zan: column(v, 2, 6),
-                br: column(v, 3, 6),
-                end: column(v, 4, 6),
-                ct: column(v, 5, 6),
-            }
-        } else {
-            let c = reader.cont_record()?;
-            ProductionSubsection {
-                zap: c.c1,
-                elfs: c.c2,
-                lmf: c.l1,
-                lfs: c.l2,
-                ..Default::default()
-            }
-        };
-        data.subsections.push(sub);
-    }
-
-    Ok(data)
-}
-
-/// Parse MF=8 MT=454 or MT=459.
-pub fn parse_mf8_mt454(reader: &mut Reader) -> Result<Mf8Mt454> {
-    let head = reader.head_record()?;
-    let le = head.l1 - 1;
-    let mut data = Mf8Mt454 {
-        za: head.za,
-        awr: head.awr,
-        le,
-        yields: Vec::new(),
-    };
-
-    for _ in 0..(le + 1).max(0) {
-        let list = reader.list_record()?;
-        let v = &list.values;
-        let nfp = list.cont.n2;
-        let mut set = FissionYields {
-            energy: list.cont.c1,
-            nn: list.cont.n1,
-            nfp,
-            le_or_interpolation: list.cont.l1,
-            products: Vec::with_capacity(nfp.max(0) as usize),
-        };
-        for j in 0..nfp.max(0) as usize {
-            set.products.push(FissionProduct {
-                zafp: v.get(4 * j).copied().unwrap_or(0.0),
-                fps: v.get(4 * j + 1).copied().unwrap_or(0.0),
-                y: pair(v, 4 * j + 2),
-            });
-        }
-        data.yields.push(set);
-    }
-
-    Ok(data)
-}
-
-/// Parse MF=8 MT=457.
+/// Read the decay of a nuclide.
 pub fn parse_mf8_mt457(reader: &mut Reader) -> Result<Mf8Mt457> {
     let head = reader.head_record()?;
-    let mut data = Mf8Mt457 {
+    let stable = head.n1 == 1;
+    let averages = reader.list_record()?;
+    let modes = reader.list_record()?;
+    let mut decay = Mf8Mt457 {
         za: head.za,
         awr: head.awr,
         lis: head.l1,
         liso: head.l2,
-        nst: head.n1,
-        nsp: head.n2,
+        stable,
+        spi: modes.cont.c1,
+        par: modes.cont.c2,
         ..Default::default()
     };
-
-    // A stable nuclide carries only its spin and parity.
-    if data.nst == 1 {
-        reader.list_record()?;
-        let list = reader.list_record()?;
-        data.spi = list.cont.c1;
-        data.par = list.cont.c2;
-        return Ok(data);
+    // The two records of a stable nuclide hold zeros but for its spin and parity.
+    if stable {
+        return Ok(decay);
     }
-
-    // Half-life and the average decay energies.
-    let list = reader.list_record()?;
-    data.half_life = Some((list.cont.c1, list.cont.c2));
-    data.nc = list.cont.n1 / 2;
-    data.ex = list
-        .values
-        .chunks(2)
-        .map(|c| (c[0], c.get(1).copied().unwrap_or(0.0)))
+    decay.half_life = Some((averages.cont.c1, averages.cont.c2));
+    decay.ex = rows(&averages.values)
+        .into_iter()
+        .map(|[e, de]| (e, de))
         .collect();
-
-    // Spin, parity and the decay modes.
-    let list = reader.list_record()?;
-    data.spi = list.cont.c1;
-    data.par = list.cont.c2;
-    data.ndk = list.cont.n2;
-    let v = &list.values;
-    for i in 0..data.ndk.max(0) as usize {
-        data.modes.push(DecayMode {
-            rtyp: v.get(6 * i).copied().unwrap_or(0.0),
-            rfs: v.get(6 * i + 1).copied().unwrap_or(0.0),
-            q: pair(v, 6 * i + 2),
-            br: pair(v, 6 * i + 4),
-        });
-    }
-
-    for _ in 0..data.nsp.max(0) {
-        let list = reader.list_record()?;
-        let v = &list.values;
-        let (styp, lcon, lcov, ner) = (list.cont.c2, list.cont.l1, list.cont.l2, list.cont.n2);
-        let mut spectrum = Spectrum {
-            styp,
-            lcon,
-            lcov,
-            ner,
-            fd: pair(v, 0),
-            er_av: pair(v, 2),
-            fc: pair(v, 4),
-            ..Default::default()
-        };
-
-        if lcon != 1 {
-            for _ in 0..ner.max(0) {
-                let list = reader.list_record()?;
-                let v = &list.values;
-                spectrum.discrete.push(DiscreteRadiation {
-                    er: (list.cont.c1, list.cont.c2),
-                    rtyp: v.first().copied().unwrap_or(0.0),
-                    type_: v.get(1).copied().unwrap_or(0.0),
-                    ri: pair(v, 2),
-                    ris: (styp == 0.0 || styp == 2.0)
-                        .then(|| opt_pair(v, 4))
-                        .flatten(),
-                    ricc: (styp == 0.0).then(|| opt_pair(v, 6)).flatten(),
-                    rick: (styp == 0.0).then(|| opt_pair(v, 8)).flatten(),
-                    ricl: (styp == 0.0).then(|| opt_pair(v, 10)).flatten(),
-                });
-            }
-        }
-
-        if lcon != 0 {
-            let tab = reader.tab1_record()?;
-            spectrum.continuous = Some(ContinuousSpectrum {
-                rtyp: tab.c1,
-                rp: tab.table,
-            });
-        }
-
-        if !matches!(lcov, 0 | 2) && lcon != 0 {
-            let list = reader.list_record()?;
-            spectrum.continuous_covariance = Some(ContinuousCovariance {
-                lb: list.cont.l2,
-                ne: list.cont.n2,
-                ek: column(&list.values, 0, 2),
-                fk: column(&list.values, 1, 2),
-            });
-        }
-
-        if !matches!(lcov, 0 | 1) {
-            let list = reader.list_record()?;
-            let nerp = list.cont.n2.max(0) as usize;
-            spectrum.discrete_covariance = Some(DiscreteCovariance {
-                ls: list.cont.l1,
-                lb: list.cont.l2,
-                ne: list.cont.n1,
-                nerp: list.cont.n2,
-                ek: list.values.iter().take(nerp).copied().collect(),
-                fkk: list.values.iter().skip(nerp).copied().collect(),
-            });
-        }
-
-        data.spectra.push(spectrum);
-    }
-
-    Ok(data)
+    let mode = |[rtyp, rfs, q, dq, br, dbr]: [f64; 6]| Mode {
+        rtyp,
+        rfs: rfs as i64,
+        q: (q, dq),
+        br: (br, dbr),
+    };
+    decay.modes = counted(&modes.values, modes.cont.n2)
+        .into_iter()
+        .map(mode)
+        .collect();
+    decay.spectra = (0..head.n2)
+        .map(|_| spectrum(reader))
+        .collect::<Result<_>>()?;
+    Ok(decay)
 }
 
-/// MF=9 (multiplicities) and MF=10 (production cross sections) for the
-/// isomeric states a reaction produces.
-///
-/// These are where isomeric branching comes from.
+fn spectrum(reader: &mut Reader) -> Result<Spectrum> {
+    let list = reader.list_record()?;
+    let (lcon, lcov) = (list.cont.l1, list.cont.l2);
+    let [[fd, dfd, er_av, der_av, fc, dfc]] = counted(&list.values, 1)[..] else {
+        unreachable!("one row was asked for");
+    };
+    let mut spectrum = Spectrum {
+        styp: list.cont.c2 as i64,
+        fd: (fd, dfd),
+        er_av: (er_av, der_av),
+        fc: (fc, dfc),
+        ..Default::default()
+    };
+    // The records follow in this order, each only where the flags say so.
+    if lcon != 1 {
+        let lines = (0..list.cont.n2).map(|_| line(reader));
+        spectrum.lines = Some(lines.collect::<Result<_>>()?);
+    }
+    if lcon != 0 {
+        let tab1 = reader.tab1_record()?;
+        spectrum.continuum = Some(Continuum {
+            rtyp: tab1.c1,
+            rp: tab1.table,
+        });
+        if lcov == 1 || lcov == 3 {
+            spectrum.continuum_covariance = Some(reader.list_record()?);
+        }
+    }
+    if lcov == 2 || lcov == 3 {
+        spectrum.lines_covariance = Some(reader.list_record()?);
+    }
+    Ok(spectrum)
+}
+
+fn line(reader: &mut Reader) -> Result<Line> {
+    let list = reader.list_record()?;
+    // Value and uncertainty `i` after RTYP and TYPE, if the record goes that far.
+    let pair = |i: usize| match list.values.get(2 * i + 2..2 * i + 4) {
+        Some(&[value, sigma]) => Some((value, sigma)),
+        _ => None,
+    };
+    Ok(Line {
+        er: (list.cont.c1, list.cont.c2),
+        rtyp: list.values.first().copied().unwrap_or_default(),
+        transition: list.values.get(1).copied().unwrap_or_default(),
+        ri: pair(0).unwrap_or_default(),
+        ris: pair(1),
+        conversion: [pair(2), pair(3), pair(4)],
+    })
+}
+
+/// How much of each state of its products a reaction makes: a number per reaction
+/// in MF=9, a cross section in MF=10.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf9Mf10 {
     pub za: i64,
     pub awr: f64,
     pub lis: i64,
-    pub ns: i64,
-    /// 9 or 10, which says whether `func` is a multiplicity or a cross section.
-    pub mf: i64,
     pub levels: Vec<IsomerLevel>,
 }
 
-/// One isomeric state of the product.
+/// One state of one product.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct IsomerLevel {
     pub qm: f64,
     pub qi: f64,
-    /// ZA of the product.
     pub izap: i64,
-    /// Isomeric state number.
     pub lfs: i64,
-    /// The multiplicity for MF=9, the cross section for MF=10.
+    /// The number or the cross section, by the energy of the neutron.
     pub func: Tabulated1D,
 }
 
-/// Parse an MF=9 or MF=10 section.
-pub fn parse_mf9_mf10(reader: &mut Reader, mf: i64) -> Result<Mf9Mf10> {
+/// Read an MF=9 or MF=10 section.
+pub fn parse_mf9_mf10(reader: &mut Reader) -> Result<Mf9Mf10> {
     let head = reader.head_record()?;
-    let mut data = Mf9Mf10 {
+    let level = |_| {
+        let tab1 = reader.tab1_record()?;
+        Ok(IsomerLevel {
+            qm: tab1.c1,
+            qi: tab1.c2,
+            izap: tab1.l1,
+            lfs: tab1.l2,
+            func: tab1.table,
+        })
+    };
+    Ok(Mf9Mf10 {
         za: head.za,
         awr: head.awr,
         lis: head.l1,
-        ns: head.n1,
-        mf,
-        levels: Vec::new(),
-    };
-    for _ in 0..data.ns.max(0) {
-        let tab = reader.tab1_record()?;
-        data.levels.push(IsomerLevel {
-            qm: tab.c1,
-            qi: tab.c2,
-            izap: tab.l1,
-            lfs: tab.l2,
-            func: tab.table,
-        });
-    }
-    Ok(data)
+        levels: (0..head.n1).map(level).collect::<Result<_>>()?,
+    })
 }
 
 #[cfg(test)]
@@ -470,8 +343,7 @@ mod tests {
         // In-115 (n,gamma) populating the In-116 first isomeric state. This is
         // where an isomeric branching ratio comes from.
         let mf9 = m.mf9(102).expect("MF=9 MT=102 is present");
-        assert_eq!(mf9.mf, 9);
-        assert_eq!(mf9.levels.len(), mf9.ns as usize);
+        assert_eq!(mf9.levels.len(), 1);
 
         let level = &mf9.levels[0];
         assert_eq!(level.izap, 49116, "the product is In-116");
@@ -486,7 +358,6 @@ mod tests {
         let m = Material::from_str(&crate::testdata::text(IN115)).unwrap();
         // MF=10 carries a cross section for the same kind of product.
         let mf10 = m.mf10(16).expect("MF=10 MT=16 is present");
-        assert_eq!(mf10.mf, 10);
         let level = &mf10.levels[0];
         assert_eq!(level.izap, 49114, "(n,2n) leaves In-114");
         assert!(level.func.y.iter().all(|&v| v >= 0.0));
@@ -496,10 +367,8 @@ mod tests {
     fn reads_radioactive_production() {
         let m = Material::from_str(&crate::testdata::text(IN115)).unwrap();
         let mf8 = m.mf8(102).expect("MF=8 MT=102 is present");
-        assert_eq!(mf8.subsections.len(), mf8.ns as usize);
         assert!(!mf8.subsections.is_empty());
-        // NO=1 means the decay chain lives in MT=457 rather than here.
-        assert_eq!(mf8.no, 1);
-        assert_eq!(mf8.subsections[0].nd, None);
+        // NO=1: the decay chain is in MT=457 rather than here.
+        assert_eq!(mf8.subsections[0].decays, None);
     }
 }

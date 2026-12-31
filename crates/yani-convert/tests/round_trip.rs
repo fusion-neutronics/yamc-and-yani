@@ -402,7 +402,7 @@ fn every_nuclide_sigma_is_written_as_the_tape_gives_it() {
             unstable.then(|| tape.half_life.expect("unstable").1),
             "{name}: the half-life sigma is not the tape's"
         );
-        let parts = tape.decay_energy_components();
+        let parts = tape.average_energies;
         // The total's sigma is the quadrature of the tape's own component
         // sigmas, and there is none where the tape gives no component.
         assert_eq!(
