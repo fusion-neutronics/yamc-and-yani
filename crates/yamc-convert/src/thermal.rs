@@ -2,7 +2,7 @@
 //! nuclide in a material (`c_H_in_H2O`), from a thermal scattering law
 //! evaluation and the neutron evaluation of its principal atom.
 //!
-//! The inelastic part goes through NJOY (`endf::njoy::make_ace_thermal`):
+//! The inelastic part goes through NJOY (`endf::njoy::thermal_ace`):
 //! S(alpha, beta) cannot be sampled as tabulated, and THERMR's integration
 //! turns it into outgoing energy and cosine distributions. The elastic part is
 //! closed form and is taken from MF=7 MT=2, with THERMR's and ACER's
@@ -23,7 +23,7 @@ use std::sync::Arc;
 use arrow_array::builder::{Float32Builder, ListBuilder};
 use arrow_array::ArrayRef;
 use endf::data::temperature_str;
-use endf::njoy::ThermrIncoherentGrid;
+use endf::njoy::{Tape, ThermalRun, ThermrIncoherentGrid};
 use endf::thermal_ace::InelasticDistribution;
 use endf::thermal_scattering::{first_temperature_only, FirstTemperatureCut, SecondaryModel};
 use endf::{Material, ThermalAce, ThermalElastic, ThermalScattering};
@@ -786,13 +786,22 @@ pub fn njoy_runs(temperatures: &[Vec<f64>], runs: usize) -> Vec<(usize, Vec<f64>
 }
 
 /// One evaluation file, ready for NJOY: the material it reads as, the law,
-/// and the tape NJOY is handed (the file itself, or its first temperature
-/// written into `_cut`, which keeps it while the runs read it).
+/// and the tape NJOY reads (the file, or its first temperature alone).
 struct Evaluation {
     material: Material,
     law: ThermalScattering,
-    input: PathBuf,
-    _cut: Option<endf::njoy::Scratch>,
+    tape: Tape,
+}
+
+impl Evaluation {
+    fn from_str(text: &str) -> endf::Result<Evaluation> {
+        let material = Material::from_str(text)?;
+        Ok(Evaluation {
+            law: ThermalScattering::from_endf(&material)?,
+            material,
+            tape: endf::njoy::tape_from_str(text),
+        })
+    }
 }
 
 /// What one NJOY run wrote: the ACE tables and THERMR's incoherent elastic
@@ -801,48 +810,40 @@ type RunOutput = (Vec<ThermalAce>, Vec<ThermrIncoherentGrid>);
 
 fn run_njoy(
     source: &ThermalSource,
-    neutron: &Material,
-    output_dir: &Path,
+    (neutron, neutron_tape): (&Material, &Tape),
     evaluation: &Evaluation,
     file: &Path,
     temperatures: &[f64],
 ) -> Result<RunOutput, String> {
-    let run = || -> Result<RunOutput, Box<dyn Error>> {
-        // NJOY's tapes go to a directory of their own inside the output
-        // directory, removed when `work` drops (see `entry::read` for why
-        // not /tmp).
-        let work = endf::njoy::Scratch::new_in(output_dir, source.name)?;
-        let options = endf::njoy::ThermalAceOptions {
-            temperatures: temperatures.to_vec(),
-            table_name: source.ace_name.to_string(),
-            zaids: source.zaids.to_vec(),
-            nmix: source.nmix,
-            output_dir: work.path().to_path_buf(),
-            threads: source.threads,
-            pendf: Some(work.path().join("pendf")),
-            ..Default::default()
-        };
-        let ace = endf::njoy::make_ace_thermal(
-            source.neutron,
-            neutron,
-            &evaluation.input,
-            &evaluation.material,
-            &options,
-        )
-        .map_err(|e| format!("NJOY failed on {}: {e}", file.display()))?;
+    let tapes = endf::njoy::thermal_ace(&ThermalRun {
+        neutron,
+        neutron_tape,
+        law: &evaluation.law,
+        thermal: &evaluation.material,
+        thermal_tape: &evaluation.tape,
+        temperatures,
+        table_name: source.ace_name,
+        zaids: source.zaids,
+        nmix: source.nmix,
+        threads: source.threads,
+    })
+    .map_err(|e| format!("NJOY failed on {}: {e}", file.display()))?;
+    let read = || -> Result<RunOutput, Box<dyn Error>> {
         // THERMR's grids for the incoherent elastic part, which the check
-        // needs to model NJOY's interpolation; the tape goes with `work`.
+        // needs to model NJOY's interpolation.
         let grids = match endf::njoy::thermr_incoherent_mt(&evaluation.law) {
-            Some(mt) => endf::njoy::read_thermr_incoherent(&work.path().join("pendf"), mt)?,
+            Some(mt) => endf::njoy::read_thermr_incoherent(&tapes.pendf, mt)?,
             None => Vec::new(),
         };
-        let tables = endf::ace::tables_from_str(&std::fs::read_to_string(&ace)?, None)?
-            .iter()
-            .map(ThermalAce::from_ace)
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut tables = Vec::new();
+        for ace in &tapes.ace {
+            for table in endf::ace::tables_from_str(&endf::njoy::tape_text(ace), None)? {
+                tables.push(ThermalAce::from_ace(&table)?);
+            }
+        }
         Ok((tables, grids))
     };
-    run().map_err(|e| e.to_string())
+    read().map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// Convert one thermal table into `output_dir/<name>.arrow/`, running NJOY on
@@ -854,6 +855,8 @@ pub fn convert_thermal(
     provenance: &Provenance,
 ) -> Result<PathBuf, Box<dyn Error>> {
     let neutron = Material::from_file(source.neutron)
+        .map_err(|e| format!("{}: {e}", source.neutron.display()))?;
+    let neutron_tape = endf::njoy::read_tape(source.neutron)
         .map_err(|e| format!("{}: {e}", source.neutron.display()))?;
     std::fs::create_dir_all(output_dir)?;
     let mut copies = Copies::default();
@@ -867,30 +870,11 @@ pub fn convert_thermal(
         let evaluation = match first_temperature_only(&text).map_err(located)? {
             Some(cut) => {
                 copies.add(&cut);
-                let name = file
-                    .file_name()
-                    .ok_or("an evaluation path with no file name")?;
-                let scratch = endf::njoy::Scratch::new_in(output_dir, source.name)?;
-                let input = scratch.path().join(name);
-                std::fs::write(&input, &cut.text)?;
-                let material = Material::from_str(&cut.text).map_err(located)?;
-                Evaluation {
-                    law: ThermalScattering::from_endf(&material)?,
-                    material,
-                    input,
-                    _cut: Some(scratch),
-                }
+                Evaluation::from_str(&cut.text)
             }
-            None => {
-                let material = Material::from_str(&text).map_err(located)?;
-                Evaluation {
-                    law: ThermalScattering::from_endf(&material)?,
-                    material,
-                    input: file.clone(),
-                    _cut: None,
-                }
-            }
-        };
+            None => Evaluation::from_str(&text),
+        }
+        .map_err(located)?;
         evaluations.push(evaluation);
     }
 
@@ -909,8 +893,7 @@ pub fn convert_thermal(
                 let Some((file, t)) = runs.get(i) else { return };
                 let out = run_njoy(
                     source,
-                    &neutron,
-                    output_dir,
+                    (&neutron, &neutron_tape),
                     &evaluations[*file],
                     &source.thermal[*file],
                     t,

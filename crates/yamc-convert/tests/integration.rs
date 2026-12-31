@@ -24,8 +24,8 @@ mod covariance;
 mod energy_ranges;
 #[path = "fission_covariance.rs"]
 mod fission_covariance;
-#[path = "njoy_scratch.rs"]
-mod njoy_scratch;
+#[path = "output_directory.rs"]
+mod output_directory;
 #[path = "reaction_ranges.rs"]
 mod reaction_ranges;
 #[path = "resonance_parameters.rs"]
