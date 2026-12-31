@@ -2436,6 +2436,61 @@ mod tests {
     }
 
     #[test]
+    fn a_mixture_holds_each_material_in_the_share_asked_for() {
+        // Each nuclide is in one material only, so it tells the shares, and the
+        // materials are given in three different density units.
+        let make = |nuclides: &[(&str, f64)], units, density| {
+            let map = nuclides.iter().map(|&(n, f)| (n.to_string(), f)).collect();
+            Material::new(map, "atom", units, density).unwrap()
+        };
+        let water = make(&[("H1", 2.0), ("O16", 1.0)], "g/cm3", Some(1.0));
+        let iron = make(&[("Fe54", 0.06), ("Fe56", 0.94)], "kg/m3", Some(7874.0));
+        let helium = make(&[("He4", 1.0)], "atom/barn-cm", Some(1.2e-4));
+        let materials = [&water, &iron, &helium];
+        let shares = [0.2, 0.7, 0.1];
+        let near = |got: f64, want: f64, what: &str| {
+            assert!((got / want - 1.0).abs() < 1e-13, "{what}: {got} for {want}");
+        };
+
+        for kind in ["atom", "mass", "volume"] {
+            let mixed = Material::mix_materials(&materials, &shares, kind, None).unwrap();
+            let atoms = mixed.get_atoms_per_barn_cm().unwrap();
+            let grams = mixed.amount_by_nuclide("g/cm3").unwrap();
+            let mut filled = 0.0;
+            for (material, share) in materials.iter().zip(shares) {
+                let own = material.get_atoms_per_barn_cm().unwrap();
+                let of = |all: &HashMap<String, f64>| own.keys().map(|n| all[n]).sum::<f64>();
+                let volume = of(&atoms) / own.values().sum::<f64>();
+                filled += volume;
+                let got = match kind {
+                    "atom" => of(&atoms) / atoms.values().sum::<f64>(),
+                    "mass" => of(&grams) / grams.values().sum::<f64>(),
+                    _ => volume,
+                };
+                near(got, share, kind);
+            }
+            near(filled, 1.0, "volume filled");
+            let mass: f64 = grams.values().sum();
+            near(mixed.get_mass_density().unwrap(), mass, "mass density");
+        }
+    }
+
+    #[test]
+    fn volume_fractions_below_one_leave_void() {
+        let iron = Material::new(
+            HashMap::from([("Fe56".into(), 1.0)]),
+            "atom",
+            "g/cm3",
+            Some(7.874),
+        )
+        .unwrap();
+        let porous = Material::mix_materials(&[&iron], &[0.8], "volume", None).unwrap();
+        let density = porous.get_mass_density().unwrap();
+        assert!((density / (0.8 * 7.874) - 1.0).abs() < 1e-14, "{density}");
+        assert!(Material::mix_materials(&[&iron], &[0.8], "mass", None).is_err());
+    }
+
+    #[test]
     fn test_mix_materials_transmutable_propagation() {
         let mut mat1 = Material::new(
             HashMap::from([("H1".into(), 1.0)]),
