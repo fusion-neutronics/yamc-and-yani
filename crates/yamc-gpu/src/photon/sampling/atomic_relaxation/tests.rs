@@ -1,23 +1,17 @@
-//! Per-mechanism test for the atomic-relaxation per-hop transition sampler
-//! extracted into `kernels::atomic_relaxation`. The CPU `atomic_relaxation`
-//! only exposes the full cascade, so this checks the GPU sampler's
-//! transition-index distribution against the transition CDF it shares with
-//! the CPU (built from Fe via `extract_atomic_relaxation_for_gpu`).
-//!
-//!   cargo test -p yamc-gpu --release --test integration gpu_atomic_relaxation:: -- --test-threads=1 --nocapture
+//! The GPU's picks of a transition against the probabilities the CPU picks by.
 
 #![cfg(not(target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::Arc;
 
-use super::run_relax_transition;
+use super::run_pick_transition;
 use crate::extract_atomic_relaxation_for_gpu;
 use crate::{GpuContext, GpuInitError};
 use yamc_element::photon_arrow::read_photon_interaction_from_arrow;
 
 #[test]
-fn gpu_relax_transition_matches_cdf() {
+fn gpu_transitions_are_picked_by_probability() {
     let ctx = match GpuContext::new() {
         Ok(c) => c,
         Err(GpuInitError::NoF64Adapter) => {
@@ -30,75 +24,44 @@ fn gpu_relax_transition_matches_cdf() {
         read_photon_interaction_from_arrow(Path::new("../yamc/tests/Fe.arrow"))
             .expect("load Fe.arrow photon data"),
     );
-    // Transition tables are energy-independent; the extractor still needs a
-    // non-empty energy grid (for the PE-subshell XS we don't use here).
-    let materials = vec![vec![("Fe".to_string(), fe.clone(), 1.0_f64)]];
-    let ar = extract_atomic_relaxation_for_gpu(&materials, &fe.energy);
+    // Iron twice, so that the second's tables start further on.
+    let iron = ("Fe".to_string(), fe.clone(), 1.0_f64);
+    let ar = extract_atomic_relaxation_for_gpu(&[vec![iron.clone(), iron]], &fe.energy);
+    assert_eq!(ar.n_shells[1] as usize, fe.shells.len());
 
-    // Every subshell keeps all of its transitions: none is cut at a fixed
-    // stride, and each CDF ends at 1.
-    let stride = ar.trans_stride;
-    assert_eq!(ar.n_shells[0] as usize, fe.shells.len());
+    const N: usize = 400_000;
+    let seeds: Vec<u32> = (0..N as u32)
+        .map(|i| i.wrapping_mul(2_654_435_761).wrapping_add(17))
+        .collect();
     for (s, shell) in fe.shells.iter().enumerate() {
-        let nt = ar.n_trans[s] as usize;
-        assert_eq!(nt, shell.transitions.len(), "Fe shell {s} transitions");
-        if nt > 0 {
-            let last = ar.trans_cum_prob[s * stride + nt - 1];
-            assert!((last - 1.0).abs() < 1e-6, "Fe shell {s} CDF ends at {last}");
+        let transitions = shell.transitions.list();
+        let row = ar.shell_stride + s;
+        assert_eq!(ar.n_trans[row] as usize, transitions.len());
+        if transitions.is_empty() {
+            continue;
+        }
+        let first = row * ar.trans_stride;
+        let picked = run_pick_transition(
+            &ctx,
+            &seeds,
+            first as u32,
+            transitions.len() as u32,
+            &ar.trans_keep,
+            &ar.trans_other,
+        );
+        let mut counts = vec![0usize; transitions.len()];
+        for at in picked {
+            counts[at as usize - first] += 1;
+        }
+        for (i, (count, t)) in counts.iter().zip(transitions).enumerate() {
+            assert_eq!(ar.trans_energy[first + i], t.energy);
+            let got = *count as f64 / N as f64;
+            let sigma = (t.probability * (1.0 - t.probability) / N as f64).sqrt();
+            assert!(
+                (got - t.probability).abs() < 5.5 * sigma + 1e-9,
+                "shell {s}, transition {i}: {got}, not {}",
+                t.probability
+            );
         }
     }
-
-    // Pick the shell (material 0) with the most transitions.
-    let mut best_shell = 0usize;
-    let mut best_nt = 0u32;
-    for (s, &nt) in ar.n_trans.iter().enumerate() {
-        if nt > best_nt {
-            best_nt = nt;
-            best_shell = s;
-        }
-    }
-    assert!(best_nt >= 2, "no Fe shell has >= 2 transitions ({best_nt})");
-    let nt = best_nt as usize;
-    let off = best_shell * stride;
-    let cum_prob = ar.trans_cum_prob[off..off + nt].to_vec();
-    let primary = ar.trans_primary[off..off + nt].to_vec();
-    let secondary = ar.trans_secondary[off..off + nt].to_vec();
-    let energy = ar.trans_energy[off..off + nt].to_vec();
-
-    let n = 400_000usize;
-    let seeds: Vec<u32> = (0..n)
-        .map(|i| (i as u32).wrapping_mul(2_654_435_761).wrapping_add(17))
-        .collect();
-    let gpu_tidx = run_relax_transition(&ctx, &seeds, &cum_prob, &primary, &secondary, &energy);
-
-    // Expected per-transition probability from the CDF (what the CPU uses).
-    let mut expected = vec![0.0_f64; nt];
-    expected[0] = cum_prob[0];
-    for i in 1..nt {
-        expected[i] = cum_prob[i] - cum_prob[i - 1];
-    }
-
-    let mut hist = vec![0usize; nt];
-    for &t in &gpu_tidx {
-        assert!((t as usize) < nt, "GPU t_idx {t} >= nt {nt}");
-        hist[t as usize] += 1;
-    }
-
-    let mut max_dev = 0.0_f64;
-    for i in 0..nt {
-        let g = hist[i] as f64 / n as f64;
-        max_dev = max_dev.max((g - expected[i]).abs());
-    }
-    let gfrac: Vec<String> = hist
-        .iter()
-        .map(|&h| format!("{:.3}", h as f64 / n as f64))
-        .collect();
-    let efrac: Vec<String> = expected.iter().map(|p| format!("{p:.3}")).collect();
-    println!(
-        "shell {best_shell} ({nt} transitions):\n  GPU {gfrac:?}\n  CDF {efrac:?}\n  max |Δ| = {max_dev:.4}"
-    );
-    assert!(
-        max_dev < 0.01,
-        "GPU transition distribution differs from CDF by {max_dev:.4} (> 0.01)"
-    );
 }

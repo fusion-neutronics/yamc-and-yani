@@ -92,7 +92,7 @@ pub struct GpuComptonDoppler {
     /// flat `[n_slab × MAX_COMPTON_SHELLS × MAX_COMPTON_RELAX]`. A Compton (n, l)
     /// shell maps to one or two (n, l, j) subshells; the kernel picks one weighted
     /// by `subshell_w0` and relaxes it (banking the fluorescence). Unused slots
-    /// hold `u32::MAX`, consistent with the `trans_primary` sentinel in
+    /// hold `u32::MAX`, consistent with the `trans_emits` sentinel in
     /// `atomic_relaxation_xs.rs`. Mirror of the CPU `compton_relax_map`.
     pub subshell_idx: Vec<u32>,
     /// Occupancy weight of constituent 0 per Compton shell, flat

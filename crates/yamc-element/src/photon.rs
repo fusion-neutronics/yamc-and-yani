@@ -7,6 +7,8 @@ use std::sync::{Arc, RwLock};
 
 use yamc_nuclide::reaction_product::Tabulated1D;
 
+use crate::relaxation::{Emitted, Transitions};
+
 // ============================================================================
 // SUBSHELL DESIGNATORS
 // ============================================================================
@@ -158,16 +160,13 @@ pub fn bound_compton_transfer_fractions(ln_energy: &[f64], form_factor: &Tabulat
 /// in shell `s`. It deliberately mirrors that function's behaviour EXACTLY so
 /// the deterministic photon-KERMA coefficient equals the expected value of the
 /// analog per-collision deposit:
-/// - a radiative transition (`secondary_subshell == -1`) contributes its photon
-///   `energy` this step, plus the cascade of the primary vacancy;
+/// - a radiative transition contributes its photon `energy` this step, plus the
+///   cascade of the vacancy the electron that filled it leaves;
 /// - a non-radiative (Auger) transition contributes no photon this step, plus
-///   the cascades of the primary and secondary vacancies;
-/// - a shell with no transition table emits its full `binding_energy` as a
-///   fluorescence photon (matches the `transitions.is_empty()` fallback in
-///   `atomic_relaxation`).
+///   the cascades of the two vacancies it opens;
+/// - a shell with no transitions emits its full `binding_energy` as a
+///   fluorescence photon.
 ///
-/// Transition probabilities are stored as a normalized CDF, so the incremental
-/// probability of transition `t` is `t.probability - prev.probability`.
 /// Transitions point to less-bound shells (a DAG), so the memoized recursion
 /// terminates; a `visiting` guard keeps it safe against malformed data.
 ///
@@ -191,31 +190,20 @@ pub(crate) fn compute_subshell_radiative_energy(shells: &[ElectronSubshell]) -> 
         visiting[s] = true;
 
         let shell = &shells[s];
-        let value = if shell.transitions.is_empty() {
-            // Mirrors atomic_relaxation: the full binding energy leaves as a
-            // fluorescence photon when there is no transition table.
+        let value = if shell.transitions.list().is_empty() {
             shell.binding_energy
         } else {
             let mut expected = 0.0;
-            let mut prev_cdf = 0.0;
-            for t in &shell.transitions {
-                let dp = (t.probability - prev_cdf).max(0.0);
-                prev_cdf = t.probability;
-
-                let mut step = 0.0;
-                // The electron that fills the hole leaves a new vacancy in the
-                // primary subshell (only recursed when it is a tracked shell).
-                if t.primary_subshell >= 0 {
-                    step += radiative_energy(t.primary_subshell as usize, shells, memo, visiting);
+            for t in shell.transitions.list() {
+                let (photon, second) = match t.emits {
+                    Emitted::Photon => (t.energy, None),
+                    Emitted::Electron(from) => (0.0, from),
+                };
+                let mut step = photon;
+                for opened in t.from.into_iter().chain(second) {
+                    step += radiative_energy(opened as usize, shells, memo, visiting);
                 }
-                if t.secondary_subshell == -1 {
-                    // Radiative: a fluorescence photon of `energy` is emitted.
-                    step += t.energy;
-                } else if t.secondary_subshell >= 0 {
-                    // Non-radiative (Auger): a second vacancy, no photon here.
-                    step += radiative_energy(t.secondary_subshell as usize, shells, memo, visiting);
-                }
-                expected += dp * step;
+                expected += t.probability * step;
             }
             expected
         };
@@ -325,26 +313,6 @@ impl LnGridIndex {
 }
 
 // ============================================================================
-// ATOMIC TRANSITION DATA
-// ============================================================================
-
-/// A single atomic transition (fluorescence or Auger).
-/// Used during atomic relaxation after photoelectric absorption.
-#[derive(Debug, Clone)]
-pub struct AtomicTransition {
-    /// Index into the element's shells vec for the primary (vacancy) subshell,
-    /// or -1 if the subshell is not tracked.
-    pub primary_subshell: i32,
-    /// Index into the element's shells vec for the secondary subshell,
-    /// or -1 for radiative transitions (no secondary vacancy).
-    pub secondary_subshell: i32,
-    /// Transition energy in eV.
-    pub energy: f64,
-    /// Cumulative probability for this transition (CDF value).
-    pub probability: f64,
-}
-
-// ============================================================================
 // ELECTRON SUBSHELL DATA
 // ============================================================================
 
@@ -363,9 +331,8 @@ pub struct ElectronSubshell {
     /// ln(sigma) values from the threshold index onwards.
     /// Length = energy.len() - threshold.
     pub cross_section: Vec<f64>,
-    /// Atomic transitions originating from a vacancy in this subshell.
-    /// Probabilities are stored as cumulative (CDF).
-    pub transitions: Vec<AtomicTransition>,
+    /// The ways a vacancy in this subshell is filled.
+    pub transitions: Transitions,
 }
 
 /// One constituent atomic-relaxation subshell of a Compton-profile shell, with
@@ -565,9 +532,6 @@ pub const FINE_STRUCTURE: f64 = 137.035999084;
 
 /// Planck's constant times c in eV-Angstroms.
 pub(crate) const PLANCK_C: f64 = 1.2398419839593942e4;
-
-/// Maximum stack depth for atomic relaxation cascade.
-const MAX_STACK_SIZE: usize = 7;
 
 /// The particles one atomic relaxation cascade emits, `(energy, direction,
 /// is_photon)`. Held inline up to 16, about the longest cascade of a heavy
@@ -1422,105 +1386,6 @@ impl PhotonInteraction {
         self.shells.len() - 1
     }
 
-    /// Atomic relaxation cascade after a vacancy is created in a subshell.
-    ///
-    /// Uses a stack-based approach to
-    /// process vacancies. Each transition either produces a fluorescent X-ray
-    /// photon (radiative, `secondary_subshell == -1`) or an Auger electron
-    /// (non-radiative). Transition probabilities are stored as a cumulative
-    /// distribution (CDF).
-    ///
-    /// Only what can matter to transport is followed. A vacancy whose binding
-    /// energy is below `photon_cutoff` is dropped with all it would cascade
-    /// into, and a transition below it still opens its vacancies but emits
-    /// nothing: every particle it would have made carries less energy than the
-    /// cutoff, so no photon of it would be transported and no electron of it
-    /// could radiate a bremsstrahlung photon that would. Its energy stays at
-    /// the site, as it would have. A heavy atom's K vacancy cascades through
-    /// about a dozen transitions down to its outer shells, nearly all of them
-    /// below a keV.
-    ///
-    /// # Arguments
-    /// * `shell_idx` - Index into `self.shells` for the initial vacancy
-    /// * `energy` - Incident photon energy in eV (used for threshold check)
-    /// * `photon_cutoff` - Photon transport cutoff in eV; `0.0` follows the
-    ///   whole cascade
-    /// * `secondaries` - Cleared, then filled with `(energy, direction,
-    ///   is_photon)` for each secondary particle. The caller owns it, so the
-    ///   products (inline, about 650 bytes) are written in place rather than
-    ///   copied out on return.
-    /// * `rng` - Random number generator
-    pub fn atomic_relaxation<R: rand::Rng + ?Sized>(
-        &self,
-        shell_idx: usize,
-        energy: f64,
-        photon_cutoff: f64,
-        secondaries: &mut RelaxationProducts,
-        rng: &mut R,
-    ) {
-        secondaries.clear();
-
-        if !self.has_atomic_relaxation || self.shells[shell_idx].binding_energy > energy {
-            return;
-        }
-
-        let mut holes: [usize; MAX_STACK_SIZE] = [0; MAX_STACK_SIZE];
-        let mut n_holes: usize = 0;
-
-        // Push initial vacancy
-        holes[n_holes] = shell_idx;
-        n_holes += 1;
-
-        while n_holes > 0 {
-            n_holes -= 1;
-            let i_hole = holes[n_holes];
-            let shell = &self.shells[i_hole];
-            if shell.binding_energy < photon_cutoff {
-                continue;
-            }
-
-            if shell.transitions.is_empty() {
-                // No transitions -- assume fluorescent photon from captured free
-                // electron.
-                let dir = isotropic_direction(rng);
-                secondaries.push((shell.binding_energy, dir, true));
-                continue;
-            }
-
-            // Sample transition using CDF (our probabilities are cumulative)
-            let r: f64 = rng.random();
-            let i_trans = shell
-                .transitions
-                .iter()
-                .position(|t| t.probability > r)
-                .unwrap_or(shell.transitions.len() - 1);
-            let transition = &shell.transitions[i_trans];
-
-            // Push primary vacancy (electron that filled the hole)
-            if transition.primary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
-                holes[n_holes] = transition.primary_subshell as usize;
-                n_holes += 1;
-            }
-            // Non-radiative (Auger/Coster-Kronig): the emitted electron's vacancy
-            let auger = transition.secondary_subshell != -1;
-            if auger && transition.secondary_subshell >= 0 && n_holes < MAX_STACK_SIZE {
-                holes[n_holes] = transition.secondary_subshell as usize;
-                n_holes += 1;
-            }
-            if transition.energy < photon_cutoff {
-                continue;
-            }
-
-            let dir = isotropic_direction(rng);
-            if auger {
-                secondaries.push((transition.energy, dir, false));
-            } else {
-                // Radiative: emit fluorescent photon
-                secondaries.push((transition.energy, dir, true));
-            }
-        }
-    }
-
     /// Pair production -- sample electron and positron energies and angles.
     ///
     /// Full detailed pair production using reduced screening radii and the
@@ -2198,6 +2063,7 @@ pub fn clear_ttb_grids() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::relaxation::Transition;
 
     /// The Klein-Nishina density integrates to one over the cosine, on
     /// either branch of its normalisation.
@@ -3148,21 +3014,21 @@ mod tests {
         }
     }
 
-    fn shell_with(binding: f64, transitions: Vec<AtomicTransition>) -> ElectronSubshell {
+    fn shell_with(binding: f64, transitions: Vec<Transition>) -> ElectronSubshell {
         ElectronSubshell {
             index_subshell: 0,
             binding_energy: binding,
             num_electrons: 2.0,
             threshold: 0,
             cross_section: Vec::new(),
-            transitions,
+            transitions: Transitions::new(transitions),
         }
     }
 
     #[test]
     fn compute_subshell_radiative_energy_matches_relaxation_cascade() {
         // Synthetic K/L/M shells pin the expected-value recursion against a
-        // hand-computed cascade. A radiative transition (secondary_subshell == -1)
+        // hand-computed cascade. A radiative transition
         // emits its photon `energy` and leaves a primary vacancy; an Auger
         // transition leaves primary + secondary vacancies and emits no photon; a
         // shell with no transitions emits its full binding energy. This mirrors
@@ -3174,26 +3040,26 @@ mod tests {
             shell_with(
                 10_000.0,
                 vec![
-                    AtomicTransition {
-                        primary_subshell: 1,
-                        secondary_subshell: -1,
+                    Transition {
+                        from: Some(1),
+                        emits: Emitted::Photon,
                         energy: 9_000.0,
                         probability: 0.5,
                     },
-                    AtomicTransition {
-                        primary_subshell: 1,
-                        secondary_subshell: 2,
+                    Transition {
+                        from: Some(1),
+                        emits: Emitted::Electron(Some(2)),
                         energy: 8_900.0,
-                        probability: 1.0,
+                        probability: 0.5,
                     },
                 ],
             ),
             // 1 = L (binding 1000): radiative L->M (photon 900, M vacancy).
             shell_with(
                 1_000.0,
-                vec![AtomicTransition {
-                    primary_subshell: 2,
-                    secondary_subshell: -1,
+                vec![Transition {
+                    from: Some(2),
+                    emits: Emitted::Photon,
                     energy: 900.0,
                     probability: 1.0,
                 }],
@@ -3217,13 +3083,13 @@ mod tests {
 
     #[test]
     fn compute_subshell_radiative_energy_untracked_primary() {
-        // primary_subshell == -1 (electron from an untracked/valence shell): the
+        // An electron from an untracked/valence shell: the
         // photon is still emitted but there is no further cascade.
         let shells = vec![shell_with(
             50.0,
-            vec![AtomicTransition {
-                primary_subshell: -1,
-                secondary_subshell: -1,
+            vec![Transition {
+                from: None,
+                emits: Emitted::Photon,
                 energy: 50.0,
                 probability: 1.0,
             }],

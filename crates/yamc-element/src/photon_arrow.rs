@@ -11,10 +11,9 @@
 //! └── bremsstrahlung.arrow # DCS tables (already truncated at cutoff)
 //! ```
 
-use crate::photon::{
-    AtomicTransition, ComptonRelaxTarget, ElectronSubshell, PhotonInteraction, SUBSHELLS,
-};
+use crate::photon::{ComptonRelaxTarget, ElectronSubshell, PhotonInteraction, SUBSHELLS};
 use crate::photon_log::log_transform_xs;
+use crate::relaxation::{Emitted, Transition, Transitions};
 use yamc_nuclide::arrow_helpers::{
     get_f64, get_f64_list, get_i32, get_i32_list, get_str, read_arrow_file, try_get_f64_list,
 };
@@ -259,8 +258,7 @@ fn read_subshells(
     let n_rows = batch.num_rows();
 
     // First pass: build shell_map (file subshell IDs → local indices)
-    let mut shell_map: HashMap<i32, i32> = HashMap::new();
-    shell_map.insert(0, -1); // ID 0 = no subshell
+    let mut shell_map: HashMap<i32, u32> = HashMap::new();
 
     let mut subshell_indices: Vec<i32> = Vec::with_capacity(n_rows);
     for row in 0..n_rows {
@@ -270,7 +268,7 @@ fn read_subshells(
             .position(|&s| s == designator)
             .map(|i| (i + 1) as i32)
             .unwrap_or(0);
-        shell_map.insert(subshell_idx, row as i32);
+        shell_map.insert(subshell_idx, row as u32);
         subshell_indices.push(subshell_idx);
     }
 
@@ -288,7 +286,7 @@ fn read_subshells(
 
         // Read transitions
         let transitions = read_transitions_from_arrow(&batch, row, &shell_map)?;
-        if !transitions.is_empty() {
+        if !transitions.list().is_empty() {
             has_atomic_relaxation = true;
         }
 
@@ -305,57 +303,37 @@ fn read_subshells(
     Ok((shells, has_atomic_relaxation))
 }
 
-/// Read transitions for a subshell row from the Arrow batch.
-///
-/// transitions_data is a flat array of [primary_id, secondary_id, energy, prob] × N
-/// transitions_shape is [N, 4]
+/// The transitions of a subshell row: `transitions_data` is a flat list of
+/// `[SUBJ, SUBK, energy, probability]` and `transitions_shape` is `[n, 4]`. SUBK is
+/// 0 for a photon.
 fn read_transitions_from_arrow(
     batch: &RecordBatch,
     row: usize,
-    shell_map: &HashMap<i32, i32>,
-) -> Result<Vec<AtomicTransition>, Box<dyn Error>> {
+    shell_map: &HashMap<i32, u32>,
+) -> Result<Transitions, Box<dyn Error>> {
     let data = try_get_f64_list(batch, "transitions_data", row);
     if data.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Transitions::default());
     }
-
     let shape = get_i32_list(batch, "transitions_shape", row)?;
     if shape.len() < 2 || shape[1] != 4 {
-        return Ok(Vec::new());
+        return Ok(Transitions::default());
     }
-
-    let n_transitions = shape[0] as usize;
-
-    // Compute normalization factor
-    let norm: f64 = (0..n_transitions).map(|i| data[i * 4 + 3]).sum();
-
-    let mut transitions = Vec::with_capacity(n_transitions);
-    let mut cumulative_prob = 0.0;
-
-    for i in 0..n_transitions {
-        let primary_id = data[i * 4] as i32;
-        let secondary_id = data[i * 4 + 1] as i32;
-        let energy = data[i * 4 + 2];
-        let prob = if norm > 0.0 {
-            data[i * 4 + 3] / norm
-        } else {
-            data[i * 4 + 3]
-        };
-
-        let primary_local = shell_map.get(&primary_id).copied().unwrap_or(-1);
-        let secondary_local = shell_map.get(&secondary_id).copied().unwrap_or(-1);
-
-        cumulative_prob += prob;
-
-        transitions.push(AtomicTransition {
-            primary_subshell: primary_local,
-            secondary_subshell: secondary_local,
-            energy,
-            probability: cumulative_prob,
+    let shell = |designator: f64| shell_map.get(&(designator as i32)).copied();
+    let list = data
+        .chunks(4)
+        .take(shape[0] as usize)
+        .map(|row| Transition {
+            from: shell(row[0]),
+            emits: if row[1] == 0.0 {
+                Emitted::Photon
+            } else {
+                Emitted::Electron(shell(row[1]))
+            },
+            energy: row[2],
+            probability: row[3],
         });
-    }
-
-    Ok(transitions)
+    Ok(Transitions::new(list.collect()))
 }
 
 // =============================================================================

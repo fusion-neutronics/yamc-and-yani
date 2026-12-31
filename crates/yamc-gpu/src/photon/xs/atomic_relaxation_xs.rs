@@ -18,8 +18,15 @@
 use std::sync::Arc;
 
 use yamc_element::photon::PhotonInteraction;
+use yamc_element::relaxation::Emitted;
 
 use super::photon_xs::{is_below_edge, EDGE_BELOW_LN};
+
+/// In place of a subshell: one the element has no data for.
+pub const UNKNOWN_SHELL: u32 = u32::MAX - 1;
+
+/// In place of the subshell of an emitted electron: a photon leaves instead.
+pub const PHOTON_LEAVES: u32 = u32::MAX;
 
 /// Per-ELEMENT atomic-relaxation pack ready for upload to the GPU photon
 /// kernel. Slab dimension = total elements across materials,
@@ -62,23 +69,19 @@ pub struct GpuAtomicRelaxation {
     /// Per-material per-shell transition count, flat
     /// `[n_materials × shell_stride]`.
     pub n_trans: Vec<u32>,
-    /// Per-(material, shell, transition) primary-vacancy subshell
-    /// index (into the AR shell list), or `u32::MAX` (`0xFFFFFFFF`)
-    /// if untracked. `[n_materials × shell_stride × trans_stride]`.
-    /// Encoded as `u32` rather than `i32` because the kernel only
-    /// declares unsigned-int storage buffers; the CPU's `-1` sentinel
-    /// maps to `u32::MAX`.
-    pub trans_primary: Vec<u32>,
-    /// Per-(material, shell, transition) secondary-vacancy subshell
-    /// index, or `u32::MAX` for radiative transitions (fluorescence --
-    /// no secondary vacancy). `[n_materials × shell_stride × trans_stride]`.
-    pub trans_secondary: Vec<u32>,
-    /// Per-(material, shell, transition) transition energy in eV.
-    /// `[n_materials × shell_stride × trans_stride]`.
+    /// Per-(material, shell, transition) subshell the electron that fills the
+    /// vacancy comes from, or [`UNKNOWN_SHELL`].
+    /// `[n_materials × shell_stride × trans_stride]`, as are the next four.
+    pub trans_from: Vec<u32>,
+    /// The subshell of the electron the transition emits, [`UNKNOWN_SHELL`], or
+    /// [`PHOTON_LEAVES`] when it emits a photon.
+    pub trans_emits: Vec<u32>,
+    /// Transition energy in eV.
     pub trans_energy: Vec<f64>,
-    /// Per-(material, shell, transition) cumulative probability (CDF).
-    /// `[n_materials × shell_stride × trans_stride]`.
-    pub trans_cum_prob: Vec<f64>,
+    /// The table a transition is picked with (`yamc_rng::alias::AliasTable`): the
+    /// part of its column each keeps, and the transition that has the rest.
+    pub trans_keep: Vec<f64>,
+    pub trans_other: Vec<u32>,
 }
 
 impl GpuAtomicRelaxation {
@@ -111,10 +114,11 @@ impl GpuAtomicRelaxation {
             binding_energy: vec![0.0_f64; n_sh],
             pe_subshell_xs_log: vec![-900.0_f64; n_slab * n_grid * shell_stride],
             n_trans: vec![0u32; n_sh],
-            trans_primary: vec![u32::MAX; n_sh * trans_stride],
-            trans_secondary: vec![u32::MAX; n_sh * trans_stride],
+            trans_from: vec![UNKNOWN_SHELL; n_sh * trans_stride],
+            trans_emits: vec![PHOTON_LEAVES; n_sh * trans_stride],
             trans_energy: vec![0.0_f64; n_sh * trans_stride],
-            trans_cum_prob: vec![0.0_f64; n_sh * trans_stride],
+            trans_keep: vec![1.0_f64; n_sh * trans_stride],
+            trans_other: vec![0u32; n_sh * trans_stride],
         }
     }
 }
@@ -149,7 +153,7 @@ pub fn extract_atomic_relaxation_for_gpu(
         .max()
         .unwrap_or(0);
     let trans_stride = elements
-        .flat_map(|el| el.shells.iter().map(|shell| shell.transitions.len()))
+        .flat_map(|el| el.shells.iter().map(|shell| shell.transitions.list().len()))
         .max()
         .unwrap_or(0);
     let mut pack = GpuAtomicRelaxation::with_strides(n_slab, n_grid, shell_stride, trans_stride);
@@ -175,23 +179,19 @@ pub fn extract_atomic_relaxation_for_gpu(
                 let shell = &el.shells[s];
                 pack.binding_energy[shell_off + s] = shell.binding_energy;
 
-                let n_t = shell.transitions.len();
-                pack.n_trans[shell_off + s] = n_t as u32;
+                let transitions = shell.transitions.list();
+                let table = shell.transitions.table();
+                pack.n_trans[shell_off + s] = transitions.len() as u32;
                 let t_off = (shell_off + s) * trans_stride;
-                for t in 0..n_t {
-                    let tr = &shell.transitions[t];
-                    pack.trans_primary[t_off + t] = if tr.primary_subshell < 0 {
-                        u32::MAX
-                    } else {
-                        tr.primary_subshell as u32
+                for (t, transition) in transitions.iter().enumerate() {
+                    pack.trans_from[t_off + t] = transition.from.unwrap_or(UNKNOWN_SHELL);
+                    pack.trans_emits[t_off + t] = match transition.emits {
+                        Emitted::Photon => PHOTON_LEAVES,
+                        Emitted::Electron(from) => from.unwrap_or(UNKNOWN_SHELL),
                     };
-                    pack.trans_secondary[t_off + t] = if tr.secondary_subshell < 0 {
-                        u32::MAX
-                    } else {
-                        tr.secondary_subshell as u32
-                    };
-                    pack.trans_energy[t_off + t] = tr.energy;
-                    pack.trans_cum_prob[t_off + t] = tr.probability;
+                    pack.trans_energy[t_off + t] = transition.energy;
+                    pack.trans_keep[t_off + t] = table.keep()[t];
+                    pack.trans_other[t_off + t] = table.other()[t];
                 }
             }
 
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!((pack.shell_stride, pack.trans_stride), (1, 1));
         assert_eq!(pack.binding_energy.len(), 2);
         assert_eq!(pack.pe_subshell_xs_log.len(), 2 * 4);
-        assert_eq!(pack.trans_primary.len(), 2);
+        assert_eq!(pack.trans_from.len(), 2);
     }
 
     #[test]
