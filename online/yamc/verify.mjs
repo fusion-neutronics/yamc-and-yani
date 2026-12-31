@@ -294,7 +294,9 @@ try {
   check(!keptAfter.includes(stale) && keptAfter.length === kept.length, "a run drops the library's other releases and keeps the current one", `${keptAfter.length} of ${kept.length} entries`);
   await reload.close();
   out = await runCode(examples["Mesh tally"]);
-  check(out.includes("3600 mesh voxels, peak flux 3.876e-01"), "mesh tally matches native", out);
+  // The peak is the largest of the voxels' noisy means, so it depends on the
+  // number of histories: 24 seeds of this run give 0.3887 +/- 0.0029.
+  near(out, /3600 mesh voxels, peak flux ([0-9.e+-]+)/, 0.3887, 0.012, "mesh tally matches native");
   check((await app(() => window.yamcOnline.plots)) === 2, "mesh tally drew its results and map");
 
   // -- Photons ---------------------------------------------------------------
@@ -311,28 +313,21 @@ try {
   checkDownloadCounter(out, "gamma shield", "elements");
 
   out = await runCode(examples["Neutrons and photons"]);
-  // 3.026 +/- 0.035 since photon relaxation stopped below the cutoff,
-  // which changed the random stream; 200,000 histories give 3.086 +/- 0.008.
-  check(out.includes("Photon heating:  3.026 MeV per source neutron"), "coupled: photon heating", out);
-  check(out.includes("Captures on H1: 0.7613 per source neutron"), "coupled: hydrogen captures");
+  // References from three runs of 1,000,000 histories: 3.087e6 +/- 0.001e6 eV
+  // and 0.7663 +/- 0.0002. 24 seeds of this run spread the captures by 0.010.
+  nearStats(out, /photon heating: mean=([0-9.e+-]+) \+\/- ([0-9.e+-]+)/, 3.087e6, "coupled: photon heating");
+  near(out, /Captures on H1: ([0-9.]+) per source neutron/, 0.7663, 0.04, "coupled: hydrogen captures");
   check((await app(() => window.yamcOnline.plots)) === 2, "coupled drew its results and the photon flux map");
 
-  // The windowed column is the page's: the analog column matches the native
-  // wheel to the digit, but the generated windows do not, so the windowed
-  // flux differs in its later digits (native yamc-core 0.24.0 gives 9.199e-06
-  // at 295 cm, as 0.17.0 gave 9.207e-06 against the page's 9.477e-06). yamc
-  // 0.28.0 sets the windows' density reduction itself, and gives 8.133e-06
-  // +/- 31% where 0.27.0 gave 9.469e-06 +/- 41%. Checking windows as particles
-  // enter voxels by default gives 1.176e-05 +/- 13%, scaling the generated
-  // windows to the source rather than the flux peak 1.258e-05 +/- 14%, and
-  // smoothing each voxel's flux ratio with its neighbours' before the
-  // extrapolation 1.398e-05 +/- 12%. The random stream of photon relaxation
-  // changing gives 1.272e-05 +/- 13%, and the analog run then scores
-  // in 26 of the 30 layers rather than 27. Extrapolating the windows with each
-  // flux pass's own errors gives 1.267e-05 +/- 13%.
   out = await runCode(examples["Weight windows"]);
-  check(out.includes("      295    0.000e+00 +/-   0%    1.267e-05 +/-  13%"), "weight windows: only the windows reach the back", out);
-  check(out.includes("Layers with a score: analog 26 of 30, weight windows 30 of 30"), "weight windows: layers reached");
+  // The last layer's flux: analog, then with the windows, each with its
+  // relative error. Reference from three runs of 3,000,000 histories:
+  // 1.122e-05 +/- 0.013e-05. An analog photon gets this far in some runs only,
+  // and never more than one or two of them.
+  const back = (out.match(/^ +295 +(\S+) \+\/- +(\d+)% +(\S+) \+\/- +(\d+)%$/m) ?? []).slice(1).map(parseFloat);
+  check(back.length === 4 && (back[0] === 0 || back[1] >= 50) && back[3] <= 25, "weight windows: only the windows resolve the back", out);
+  check(Math.abs(back[2] - 1.122e-5) <= 4 * back[2] * back[3] / 100, "weight windows: flux at the back", back.join(" "));
+  check(/Layers with a score: analog \d+ of 30, weight windows 30 of 30/.test(out), "weight windows: layers reached");
   check((await app(() => window.yamcOnline.plots)) === 4, "weight windows drew both results and both flux maps");
 
   // -- Transmutation ---------------------------------------------------------
@@ -352,9 +347,13 @@ try {
   check((await app(() => window.yamcOnline.plots)) === 1, "lithium activation drew its results");
 
   out = await runCode(examples["Activated sphere"]);
-  check(out.includes("Tritium bred in a year: 10.76 g"), "activated sphere: tritium bred", out);
-  check(out.includes("1 year of operation          4.5140e+15     2.0734e+02"), "activated sphere: activity and decay heat at shutdown");
-  check(out.includes("10 years more                2.1831e+15     1.9902e+00"), "activated sphere: activity and decay heat after cooling");
+  // References from three runs of 1,000,000 histories, with windows of four
+  // times the spread over 24 seeds of this run.
+  near(out, /Tritium bred in a year: ([0-9.]+) g/, 10.76, 0.48, "activated sphere: tritium bred");
+  near(out, /^1 year of operation +([0-9.e+-]+)/m, 4.517e15, 0.17e15, "activated sphere: activity at shutdown");
+  near(out, /^1 year of operation +\S+ +([0-9.e+-]+)/m, 208.5, 4, "activated sphere: decay heat at shutdown");
+  near(out, /^10 years more +([0-9.e+-]+)/m, 2.182e15, 0.1e15, "activated sphere: activity after cooling");
+  near(out, /^10 years more +\S+ +([0-9.e+-]+)/m, 1.989, 0.09, "activated sphere: decay heat after cooling");
   const shown = await app(() => [...document.querySelectorAll("#plots figcaption span")].map((s) => s.textContent));
   check(shown.join(",") === "ModelTransmutationResults", "activated sphere drew its results", shown.join(", "));
 
