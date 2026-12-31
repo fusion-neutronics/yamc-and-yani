@@ -36,6 +36,8 @@ pub mod incident_photon;
 pub mod material;
 pub mod mf;
 pub mod njoy;
+#[cfg(feature = "njoy")]
+mod njoy_input;
 pub mod photon_data;
 pub mod product;
 pub mod radionuclide_production;

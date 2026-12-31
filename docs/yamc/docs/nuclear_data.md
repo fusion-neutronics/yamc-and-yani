@@ -574,6 +574,14 @@ evaluated), builds the transmutation chain, reads every folder back through the
 reader a simulation uses, and writes each particle's ``index.json`` and then the
 manifest.
 
+NJOY drops evaluated data from two kinds of file, so those are corrected before
+it reads them. A cross section table that stops below the top of its evaluation
+is carried on as zero, as it would otherwise cut the energy grid of every
+reaction (Al27 in ENDF/B-VIII.1, above 59 MeV). Fission partials (MT 19, 20, 21
+and 38) that do not add up to the evaluated fission (MT 18), and have no
+distributions of their own, are left out, as NJOY would put their sum in its
+place (453 nuclides of TENDL-2025, mostly above 20 MeV).
+
 Each library is built from its own evaluations only, never with another
 library's data. Its parts are those in
 [What each library publishes](nuclear_data_libraries.md#what-each-library-publishes),
