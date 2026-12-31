@@ -12,42 +12,37 @@ pub const SECONDARY_NEUTRON_INLINE: usize = 4;
 /// Heap-lift-avoiding vector of secondary neutrons for fission / (n,xn).
 pub type SecondaryNeutrons = SmallVec<[Particle; SECONDARY_NEUTRON_INLINE]>;
 
-/// Fast direction rotation using direct scalar math
-/// Rotates direction u by angle with cos(theta)=mu and azimuthal angle phi
-/// Returns the rotated direction as [f64; 3]
+/// Two unit vectors that make a right-handed orthonormal frame with the unit
+/// vector `[x, y, z]`, which is the third.
+///
+/// The construction of Duff et al., "Building an Orthonormal Basis, Revisited",
+/// JCGT 6(1), 2017. It holds in every direction, the poles included, and divides
+/// by nothing smaller than one, so `[x, y, z]` being slightly off unit length is
+/// not magnified.
+#[inline(always)]
+pub fn axes_about([x, y, z]: [f64; 3]) -> [[f64; 3]; 2] {
+    let sign = if z < 0.0 { -1.0 } else { 1.0 };
+    let c = -1.0 / (sign + z);
+    let xy = x * y * c;
+    [
+        [1.0 + sign * x * x * c, sign * xy, -sign * x],
+        [xy, sign + y * y * c, -y],
+    ]
+}
+
+/// The unit vector `(ux, uy, uz)` turned by the angle whose cosine is `mu`, at
+/// the azimuth `phi` from the first of the [`axes_about`] it.
 #[inline(always)]
 pub fn rotate_direction_fast(ux: f64, uy: f64, uz: f64, mu: f64, phi: f64) -> [f64; 3] {
+    let [a, b] = axes_about([ux, uy, uz]);
     let sin_theta = (1.0 - mu * mu).max(0.0).sqrt();
-    let cos_phi = phi.cos();
-    let sin_phi = phi.sin();
-
-    // Use b = sqrt(1 - uz^2) > 1e-10 as threshold for numerical stability
-    // This is equivalent to |uz| < sqrt(1 - 1e-20) ≈ 0.99999999999
-    let b = (1.0 - uz * uz).max(0.0).sqrt();
-
-    if b > 1e-10 {
-        // General case - standard rotation formula
-        [
-            mu * ux + sin_theta * (ux * uz * cos_phi - uy * sin_phi) / b,
-            mu * uy + sin_theta * (uy * uz * cos_phi + ux * sin_phi) / b,
-            mu * uz - sin_theta * b * cos_phi,
-        ]
-    } else {
-        // Special case: uz ≈ ±1 - expand about y component instead
-        // Degenerate case: uz ~ +/-1, expand about y component instead
-        let b_y = (1.0 - uy * uy).max(0.0).sqrt();
-        if b_y > 1e-10 {
-            [
-                mu * ux + sin_theta * (-ux * uy * sin_phi + uz * cos_phi) / b_y,
-                mu * uy + sin_theta * b_y * sin_phi,
-                mu * uz - sin_theta * (uy * uz * sin_phi + ux * cos_phi) / b_y,
-            ]
-        } else {
-            // Extremely degenerate case - use simple rotation
-            let sign = if uz > 0.0 { 1.0 } else { -1.0 };
-            [sin_theta * cos_phi, sin_theta * sin_phi, sign * mu]
-        }
-    }
+    let (sin_phi, cos_phi) = phi.sin_cos();
+    let (p, q) = (sin_theta * cos_phi, sin_theta * sin_phi);
+    [
+        mu * ux + p * a[0] + q * b[0],
+        mu * uy + p * a[1] + q * b[1],
+        mu * uz + p * a[2] + q * b[2],
+    ]
 }
 
 // =====================

@@ -21,7 +21,7 @@ use crate::photon::sampling::pe_subshell::sample_pe_subshell;
 use crate::photon::sampling::photon_element_select::select_photon_element;
 use crate::photon::sampling::photon_select::select_photon_reaction;
 use crate::photon::sampling::rayleigh_scatter::rayleigh_propose;
-use crate::photon::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
+use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::photon::sampling::sauter_direction::sample_sauter_direction;
 use crate::photon::ttb_energy::ttb_photon_energy;
 

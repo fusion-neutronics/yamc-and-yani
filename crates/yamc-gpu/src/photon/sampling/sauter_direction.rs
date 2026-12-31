@@ -19,7 +19,7 @@ use crate::common::pcg32::draw_uniform;
 #[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::polyfills::{cos_f64, sin_f64};
-use crate::photon::sampling::rotate_mu_phi::rotate_mu_phi;
+use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 #[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;

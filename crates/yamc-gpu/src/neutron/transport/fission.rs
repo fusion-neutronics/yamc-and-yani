@@ -1,7 +1,8 @@
 //! The neutrons a fission makes.
 
 use super::cross_sections::GridPoint;
-use super::emission::{bank_particle, deflect};
+use super::emission::bank_particle;
+use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use super::tables::{Bank, FissionSpectra, Materials, Nuclides};
 use crate::common::particle_bank::PTYPE_NEUTRON;
 use crate::common::pcg32::{draw, secondary_seed};
@@ -125,7 +126,7 @@ pub(super) fn bank_progeny(
             let mu = 1.0 - 2.0 * draw(rng);
             let azimuth = azimuth_cos_sin_phi(rng.read());
             rng.store(azimuth.state);
-            let dir = deflect(
+            let dir = rotate_mu_phi(
                 walk.dx.read(),
                 walk.dy.read(),
                 walk.dz.read(),

@@ -13,40 +13,7 @@ use crate::photon::production_kinematics::sample_photon_kinematics;
 use crate::photon::production_select::{
     band_channel_factor, photon_product_total, sample_photon_count, sample_photon_product,
 };
-use crate::photon::sampling::rotate_mu_phi::RotatedDir;
-
-/// The unit direction `mu` and an azimuth away from `(dx, dy, dz)`.
-#[cube]
-pub(super) fn deflect(
-    dx: f64,
-    dy: f64,
-    dz: f64,
-    mu: f64,
-    cos_phi: f64,
-    sin_phi: f64,
-) -> RotatedDir {
-    let sin_theta_sq = 1.0 - mu * mu;
-    let mut sin_theta = 0.0;
-    if sin_theta_sq > 0.0 {
-        sin_theta = sin_theta_sq.sqrt();
-    }
-    // About the z axis, unless the direction is off it.
-    let mut x = sin_theta * cos_phi;
-    let mut y = sin_theta * sin_phi;
-    let mut z = mu;
-    if dz < 0.0 {
-        y = -y;
-        z = -mu;
-    }
-    let off_axis_sq = 1.0 - dz * dz;
-    if off_axis_sq > 1e-14 {
-        let off_axis = off_axis_sq.sqrt();
-        x = mu * dx + sin_theta * (dx * dz * cos_phi - dy * sin_phi) / off_axis;
-        y = mu * dy + sin_theta * (dy * dz * cos_phi + dx * sin_phi) / off_axis;
-        z = mu * dz - sin_theta * off_axis * cos_phi;
-    }
-    RotatedDir { x, y, z }
-}
+use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 
 /// Append a particle made where `walk` is to the bank, or count it as overflow
 /// when the bank is full, which fails the run. `source_idx` is the source
@@ -284,7 +251,7 @@ pub(super) fn bank_prompt_photons(
             let mphi = crate::common::sampling::marsaglia_phi::marsaglia_cos_sin_phi(photon_state);
             photon_state = mphi.state;
 
-            let dir = deflect(
+            let dir = rotate_mu_phi(
                 walk.dx.read(),
                 walk.dy.read(),
                 walk.dz.read(),

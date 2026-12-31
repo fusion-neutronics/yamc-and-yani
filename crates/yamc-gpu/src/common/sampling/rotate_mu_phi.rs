@@ -1,20 +1,5 @@
-//! Polar direction rotation by (µ, φ) on the GPU -- given a unit direction
-//! and a scattering cosine µ plus azimuthal angle φ (caller supplies
-//! cos φ / sin φ), produce the rotated unit direction. This is the formula
-//! the photon kernel inlines 4-5x (photon Compton, Compton electron,
-//! pair positron, Rayleigh, fluorescence) -- extracted as the single source
-//! of truth so it can be unit-tested against the CPU reference
-//! `yamc_physics::neutron::interaction::rotate_direction_fast`.
-//!
-//! General case (direction not at the z-pole):
-//! ```text
-//! u' = µ·u + sinθ·(u·w·cosφ - v·sinφ) / b      b = sqrt(1 - w²)
-//! v' = µ·v + sinθ·(v·w·cosφ + u·sinφ) / b
-//! w' = µ·w - sinθ·b·cosφ
-//! ```
-//! Pole fallback (|w| ≈ 1): `(sinθ·cosφ, sinθ·sinφ, sign(w)·µ)`.
-//! The result is renormalized to guard against drift (the inline kernel
-//! copies did the same).
+//! Turning a direction by a scattering cosine and an azimuth on the GPU (CPU:
+//! `yamc_physics::neutron::interaction::rotate_direction_fast`).
 
 #[cfg(test)]
 use crate::common::launch::Buffer;
@@ -30,43 +15,33 @@ pub struct RotatedDir {
     pub z: f64,
 }
 
-/// Rotate the unit direction `(dx, dy, dz)` by polar cosine `mu` and
-/// azimuthal angle given as `(cos_phi, sin_phi)`. THE single source of
-/// truth, called by the photon kernel's scatter branches and the test
-/// launcher.
+/// The unit direction `(dx, dy, dz)` turned by the angle whose cosine is `mu`, at
+/// the azimuth of cosine `cos_phi` and sine `sin_phi` (CPU: `axes_about`, which
+/// says where the two axes `a` and `b` come from).
 #[cube]
-#[allow(unused_assignments)]
 pub fn rotate_mu_phi(dx: f64, dy: f64, dz: f64, mu: f64, cos_phi: f64, sin_phi: f64) -> RotatedDir {
-    let sqrt_1_mu2 = (1.0_f64 - mu * mu).max(0.0_f64).sqrt();
-    let denom_dz = (1.0_f64 - dz * dz).max(0.0_f64).sqrt();
-    let mut nx = 0.0_f64;
-    let mut ny = 0.0_f64;
-    let mut nz = 0.0_f64;
-    if denom_dz > 1e-12_f64 {
-        nx = mu * dx + sqrt_1_mu2 * (dx * dz * cos_phi - dy * sin_phi) / denom_dz;
-        ny = mu * dy + sqrt_1_mu2 * (dy * dz * cos_phi + dx * sin_phi) / denom_dz;
-        nz = mu * dz - sqrt_1_mu2 * denom_dz * cos_phi;
-    } else {
-        // Polar-axis fallback.
-        nx = sqrt_1_mu2 * cos_phi;
-        ny = sqrt_1_mu2 * sin_phi;
-        let mut sign_dz = 1.0_f64;
-        if dz < 0.0_f64 {
-            sign_dz = 0.0_f64 - 1.0_f64;
-        }
-        nz = mu * sign_dz;
+    let mut sign = 1.0_f64;
+    if dz < 0.0 {
+        sign = -1.0_f64;
     }
-    // Renormalize to guard against drift.
-    let nrm = (nx * nx + ny * ny + nz * nz).sqrt();
-    if nrm > 0.0_f64 {
-        nx /= nrm;
-        ny /= nrm;
-        nz /= nrm;
+    let c = -1.0_f64 / (sign + dz);
+    let xy = dx * dy * c;
+    let a_x = 1.0 + sign * dx * dx * c;
+    let a_y = sign * xy;
+    let a_z = -sign * dx;
+    let b_y = sign + dy * dy * c;
+
+    let sin_theta_sq = 1.0 - mu * mu;
+    let mut sin_theta = 0.0_f64;
+    if sin_theta_sq > 0.0 {
+        sin_theta = sin_theta_sq.sqrt();
     }
+    let p = sin_theta * cos_phi;
+    let q = sin_theta * sin_phi;
     RotatedDir {
-        x: nx,
-        y: ny,
-        z: nz,
+        x: mu * dx + p * a_x + q * xy,
+        y: mu * dy + p * a_y + q * b_y,
+        z: mu * dz + p * a_z - q * dy,
     }
 }
 
