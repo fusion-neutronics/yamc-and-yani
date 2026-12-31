@@ -20,18 +20,19 @@ categories = ["science", "parser-implementations"]
 # here. Keep the dependencies to small pure-Rust ones, so the crate can go in
 # the wasm and plotting builds.
 #
-# The `njoy` feature runs NJOY decks in process with rustjoy, a Rust port of
-# NJOY2016 that has no dependencies of its own, for the crates that process
-# evaluations. The wasm and plotting builds leave it off. Pinned to one commit,
-# for the faster PURR no crates.io release has yet: `njoy::ENGINE` names the
-# commit, and a test checks the two agree.
+# rustjoy is a Rust port of NJOY2016 that has no dependencies of its own. Every
+# build has it, for the few routines `resonance` calls: what a wasm build does
+# not call is not in its file. The `njoy` feature runs NJOY decks in process
+# with it, for the crates that process evaluations; the wasm and plotting builds
+# leave that off. Pinned to one commit, for the faster PURR: `njoy::ENGINE` names
+# the commit, and a test checks the two agree.
 [dependencies]
 # `erfc` for the free-gas Doppler kernel: `f64::erfc` is not stable.
 libm.workspace = true
-rustjoy = { git = "https://github.com/nuclidahq/rustjoy", rev = "10d565856fcc4dbfdf5a8f618501ba9118fed51a", optional = true }
+rustjoy = { git = "https://github.com/nuclidahq/rustjoy", rev = "10d565856fcc4dbfdf5a8f618501ba9118fed51a" }
 
 [features]
-njoy = ["dep:rustjoy"]
+njoy = []
 
 # Tests only, and so not a dependency of anything that uses this crate. The
 # fixtures in `fixtures/` and the golden dumps in `tests/golden/` are stored
