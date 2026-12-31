@@ -866,7 +866,7 @@ each one, and to come back exactly on the way back.
 ## Status
 
 Working: the page builds, boots from `file://` with no console errors, and the
-PNNL compendium (410 materials) is available before a byte is fetched. The solve
+PNNL compendium (411 materials) is available before a byte is fetched. The solve
 runs in a Worker and the page keeps painting while it does. The neutron spectrum
 is plotted from the moment the page loads -- it is an input, and the only one
 whose consequences cannot be read off the form. Every chart carries log/linear

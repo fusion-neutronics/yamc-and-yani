@@ -121,7 +121,7 @@ SUBMODULE_EXTRA: dict[str, str] = {
     "materials": (
         "pnnl: MaterialCollection\n"
         'r"""The PNNL Compendium of Material Composition Data for Radiation\n'
-        "Transport Modeling (PNNL-15870, Rev. 2): 410 materials keyed by the\n"
+        "Transport Modeling (PNNL-15870, Rev. 2): 411 materials keyed by the\n"
         'report\'s own names."""\n'
         "fusion: MaterialCollection\n"
         'r"""Fusion structural, armour, breeder and multiplier materials at their\n'

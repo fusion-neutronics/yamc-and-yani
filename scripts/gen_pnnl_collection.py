@@ -17,7 +17,8 @@ The report prints, for every material, a WEIGHT FRACTION column and an ATOM
 FRACTION column, each in an "Isotopic" and an "Elemental" flavour. What gets
 written here is the ELEMENTAL atom fractions verbatim, so every number is
 quotable straight back to the report and no weight-to-atom conversion is done
-by us.
+here. The two entries in ``CORRECTED``, which the report has wrong, are the
+exception.
 
 The isotopic table is consulted only to decide, element by element, whether
 that element is isotopically natural. Where it is, the ELEMENT SYMBOL is
@@ -46,14 +47,37 @@ REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "crates/yamc-materials/src/collections/pnnl_15870_rev2.txt"
 ABUNDANCE = REPO / "crates/yamc-nuclide/src/data/natural_abundance.txt"
 
-# Entry 173 "Iron Boride (Fe2B)" is self-contradictory in the source report:
-# its stated formula (Fe2B) and molecular weight (122.5035 = 2*55.845 +
-# 10.811) are those of Fe2B, but every composition number in the row --
-# atom fractions, weight fractions and atom densities alike -- describes
-# FeB2 (B at 2/3, Fe at 1/3). There is no reading of the entry that is both
-# faithful and correct, so it is omitted rather than shipped wrong.
-# Entry 174 "Iron Boride (FeB)" is unaffected and is included.
-OMITTED = {173: "formula/molecular weight (Fe2B) contradict the composition (FeB2)"}
+# Two compositions are wrong in the report. Both are right in the JSON file
+# that PNNL made for the same compendium (MaterialsCompendium.json, in the
+# pyne/materials-compendium repository), so the atom fractions are taken from
+# there. Everything else about the entries is the report's.
+#
+# 173 "Iron Boride (Fe2B)": the formula and molecular weight (122.5035 =
+# 2*55.845 + 10.811) are those of Fe2B, but every composition number in the
+# row describes FeB2 (B at 2/3, Fe at 1/3).
+#
+# 332 "Steel, Stainless 304L": the numbers are a copy of entry 331, Stainless
+# 304, with 0.08 wt% C and 9.5 wt% Ni. The grade it cites (UNS S30403 in ASTM
+# A276) has at most 0.03 wt% C and 8 to 12 wt% Ni. The JSON has 0.03 and 10.
+CORRECTED = {
+    173: (
+        "the report gives the composition of FeB2",
+        [("B", 0.333333), ("Fe", 0.666667)],
+    ),
+    332: (
+        "the report repeats the composition of entry 331, Stainless 304",
+        [
+            ("C", 0.001366),
+            ("Mn", 0.01991),
+            ("P", 0.000795),
+            ("S", 0.000512),
+            ("Si", 0.019473),
+            ("Cr", 0.199847),
+            ("Ni", 0.09318),
+            ("Fe", 0.664917),
+        ],
+    ),
+}
 
 # --- how "isotopically natural" is decided -------------------------------
 # Isotopes are compared by their share WITHIN the element against three
@@ -247,14 +271,15 @@ def main() -> int:
     if len(entries) != 411:
         raise SystemExit(f"expected 411 entries in {REPORT}, got {len(entries)}")
 
-    rows, skipped = [], []
+    rows, corrected = [], []
     for e in entries:
-        if e["number"] in OMITTED:
-            skipped.append(e)
-            continue
         if e["density"] is None:
             raise SystemExit(f"{e['name']}: no density")
-        comp = build_composition(e, natural, yamc_names)
+        if e["number"] in CORRECTED:
+            corrected.append(e)
+            comp = CORRECTED[e["number"]][1]
+        else:
+            comp = build_composition(e, natural, yamc_names)
         if not comp:
             raise SystemExit(f"{e['name']}: empty composition")
         total = sum(v for _, v in comp)
@@ -280,20 +305,22 @@ def main() -> int:
         "# Columns, pipe-delimited:",
         "#   number | name | density g/cm3 | formula | composition",
         "# Composition is space-delimited '<key> <atom fraction>' pairs, taken",
-        "# verbatim from the report's Elemental atom-fraction column. Element",
+        "# verbatim from the report's Elemental atom-fraction column, except for",
+        "# the corrected entries below, which use PNNL's JSON file. Element",
         "# symbols are expanded by yamc's own natural abundances; explicit",
         "# nuclides appear only where the report's material is not natural.",
         "#",
     ]
-    for e in skipped:
-        header.append(f"# Omitted: entry {e['number']} {e['name']!r} -- {OMITTED[e['number']]}")
+    for e in corrected:
+        reason = CORRECTED[e["number"]][0]
+        header.append(f"# Corrected: entry {e['number']} {e['name']!r}, {reason}")
     header.append("#")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(header + rows) + "\n", encoding="utf-8")
     print(f"wrote {len(rows)} materials to {OUT}", file=sys.stderr)
-    for e in skipped:
-        print(f"omitted entry {e['number']}: {e['name']}", file=sys.stderr)
+    for e in corrected:
+        print(f"corrected entry {e['number']}: {e['name']}", file=sys.stderr)
 
     if args.json:
         args.json.write_text(json.dumps(entries, indent=1), encoding="utf-8")
