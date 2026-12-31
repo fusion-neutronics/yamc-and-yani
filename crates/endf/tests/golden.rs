@@ -824,7 +824,7 @@ fn dump_incident_neutron_ace(d: &mut Dump, path: &str, t: &ace::Table) {
     if t.jxs[1] <= 0 || t.jxs[3] <= 0 {
         return;
     }
-    let n = endf::IncidentNeutron::from_ace(t, endf::ace::MetastableScheme::Mcnp).unwrap();
+    let n = endf::IncidentNeutron::from_ace(t).unwrap();
 
     d.text(format!("{path}/name"), &n.name());
     d.int(format!("{path}/atomic_number"), n.atomic_number as i64);
@@ -1185,12 +1185,12 @@ fn dump_ace_table(d: &mut Dump, path: &str, t: &ace::Table) {
     d.float(format!("{path}/temperature"), t.temperature());
     // A thermal table is named for its material (`lwtr.10t`), not a ZAID.
     if t.data_type().ok() != Some(ace::TableType::ThermalScattering) {
-        d.int(format!("{path}/zaid"), t.zaid().unwrap());
+        d.int(
+            format!("{path}/zaid"),
+            t.name.split('.').next().unwrap().parse().unwrap(),
+        );
     }
-    d.text(
-        format!("{path}/data_type"),
-        &t.data_type().unwrap().suffix().to_string(),
-    );
+    d.text(format!("{path}/data_type"), &t.name[t.name.len() - 1..]);
     d.ints(
         format!("{path}/pairs_iz"),
         t.pairs.iter().map(|p| p.0).collect(),
@@ -1221,7 +1221,7 @@ fn dump_ace_table(d: &mut Dump, path: &str, t: &ace::Table) {
     dump_incident_neutron_ace(d, &format!("{path}/nuclide"), t);
 
     // The unresolved resonance block, when the table has one.
-    if let Some(urr) = endf::urr::ProbabilityTables::from_ace(t) {
+    if let Some(urr) = endf::urr::ProbabilityTables::from_ace(t).unwrap() {
         d.floats(format!("{path}/urr/energy"), urr.energy.clone());
         d.ints(
             format!("{path}/urr/shape"),
@@ -2009,7 +2009,7 @@ fn build(header: &Golden) -> Golden {
     let text = read_text(&repo_root().join(&g.source));
 
     if g.kind == "ace" {
-        let tables = ace::tables_from_str(&text, None)
+        let tables = ace::tables_from_str(&text)
             .unwrap_or_else(|e| panic!("the Rust reader failed on {}: {e}", g.source));
         g.n_tables = tables.len();
         for (i, table) in tables.iter().enumerate() {

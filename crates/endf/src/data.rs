@@ -1,11 +1,12 @@
-//! Element names, physical constants and the reaction sum rules.
-//!
-//! The tables here are generated from the Python package's `data.py` rather
-//! than retyped, so the two cannot drift apart through a transcription slip.
+//! Constants, the names of nuclides and temperatures, and which reactions are sums of
+//! others.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use crate::error::{Error, Result};
 
-/// Boltzmann constant, eV per kelvin.
+/// Boltzmann's constant in eV/K (CODATA 2018).
 pub const K_BOLTZMANN: f64 = 8.617333262e-5;
 
 /// eV per MeV.
@@ -23,90 +24,47 @@ pub const ATOMIC_SYMBOL: [&str; 119] = [
     "Nh", "Fl", "Mc", "Lv", "Ts", "Og",
 ];
 
-/// Reactions whose cross section is the sum of others, from ENDF-102.
-pub const SUM_RULES: [(i32, &[i32]); 15] = [
-    (1, &[2, 3]),
+/// The reactions that are sums of others: of neutrons (ENDF-102 table 14), and of photons
+/// with atoms (figure 23.1). The parts are given by the first and the last MT of each run.
+const SUMS: [(i32, &[(i32, i32)]); 15] = [
+    // All that can happen: elastic scattering, and everything else.
+    (1, &[(2, 3)]),
     (
         3,
         &[
-            4, 5, 11, 16, 17, 22, 23, 24, 25, 27, 28, 29, 30, 32, 33, 34, 35, 36, 37, 41, 42, 44,
-            45, 152, 153, 154, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168,
-            169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 183, 184, 185, 186,
-            187, 188, 189, 190, 194, 195, 196, 198, 199, 200,
+            (4, 5),
+            (11, 11),
+            (16, 17),
+            (22, 37),
+            (41, 42),
+            (44, 45),
+            (152, 154),
+            (156, 181),
+            (183, 190),
+            (194, 196),
+            (198, 200),
         ],
     ),
-    (
-        4,
-        &[
-            50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
-            72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
-        ],
-    ),
-    (
-        16,
-        &[
-            875, 876, 877, 878, 879, 880, 881, 882, 883, 884, 885, 886, 887, 888, 889, 890, 891,
-        ],
-    ),
-    (18, &[19, 20, 21, 38]),
-    (27, &[18, 101]),
+    // One neutron out, by the level of the nucleus. Then two of them.
+    (4, &[(50, 91)]),
+    (16, &[(875, 891)]),
+    (18, &[(19, 21), (38, 38)]),
+    // No neutron out, with fission and without.
+    (27, &[(18, 18), (101, 101)]),
     (
         101,
-        &[
-            102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 117, 155, 182,
-            191, 192, 193, 197,
-        ],
+        &[(102, 117), (155, 155), (182, 182), (191, 193), (197, 197)],
     ),
-    (
-        103,
-        &[
-            600, 601, 602, 603, 604, 605, 606, 607, 608, 609, 610, 611, 612, 613, 614, 615, 616,
-            617, 618, 619, 620, 621, 622, 623, 624, 625, 626, 627, 628, 629, 630, 631, 632, 633,
-            634, 635, 636, 637, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649,
-        ],
-    ),
-    (
-        104,
-        &[
-            650, 651, 652, 653, 654, 655, 656, 657, 658, 659, 660, 661, 662, 663, 664, 665, 666,
-            667, 668, 669, 670, 671, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683,
-            684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 695, 696, 697, 698, 699,
-        ],
-    ),
-    (
-        105,
-        &[
-            700, 701, 702, 703, 704, 705, 706, 707, 708, 709, 710, 711, 712, 713, 714, 715, 716,
-            717, 718, 719, 720, 721, 722, 723, 724, 725, 726, 727, 728, 729, 730, 731, 732, 733,
-            734, 735, 736, 737, 738, 739, 740, 741, 742, 743, 744, 745, 746, 747, 748, 749,
-        ],
-    ),
-    (
-        106,
-        &[
-            750, 751, 752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766,
-            767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783,
-            784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799,
-        ],
-    ),
-    (
-        107,
-        &[
-            800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811, 812, 813, 814, 815, 816,
-            817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831, 832, 833,
-            834, 835, 836, 837, 838, 839, 840, 841, 842, 843, 844, 845, 846, 847, 848, 849,
-        ],
-    ),
-    (501, &[502, 504, 516, 522]),
-    (516, &[515, 517]),
-    (
-        522,
-        &[
-            534, 535, 536, 537, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547, 548, 549, 550,
-            551, 552, 553, 554, 555, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566, 567,
-            568, 569, 570, 571, 572,
-        ],
-    ),
+    // One charged particle out, by the level of the nucleus.
+    (103, &[(600, 649)]),
+    (104, &[(650, 699)]),
+    (105, &[(700, 749)]),
+    (106, &[(750, 799)]),
+    (107, &[(800, 849)]),
+    // Photons: all, pair production, and the photoelectric effect by shell.
+    (501, &[(502, 502), (504, 504), (516, 516), (522, 522)]),
+    (516, &[(515, 515), (517, 517)]),
+    (522, &[(534, 572)]),
 ];
 
 /// The atomic number of a chemical symbol, e.g. `"Am"` gives 95.
@@ -117,105 +75,69 @@ pub fn atomic_number(symbol: &str) -> Option<u32> {
         .map(|z| z as u32)
 }
 
-/// The reactions MT is the sum of, if it is a summed reaction.
+/// The reactions that MT is the sum of, or `None` if it is not a sum.
 pub fn sum_rule(mt: i32) -> Option<&'static [i32]> {
-    SUM_RULES.iter().find(|&&(k, _)| k == mt).map(|&(_, v)| v)
+    static PARTS: LazyLock<BTreeMap<i32, Vec<i32>>> = LazyLock::new(|| {
+        let parts = |runs: &[(i32, i32)]| runs.iter().flat_map(|&(a, b)| a..=b).collect();
+        SUMS.iter().map(|&(mt, runs)| (mt, parts(runs))).collect()
+    });
+    PARTS.get(&mt).map(Vec::as_slice)
 }
 
-/// The reactions a redundant one is made of, among those `has` says are there.
-///
-/// The sum rules are applied recursively. An MT that is not a sum, or whose
-/// components are all absent, gives itself back, or nothing if it is absent
-/// too.
+/// The reactions to add up for MT, of those that there are, which `has` tells. A part that
+/// is a sum itself counts as its own parts, if there are any. MT alone if there is nothing
+/// to add up.
 pub(crate) fn sum_components(mt: i32, has: &impl Fn(i32) -> bool) -> Vec<i32> {
+    let of_part = |&part| sum_components(part, has);
     let parts: Vec<i32> = sum_rule(mt)
-        .unwrap_or_default()
-        .iter()
-        .flat_map(|&component| sum_components(component, has))
+        .into_iter()
+        .flatten()
+        .flat_map(of_part)
         .collect();
     if parts.is_empty() && has(mt) {
-        vec![mt]
-    } else {
-        parts
+        return vec![mt];
     }
+    parts
 }
 
-/// A nuclide's name in GNDS convention, e.g. `gnds_name(95, 242, 1)` gives
-/// `"Am242_m1"`.
+/// The name of a nuclide as GNDS has it: `gnds_name(95, 242, 1)` is `"Am242_m1"`.
 pub fn gnds_name(z: u32, a: u32, m: u32) -> String {
-    let symbol = ATOMIC_SYMBOL.get(z as usize).copied().unwrap_or("?");
-    if m > 0 {
-        format!("{symbol}{a}_m{m}")
-    } else {
-        format!("{symbol}{a}")
+    let symbol = ATOMIC_SYMBOL.get(z as usize).unwrap_or(&"?");
+    match m {
+        0 => format!("{symbol}{a}"),
+        _ => format!("{symbol}{a}_m{m}"),
     }
 }
 
-/// The atomic number, mass number and metastable state of a GNDS name.
-///
-/// The inverse of [`gnds_name`]; `"Am242_m1"` gives `(95, 242, 1)`.
+/// Z, A and the isomeric state that a nuclide's name stands for: `"Am242_m1"` is
+/// `(95, 242, 1)`.
 pub fn zam(name: &str) -> Result<(u32, u32, u32)> {
-    // The pattern `([A-Zn][a-z]*)(\d+)((?:_[em]\d+)?)`,
-    // matched by hand rather than with a regex dependency.
-    let bytes = name.as_bytes();
     let bad = || Error::BadNuclideName {
         name: name.to_string(),
     };
-
-    // The symbol: an upper-case letter (or a lone `n`) then lower-case ones.
-    let mut i = match bytes.first() {
-        Some(c) if c.is_ascii_uppercase() || *c == b'n' => 1,
-        _ => return Err(bad()),
+    let number = |digits: &str| match digits.bytes().all(|c| c.is_ascii_digit()) {
+        true => digits.parse().map_err(|_| bad()),
+        false => Err(bad()),
     };
-    while i < bytes.len() && bytes[i].is_ascii_lowercase() {
-        i += 1;
-    }
-    let symbol = &name[..i];
-
-    // The mass number.
-    let start = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == start {
+    let (nuclide, state) = name.split_once("_m").unwrap_or((name, "0"));
+    let mass = nuclide.find(|c: char| c.is_ascii_digit()).ok_or_else(bad)?;
+    let (symbol, mass) = nuclide.split_at(mass);
+    let (a, state) = (number(mass)?, number(state)?);
+    if symbol.is_empty() || !symbol.bytes().all(|c| c.is_ascii_alphabetic()) {
         return Err(bad());
     }
-    let a: u32 = name[start..i].parse().map_err(|_| bad())?;
-
-    // An optional `_m<n>` or `_e<n>` state.
-    let metastable = if i == bytes.len() {
-        0
-    } else {
-        let rest = &name[i..];
-        let digits = rest
-            .strip_prefix("_m")
-            .or_else(|| rest.strip_prefix("_e"))
-            .ok_or_else(bad)?;
-        if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
-            return Err(bad());
-        }
-        digits.parse().map_err(|_| bad())?
-    };
-
     let z = atomic_number(symbol).ok_or_else(|| Error::UnknownElement {
         symbol: symbol.to_string(),
     })?;
-    Ok((z, a, metastable))
+    Ok((z, a, state))
 }
 
-/// A temperature rendered the way the data files name it, e.g. `"294K"`.
+/// The label of a temperature in kelvin, a whole number: `"294K"` for 293.6 K.
 ///
-/// Ties round to even, because Python's `round` does and this string is used
-/// as a dictionary key: `1200.5` has to give `"1200K"` on both sides or the
-/// two readers disagree about which temperature a table belongs to.
-/// `f64::round` rounds half away from zero and would give `"1201K"`.
+/// Halfway between two, it is the even one: 1200.5 K is `"1200K"`. The data files are
+/// looked up by these labels, also from Python, which rounds the same way.
 pub fn temperature_str(t: f64) -> String {
-    let floor = t.floor();
-    let fraction = t - floor;
-    // Round up when past the halfway point, and on an exact tie only when
-    // doing so lands on an even number.
-    let up = fraction > 0.5 || (fraction == 0.5 && (floor as i64) % 2 != 0);
-    format!("{}K", floor as i64 + i64::from(up))
+    format!("{}K", t.round_ties_even() as i64)
 }
 
 #[cfg(test)]
@@ -248,20 +170,47 @@ mod tests {
 
     #[test]
     fn zam_rejects_what_is_not_a_nuclide() {
-        for bad in ["", "Am", "242", "_m1", "Am242_x1", "Am242_m", "Xx242"] {
+        for bad in [
+            "",
+            "Am",
+            "242",
+            "_m1",
+            "Am242_x1",
+            "Am242_m",
+            "Xx242",
+            "Am+242",
+            "Am242_m1_m1",
+            "Am242_e2",
+        ] {
             assert!(zam(bad).is_err(), "{bad:?} should not parse");
         }
-        // An excited state uses _e rather than _m and is read the same way.
-        assert_eq!(zam("Am242_e2").unwrap(), (95, 242, 2));
     }
 
     #[test]
     fn sum_rules_are_looked_up_by_mt() {
         assert_eq!(sum_rule(1), Some(&[2, 3][..]));
-        assert_eq!(sum_rule(18).unwrap(), &[19, 20, 21, 38]);
-        // MT=4 is the sum of the discrete inelastic levels.
+        assert_eq!(sum_rule(18), Some(&[19, 20, 21, 38][..]));
         assert_eq!(sum_rule(4).unwrap().len(), 42);
         assert_eq!(sum_rule(2), None);
+        // Every part of a sum comes after it or is in another sum, so none is its own part.
+        for (mt, _) in SUMS {
+            assert!(
+                !sum_components(mt, &|part| part != mt).contains(&mt),
+                "{mt}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sum_is_of_the_parts_there_are() {
+        let components = |mt, there: &[i32]| sum_components(mt, &|mt| there.contains(&mt));
+        // Levels, and not the sum of them as well.
+        assert_eq!(components(1, &[2, 4, 51, 91, 102]), [2, 51, 91, 102]);
+        assert_eq!(components(1, &[2, 4, 102]), [2, 4, 102]);
+        // A sum that comes without its parts, and one that is not there at all.
+        assert_eq!(components(103, &[103]), [103]);
+        assert!(components(103, &[2]).is_empty());
+        assert_eq!(components(2, &[2]), [2]);
     }
 
     #[test]
@@ -269,8 +218,6 @@ mod tests {
         assert_eq!(temperature_str(293.6), "294K");
         assert_eq!(temperature_str(900.0), "900K");
         assert_eq!(temperature_str(294.4), "294K");
-        // Ties go to even, as Python's round does. f64::round would give
-        // 1201K here and 1202K below, and the string is used as a key.
         assert_eq!(temperature_str(1200.5), "1200K");
         assert_eq!(temperature_str(1201.5), "1202K");
         assert_eq!(temperature_str(-0.5), "0K");

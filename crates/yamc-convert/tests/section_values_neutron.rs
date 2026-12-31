@@ -451,64 +451,21 @@ fn urr_columns_are_the_parsed_probability_tables_in_c_order() {
 
     let (n_e, n_b) = (shape[0] as usize, shape[2] as usize);
 
-    // The C order identity, exact. Read this for what it is:
-    // `ProbabilityTables::get` computes this same index expression over the
-    // same Vec the writer clones (crates/endf/src/urr.rs:62-70), so it checks
-    // that the copy was not permuted and is NOT independent evidence that the
-    // ravel is C order. The generator oracle below carries that, and so does
-    // the constructed test, which fills its table from an (e, q, b) formula.
-    // The index is also the one the loader uses at nuclide_arrow.rs:1884-1905,
-    // so a ravel that fails here loads as a different set of bands.
-    for e in 0..n_e {
-        for q in 0..6 {
-            for b in 0..n_b {
-                assert_eq!(
-                    flat[(e * 6 + q) * n_b + b],
-                    tables.get(e, q, b).expect("in range"),
-                    "table_data[{e},{q},{b}]"
-                );
-            }
-        }
-    }
+    assert_eq!(flat, tables.table);
 
     // The independent oracle, and the reason this fixture is worth using:
-    // tools/make_urr_ace.py writes round(1.0 + e + 0.1*q + 0.01*b, 6) with the
-    // q == 5 heating row scaled by EV_PER_MEV. A relative tolerance is right
-    // HERE and only here, because the oracle is a decimal literal
-    // reconstructed in binary (1.0 + 0.01*2 need not be the f64 nearest 1.02)
-    // and not because the converter did any arithmetic. Measured worst on this
-    // fixture is 0.0; the tolerance is headroom for the reconstruction, not
-    // slack for the writer, and the comparison against tables.get above stays
-    // exact.
+    // tools/make_urr_ace.py writes round(1.0 + e + 0.1*q + 0.01*b, 6). Its table is of
+    // factors on the smooth cross sections, so the heating (q == 5) is a factor too and
+    // is not converted from MeV. The tolerance is for the oracle, a decimal literal made
+    // up in binary (1.0 + 0.01*2 need not be the f64 nearest 1.02).
     for e in 0..n_e {
         for q in 0..6 {
             for b in 0..n_b {
-                let mut want = round6(1.0 + e as f64 + 0.1 * q as f64 + 0.01 * b as f64);
-                if q == 5 {
-                    want *= endf::EV_PER_MEV;
-                }
                 assert_close(
                     &format!("table_data[{e},{q},{b}] against the generator"),
                     flat[(e * 6 + q) * n_b + b],
-                    want,
+                    round6(1.0 + e as f64 + 0.1 * q as f64 + 0.01 * b as f64),
                     1e-12,
-                );
-            }
-        }
-    }
-
-    // An axis probe that does not reuse the ravel arithmetic above: only the
-    // heating row is scaled by EV_PER_MEV, so it stands about 1.5e6 against
-    // O(1) everywhere else. A transposed ravel moves the large values off that
-    // stride and this fires.
-    for e in 0..n_e {
-        for b in 0..n_b {
-            let heating = flat[(e * 6 + 5) * n_b + b];
-            for q in 0..5 {
-                let other = flat[(e * 6 + q) * n_b + b];
-                assert!(
-                    heating >= 1e3 * other,
-                    "heating at ({e},{b}) is {heating:e}, not above quantity {q} at {other:e}"
                 );
             }
         }
@@ -1055,8 +1012,7 @@ fn urr_cell(seed: f64, e: usize, q: usize, b: usize) -> f64 {
 ///
 /// `table` is filled from the (energy, quantity, band) triple rather than from
 /// a running index, so the test can compare the written list against
-/// `urr_cell(e, q, b)` instead of against `ProbabilityTables::get`, which
-/// recomputes the writer's own index expression over the same Vec. What is
+/// `urr_cell(e, q, b)`. What is
 /// being checked is still a clone, since the writer reshapes nothing: a
 /// mismatch means the copy was permuted or came from another row. The energies
 /// are half integers so that no energy can collide with a table value.
@@ -1196,9 +1152,7 @@ fn constructed_urr_rows_carry_their_own_scalars_in_processed_order() {
             &tables.energy,
         );
 
-        // The ravel, against the formula the table was filled from rather than
-        // against `ProbabilityTables::get`, which would recompute the same
-        // index over the same Vec. Every row has a different `n_energy` and
+        // The ravel, against the formula the table was filled from. Every row has a different `n_energy` and
         // `n_band`, so a shape taken from another row does not even fit.
         let [n_e, n_q, n_b] = tables.shape;
         let flat = f64_list(&batch, "table_data", row);

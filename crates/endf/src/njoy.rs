@@ -714,7 +714,7 @@ mod run_tests {
     }
 
     fn table(ace: &Tape) -> Table {
-        let mut tables = tables_from_str(&tape_text(ace), None).unwrap();
+        let mut tables = tables_from_str(&tape_text(ace)).unwrap();
         assert_eq!(tables.len(), 1, "one table to a tape");
         tables.remove(0)
     }
@@ -763,8 +763,7 @@ mod run_tests {
             let table = table(ace);
             assert_eq!(table.name, name);
             assert!((kelvin(&table) - temperature).abs() < 0.01);
-            let nuclide =
-                crate::IncidentNeutron::from_ace(&table, crate::MetastableScheme::Nndc).unwrap();
+            let nuclide = crate::IncidentNeutron::from_ace(&table).unwrap();
             assert!(nuclide.reactions.contains_key(&301));
             assert!(nuclide.reactions.contains_key(&444));
         }

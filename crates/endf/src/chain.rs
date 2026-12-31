@@ -4,13 +4,14 @@
 //! yields. [`Chain::from_endf`] puts what they say of each nuclide in one place.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use crate::data::{gnds_name, zam, ATOMIC_SYMBOL};
 use crate::decay::{Decay, FissionProductYields};
 use crate::error::Result;
 use crate::material::Material;
 use crate::radionuclide_production::{isomer_table_from_materials, Isomer};
-use crate::reaction::FISSION_MTS;
+use crate::reaction::{FISSION_MTS, LEVELS, NEUTRON_REACTIONS};
 
 /// The particle that induces a reaction, as a reaction name spells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,32 +156,22 @@ impl ReactionInfo {
     }
 }
 
-/// Every transmutation reaction a chain can follow, in MT order: each reaction
-/// the format names for an incident neutron whose name is a list of emitted
-/// particles ([`reaction_particles`]), which leaves out totals, elastic,
-/// fission, MT=5 and the gas-production sums. Each takes its own MT and, where
-/// the format numbers its levels separately (`(n,p)` as 600 to 649, `(n,2n)`
-/// as 875 to 891), every MT of that run. Built once, from the format's tables
-/// in [`crate::reaction`], so the chain and the MT names cannot disagree.
+/// Every reaction that a chain can follow, in order of MT: those that are named for the
+/// particles they emit. Each has its own MT and, where the format numbers the levels it can
+/// leave the nucleus at (600 to 649 for `(n,p)`), all of those.
 pub fn transmutation_reactions() -> &'static [ReactionInfo] {
-    use crate::reaction::{NEUTRON_LEVEL_FAMILIES, NEUTRON_REACTION_NAME_BASE};
-    static TABLE: std::sync::OnceLock<Vec<ReactionInfo>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        NEUTRON_REACTION_NAME_BASE
-            .iter()
-            .filter(|(_, name)| reaction_particles(name).is_some())
-            .map(|&(mt, name)| {
-                let mut mts = vec![mt];
-                for &(first, end, particle, _) in &NEUTRON_LEVEL_FAMILIES {
-                    if name.strip_prefix("(n,").and_then(|r| r.strip_suffix(')')) == Some(particle)
-                    {
-                        mts.extend(first..=end);
-                    }
-                }
-                ReactionInfo { name, mts }
-            })
-            .collect()
-    })
+    static REACTIONS: LazyLock<Vec<ReactionInfo>> = LazyLock::new(|| {
+        let info = |&(mt, name): &(i32, &'static str)| {
+            let levels = LEVELS
+                .iter()
+                .filter(|run| name == format!("(n,{})", run.emitted));
+            let levels = levels.flat_map(|run| run.first..=run.continuum);
+            let mts = [mt].into_iter().chain(levels).collect();
+            ReactionInfo { name, mts }
+        };
+        NEUTRON_REACTIONS.iter().map(info).collect()
+    });
+    &REACTIONS
 }
 
 /// Look a reaction up by name.

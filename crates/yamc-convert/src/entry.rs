@@ -35,7 +35,6 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use endf::ace::MetastableScheme;
 use endf::{IncidentNeutron, IncidentPhoton, Material};
 
 use crate::{distributions, fission_nu, nuclide, products, reactions};
@@ -100,14 +99,14 @@ fn read(source: &Source) -> Result<Read, Box<dyn Error>> {
         Source::Ace { path } => {
             let text =
                 std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let tables = endf::ace::tables_from_str(&text, None)?;
+            let tables = endf::ace::tables_from_str(&text)?;
             let (first, rest) = tables
                 .split_first()
                 .ok_or_else(|| format!("{}: no ACE tables in the file", path.display()))?;
             // A file holding several temperatures is read as all of them.
-            let mut data = IncidentNeutron::from_ace(first, MetastableScheme::Mcnp)?;
+            let mut data = IncidentNeutron::from_ace(first)?;
             for table in rest {
-                data.add_temperature_from_ace(table, MetastableScheme::Mcnp)?;
+                data.add_temperature_from_ace(table)?;
             }
             Ok(Read {
                 data,
@@ -134,29 +133,20 @@ fn read(source: &Source) -> Result<Read, Box<dyn Error>> {
             // before the next, as the text of one can be tens of MB.
             let mut data: Option<IncidentNeutron> = None;
             for table in ace {
-                let tables = endf::ace::tables_from_str(&endf::njoy::tape_text(&table), None)?;
+                let tables = endf::ace::tables_from_str(&endf::njoy::tape_text(&table))?;
                 drop(table);
                 for table in &tables {
                     match &mut data {
-                        None => {
-                            data = Some(IncidentNeutron::from_ace(table, MetastableScheme::Nndc)?)
-                        }
-                        Some(data) => {
-                            data.add_temperature_from_ace(table, MetastableScheme::Nndc)?
-                        }
+                        None => data = Some(IncidentNeutron::from_ace(table)?),
+                        Some(data) => data.add_temperature_from_ace(table)?,
                     }
                 }
             }
             let mut data = data.ok_or("NJOY wrote no ACE table")?;
 
-            // The isomeric state, which ACER does not record: every table reads
-            // as the ground state, and MF=1/MT=451 has the answer.
-            if let Some(meta) = material.header() {
-                let liso = meta.liso.max(0) as u32;
-                if data.metastable != liso {
-                    data.metastable = liso;
-                    data.name_override = None;
-                }
+            // The isomeric state, which ACER does not record. MF=1/MT=451 has it.
+            if let Some(header) = material.header() {
+                data.metastable = header.liso.max(0) as u32;
             }
 
             // Inelastic levels that break up, summed into the reactions

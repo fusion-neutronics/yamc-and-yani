@@ -4,9 +4,8 @@
 //! profiles, bremsstrahlung cross sections or the density effect correction,
 //! so a transport code that needs them takes them from separate tabulations:
 //! Biggs, Mendelsohn and Mann (1975); Seltzer and Berger (1986); Sternheimer,
-//! Berger and Seltzer (1984). The Python package attaches them to an
-//! [`crate::IncidentPhoton`] by atomic number after reading the evaluation,
-//! and so does this.
+//! Berger and Seltzer (1984). [`crate::IncidentPhoton::add_photon_data`] adds them to an
+//! element that was read from an evaluation.
 //!
 //! Three files in `crates/yamc-convert/data`, one per tabulation, each named for what
 //! it holds and where it came from. All plain text, so this crate needs
@@ -218,83 +217,51 @@ fn parse_aux_into(data: &mut PhotonData, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// How many electron energies the bremsstrahlung cross sections are given at, and the
+/// decades of eV they go from and to.
+const ELECTRON_ENERGIES: usize = 200;
+const ELECTRON_DECADES: (f64, f64) = (3.0, 9.0);
+
 impl PhotonData {
-    /// Read the Seltzer-Berger bremsstrahlung table and resample its cross sections onto the common grid.
+    /// Read Seltzer's bremsstrahlung cross sections, and give them at electron energies
+    /// evenly spaced in the logarithm.
     ///
-    /// The file gives the scaled cross sections on 57 tabulated electron
-    /// energies. They are interpolated with a not-a-knot cubic spline in log
-    /// energy (linear in the cross section itself) onto 200 logarithmically
-    /// spaced points, which is exactly what the Python package does with
-    /// `scipy.interpolate.CubicSpline`.
+    /// The file has four lines of title, how many electron and photon energies there are,
+    /// and those energies: the electron's in MeV, the photon's as a fraction of it. Then come
+    /// the cross sections in millibarns, by element from hydrogen up, by electron energy and
+    /// by photon energy. Each is smooth in the logarithm of the electron energy, so a
+    /// [`CubicSpline`] in that takes it from the energies of the file to ours.
     fn add_bremsstrahlung(&mut self, text: &str) -> Result<()> {
-        let tokens: Vec<&str> = text.split_whitespace().collect();
-        let number = |i: usize, what: &'static str| -> Result<f64> {
-            tokens
-                .get(i)
-                .ok_or_else(|| bad(what))?
-                .parse::<f64>()
-                .map_err(|_| bad(what))
+        let short = || bad("a bremsstrahlung table that is not whole");
+        let mut fields = text.lines().skip(4).flat_map(str::split_whitespace);
+        let mut count = || fields.next()?.parse::<usize>().ok();
+        let (n, k) = count().zip(count()).ok_or_else(short)?;
+        let mut numbers = fields.map_while(|field| field.parse::<f64>().ok());
+        let mut read = |n: usize, unit: f64| {
+            let values: Vec<f64> = numbers.by_ref().take(n).map(|v| v * unit).collect();
+            (values.len() == n).then_some(values).ok_or_else(short)
         };
 
-        // The counts sit at fixed offsets in the header.
-        let n = number(37, "the electron energy count in the bremsstrahlung table")? as usize;
-        let k = number(38, "the photon energy count in the bremsstrahlung table")? as usize;
-        let mut p = 39;
-
-        // 200 points from 1 keV to 1 GeV, matching `np.logspace(3, 9, 200)`.
-        self.electron_energy = (0..200)
-            .map(|i| 10f64.powf(3.0 + 6.0 * i as f64 / 199.0))
+        let tabulated: Vec<f64> = read(n, EV_PER_MEV)?.iter().map(|e| e.ln()).collect();
+        self.photon_energy = read(k, 1.0)?;
+        let (from, to) = ELECTRON_DECADES;
+        let step = |i| (to - from) * i as f64 / (ELECTRON_ENERGIES - 1) as f64;
+        self.electron_energy = (0..ELECTRON_ENERGIES)
+            .map(|i| 10f64.powf(from + step(i)))
             .collect();
-        let log_energy: Vec<f64> = self.electron_energy.iter().map(|e| e.ln()).collect();
-
-        // Tabulated energies are in MeV; the spline runs in log eV.
-        let mut logx = Vec::with_capacity(n);
-        for i in 0..n {
-            logx.push(
-                (number(p + i, "an electron energy in the bremsstrahlung table")? * EV_PER_MEV)
-                    .ln(),
-            );
-        }
-        p += n;
-
-        self.photon_energy = (0..k)
-            .map(|i| number(p + i, "a photon energy in the bremsstrahlung table"))
-            .collect::<Result<_>>()?;
-        p += k;
 
         for z in 1..=MAX_Z {
-            // Row-major, `n` electron energies by `k` photon energies, in
-            // millibarns.
-            let mut y = vec![vec![0.0; k]; n];
-            for (row, values) in y.iter_mut().enumerate() {
-                for (col, value) in values.iter_mut().enumerate() {
-                    *value = number(
-                        p + row * k + col,
-                        "a cross section in the bremsstrahlung table",
-                    )? * 1.0e-3;
-                }
-            }
-            p += n * k;
-
-            // One spline per reduced photon energy, down the electron energy
-            // axis. Built column by column, then transposed into rows so the
-            // result is indexed the way the Python package indexes it.
-            let mut dcs = vec![vec![0.0; k]; log_energy.len()];
-            let mut column = vec![0.0; n];
-            for j in 0..k {
-                for (i, value) in column.iter_mut().enumerate() {
-                    *value = y[i][j];
-                }
-                let spline = CubicSpline::new(&logx, &column)?;
-                for (row, &q) in log_energy.iter().enumerate() {
-                    dcs[row][j] = spline.eval(q);
-                }
-            }
-
-            self.bremsstrahlung
-                .get_mut(&z)
-                .ok_or_else(|| bad("the Seltzer-Berger bremsstrahlung table covers an element the density data does not"))?
-                .dcs = dcs;
+            let xs = read(n * k, 1.0e-3)?;
+            let of_photon = |j| {
+                let column: Vec<f64> = xs.iter().skip(j).step_by(k).copied().collect();
+                CubicSpline::new(&tabulated, &column)
+            };
+            let splines: Vec<CubicSpline> = (0..k).map(of_photon).collect::<Result<_>>()?;
+            let at = |e: &f64| splines.iter().map(|xs| xs.eval(e.ln())).collect();
+            let element = self.bremsstrahlung.get_mut(&z);
+            element
+                .ok_or_else(|| bad("bremsstrahlung of an element that has no density effect data"))?
+                .dcs = self.electron_energy.iter().map(at).collect();
         }
         Ok(())
     }
@@ -419,9 +386,7 @@ mod tests {
         .unwrap();
         let mut photon = crate::IncidentPhoton::from_endf(&material, None).unwrap();
 
-        // An ENDF evaluation carries neither, so both are absent until asked
-        // for -- which is the difference from the Python package, where the
-        // lookup happens inside `from_endf`.
+        // An ENDF evaluation has neither, so both are absent until added.
         assert!(photon.compton_profiles.is_none());
         assert!(photon.bremsstrahlung.is_none());
 
@@ -431,7 +396,7 @@ mod tests {
         assert_eq!(profiles.num_electrons, [1.0]);
         // The K edge of the photoelectric cross section.
         assert_eq!(profiles.binding_energy, [13.6]);
-        // J comes across as a Tabulated1D against pz, as it does in Python.
+        // J comes across as a Tabulated1D against pz.
         assert_eq!(profiles.j.len(), 1);
         assert_eq!(profiles.j[0].x, data.pz);
         assert_eq!(profiles.j[0].y, data.compton[&1].j[0]);

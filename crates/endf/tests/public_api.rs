@@ -15,8 +15,7 @@ use std::path::{Path, PathBuf};
 
 use endf::{
     q_values, tables_from_str, AngleEnergy, Chain, Decay, FissionProductYields, IncidentNeutron,
-    IncidentPhoton, Material, MetastableScheme, ProbabilityTables, QValues, RadionuclideProduction,
-    Tabulated1D,
+    IncidentPhoton, Material, ProbabilityTables, QValues, RadionuclideProduction, Tabulated1D,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -50,12 +49,12 @@ fn from_a_file_to_a_cross_section() {
 /// The ACE side, which is what a transport code actually reads.
 #[test]
 fn from_an_ace_table_to_a_nuclide() {
-    let tables = tables_from_str(&read_text("Li6.ace.xz"), None).unwrap();
+    let tables = tables_from_str(&read_text("Li6.ace.xz")).unwrap();
     let table = &tables[0];
     assert!(table.name.starts_with("3006"));
     assert!(!table.xss.is_empty());
 
-    let neutron = IncidentNeutron::from_ace(table, MetastableScheme::default()).unwrap();
+    let neutron = IncidentNeutron::from_ace(table).unwrap();
     assert_eq!(neutron.name(), "Li6");
     assert!(!neutron.reactions.is_empty());
     assert_eq!(neutron.temperatures().len(), 1);

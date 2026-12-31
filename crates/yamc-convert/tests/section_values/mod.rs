@@ -77,14 +77,14 @@ pub fn scratch() -> tempfile::TempDir {
 
 /// An ACE table parsed into the value the writers are handed.
 pub fn ace_nuclide(compressed: &[u8]) -> IncidentNeutron {
-    let tables = endf::ace::tables_from_str(&unxz_text(compressed), None).expect("ACE parses");
-    IncidentNeutron::from_ace(&tables[0], endf::ace::MetastableScheme::Mcnp).expect("ACE reads")
+    let tables = endf::ace::tables_from_str(&unxz_text(compressed)).expect("ACE parses");
+    IncidentNeutron::from_ace(&tables[0]).expect("ACE reads")
 }
 
 /// The first ACE table itself, for the checks that go behind the parser to the
 /// raw XSS array.
 pub fn ace_table(compressed: &[u8]) -> endf::Table {
-    let tables = endf::ace::tables_from_str(&unxz_text(compressed), None).expect("ACE parses");
+    let tables = endf::ace::tables_from_str(&unxz_text(compressed)).expect("ACE parses");
     tables.into_iter().next().expect("one table")
 }
 

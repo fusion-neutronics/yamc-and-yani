@@ -15,7 +15,7 @@ pub enum EmissionMode {
 }
 
 impl EmissionMode {
-    /// The name the Python package uses, e.g. `"prompt"`.
+    /// The name in the data files, e.g. `"prompt"`.
     pub fn name(self) -> &'static str {
         match self {
             EmissionMode::Prompt => "prompt",

@@ -835,7 +835,7 @@ fn run_njoy(
         };
         let mut tables = Vec::new();
         for ace in &tapes.ace {
-            for table in endf::ace::tables_from_str(&endf::njoy::tape_text(ace), None)? {
+            for table in endf::ace::tables_from_str(&endf::njoy::tape_text(ace))? {
                 tables.push(ThermalAce::from_ace(&table)?);
             }
         }
@@ -1090,8 +1090,7 @@ mod tests {
     /// The synthetic continuous table, given each of `law`'s temperatures in
     /// turn, standing in for what NJOY would write.
     fn aces_for(law: &ThermalScattering) -> Vec<ThermalAce> {
-        let tables =
-            endf::ace::tables_from_str(&yamc_test_cache::unxz_text(SYNTHETIC), None).unwrap();
+        let tables = endf::ace::tables_from_str(&yamc_test_cache::unxz_text(SYNTHETIC)).unwrap();
         law.temperatures
             .iter()
             .map(|&t| {
