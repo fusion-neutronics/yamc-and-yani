@@ -80,13 +80,14 @@ fn a_relabelled_material_still_activates() {
     );
 
     let relabelled = fe56(&cache, Some("900"));
-    // Precondition: this really is the narrow state the test needs. If
-    // loading stops narrowing, this test should be rewritten rather than left
-    // passing for the wrong reason.
-    assert_eq!(
-        relabelled.nuclide_data["Fe56"].loaded_temperatures,
-        vec!["294".to_string()],
-        "expected the narrow load this test starts from"
+    // Precondition: the new temperature is not loaded. Which others are depends on
+    // the tests that ran before in this process, which share the loaded data. If
+    // loading stops narrowing, this test should be rewritten rather than left passing
+    // for the wrong reason.
+    let loaded = &relabelled.nuclide_data["Fe56"].loaded_temperatures;
+    assert!(
+        !loaded.contains(&"900".to_string()),
+        "900 K is loaded before the test asks for it: {loaded:?}"
     );
 
     let hot = fraction_remaining(&relabelled, chain);
