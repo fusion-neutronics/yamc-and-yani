@@ -98,7 +98,7 @@ def add_tets(
         if vid > 0:
             tets_of[vid - 1].append(t)
 
-    vertices, triangles, parent, solid_tets, conform, unmatched = _tet_mesh_solids(
+    vertices, triangles, parent, solid_tets, conform, unmatched, too_thin = _tet_mesh_solids(
         vertices,
         triangles,
         list(surface_ids),
@@ -111,6 +111,12 @@ def add_tets(
             f"the tets do not match {unmatched} of the surface triangles, so those of volumes "
             "that touch do not meet there. Another target_edge_length or a finer surface "
             "mesh may let them",
+            stacklevel=2,
+        )
+    if too_thin:
+        warnings.warn(
+            f"walls of {', '.join(map(repr, too_thin))} are too thin for target_edge_length, "
+            "so most tets there are flat. A shorter one makes them better",
             stacklevel=2,
         )
     by_volume = sorted(zip(wanted + list(tets_of), solid_tets))

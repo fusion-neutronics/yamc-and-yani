@@ -119,6 +119,16 @@ def test_a_round_trip_keeps_the_tets(tmp_path):
     assert again.mesh_report is None
 
 
+def test_a_wall_too_thin_for_its_tets_is_named():
+    foil = cq.Assembly()
+    foil.add(cq.Workplane("XY").box(40, 40, 0.02), name="foil")
+    foil.add(cq.Workplane("XY", origin=(0, 0, 9)).box(40, 40, 4), name="plate")
+    iron = yamc.Material(composition={"Fe56": 1.0}, density=7.8)
+    surface = yamc.MeshGeometry.from_cadquery(foil, {"foil": iron, "plate": iron}, tolerance=0.2)
+    with pytest.warns(UserWarning, match="walls of 'foil' are too thin"):
+        surface.add_tets(target_edge_length=4.0)
+
+
 def test_a_volume_that_cannot_be_tet_meshed_is_named():
     """A volume the tet mesher refuses raises an error naming it, so it can be
     left out and meshed surface-only, and the rest still tet-mesh."""
