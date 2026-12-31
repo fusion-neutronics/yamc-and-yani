@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TAG = "0.6.0"
+TAG = "0.7.0"
 URL = "https://github.com/fusion-energy/yamc-and-yani-verification-and-validation"
 HERE = Path(__file__).resolve().parent
 
