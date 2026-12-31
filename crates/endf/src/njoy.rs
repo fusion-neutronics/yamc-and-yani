@@ -133,6 +133,9 @@ mod run {
     /// threads rustjoy may run work ahead on; the tapes are the same for any
     /// number.
     ///
+    /// NJOY gets the evaluation with its short tables and incomplete fission
+    /// partials put right (`njoy_input`), as it would lose data to them.
+    ///
     /// An error in a module, where NJOY2016 stops with status 77 (or 2 for a
     /// Fortran run-time error), is [`Error::Njoy`] with its message and the
     /// module's terminal output up to it. A panic inside rustjoy is a bug there
@@ -144,6 +147,7 @@ mod run {
         threads: usize,
     ) -> Result<NeutronTapes> {
         let options = options(threads);
+        let evaluation = &*crate::njoy_input::completed(evaluation, material);
         let mat = material.mat;
         let title = title(material)?;
         let room = [ROOM_TEMPERATURE];
