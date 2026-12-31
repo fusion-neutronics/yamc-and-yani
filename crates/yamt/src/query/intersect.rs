@@ -1,5 +1,7 @@
 //! Low-level intersection routines: Moller-Trumbore ray-triangle,
-//! barycentric tet containment, and vector math helpers.
+//! tet containment, and vector math helpers.
+
+use crate::mesh::topology::TET_FACE_VERTICES;
 
 /// Near-coplanar tolerance for Plucker/barycentric tests.
 /// 20 * f64::EPSILON ~ 4.44e-15  (from XDG constants.h)
@@ -226,75 +228,50 @@ pub fn triangle_normal(v0: [f64; 3], v1: [f64; 3], v2: [f64; 3]) -> [f64; 3] {
 }
 
 // ---------------------------------------------------------------------------
-// Barycentric tet containment test (from XDG)
+// Tetrahedron containment
 // ---------------------------------------------------------------------------
 
-/// Test if a point is inside a tetrahedron using barycentric coordinates.
+/// Whether a point is in a positively oriented tetrahedron, its boundary
+/// included.
 ///
-/// Solves T * lambda = (point - v0) where T = [v1-v0, v2-v0, v3-v0].
-/// Returns `true` if all four barycentric coordinates are in
-/// `[-PLUCKER_ZERO_TOL, 1 + PLUCKER_ZERO_TOL]`.
-///
-/// When the `simd` feature is enabled, this delegates to a runtime-dispatched
-/// version compiled with the best available ISA extensions (AVX2+FMA, SSE4.1).
-#[cfg(feature = "simd")]
-pub fn point_in_tet(
-    point: [f64; 3],
-    v0: [f64; 3],
-    v1: [f64; 3],
-    v2: [f64; 3],
-    v3: [f64; 3],
-) -> bool {
-    crate::accel::simd::point_in_tet(point, v0, v1, v2, v3)
+/// It is when no face has it on the outer side. The volume it spans with a face
+/// says so by its sign, which is exact here (J. R. Shewchuk, *Discrete Comput.
+/// Geom.* 18 (1997) 305): the tetrahedra that share a face, an edge or a vertex
+/// never contradict each other, a point of the mesh is in at least one of them,
+/// and there is no tolerance to choose. The four volumes add up to the
+/// tetrahedron's own, so they are all zero only when it has none, and a flat
+/// tetrahedron contains nothing.
+#[inline]
+pub fn point_in_tet(point: [f64; 3], vertices: [[f64; 3]; 4]) -> bool {
+    let [a, b, c, d] = vertices.map(|v| sub(v, point));
+    let (ab, cd) = (cross(a, b), cross(c, d));
+    // Six times each volume, for the faces opposite vertices 0 to 3.
+    let volumes = [dot(b, cd), -dot(a, cd), dot(d, ab), -dot(c, ab)];
+
+    // Shewchuk bounds the round-off of each by 7 half-ulps of its terms summed
+    // without their signs: six products of three coordinates. Plain
+    // comparisons, not `f64::max` and an early return: which way they go is
+    // as good as random, so branches here cost more than the arithmetic.
+    let greater = |x: f64, y: f64| if x > y { x } else { y };
+    let largest = [a, b, c, d]
+        .as_flattened()
+        .iter()
+        .fold(0.0, |most, x| greater(x.abs(), most));
+    let round_off = 24.0 * f64::EPSILON * largest * largest * largest;
+    let least = -volumes.iter().fold(f64::MIN, |most, v| greater(-v, most));
+    least > round_off || (least >= -round_off && on_inner_sides(point, vertices))
 }
 
-/// Test if a point is inside a tetrahedron (scalar fallback).
-#[cfg(not(feature = "simd"))]
-pub fn point_in_tet(
-    point: [f64; 3],
-    v0: [f64; 3],
-    v1: [f64; 3],
-    v2: [f64; 3],
-    v3: [f64; 3],
-) -> bool {
-    let e0 = sub(v1, v0);
-    let e1 = sub(v2, v0);
-    let e2 = sub(v3, v0);
-    let rhs = sub(point, v0);
-
-    // Solve 3x3 system using Cramer's rule
-    let det = e0[0] * (e1[1] * e2[2] - e1[2] * e2[1]) - e0[1] * (e1[0] * e2[2] - e1[2] * e2[0])
-        + e0[2] * (e1[0] * e2[1] - e1[1] * e2[0]);
-
-    if det.abs() < 1e-30 {
-        return false; // Degenerate tet
-    }
-
-    let inv_det = 1.0 / det;
-
-    let lambda1 = inv_det
-        * (rhs[0] * (e1[1] * e2[2] - e1[2] * e2[1]) - rhs[1] * (e1[0] * e2[2] - e1[2] * e2[0])
-            + rhs[2] * (e1[0] * e2[1] - e1[1] * e2[0]));
-
-    let lambda2 = inv_det
-        * (e0[0] * (rhs[1] * e2[2] - rhs[2] * e2[1]) - e0[1] * (rhs[0] * e2[2] - rhs[2] * e2[0])
-            + e0[2] * (rhs[0] * e2[1] - rhs[1] * e2[0]));
-
-    let lambda3 = inv_det
-        * (e0[0] * (e1[1] * rhs[2] - e1[2] * rhs[1]) - e0[1] * (e1[0] * rhs[2] - e1[2] * rhs[0])
-            + e0[2] * (e1[0] * rhs[1] - e1[1] * rhs[0]));
-
-    let lambda0 = 1.0 - lambda1 - lambda2 - lambda3;
-
-    let tol = PLUCKER_ZERO_TOL;
-    lambda0 >= -tol
-        && lambda0 <= 1.0 + tol
-        && lambda1 >= -tol
-        && lambda1 <= 1.0 + tol
-        && lambda2 >= -tol
-        && lambda2 <= 1.0 + tol
-        && lambda3 >= -tol
-        && lambda3 <= 1.0 + tol
+/// [`point_in_tet`] in exact arithmetic, for a point within round-off of a
+/// face's plane.
+#[cold]
+fn on_inner_sides(point: [f64; 3], vertices: [[f64; 3]; 4]) -> bool {
+    let coord = |[x, y, z]: [f64; 3]| robust::Coord3D { x, y, z };
+    let volumes = TET_FACE_VERTICES.map(|face| {
+        let [a, b, c] = face.map(|v| coord(vertices[v]));
+        robust::orient3d(a, b, c, coord(point))
+    });
+    volumes.iter().all(|&v| v >= 0.0) && volumes.iter().any(|&v| v > 0.0)
 }
 
 /// Ray-segment vs AABB slab test over `t` in `[0, t_max]`.
@@ -379,15 +356,71 @@ mod tests {
     }
 
     #[test]
-    fn test_point_in_tet() {
-        let v0 = [0.0, 0.0, 0.0];
-        let v1 = [1.0, 0.0, 0.0];
-        let v2 = [0.0, 1.0, 0.0];
-        let v3 = [0.0, 0.0, 1.0];
-        // Center of tet
-        assert!(point_in_tet([0.1, 0.1, 0.1], v0, v1, v2, v3));
-        // Outside
-        assert!(!point_in_tet([1.0, 1.0, 1.0], v0, v1, v2, v3));
+    fn a_tet_contains_its_inside_and_its_boundary() {
+        let tet = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        for inside in [[0.1; 3], [0.25; 3], [0.33; 3], [0.0; 3], [0.5, 0.5, 0.0]] {
+            assert!(point_in_tet(inside, tet), "{inside:?}");
+        }
+        for outside in [[0.5; 3], [1.0; 3], [-0.1, 0.0, 0.0], [-1e-300, 0.1, 0.1]] {
+            assert!(!point_in_tet(outside, tet), "{outside:?}");
+        }
+        // Flat, so its own vertices are not in it either.
+        let flat = [tet[0], tet[1], tet[2], [0.3, 0.3, 0.0]];
+        assert!(!point_in_tet([0.2, 0.2, 0.0], flat));
+        assert!(!point_in_tet(tet[0], flat));
+    }
+
+    #[test]
+    fn tets_that_share_a_face_leave_no_gap_and_no_overlap() {
+        // A tet far from the origin is cut into four by a point inside it. No
+        // coordinate of the points on the cuts is exact, so round-off decides
+        // the side for a test that is not itself exact.
+        let mut state = 3_u64;
+        let mut random = || {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(11);
+            (state >> 11) as f64 / (1_u64 << 53) as f64
+        };
+        let corners = [
+            [901.1, -350.7, 77.3],
+            [902.3, -350.9, 77.1],
+            [901.4, -349.2, 77.9],
+            [901.2, -350.1, 79.0],
+        ];
+        let between = |a: [f64; 3], b: [f64; 3], t: f64| add(scale(a, 1.0 - t), scale(b, t));
+        let middle = between(
+            between(corners[0], corners[1], 0.4),
+            between(corners[2], corners[3], 0.7),
+            0.3,
+        );
+        let parts: [_; 4] = std::array::from_fn(|i| {
+            let mut part = corners;
+            part[i] = middle;
+            part
+        });
+        for _ in 0..20_000 {
+            // On the face that parts 0 and 1 share.
+            let edge = between(corners[2], corners[3], random());
+            let point = between(middle, edge, 0.999 * random());
+            assert!(parts.iter().any(|&p| point_in_tet(point, p)), "{point:?}");
+            // The quick answer is the exact one, on the face and just off it.
+            for off in [0.0, 1e-13, -1e-13, 1e-12, -1e-12, 1e-6] {
+                let near = add(point, [off, -off, off]);
+                for part in parts {
+                    assert_eq!(point_in_tet(near, part), on_inner_sides(near, part));
+                }
+            }
+            // In both only when it is on the face to the last bit.
+            if point_in_tet(point, parts[0]) && point_in_tet(point, parts[1]) {
+                let [a, b, c, d] = [middle, corners[2], corners[3], point]
+                    .map(|[x, y, z]| robust::Coord3D { x, y, z });
+                assert_eq!(robust::orient3d(a, b, c, d), 0.0, "{point:?}");
+            }
+        }
     }
 
     #[test]

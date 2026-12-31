@@ -122,61 +122,6 @@ pub fn ray_aabb_intersect(
 }
 
 // ===========================================================================
-// Point-in-tet (barycentric containment via Cramer's rule)
-// ===========================================================================
-
-/// SIMD-dispatched barycentric tet containment test.
-///
-/// Identical semantics to [`crate::query::intersect::point_in_tet`].
-#[multiversion(targets("x86_64+avx512f+fma", "x86_64+avx2+fma", "x86_64+sse4.1",))]
-pub fn point_in_tet(
-    point: [f64; 3],
-    v0: [f64; 3],
-    v1: [f64; 3],
-    v2: [f64; 3],
-    v3: [f64; 3],
-) -> bool {
-    let e0 = sub3(v1, v0);
-    let e1 = sub3(v2, v0);
-    let e2 = sub3(v3, v0);
-    let rhs = sub3(point, v0);
-
-    // 3x3 determinant via cofactor expansion
-    let det = e0[0] * (e1[1] * e2[2] - e1[2] * e2[1]) - e0[1] * (e1[0] * e2[2] - e1[2] * e2[0])
-        + e0[2] * (e1[0] * e2[1] - e1[1] * e2[0]);
-
-    if det.abs() < 1e-30 {
-        return false; // Degenerate tet
-    }
-
-    let inv_det = 1.0 / det;
-
-    let lambda1 = inv_det
-        * (rhs[0] * (e1[1] * e2[2] - e1[2] * e2[1]) - rhs[1] * (e1[0] * e2[2] - e1[2] * e2[0])
-            + rhs[2] * (e1[0] * e2[1] - e1[1] * e2[0]));
-
-    let lambda2 = inv_det
-        * (e0[0] * (rhs[1] * e2[2] - rhs[2] * e2[1]) - e0[1] * (rhs[0] * e2[2] - rhs[2] * e2[0])
-            + e0[2] * (rhs[0] * e2[1] - rhs[1] * e2[0]));
-
-    let lambda3 = inv_det
-        * (e0[0] * (e1[1] * rhs[2] - e1[2] * rhs[1]) - e0[1] * (e1[0] * rhs[2] - e1[2] * rhs[0])
-            + e0[2] * (e1[0] * rhs[1] - e1[1] * rhs[0]));
-
-    let lambda0 = 1.0 - lambda1 - lambda2 - lambda3;
-
-    let tol = PLUCKER_ZERO_TOL;
-    lambda0 >= -tol
-        && lambda0 <= 1.0 + tol
-        && lambda1 >= -tol
-        && lambda1 <= 1.0 + tol
-        && lambda2 >= -tol
-        && lambda2 <= 1.0 + tol
-        && lambda3 >= -tol
-        && lambda3 <= 1.0 + tol
-}
-
-// ===========================================================================
 // 4-wide Ray-Triangle intersection (batched Moller-Trumbore with precomputed edges)
 // ===========================================================================
 
@@ -724,26 +669,6 @@ mod tests {
         }
     }
 
-    // --- Point-in-tet tests -------------------------------------------------
-
-    #[test]
-    fn test_simd_point_in_tet_inside() {
-        let v0 = [0.0, 0.0, 0.0];
-        let v1 = [1.0, 0.0, 0.0];
-        let v2 = [0.0, 1.0, 0.0];
-        let v3 = [0.0, 0.0, 1.0];
-        assert!(point_in_tet([0.1, 0.1, 0.1], v0, v1, v2, v3));
-    }
-
-    #[test]
-    fn test_simd_point_in_tet_outside() {
-        let v0 = [0.0, 0.0, 0.0];
-        let v1 = [1.0, 0.0, 0.0];
-        let v2 = [0.0, 1.0, 0.0];
-        let v3 = [0.0, 0.0, 1.0];
-        assert!(!point_in_tet([1.0, 1.0, 1.0], v0, v1, v2, v3));
-    }
-
     // --- 4-wide Ray-Triangle tests --------------------------------------------
 
     #[test]
@@ -873,32 +798,5 @@ mod tests {
         // box 0 contains the point (dist=0), box 1 is 1.5 units away in x
         assert_eq!(dists[0], 0.0);
         assert!((dists[1] - 2.25).abs() < 1e-15); // (2.0 - 0.5)^2 = 2.25
-    }
-
-    #[test]
-    fn test_simd_point_in_tet_multiple_cases() {
-        let v0 = [0.0, 0.0, 0.0];
-        let v1 = [1.0, 0.0, 0.0];
-        let v2 = [0.0, 1.0, 0.0];
-        let v3 = [0.0, 0.0, 1.0];
-
-        let points: Vec<[f64; 3]> = vec![
-            [0.1, 0.1, 0.1],
-            [0.25, 0.25, 0.25],
-            [0.5, 0.5, 0.5],
-            [1.0, 1.0, 1.0],
-            [0.0, 0.0, 0.0],
-            [-0.1, 0.0, 0.0],
-            [0.33, 0.33, 0.33],
-        ];
-
-        // Inside: lambda_sum = sum of barycentric coords <= 1
-        assert!(point_in_tet(points[0], v0, v1, v2, v3)); // 0.3 < 1
-        assert!(point_in_tet(points[1], v0, v1, v2, v3)); // 0.75 < 1
-        assert!(!point_in_tet(points[2], v0, v1, v2, v3)); // 1.5 > 1
-        assert!(!point_in_tet(points[3], v0, v1, v2, v3)); // 3.0 > 1
-        assert!(point_in_tet(points[4], v0, v1, v2, v3)); // vertex
-        assert!(!point_in_tet(points[5], v0, v1, v2, v3)); // outside
-        assert!(point_in_tet(points[6], v0, v1, v2, v3)); // 0.99 ~ 1
     }
 }

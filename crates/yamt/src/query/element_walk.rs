@@ -277,11 +277,7 @@ pub fn find_element(
         .point_query(point, |bvh_prim_idx| {
             let tet_id = element_bvh_tet_ids[bvh_prim_idx as usize];
             let verts = &topo.tetrahedra[tet_id as usize];
-            let v0 = topo.vertices[verts[0] as usize];
-            let v1 = topo.vertices[verts[1] as usize];
-            let v2 = topo.vertices[verts[2] as usize];
-            let v3 = topo.vertices[verts[3] as usize];
-            point_in_tet(point, v0, v1, v2, v3)
+            point_in_tet(point, verts.map(|v| topo.vertices[v as usize]))
         })
         .map(|bvh_idx| element_bvh_tet_ids[bvh_idx as usize])
 }

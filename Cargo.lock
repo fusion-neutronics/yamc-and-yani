@@ -6417,6 +6417,7 @@ dependencies = [
  "arrow-schema",
  "multiversion",
  "rayon",
+ "robust",
  "serde",
  "serde_json",
  "wasm-bindgen",
