@@ -5594,3 +5594,584 @@ mod tests {
         assert_eq!(repair_report(&[&info], flags(&["data_gaps"])), warnings);
     }
 }
+
+/// [`resolve_list`] called on its own, one outcome at a time: which split it
+/// sets, what it reports and what it says it dropped. The rules are built from
+/// curves as a run builds them; the folded productions are given directly, so
+/// every expected number is a ratio of two small integers.
+#[cfg(test)]
+mod resolve_list_tests {
+    use super::*;
+    use crate::branching_rule::{ListSource, MT_ANYTHING};
+    use yani::{BranchCurve, BranchQuantity, BranchState, ChainReaction};
+
+    /// The factor from folded productions to rates in every case here: not
+    /// one, so a production reported as a rate, or the reverse, shows.
+    const TO_RATE: f64 = 2.0;
+    const N2N: &str = "(n,2n)";
+
+    /// One listed state of an MT=16 list: level `lfs` of `target`. `complete`
+    /// says whether the list names the ground state.
+    fn state(target: &str, quantity: BranchQuantity, lfs: i32, complete: bool) -> Arc<BranchCurve> {
+        Arc::new(BranchCurve {
+            target: target.to_string(),
+            quantity,
+            energy: vec![1.0, 2.0].into(),
+            values: vec![1.0, 1.0],
+            states: vec![BranchState {
+                mt: 16,
+                lfs,
+                lmf: Some(10),
+                list_complete: complete,
+                level_route: format!("route {lfs}"),
+                level_energy: 0.0,
+                level_energy_difference: Some(f64::from(lfs)),
+                match_energy: None,
+                match_half_life: None,
+                mf3_cross_section: None,
+            }]
+            .into(),
+            normalisation: None,
+        })
+    }
+
+    fn partial(target: &str, lfs: i32, complete: bool) -> Arc<BranchCurve> {
+        state(target, BranchQuantity::CrossSection, lfs, complete)
+    }
+
+    fn list(kind: &str, curves: &[Arc<BranchCurve>]) -> ListRule {
+        ListRule::new("X", kind, curves)
+            .expect("the curves state their facts")
+            .expect("a usable curve")
+    }
+
+    /// What one spectrum folded `production` and the reaction's `total` to.
+    fn folded(production: &[f64], total: Option<f64>) -> ListRates {
+        ListRates {
+            production: production.to_vec(),
+            to_rate: TO_RATE,
+            total: total.unwrap_or(0.0),
+            has_total: total.is_some(),
+            ..Default::default()
+        }
+    }
+
+    /// What [`resolve_list`] made of one list.
+    #[derive(Default)]
+    struct Outcome {
+        rates: ReactionRates,
+        refine: Fractions,
+        channels: Vec<Resolved>,
+        dropped: Vec<(DroppedChannel, Option<f64>)>,
+    }
+
+    impl Outcome {
+        /// Resolve another list of the same parent on top of this one.
+        fn and(mut self, rule: &ListRule, folded: &ListRates, targets: &[(&str, f64)]) -> Self {
+            let edge = |kind: &str, target: &str, branching: f64| ChainReaction {
+                kind: kind.to_string(),
+                target: Some(target.to_string()),
+                branching,
+                branching_uncertainty: None,
+                evaluated_branching: None,
+                multiplicity: None,
+                q_value: None,
+            };
+            // Another reaction makes every nuclide the cases name, which says
+            // nothing about this one.
+            let elsewhere = ["Y", "Y_m1", "Y_m2", "X_m1", "He4"].map(|t| edge("(n,p)", t, 1.0));
+            let reactions: Vec<ChainReaction> = targets
+                .iter()
+                .map(|&(target, branching)| edge(&rule.kind, target, branching))
+                .chain(elsewhere)
+                .collect();
+            let nuc = ChainNuclide {
+                name: "X".to_string(),
+                half_life: None,
+                decay_energy: 0.0,
+                reactions: reactions.into(),
+                decays: vec![],
+                fission_yields: None,
+                sources: Default::default(),
+                half_life_uncertainty: None,
+                decay_energy_uncertainty: None,
+                decay_evaluated: true,
+                excitation_energy: None,
+                level_index: None,
+                decay_energy_components: Default::default(),
+            };
+            resolve_list(
+                rule,
+                folded,
+                &nuc,
+                &mut self.rates,
+                &mut self.refine,
+                &mut self.channels,
+                &mut self.dropped,
+            );
+            self
+        }
+
+        fn split(&self, kind: &str) -> Option<&Split> {
+            self.refine.get("X")?.get(kind)
+        }
+
+        /// The split's fraction for `target`, which must have one.
+        fn fraction(&self, kind: &str, target: &str) -> f64 {
+            self.split(kind).expect("a split").fractions[target]
+        }
+
+        /// Each state the one channel reports, with its share.
+        fn shares(&self) -> Vec<(&str, f64)> {
+            assert_eq!(self.channels.len(), 1);
+            let states = &self.channels[0].channel.states;
+            states.iter().map(|s| (&*s.target, s.share)).collect()
+        }
+
+        /// What was dropped, as `(target, reason, rate)`.
+        fn drops(&self) -> Vec<(Option<&str>, &str, Option<f64>)> {
+            for (d, _) in &self.dropped {
+                assert_eq!(d.parent, "X");
+                assert_eq!(d.removal_share, None, "the caller's to fill in");
+            }
+            self.dropped
+                .iter()
+                .map(|(d, rate)| (d.target.as_deref(), &*d.reason, *rate))
+                .collect()
+        }
+
+        /// No split set, no channel reported and no rate changed.
+        fn changed_nothing(&self, rates: &ReactionRates) -> bool {
+            self.refine.is_empty() && self.channels.is_empty() && self.rates == *rates
+        }
+    }
+
+    fn rates(kind: &str, rate: f64) -> ReactionRates {
+        HashMap::from([("X".to_string(), HashMap::from([(kind.to_string(), rate)]))])
+    }
+
+    /// Resolve `rule` for a parent whose reaction the chain books to `targets`
+    /// (with their branchings) and which runs at `rate`.
+    fn resolve(rule: &ListRule, folded: &ListRates, targets: &[(&str, f64)], rate: f64) -> Outcome {
+        Outcome {
+            rates: rates(&rule.kind, rate),
+            ..Default::default()
+        }
+        .and(rule, folded, targets)
+    }
+
+    /// A complete list's shares are of the sum of its own partials, whatever
+    /// the transport total is, and the split leaves no remainder.
+    #[test]
+    fn a_complete_list_is_shared_over_its_own_sum() {
+        let rule = list(N2N, &[partial("Y", 0, true), partial("Y_m1", 1, true)]);
+        let chain = [("Y", 0.7), ("Y_m1", 0.3)];
+        let o = resolve(&rule, &folded(&[3.0, 1.0], Some(8.0)), &chain, 10.0);
+
+        assert_eq!(o.fraction(N2N, "Y"), 0.75);
+        assert_eq!(o.fraction(N2N, "Y_m1"), 0.25);
+        assert!(!o.split(N2N).unwrap().remainder);
+        assert_eq!(o.shares(), [("Y", 0.75), ("Y_m1", 0.25)]);
+        assert!(o.drops().is_empty());
+        assert_eq!(o.rates, rates(N2N, 10.0), "the rate is the collapse's");
+
+        let channel = &o.channels[0].channel;
+        assert_eq!((&*channel.parent, &*channel.reaction), ("X", N2N));
+        assert_eq!((channel.mt, channel.file), (Some(16), 10));
+        assert_eq!(channel.representation, "share");
+        assert_eq!(channel.denominator, "sum of the listed partials");
+        assert!(channel.complete);
+        assert_eq!(channel.completeness_source, "converter (list_complete)");
+        assert_eq!(o.channels[0].rate, 10.0);
+
+        let yields = [("Y", 0), ("Y_m1", 1)].map(|(t, l)| state(t, BranchQuantity::Yield, l, true));
+        let o = resolve(
+            &list(N2N, &yields),
+            &folded(&[3.0, 1.0], Some(8.0)),
+            &chain,
+            10.0,
+        );
+        assert_eq!(o.fraction(N2N, "Y"), 0.75);
+        assert_eq!(o.channels[0].channel.file, 9);
+        assert_eq!(
+            o.channels[0].channel.denominator,
+            "sum of the listed yields"
+        );
+    }
+
+    /// A list of isomers alone is shared over the transport total, and leaves
+    /// the rest to the ground state.
+    #[test]
+    fn an_isomer_only_list_is_shared_over_the_transport_total() {
+        let chain = [("Y", 1.0), ("Y_m1", 0.0)];
+        for (quantity, file, representation) in [
+            (BranchQuantity::CrossSection, 10, "absolute"),
+            (BranchQuantity::Yield, 9, "share"),
+        ] {
+            let rule = list(N2N, &[state("Y_m1", quantity, 1, false)]);
+            let o = resolve(&rule, &folded(&[2.0], Some(8.0)), &chain, 10.0);
+            assert_eq!(o.fraction(N2N, "Y_m1"), 0.25);
+            assert!(o.split(N2N).unwrap().remainder);
+            assert_eq!(o.shares(), [("Y_m1", 0.25)]);
+            assert!(o.drops().is_empty(), "the ground state takes the rest");
+            let channel = &o.channels[0].channel;
+            assert_eq!(channel.file, file);
+            assert_eq!(channel.representation, representation);
+            assert_eq!(channel.denominator, "transport total");
+            assert!(!channel.complete);
+        }
+    }
+
+    /// A partial above the reaction's total takes the whole reaction and no
+    /// more, but a light particle's multiplicity may exceed one.
+    #[test]
+    fn a_share_stops_at_one_and_a_multiplicity_does_not() {
+        let rule = list(N2N, &[partial("Y_m1", 1, false)]);
+        let chain = [("Y", 1.0), ("Y_m1", 0.0)];
+        let o = resolve(&rule, &folded(&[12.0], Some(8.0)), &chain, 10.0);
+        assert_eq!(o.fraction(N2N, "Y_m1"), 1.0);
+
+        let alphas = state("He4", BranchQuantity::Multiplicity, 0, false);
+        let rule = ListRule::particles("X", ANYTHING, &[alphas]).expect("a particle");
+        let o = resolve(
+            &rule,
+            &folded(&[12.0], Some(8.0)),
+            &[("He4", f64::NAN)],
+            10.0,
+        );
+        assert_eq!(o.fraction(ANYTHING, "He4"), 1.5);
+        assert!(!o.split(ANYTHING).unwrap().remainder);
+        assert!(o.drops().is_empty(), "a multiplicity leaves no rest");
+        let channel = &o.channels[0].channel;
+        assert_eq!(channel.file, 6);
+        assert_eq!(channel.representation, "multiplicity");
+    }
+
+    /// The two lists of an `(n,X)` reaction, its residuals and its light
+    /// particles, set one split between them.
+    #[test]
+    fn residuals_and_particles_of_one_reaction_add_to_one_split() {
+        let residuals = list(ANYTHING, &[partial("Y", 0, true), partial("He4", 0, true)]);
+        assert_eq!(residuals.mt, Some(MT_ANYTHING));
+        let alphas = state("He4", BranchQuantity::Multiplicity, 0, false);
+        let particles = ListRule::particles("X", ANYTHING, &[alphas]).expect("a particle");
+        let chain = [("Y", f64::NAN), ("He4", f64::NAN)];
+        let o = resolve(&residuals, &folded(&[3.0, 1.0], Some(4.0)), &chain, 10.0).and(
+            &particles,
+            &folded(&[2.0], Some(4.0)),
+            &chain,
+        );
+        assert_eq!(o.fraction(ANYTHING, "Y"), 0.75);
+        assert_eq!(o.fraction(ANYTHING, "He4"), 0.25 + 0.5);
+        assert_eq!(o.channels.len(), 2);
+        assert!(o.drops().is_empty());
+    }
+
+    /// Levels booked to one nuclide are one state with their productions
+    /// summed and every level named, and a curve with no folded production
+    /// counts as none.
+    #[test]
+    fn levels_of_one_nuclide_are_summed() {
+        let rule = list(
+            N2N,
+            &[
+                partial("Y_m1", 1, true),
+                partial("Y", 0, true),
+                partial("Y_m1", 2, true),
+                partial("Y_m2", 3, true),
+            ],
+        );
+        let chain = [("Y", 0.5), ("Y_m1", 0.25), ("Y_m2", 0.25)];
+        let o = resolve(&rule, &folded(&[1.0, 2.0, 5.0], Some(8.0)), &chain, 10.0);
+        assert_eq!(o.shares(), [("Y_m1", 0.75), ("Y", 0.25), ("Y_m2", 0.0)]);
+        assert_eq!(o.fraction(N2N, "Y_m1"), 0.75);
+        let state = &o.channels[0].channel.states[0];
+        assert_eq!(state.lfs, [1, 2]);
+        assert_eq!(state.level_route, ["route 1", "route 2"]);
+        assert_eq!(state.level_energy_difference, [Some(1.0), Some(2.0)]);
+    }
+
+    /// `(n,n')` has no rate of its own: the isomers' productions are the rate,
+    /// the ground state's row (the parent, left as it was) not among them. The
+    /// split is of that rate, and the report's shares are of the MT=4 total
+    /// where there is one.
+    #[test]
+    fn inelastic_isomers_set_the_reaction_rate() {
+        let rule = list(
+            INELASTIC,
+            &[
+                partial("X", 0, true),
+                partial("X_m1", 1, true),
+                partial("X_m2", 2, true),
+            ],
+        );
+        let chain = [("X_m1", 0.0), ("X_m2", 0.0)];
+        let production = [5.0, 1.0, 3.0];
+        let unset = Outcome::default().and(&rule, &folded(&production, Some(16.0)), &chain);
+        assert_eq!(unset.rates, rates(INELASTIC, 4.0 * TO_RATE));
+        assert_eq!(unset.fraction(INELASTIC, "X_m1"), 0.25);
+        assert_eq!(unset.fraction(INELASTIC, "X_m2"), 0.75);
+        assert!(!unset.split(INELASTIC).unwrap().remainder);
+        assert_eq!(unset.shares(), [("X_m1", 1.0 / 16.0), ("X_m2", 3.0 / 16.0)]);
+        assert_eq!(unset.channels[0].rate, 4.0 * TO_RATE);
+        assert_eq!(unset.channels[0].channel.representation, "absolute");
+        assert!(unset.drops().is_empty());
+
+        // A rate already there is replaced, not added to.
+        let set = resolve(&rule, &folded(&production, Some(16.0)), &chain, 100.0);
+        assert_eq!(set.rates, unset.rates);
+
+        // With no MT=4 total, or a zero one, the shares are of the isomers.
+        for total in [None, Some(0.0)] {
+            let o = Outcome::default().and(&rule, &folded(&production, total), &chain);
+            assert_eq!(o.shares(), [("X_m1", 0.25), ("X_m2", 0.75)]);
+            assert_eq!(o.rates, unset.rates);
+        }
+    }
+
+    /// Isomers the spectrum does not reach leave no `(n,n')` rate, and nothing
+    /// to say about it.
+    #[test]
+    fn inelastic_isomers_below_threshold_change_nothing() {
+        let rule = list(
+            INELASTIC,
+            &[partial("X", 0, true), partial("X_m1", 1, true)],
+        );
+        let o = Outcome::default().and(&rule, &folded(&[5.0, 0.0], Some(16.0)), &[("X_m1", 0.0)]);
+        assert!(o.changed_nothing(&ReactionRates::new()));
+        assert!(o.drops().is_empty());
+    }
+
+    /// A reaction the chain does not have is dropped whole, with its rate
+    /// where the transport total gives one.
+    #[test]
+    fn a_reaction_the_chain_lacks_is_dropped() {
+        let rule = list(N2N, &[partial("Y_m1", 1, false)]);
+        for (total, rate) in [(Some(8.0), Some(16.0)), (Some(0.0), None), (None, None)] {
+            let o = resolve(&rule, &folded(&[2.0], total), &[], 10.0);
+            let reason = "the chain has no (n,2n) reaction for X";
+            assert_eq!(o.drops(), [(None, reason, rate)]);
+            assert_eq!(o.dropped[0].0.reaction, N2N);
+            assert!(o.changed_nothing(&rates(N2N, 10.0)));
+        }
+    }
+
+    /// Without a transport cross section there is no total to split: dropped,
+    /// with no rate to give, and naming the MT where the reaction has one.
+    #[test]
+    fn a_reaction_without_a_cross_section_is_dropped() {
+        for (kind, reason) in [
+            (N2N, "the cross-section library has no MT=16 for X"),
+            ("(n,unheard-of)", "(n,unheard-of) has no transport MT"),
+        ] {
+            let rule = list(kind, &[partial("Y_m1", 1, false)]);
+            let o = resolve(&rule, &folded(&[2.0], None), &[("Y_m1", 1.0)], 10.0);
+            assert_eq!(o.drops(), [(None, reason, None)]);
+            assert!(o.changed_nothing(&rates(kind, 10.0)));
+        }
+    }
+
+    /// A reaction the spectrum does not drive has nothing to split or drop,
+    /// whether its rate is zero or absent.
+    #[test]
+    fn a_reaction_with_no_rate_changes_nothing() {
+        let rule = list(N2N, &[partial("Y_m1", 1, false)]);
+        let sums = folded(&[2.0], Some(8.0));
+        let zero = resolve(&rule, &sums, &[("Y", 1.0)], 0.0);
+        assert!(zero.changed_nothing(&rates(N2N, 0.0)));
+        assert!(zero.drops().is_empty());
+        let absent = Outcome::default().and(&rule, &sums, &[("Y", 1.0)]);
+        assert!(absent.changed_nothing(&ReactionRates::new()));
+        assert!(absent.drops().is_empty());
+    }
+
+    /// Listed states that produce nothing where the reaction does say nothing
+    /// about its split, so the chain's own is kept and the whole rate named.
+    #[test]
+    fn a_list_that_produces_nothing_keeps_the_chains_split() {
+        let rule = list(N2N, &[partial("Y", 0, true), partial("Y_m1", 1, true)]);
+        let chain = [("Y", 0.7), ("Y_m1", 0.3)];
+        let o = resolve(&rule, &folded(&[0.0, 0.0], Some(8.0)), &chain, 10.0);
+        let reason = "the listed states produce nothing under this spectrum where the reaction \
+                      does, so the chain's own split is kept";
+        assert_eq!(o.drops(), [(None, reason, Some(10.0))]);
+        assert!(o.changed_nothing(&rates(N2N, 10.0)));
+
+        // An isomer-only list that produces nothing does say something: the
+        // ground state takes it all.
+        let rule = list(N2N, &[partial("Y_m1", 1, false)]);
+        let o = resolve(&rule, &folded(&[0.0], Some(8.0)), &chain, 10.0);
+        assert_eq!(o.fraction(N2N, "Y_m1"), 0.0);
+        assert!(o.drops().is_empty());
+    }
+
+    /// A listed state the chain does not have is dropped with its share of the
+    /// rate, saying where that share goes: to the ground state from an
+    /// isomer-only list, to the other states from a complete one.
+    #[test]
+    fn a_state_the_chain_lacks_is_dropped_with_its_share() {
+        let isomers = [partial("Y_m1", 1, false), partial("Y_m2", 2, false)];
+        let chain = [("Y", 1.0), ("Y_m1", 0.0)];
+        let o = resolve(
+            &list(N2N, &isomers),
+            &folded(&[1.0, 2.0], Some(8.0)),
+            &chain,
+            10.0,
+        );
+        let reason = "Y_m2 is not in the chain, so its share stays with the ground state";
+        assert_eq!(o.drops(), [(Some("Y_m2"), reason, Some(2.5))]);
+        assert_eq!(o.fraction(N2N, "Y_m1"), 0.125);
+
+        let complete = [
+            partial("Y", 0, true),
+            partial("Y_m1", 1, true),
+            partial("Y_m2", 2, true),
+        ];
+        let o = resolve(
+            &list(N2N, &complete),
+            &folded(&[1.0, 1.0, 2.0], Some(8.0)),
+            &chain,
+            10.0,
+        );
+        let reason = "Y_m2 is not in the chain, so its share goes to the other listed states";
+        assert_eq!(o.drops(), [(Some("Y_m2"), reason, Some(5.0))]);
+
+        // An `(n,n')` isomer has no other state to leave its share to.
+        let o = Outcome::default().and(
+            &list(INELASTIC, &[partial("X_m1", 1, true)]),
+            &folded(&[1.0], None),
+            &[("X_m2", 0.0)],
+        );
+        let reason = "X_m1 is not in the chain, so it is not produced";
+        assert_eq!(o.drops(), [(Some("X_m1"), reason, Some(TO_RATE))]);
+    }
+
+    /// The rest of an isomer-only list needs a ground state to go to: one the
+    /// chain books the reaction to, with some branching. Without one the rest
+    /// is dropped, over the states the chain does carry.
+    #[test]
+    fn a_rest_with_nowhere_to_go_is_dropped() {
+        let rule = list(N2N, &[partial("Y_m1", 1, false), partial("Y_m2", 2, false)]);
+        let sums = folded(&[2.0, 1.0], Some(8.0));
+        let reason = "the rest of the reaction, the ground state's, has no target in the chain";
+
+        let both = [("Y_m1", 1.0), ("Y_m2", 0.0)];
+        let o = resolve(&rule, &sums, &both, 10.0);
+        assert_eq!(o.drops(), [(None, reason, Some(0.625 * 10.0))]);
+        assert_eq!(o.fraction(N2N, "Y_m1"), 0.25, "the listed share stands");
+
+        // A ground state with no branching takes nothing.
+        let o = resolve(
+            &rule,
+            &sums,
+            &[("Y", 0.0), ("Y_m1", 1.0), ("Y_m2", 0.0)],
+            10.0,
+        );
+        assert_eq!(o.drops(), [(None, reason, Some(6.25))]);
+
+        // A listed state the chain lacks is not part of what is carried.
+        let o = resolve(&rule, &sums, &[("Y_m1", 1.0)], 10.0);
+        assert_eq!(o.dropped.len(), 2);
+        assert_eq!(o.drops()[1], (None, reason, Some(7.5)));
+
+        // Isomers that are the whole reaction leave no rest.
+        let o = resolve(&rule, &folded(&[6.0, 2.0], Some(8.0)), &both, 10.0);
+        assert!(o.drops().is_empty());
+    }
+
+    /// A complete list re-partitions the branching its states carry in the
+    /// chain, so where they carry none the chain's own split is kept, and the
+    /// whole rate is named.
+    #[test]
+    fn a_complete_list_the_chain_carries_none_of_is_dropped() {
+        let rule = list(N2N, &[partial("Y", 0, true), partial("Y_m1", 1, true)]);
+        let sums = folded(&[3.0, 1.0], Some(8.0));
+        let reason = "the chain carries none of the listed states for this reaction, so its own \
+                      split is kept";
+        // The listed states there with no branching.
+        let o = resolve(&rule, &sums, &[("Z", 1.0), ("Y", 0.0), ("Y_m1", 0.0)], 10.0);
+        assert_eq!(o.drops(), [(None, reason, Some(10.0))]);
+        // The listed states not there at all: each is named as well.
+        let o = resolve(&rule, &sums, &[("Z", 1.0)], 10.0);
+        assert_eq!(o.dropped.len(), 3);
+        assert_eq!(o.drops()[2], (None, reason, Some(10.0)));
+        // One of them with some branching is enough.
+        let o = resolve(&rule, &sums, &[("Z", 0.9), ("Y", 0.1), ("Y_m1", 0.0)], 10.0);
+        assert!(o.drops().is_empty());
+    }
+
+    /// Yields the evaluation gives beside partials for the same reaction are
+    /// passed over, and each is named.
+    #[test]
+    fn yields_beside_partials_are_named_as_passed_over() {
+        let rule = list(
+            N2N,
+            &[
+                state("Y", BranchQuantity::Yield, 0, true),
+                partial("Y_m1", 1, false),
+                state("Y_m1", BranchQuantity::Yield, 1, true),
+            ],
+        );
+        let chain = [("Y", 1.0), ("Y_m1", 0.0)];
+        let o = resolve(&rule, &folded(&[2.0], Some(8.0)), &chain, 10.0);
+        let reason = "an MF=9 yield passed over: the evaluation gives MF=10 partials for the \
+                      same reaction, which are used";
+        assert_eq!(
+            o.drops(),
+            [(Some("Y"), reason, None), (Some("Y_m1"), reason, None)]
+        );
+        assert_eq!(o.shares(), [("Y_m1", 0.25)]);
+        assert_eq!(o.channels[0].channel.file, 10);
+    }
+
+    /// What the fold and the converter say about a list reaches its report:
+    /// the clipped and held productions as rates, and the evaluation's own
+    /// notes as they are.
+    #[test]
+    fn the_report_carries_the_folds_diagnostics_and_the_lists_notes() {
+        let mut noted = partial("Y_m1", 1, false);
+        Arc::make_mut(&mut noted).normalisation = Some("normalised to MF=3".to_string());
+        let mut rule = list(N2N, &[partial("Y_m2", 2, false), noted]);
+        rule.own_total_excess = Some((1.0e6, 1.5));
+        rule.source = Some(ListSource {
+            index: 0,
+            name: "a-keyword".to_string(),
+            library: "A Library".to_string(),
+        });
+        let placeholder = crate::branching_rule::Placeholder {
+            library: "A Library".to_string(),
+            mt: 16,
+            even_from: 1.0,
+            even_to: 2.0,
+            held_from: 3.0,
+            held: vec![("Y_m1".to_string(), 1.0)],
+            material_share: 0.0,
+        };
+        rule.placeholder = Some(placeholder.clone());
+        let sums = ListRates {
+            clipped: 0.5,
+            extrapolated: 0.25,
+            ..folded(&[1.0, 1.0], Some(8.0))
+        };
+        let chain = [("Y", 1.0), ("Y_m1", 0.0), ("Y_m2", 0.0)];
+        let o = resolve(&rule, &sums, &chain, 10.0);
+        let resolved = &o.channels[0];
+        assert_eq!(resolved.clipped, 0.5 * TO_RATE);
+        assert_eq!(resolved.extrapolated, 0.25 * TO_RATE);
+        let channel = &resolved.channel;
+        assert_eq!(channel.normalisation.as_deref(), Some("normalised to MF=3"));
+        assert_eq!(channel.own_total_excess, Some((1.0e6, 1.5)));
+        assert_eq!(channel.source.as_deref(), Some("a-keyword"));
+        assert_eq!(channel.placeholder, Some(placeholder));
+        // The caller fills these in, against the parent's whole removal.
+        assert_eq!(channel.cross_section_library, None);
+        assert_eq!(
+            [
+                channel.removal_share,
+                channel.clipped_share,
+                channel.extrapolated_share
+            ],
+            [0.0; 3]
+        );
+    }
+}
