@@ -87,7 +87,7 @@ pub use radionuclide_production::{
     EvaluatedLevel, Isomer, IsomerTable, LevelPlacement, RadionuclideProduction,
 };
 pub use reaction::{reaction_name, Reaction, FISSION_MTS};
-pub use records::{float_endf, int_endf, Cont, Head, ListRecord, Matrix, Reader, Tab1, Tab2};
+pub use records::{Cont, Head, ListRecord, Reader, Tab1, Tab2};
 pub use spline::CubicSpline;
 pub use thermal_ace::ThermalAce;
 pub use thermal_scattering::{ThermalElastic, ThermalScattering};

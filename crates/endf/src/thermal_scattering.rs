@@ -19,7 +19,7 @@ use crate::error::{Error, Result};
 use crate::function::{Tabulated1D, Tabulated2D};
 use crate::material::Material;
 use crate::mf::mf7::{Mf7Mt2, Mf7Mt4, ThermalElement};
-use crate::records::{field, int_endf};
+use crate::records::{field, integer, real};
 
 /// How a secondary (non-principal) atom of the material scatters, from its
 /// analytic-model flag B(6i+1) in MT=4.
@@ -483,7 +483,7 @@ pub fn first_temperature_only(text: &str) -> Result<Option<FirstTemperatureCut>>
                 let mut walk = SectionWalk::new(&lines, i, 4, &mut out);
                 walk.keep(1)?;
                 let npl = walk.int_at(0, 4)?;
-                let b1 = crate::records::float_endf(field(walk.line(1)?, 0, 11));
+                let b1 = real(field(walk.line(1)?, 0, 11)).unwrap_or(0.0);
                 walk.keep(1 + lines_for(npl, 6))?;
                 if b1 > 0.0 {
                     let nr = walk.int_at(0, 4)?;
@@ -541,7 +541,8 @@ pub fn first_temperature_only(text: &str) -> Result<Option<FirstTemperatureCut>>
 }
 
 fn mf_mt(line: &str) -> (i64, i64) {
-    (int_endf(field(line, 70, 72)), int_endf(field(line, 72, 75)))
+    let number = |start, end| integer(field(line, start, end)).unwrap_or(0);
+    (number(70, 72), number(72, 75))
 }
 
 /// Lines holding `n` values at `per_line` to a line.
@@ -574,7 +575,7 @@ impl<'a> SectionWalk<'a> {
 
     /// Integer field `n` (0 to 5) of the line `offset` lines on.
     fn int_at(&self, offset: usize, n: usize) -> Result<i64> {
-        Ok(int_endf(field(self.line(offset)?, 11 * n, 11 * n + 11)))
+        Ok(integer(field(self.line(offset)?, 11 * n, 11 * n + 11)).unwrap_or(0))
     }
 
     fn keep(&mut self, n: usize) -> Result<()> {

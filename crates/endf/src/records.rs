@@ -1,19 +1,19 @@
-//! The ENDF-6 record primitives: TEXT, CONT, HEAD, LIST, TAB1, TAB2 and INTG.
+//! The records of an ENDF-6 file (ENDF-102 section 0.6).
 //!
-//! ENDF-6 is a fixed-width line format. Every record is built from 11-character
-//! fields, and the last 14 columns of each line carry the MAT/MF/MT control
-//! fields that [`crate::material`] uses to split a file into sections.
+//! A line is six fields of eleven columns, then the material (MAT), file (MF) and
+//! section (MT) it belongs to, which [`crate::material`] reads. A record is one such
+//! line, or one and the lines of numbers it says there are.
+
+use std::str::Lines;
 
 use crate::error::{Error, Result};
 use crate::function::{Tabulated1D, Tabulated2D};
 
-/// Extract a fixed-width field, tolerating lines shorter than the format
-/// requires.
-///
-/// Evaluators do trim trailing blanks, so a CONT record's last field is
-/// routinely missing from the line entirely. Python slicing yields `""` there
-/// and [`int_endf`] reads that as zero; this keeps that behaviour rather than
-/// panicking on the range.
+/// The columns of a field.
+const WIDTH: usize = 11;
+
+/// Columns `start` to `end` of a line, as far as it goes: blanks at the end of a line
+/// are often left out.
 ///
 /// Columns are characters. On an ASCII line, which is every line the format
 /// itself writes, they are bytes too. A line with another character, such as
@@ -22,104 +22,53 @@ use crate::function::{Tabulated1D, Tabulated2D};
 /// does not push MAT, MF and MT one column right of where they are.
 #[inline]
 pub fn field(line: &str, start: usize, end: usize) -> &str {
-    if !line.is_ascii() {
-        return char_field(line, start, end);
-    }
-    let len = line.len();
-    let start = start.min(len);
-    let end = end.min(len);
-    if start >= end {
-        return "";
-    }
-    &line[start..end]
-}
-
-/// [`field`] on a line that is not ASCII: the same columns, counted in
-/// characters rather than bytes.
-#[cold]
-fn char_field(line: &str, start: usize, end: usize) -> &str {
-    let byte = |column: usize| {
-        line.char_indices()
-            .nth(column)
-            .map_or(line.len(), |(at, _)| at)
-    };
-    let (start, end) = (byte(start), byte(end));
-    if start >= end {
-        ""
+    if line.is_ascii() {
+        &line[start.min(line.len())..end.min(line.len())]
     } else {
-        &line[start..end]
+        let at = |column| {
+            let mut characters = line.char_indices();
+            characters.nth(column).map_or(line.len(), |(at, _)| at)
+        };
+        &line[at(start)..at(end)]
     }
 }
 
-/// Convert an ENDF floating point field to `f64`.
+/// The number in a floating-point field, or `None` if there is something else in it.
 ///
-/// ENDF-6 uses an "e-less" exponential notation, e.g. `-1.23481+10`, which the
-/// usual float parsers reject. Whitespace anywhere in the field is ignored, an
-/// all-blank field is zero, and `e`, `E`, `d` and `D` are all accepted as the
-/// exponent marker. Only the first 11 characters are read, matching the width
-/// of an ENDF field.
-pub fn float_endf(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let n = bytes.len().min(11);
-
-    // 11 characters, plus at most one inserted `e`, plus room to spare.
-    let mut buf = [0u8; 13];
-    let mut j = 0usize;
-    let mut found_significand = false;
-    let mut found_exponent = false;
-
-    for &c in &bytes[..n] {
-        if c == b' ' {
-            continue;
+/// The exponent can be without its letter, as in `-1.23481+10`. Spaces mean nothing, and
+/// a field of only spaces is zero. The format does not allow the letter `d` for the
+/// exponent, but some files have it.
+pub fn real(field: &str) -> Option<f64> {
+    // Each sign can need a letter in front of it.
+    let mut text = [0; 2 * WIDTH];
+    let mut n = 0;
+    for c in field.bytes().take(WIDTH).filter(|&c| c != b' ') {
+        let c = if matches!(c, b'E' | b'd' | b'D') {
+            b'e'
+        } else {
+            c
+        };
+        if matches!(c, b'+' | b'-') && n > 0 && text[n - 1] != b'e' {
+            text[n] = b'e';
+            n += 1;
         }
-        if found_significand {
-            if !found_exponent {
-                if c == b'+' || c == b'-' {
-                    // A sign after the significand with no marker in between is
-                    // the e-less exponent: supply the `e` ourselves.
-                    buf[j] = b'e';
-                    j += 1;
-                    found_exponent = true;
-                } else if matches!(c, b'e' | b'E' | b'd' | b'D') {
-                    buf[j] = b'e';
-                    j += 1;
-                    found_exponent = true;
-                    continue;
-                }
-            }
-        } else if c == b'.' || c.is_ascii_digit() {
-            found_significand = true;
-        }
-        buf[j] = c;
-        j += 1;
+        text[n] = c;
+        n += 1;
     }
-
-    let Ok(text) = std::str::from_utf8(&buf[..j]) else {
-        return 0.0;
-    };
-    // C's atof takes the longest parseable prefix and yields zero when there is
-    // none; Rust's parse is all-or-nothing, so walk the end back to match.
-    if let Ok(v) = text.parse::<f64>() {
-        return v;
+    if n == 0 {
+        return Some(0.0);
     }
-    for end in (1..text.len()).rev() {
-        if let Ok(v) = text[..end].parse::<f64>() {
-            return v;
-        }
-    }
-    0.0
+    let number: f64 = std::str::from_utf8(&text[..n]).ok()?.parse().ok()?;
+    number.is_finite().then_some(number)
 }
 
-/// Convert an ENDF integer field to `i64`.
-///
-/// The format allows an integer to be written as an all-blank field, which
-/// means zero.
-pub fn int_endf(s: &str) -> i64 {
-    let t = s.trim();
-    if t.is_empty() {
-        return 0;
+/// The number in an integer field, zero if it is blank, or `None` if there is something
+/// else in it.
+pub fn integer(field: &str) -> Option<i64> {
+    match field.trim() {
+        "" => Some(0),
+        number => number.parse().ok(),
     }
-    t.parse::<i64>().unwrap_or(0)
 }
 
 /// The six fields of a CONT record.
@@ -133,7 +82,7 @@ pub struct Cont {
     pub n2: i64,
 }
 
-/// A HEAD record: a CONT whose first two fields are ZA and AWR.
+/// A HEAD record, the first of a section: a CONT record that starts with ZA and AWR.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Head {
     pub za: i64,
@@ -144,14 +93,14 @@ pub struct Head {
     pub n2: i64,
 }
 
-/// A LIST record: a CONT header followed by `n1` floating point values.
+/// A LIST record: six fields, of which N1 is the number of values, and the values.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ListRecord {
     pub cont: Cont,
     pub values: Vec<f64>,
 }
 
-/// A TAB1 record: four header fields plus the tabulated function itself.
+/// A TAB1 record: a function in a table, and four other fields.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab1 {
     pub c1: f64,
@@ -161,8 +110,7 @@ pub struct Tab1 {
     pub table: Tabulated1D,
 }
 
-/// A TAB2 record: a CONT header plus the interpolation rules for the
-/// subrecords that follow it.
+/// A TAB2 record: how to interpolate between the N2 records that follow it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab2 {
     pub cont: Cont,
@@ -198,177 +146,136 @@ fn intg_layout(ndigit: i64) -> Result<(usize, usize, usize)> {
     }
 }
 
-/// A square matrix, used for the correlation matrix an INTG record encodes.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Matrix {
-    n: usize,
-    data: Vec<f64>,
+/// The first and second of each pair of values.
+fn unzip<T: Copy>(values: &[T]) -> (Vec<T>, Vec<T>) {
+    let (pairs, _) = values.as_chunks::<2>();
+    pairs.iter().map(|&[first, second]| (first, second)).unzip()
 }
 
-impl Matrix {
-    /// The `n` by `n` identity matrix.
-    pub fn identity(n: usize) -> Self {
-        let mut m = Matrix {
-            n,
-            data: vec![0.0; n * n],
-        };
-        for i in 0..n {
-            m.data[i * n + i] = 1.0;
-        }
-        m
-    }
-
-    pub fn order(&self) -> usize {
-        self.n
-    }
-
-    pub fn get(&self, i: usize, j: usize) -> f64 {
-        self.data[i * self.n + j]
-    }
-
-    pub fn set(&mut self, i: usize, j: usize, v: f64) {
-        self.data[i * self.n + j] = v;
-    }
-
-    /// Row-major values.
-    pub fn as_slice(&self) -> &[f64] {
-        &self.data
-    }
+/// Field `n` of a line, from 0 to 5.
+fn number<T>(line: &str, n: usize, read: impl Fn(&str) -> Option<T>) -> Result<T> {
+    let text = field(line, WIDTH * n, WIDTH * (n + 1));
+    read(text).ok_or_else(|| Error::BadNumber {
+        field: text.to_string(),
+        line: line.to_string(),
+    })
 }
 
-/// A cursor over the lines of one ENDF section.
-///
-/// Records are read in sequence, mirroring how the format is defined: each
-/// `*_record` call consumes as many lines as that record occupies.
+/// Reads the records of one section, in order.
 pub struct Reader<'a> {
-    lines: Vec<&'a str>,
-    pos: usize,
+    lines: Lines<'a>,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Self {
         Reader {
-            lines: text.lines().collect(),
-            pos: 0,
+            lines: text.lines(),
         }
     }
 
-    /// Lines not yet consumed.
+    /// How many lines are left.
     pub fn remaining(&self) -> usize {
-        self.lines.len().saturating_sub(self.pos)
+        self.lines.clone().count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.remaining() == 0
+        self.lines.clone().next().is_none()
     }
 
-    fn next_line(&mut self, expected: &'static str) -> Result<&'a str> {
-        let line = self
-            .lines
-            .get(self.pos)
-            .copied()
-            .ok_or(Error::UnexpectedEof { expected })?;
-        self.pos += 1;
-        Ok(line)
+    fn line(&mut self, expected: &'static str) -> Result<&'a str> {
+        self.lines.next().ok_or(Error::UnexpectedEof { expected })
     }
 
-    /// A TEXT record: the 66 columns before the control fields.
+    /// The lines of `count` numbers, six to a line.
+    fn numbers<T>(
+        &mut self,
+        count: i64,
+        read: impl Fn(&str) -> Option<T>,
+        expected: &'static str,
+    ) -> Result<Vec<T>> {
+        let mut left = count.max(0) as usize;
+        let mut numbers = Vec::new();
+        while left > 0 {
+            let line = self.line(expected)?;
+            // A count can be wrong, so only what is there takes memory.
+            if numbers.is_empty() {
+                numbers.reserve(left.min(1 << 16));
+            }
+            let here = left.min(6);
+            for n in 0..here {
+                numbers.push(number(line, n, &read)?);
+            }
+            left -= here;
+        }
+        Ok(numbers)
+    }
+
+    /// The text of a TEXT record.
     pub fn text_record(&mut self) -> Result<&'a str> {
-        let line = self.next_line("a TEXT record")?;
-        Ok(field(line, 0, 66))
+        Ok(field(self.line("a TEXT record")?, 0, 6 * WIDTH))
     }
 
     pub fn cont_record(&mut self) -> Result<Cont> {
-        let line = self.next_line("a CONT record")?;
+        let line = self.line("a CONT record")?;
         Ok(Cont {
-            c1: float_endf(field(line, 0, 11)),
-            c2: float_endf(field(line, 11, 22)),
-            l1: int_endf(field(line, 22, 33)),
-            l2: int_endf(field(line, 33, 44)),
-            n1: int_endf(field(line, 44, 55)),
-            n2: int_endf(field(line, 55, 66)),
+            c1: number(line, 0, real)?,
+            c2: number(line, 1, real)?,
+            l1: number(line, 2, integer)?,
+            l2: number(line, 3, integer)?,
+            n1: number(line, 4, integer)?,
+            n2: number(line, 5, integer)?,
         })
     }
 
     pub fn head_record(&mut self) -> Result<Head> {
-        let c = self.cont_record()?;
+        let Cont {
+            c1,
+            c2,
+            l1,
+            l2,
+            n1,
+            n2,
+        } = self.cont_record()?;
         Ok(Head {
-            // ZA is written as a float but is conceptually an integer.
-            za: c.c1 as i64,
-            awr: c.c2,
-            l1: c.l1,
-            l2: c.l2,
-            n1: c.n1,
-            n2: c.n2,
+            za: c1.round() as i64,
+            awr: c2,
+            l1,
+            l2,
+            n1,
+            n2,
         })
     }
 
     pub fn list_record(&mut self) -> Result<ListRecord> {
         let cont = self.cont_record()?;
-        let npl = cont.n1.max(0) as usize;
-        let mut values = Vec::with_capacity(npl);
-        for _ in 0..npl.div_ceil(6) {
-            let line = self.next_line("the values of a LIST record")?;
-            let n = (npl - values.len()).min(6);
-            for j in 0..n {
-                values.push(float_endf(field(line, 11 * j, 11 * (j + 1))));
-            }
-        }
+        let values = self.numbers(cont.n1, real, "the values of a LIST record")?;
         Ok(ListRecord { cont, values })
     }
 
-    /// Read the `(NBT, INT)` interpolation pairs shared by TAB1 and TAB2.
-    fn interpolation_pairs(&mut self, n_regions: usize) -> Result<(Vec<i32>, Vec<i32>)> {
-        let mut breakpoints = Vec::with_capacity(n_regions);
-        let mut interpolation = Vec::with_capacity(n_regions);
-        for _ in 0..n_regions.div_ceil(3) {
-            let line = self.next_line("the interpolation regions of a TAB record")?;
-            let n = (n_regions - breakpoints.len()).min(3);
-            for j in 0..n {
-                let o = 22 * j;
-                breakpoints.push(int_endf(field(line, o, o + 11)) as i32);
-                interpolation.push(int_endf(field(line, o + 11, o + 22)) as i32);
-            }
-        }
-        Ok((breakpoints, interpolation))
+    /// The last points of `count` interpolation ranges (NBT) and their laws (INT).
+    fn ranges(&mut self, count: i64) -> Result<(Vec<i32>, Vec<i32>)> {
+        let integer = |text: &str| integer(text)?.try_into().ok();
+        let expected = "the interpolation ranges of a TAB record";
+        Ok(unzip(&self.numbers(2 * count, integer, expected)?))
     }
 
     pub fn tab1_record(&mut self) -> Result<Tab1> {
-        let line = self.next_line("a TAB1 record")?;
-        let c1 = float_endf(field(line, 0, 11));
-        let c2 = float_endf(field(line, 11, 22));
-        let l1 = int_endf(field(line, 22, 33));
-        let l2 = int_endf(field(line, 33, 44));
-        let n_regions = int_endf(field(line, 44, 55)).max(0) as usize;
-        let n_pairs = int_endf(field(line, 55, 66)).max(0) as usize;
-
-        let (breakpoints, interpolation) = self.interpolation_pairs(n_regions)?;
-
-        let mut x = Vec::with_capacity(n_pairs);
-        let mut y = Vec::with_capacity(n_pairs);
-        for _ in 0..n_pairs.div_ceil(3) {
-            let line = self.next_line("the (x, y) pairs of a TAB1 record")?;
-            let n = (n_pairs - x.len()).min(3);
-            for j in 0..n {
-                let o = 22 * j;
-                x.push(float_endf(field(line, o, o + 11)));
-                y.push(float_endf(field(line, o + 11, o + 22)));
-            }
-        }
-
+        let head = self.cont_record()?;
+        let (breakpoints, interpolation) = self.ranges(head.n1)?;
+        let values = self.numbers(2 * head.n2, real, "the points of a TAB1 record")?;
+        let (x, y) = unzip(&values);
         Ok(Tab1 {
-            c1,
-            c2,
-            l1,
-            l2,
+            c1: head.c1,
+            c2: head.c2,
+            l1: head.l1,
+            l2: head.l2,
             table: Tabulated1D::with_regions(x, y, breakpoints, interpolation),
         })
     }
 
     pub fn tab2_record(&mut self) -> Result<Tab2> {
         let cont = self.cont_record()?;
-        let n_regions = cont.n1.max(0) as usize;
-        let (breakpoints, interpolation) = self.interpolation_pairs(n_regions)?;
+        let (breakpoints, interpolation) = self.ranges(cont.n1)?;
         Ok(Tab2 {
             cont,
             table: Tabulated2D {
@@ -385,17 +292,19 @@ impl<'a> Reader<'a> {
     /// written for the caller to judge.
     pub fn intg_line(&mut self, ndigit: i64) -> Result<IntgLine> {
         let (nrow, start, width) = intg_layout(ndigit)?;
-        let line = self.next_line("a line of an INTG record")?;
-        let kij = (0..nrow)
-            .map(|n| {
-                let o = start + width * n;
-                int_endf(field(line, o, o + width))
+        let line = self.line("a line of an INTG record")?;
+        let number = |start: usize, width: usize| {
+            let text = field(line, start, start + width);
+            integer(text).ok_or_else(|| Error::BadNumber {
+                field: text.to_string(),
+                line: line.to_string(),
             })
-            .collect();
+        };
+        let kij = (0..nrow).map(|n| number(start + width * n, width));
         Ok(IntgLine {
-            ii: int_endf(field(line, 0, 5)),
-            jj: int_endf(field(line, 5, 10)),
-            kij,
+            ii: number(0, 5)?,
+            jj: number(5, 5)?,
+            kij: kij.collect::<Result<_>>()?,
         })
     }
 }
@@ -404,80 +313,92 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    // Ported one-for-one from tests/test_records.py so the two readers are
-    // held to the same cases.
+    /// Every form ENDF-102 section 0.6.2 gives, and the letter d. The numbers are read to
+    /// the last digit, so they are equal.
+    #[test]
+    fn reads_every_form_of_a_number() {
+        for (text, number) in [
+            ("-1.23481+10", -1.23481e10),
+            (" 9.524400+4", 95244.0),
+            ("1.234567-12", 1.234567e-12),
+            ("+3.2146", 3.2146),
+            (".12345", 0.12345),
+            ("-12", -12.0),
+            ("1+2", 100.0),
+            ("-1.+2", -100.0),
+            ("6.022e23", 6.022e23),
+            ("6.022E-23", 6.022e-23),
+            ("6.022D+3", 6022.0),
+            ("+ 2 . 3+ 1", 23.0),
+            ("-7 .8 -1", -0.78),
+            ("           ", 0.0),
+            ("", 0.0),
+            // Only the eleven columns of the field count.
+            ("1.23456789012345", 1.234567890),
+        ] {
+            assert_eq!(real(text), Some(number), "{text:?}");
+        }
+        for text in [
+            "1.0x0000+0",
+            "1.5.2",
+            "+",
+            "1.0+",
+            "1+-+-+-+-+-",
+            "nan",
+            "inf",
+            "1.0+400",
+        ] {
+            assert_eq!(real(text), None, "{text:?}");
+        }
+    }
 
-    fn approx(a: f64, b: f64) {
-        assert!((a - b).abs() <= 1e-6 * b.abs().max(1.0), "{a} != {b}");
+    /// A number written in the format and read again is the same, to the digits written.
+    #[test]
+    fn numbers_survive_writing_and_reading() {
+        for power in -30..=30 {
+            for digits in [1.0f64, 1.23456, 9.99999, -4.625, -7.65432] {
+                let written = format!("{digits:.5}{power:+}");
+                assert!(written.len() <= WIDTH);
+                let want: f64 = format!("{digits:.5}e{power}").parse().unwrap();
+                assert_eq!(real(&written), Some(want), "{written}");
+            }
+        }
     }
 
     #[test]
-    fn float_sign() {
-        approx(float_endf("+3.2146"), 3.2146);
-        approx(float_endf("-2.225002+6"), -2.225002e6);
+    fn reads_an_integer() {
+        for (text, number) in [
+            ("", 0),
+            ("           ", 0),
+            ("        145", 145),
+            ("  -1", -1),
+        ] {
+            assert_eq!(integer(text), Some(number), "{text:?}");
+        }
+        assert_eq!((integer("1 2"), integer("1.0")), (None, None));
     }
 
+    /// The count of a record decides how many lines it has, and a line how many numbers.
     #[test]
-    fn float_no_leading_digit() {
-        approx(float_endf(".12345"), 0.12345);
-    }
-
-    #[test]
-    fn float_double_digit_exponent() {
-        approx(float_endf("6.022+23"), 6.022e23);
-        approx(float_endf("6.022-23"), 6.022e-23);
-    }
-
-    #[test]
-    fn float_whitespace() {
-        approx(float_endf(" +1.01+ 2"), 101.0);
-        approx(float_endf(" -1.01- 2"), -0.0101);
-        approx(float_endf("+ 2 . 3+ 1"), 23.0);
-        approx(float_endf("-7 .8 -1"), -0.78);
-    }
-
-    // 3.14 here is test data for the exponent marker, not an approximation of pi.
-    #[test]
-    #[allow(clippy::approx_constant)]
-    fn float_e_exponent() {
-        approx(float_endf("3.14e0"), 3.14);
-        approx(float_endf("3.14E0"), 3.14);
-        approx(float_endf("3.14e-1"), 0.314);
-    }
-
-    #[test]
-    #[allow(clippy::approx_constant)]
-    fn float_d_exponent() {
-        approx(float_endf("3.14d0"), 3.14);
-        approx(float_endf("3.14D0"), 3.14);
-        approx(float_endf("3.14d-1"), 0.314);
-    }
-
-    #[test]
-    fn float_only_leading_digit() {
-        approx(float_endf("1+2"), 100.0);
-        approx(float_endf("-1+2"), -100.0);
-        approx(float_endf("1.+2"), 100.0);
-        approx(float_endf("-1.+2"), -100.0);
-    }
-
-    #[test]
-    fn float_empty() {
-        assert_eq!(float_endf("        "), 0.0);
-        assert_eq!(float_endf(""), 0.0);
-    }
-
-    #[test]
-    fn float_buffer_size() {
-        // Only the first 11 characters are part of the field.
-        approx(float_endf("9.876540000000000"), 9.87654);
-    }
-
-    #[test]
-    fn int_blank_is_zero() {
-        assert_eq!(int_endf("           "), 0);
-        assert_eq!(int_endf("        145"), 145);
-        assert_eq!(int_endf("         -1"), -1);
+    fn records_take_the_lines_they_count() {
+        let numbers = |from: i32, to: i32| -> String {
+            let line = |n: &[i32]| n.iter().map(|n| format!("{n:>11}")).collect::<String>() + "\n";
+            (from..to).collect::<Vec<_>>().chunks(6).map(line).collect()
+        };
+        for count in 0..14 {
+            let text = format!("{:44}{count:>11}{:>11}\n{}next\n", "", 7, numbers(0, count));
+            let mut reader = Reader::new(&text);
+            let list = reader.list_record().unwrap();
+            assert_eq!((list.cont.n1, list.cont.n2), (count as i64, 7));
+            assert_eq!(list.values, (0..count).map(f64::from).collect::<Vec<_>>());
+            assert_eq!(reader.text_record().unwrap(), "next");
+            assert!(reader.is_empty());
+            let cut = &text[..text.len() - 5];
+            let short = cut[..cut.len() - 1].rfind('\n').map(|end| &cut[..=end]);
+            if count > 0 {
+                assert!(Reader::new(short.unwrap()).list_record().is_err());
+            }
+        }
     }
 
     #[test]
@@ -507,7 +428,7 @@ mod tests {
         let mut r = Reader::new(text);
         let head = r.head_record().unwrap();
         assert_eq!(head.za, 95244);
-        approx(head.awr, 241.968);
+        assert_eq!(head.awr, 241.968);
         assert_eq!(head.l2, 1);
         assert_eq!(head.n2, 2);
         assert!(r.is_empty());

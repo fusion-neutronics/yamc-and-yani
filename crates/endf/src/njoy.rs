@@ -471,7 +471,7 @@ pub fn read_thermr_incoherent(pendf: &Tape, mt: i32) -> Result<Vec<ThermrIncoher
     }
     let fields = |line: &str| -> [f64; 6] {
         std::array::from_fn(|i| {
-            crate::records::float_endf(line.get(11 * i..11 * (i + 1)).unwrap_or(""))
+            crate::records::real(line.get(11 * i..11 * (i + 1)).unwrap_or("")).unwrap_or(0.0)
         })
     };
     let int = |x: f64| x.round() as usize;

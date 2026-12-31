@@ -456,9 +456,6 @@ pub fn convert_photon(
 ) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let materials =
         endf::get_materials(photoatomic).map_err(|e| format!("{}: {e}", photoatomic.display()))?;
-    if materials.is_empty() {
-        return Err(format!("{}: no evaluations in the file", photoatomic.display()).into());
-    }
 
     // The relaxation file is matched to the photoatomic one by atomic number
     // rather than by position, since a bundled file need not list its elements

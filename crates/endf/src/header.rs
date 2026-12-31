@@ -86,14 +86,10 @@ impl Header {
 ///
 /// The file is read a line at a time, so memory does not grow with its size.
 /// Materials are found where [`get_materials`](crate::get_materials) finds
-/// them, with two differences. `get_materials` always skips the first line
-/// as the TPID record, so on a tape that has none and opens straight into
-/// MF=1 MT=451 (JEFF-4.0's fission yield tape) it misreads the first
-/// material; this reader sees that the first line is MF=1 MT=451 and reads
-/// it. And it refuses what `get_materials` ignores after the TEND record, so
-/// two files run together are an error rather than half read. It also reads
-/// bytes that are not UTF-8 outside the four records it parses (IRDFF-II's
-/// tape has a cp1252 dash in Zn68's description).
+/// them, with one difference: it refuses what `get_materials` ignores after the
+/// TEND record, so two files run together are an error rather than half read. It
+/// also reads bytes that are not UTF-8 outside the four records it parses
+/// (IRDFF-II's tape has a cp1252 dash in Zn68's description).
 ///
 /// Fails with [`Error::NotEndf`] on a file with no material in it, or with a
 /// line that has no MAT, MF and MT numbers before its first material: the

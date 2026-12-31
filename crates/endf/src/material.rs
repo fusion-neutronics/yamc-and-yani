@@ -1,11 +1,12 @@
-//! Splitting an ENDF-6 file into materials and their (MF, MT) sections.
+//! The materials of an ENDF-6 file and their sections (ENDF-102 section 0.6.3).
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::str::Lines;
 
 use crate::error::{Error, Result};
 use crate::mf;
-use crate::records::{field, Reader};
+use crate::records::{field, integer, Reader};
 
 /// A parsed section, one variant per MF/MT family.
 ///
@@ -84,42 +85,90 @@ pub struct Material {
     pub section_data: BTreeMap<(i32, i32), Section>,
 }
 
-/// Read a MAT/MF/MT control field.
-///
-/// A blank field reads as zero, which is what the format means by it. Anything
-/// present but not an integer is a malformed line and an error, rather than
-/// being silently taken as zero.
-fn control_field(line: &str, start: usize, end: usize) -> Result<i32> {
-    let s = field(line, start, end).trim();
-    if s.is_empty() {
-        return Ok(0);
-    }
-    s.parse::<i32>().map_err(|_| Error::BadControlField {
-        line: line.to_string(),
-    })
-}
-
-/// The (MAT, MF, MT) control fields in the last 14 columns of a line.
+/// The material (MAT), file (MF) and section (MT) a line belongs to, from its columns 67 to
+/// 75. A blank is zero. Anything else that is not a number is an error, so that a line out
+/// of place is not taken for the end of a section.
 fn control(line: &str) -> Result<(i32, i32, i32)> {
-    Ok((
-        control_field(line, 66, 70)?,
-        control_field(line, 70, 72)?,
-        control_field(line, 72, 75)?,
-    ))
+    let number = |start, end| i32::try_from(integer(field(line, start, end))?).ok();
+    match (number(66, 70), number(70, 72), number(72, 75)) {
+        (Some(mat), Some(mf), Some(mt)) => Ok((mat, mf, mt)),
+        _ => Err(Error::BadControlField {
+            line: line.to_string(),
+        }),
+    }
 }
 
-/// The line the first material starts on: 1, after the TPID record that
-/// opens a tape, or 0 when the first line is already MF=1 MT=451.
-///
-/// Told by the material's side, because evaluators write ill-formed TPID
-/// records while every material opens with its MF=1 MT=451. Not every tape
-/// has a TPID: JEFF-4.0's fission yield tape opens with MAT 9040, and taking
-/// that line for a TPID read its MF=1 MT=451 a record late, wrongly and
-/// without an error.
-fn first_material_line(lines: &[&str]) -> usize {
-    match lines.first().map(|line| control(line)) {
-        Some(Ok((_, 1, 451))) | None => 0,
-        Some(_) => 1,
+/// The lines of a tape, from which its materials are taken one after the other.
+struct Tape<'a> {
+    lines: Lines<'a>,
+}
+
+impl<'a> Tape<'a> {
+    /// A tape starts with a line that names it (TPID), which not every evaluator writes in
+    /// the right columns. JEFF-4.0's fission yields have no such line. Every material starts
+    /// with its MF=1 MT=451, so a first line of that is a material's.
+    fn new(text: &'a str) -> Self {
+        let mut lines = text.lines();
+        let first = lines.clone().next().map(control);
+        if !matches!(first, Some(Ok((_, 1, 451)))) {
+            lines.next();
+        }
+        Tape { lines }
+    }
+
+    /// The next material, or `None` at the end of the tape.
+    fn material(&mut self) -> Result<Option<Material>> {
+        let mut mat = None;
+        let mut section_text = BTreeMap::new();
+        // The section that is being read.
+        let mut open: Option<((i32, i32, i32), String)> = None;
+        for line in self.lines.by_ref() {
+            let at = control(line)?;
+            if let Some((_, text)) = open.as_mut().filter(|(of, _)| *of == at) {
+                text.push_str(line);
+                text.push('\n');
+                continue;
+            }
+            if let Some(((_, mf, mt), text)) = open.take() {
+                section_text.insert((mf, mt), text);
+            }
+            let (this, mf, mt) = at;
+            match (this, mat) {
+                // TEND, the end of the tape.
+                (-1, _) => break,
+                // MEND, the end of a material.
+                (0, None) => {}
+                (0, Some(mat)) => return Material::new(mat, section_text).map(Some),
+                // SEND and FEND, the end of a section or file.
+                _ if mf == 0 || mt == 0 => {}
+                (this, Some(mat)) if this != mat => {
+                    return Err(Error::MalformedEndf {
+                        what: format!("MAT {this} starts before the MEND record of MAT {mat}"),
+                    });
+                }
+                _ if section_text.contains_key(&(mf, mt)) => {
+                    return Err(Error::MalformedEndf {
+                        what: format!("MAT {this} has MF={mf} MT={mt} twice"),
+                    });
+                }
+                _ => {
+                    mat = Some(this);
+                    open = Some((at, format!("{line}\n")));
+                }
+            }
+        }
+        match mat {
+            None => Ok(None),
+            Some(mat) => Err(Error::MalformedEndf {
+                what: format!("the file ends inside MAT {mat}, which has no MEND record"),
+            }),
+        }
+    }
+}
+
+fn no_material() -> Error {
+    Error::NotEndf {
+        what: "it holds no material".to_string(),
     }
 }
 
@@ -151,9 +200,7 @@ impl Material {
     /// crate's error type anyway.
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(text: &str) -> Result<Material> {
-        let lines: Vec<&str> = text.lines().collect();
-        let mut cursor = first_material_line(&lines);
-        Material::parse(&lines, &mut cursor)
+        Tape::new(text).material()?.ok_or_else(no_material)
     }
 
     /// Parse the first material in a file. [`get_materials`] reads them all.
@@ -161,64 +208,11 @@ impl Material {
         Material::from_str(&read_text(path.as_ref())?)
     }
 
-    /// Parse one material starting at `cursor`, leaving `cursor` on the line
-    /// after the material's MEND record.
-    fn parse(lines: &[&str], cursor: &mut usize) -> Result<Material> {
-        // Evaluators sometimes write ill-formed TPID records, so the material
-        // number is taken from the first line that actually belongs to a file
-        // (MF != 0) rather than from the header.
-        let mat = loop {
-            let line = lines.get(*cursor).ok_or(Error::UnexpectedEof {
-                expected: "the start of a material",
-            })?;
-            let (m, mf, _) = control(line)?;
-            if mf != 0 {
-                break m;
-            }
-            *cursor += 1;
-        };
-
-        let mut section_text: BTreeMap<(i32, i32), String> = BTreeMap::new();
-        loop {
-            // Advance to the next section head, or to the end of the material.
-            let (cur_mat, mf, mt) = loop {
-                let line = lines.get(*cursor).ok_or(Error::UnexpectedEof {
-                    expected: "the next section",
-                })?;
-                let c = control(line)?;
-                if c.2 > 0 || c.0 == 0 {
-                    break c;
-                }
-                *cursor += 1;
-            };
-
-            // MAT=0 is the MEND record: this material is done.
-            if cur_mat == 0 {
-                *cursor += 1;
-                break;
-            }
-
-            // Collect the section's lines up to its SEND record (MT=0).
-            let mut body = String::new();
-            loop {
-                let line = lines.get(*cursor).ok_or(Error::UnexpectedEof {
-                    expected: "the end of a section",
-                })?;
-                *cursor += 1;
-                if control(line)?.2 == 0 {
-                    break;
-                }
-                body.push_str(line);
-                body.push('\n');
-            }
-            section_text.insert((mf, mt), body);
-        }
-
-        let mut section_data = BTreeMap::new();
-        for (&(mf, mt), text) in &section_text {
-            section_data.insert((mf, mt), parse_section(mf, mt, text)?);
-        }
-
+    fn new(mat: i32, section_text: BTreeMap<(i32, i32), String>) -> Result<Material> {
+        let section_data = section_text
+            .iter()
+            .map(|(&(mf, mt), text)| Ok(((mf, mt), parse_section(mf, mt, text)?)))
+            .collect::<Result<_>>()?;
         Ok(Material {
             mat,
             section_text,
@@ -484,17 +478,13 @@ pub fn get_materials(path: impl AsRef<Path>) -> Result<Vec<Material>> {
 
 /// Read every material in the text of an ENDF-6 file.
 pub fn materials_from_str(text: &str) -> Result<Vec<Material>> {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut cursor = first_material_line(&lines);
+    let mut tape = Tape::new(text);
     let mut materials = Vec::new();
-    while cursor < lines.len() {
-        // MAT=-1 is the TEND record that closes the file.
-        if control_field(lines[cursor], 66, 70)? == -1 {
-            break;
-        }
-        let before = cursor;
-        materials.push(Material::parse(&lines, &mut cursor)?);
-        debug_assert!(cursor > before, "parsing a material must consume lines");
+    while let Some(material) = tape.material()? {
+        materials.push(material);
+    }
+    if materials.is_empty() {
+        return Err(no_material());
     }
     Ok(materials)
 }
@@ -570,7 +560,7 @@ mod tests {
         let mut tape = String::new();
         for file in &files {
             for line in file.lines().skip(1) {
-                if control_field(line, 66, 70).unwrap() == -1 {
+                if control(line).unwrap().0 == -1 {
                     break;
                 }
                 tape.push_str(line);
@@ -588,6 +578,39 @@ mod tests {
             &Material::from_str(&tape).unwrap(),
             &Material::from_str(&files[0]).unwrap(),
         );
+    }
+
+    /// What makes a tape unreadable is said, not passed over: a file cut short, a section
+    /// that is there twice, a material with no end, a number that is not one.
+    #[test]
+    fn a_broken_tape_is_refused() {
+        let text = crate::testdata::text(IN116[0]);
+        let line = |mat: i32, mf: i32, mt: i32| format!("{:66}{mat:>4}{mf:>2}{mt:>3}\n", "");
+        let Material { mat, .. } = Material::from_str(&text).unwrap();
+        let mend = text.find(&line(0, 0, 0)[60..75]).unwrap();
+        let mend = text[..mend].rfind('\n').unwrap() + 1;
+        let (body, end) = text.split_at(mend);
+        let refused = |text: String| materials_from_str(&text).unwrap_err().to_string();
+
+        for nothing in [
+            "",
+            "\n\n",
+            "a tape\n",
+            &(String::from("a tape\n") + &line(-1, 0, 0)),
+        ] {
+            assert!(refused(nothing.to_string()).contains("holds no material"));
+        }
+        assert!(refused(body.to_string()).contains("no MEND record"));
+        assert!(refused(format!("{body}{}", line(-1, 0, 0))).contains("no MEND record"));
+        let twice = format!("{body}{}{end}", line(mat, 8, 457));
+        assert!(refused(twice).contains("MF=8 MT=457 twice"));
+        let other = format!("{body}{}{end}", line(mat + 1, 1, 451));
+        assert!(refused(other).contains("starts before the MEND record"));
+
+        let head = text.match_indices('\n').nth(1).unwrap().0 + 1;
+        let mut broken = text.clone();
+        broken.replace_range(head..head + 11, " 1.0x0000+0");
+        assert!(refused(broken).contains("\" 1.0x0000+0\" is not a number"));
     }
 
     /// A byte outside UTF-8 in a TEXT record, as IRDFF-II's tape has, is read

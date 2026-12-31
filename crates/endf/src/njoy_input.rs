@@ -30,7 +30,7 @@ use rustjoy::tape::{Mode, Tape};
 use crate::data::sum_rule;
 use crate::function::Tabulated1D;
 use crate::material::Material;
-use crate::records::{field, float_endf, int_endf};
+use crate::records::{field, integer, real};
 
 /// Two energies closer than this fraction are the same.
 const SAME_ENERGY: f64 = 1e-6;
@@ -38,6 +38,17 @@ const SAME_ENERGY: f64 = 1e-6;
 /// the tolerance NJOY runs to, and the rounding of small values.
 const FISSION_TOLERANCE: f64 = 0.001;
 const FISSION_ROUNDING: f64 = 1e-6;
+
+/// The integer in a field, or zero if there is none. The evaluation has been read
+/// already, which refuses a field that is not a number.
+fn int(text: &str) -> i64 {
+    integer(text).unwrap_or(0)
+}
+
+/// The number in a field, or zero if there is none.
+fn float(text: &str) -> f64 {
+    real(text).unwrap_or(0.0)
+}
 
 /// The evaluation NJOY is given for `material`: `evaluation`, the tape it was
 /// read from, with the two kinds of file above put right.
@@ -123,8 +134,8 @@ fn extended(mf: i32, section: &str, top: f64) -> Option<String> {
     // `lunion` reads every table of MF=10, and the first one of the others:
     // for photons (MF=12 as multiplicities, and MF=13) that is their total.
     let tables = match mf {
-        10 => int_endf(field(head, 44, 55)),
-        12 if int_endf(field(head, 22, 33)) != 1 => 0,
+        10 => int(field(head, 44, 55)),
+        12 if int(field(head, 22, 33)) != 1 => 0,
         _ => 1,
     };
     let mut out: Vec<Cow<str>> = vec![Cow::Borrowed(field(head, 0, 66))];
@@ -132,7 +143,7 @@ fn extended(mf: i32, section: &str, top: f64) -> Option<String> {
     let mut any = false;
     for _ in 0..tables {
         let first = lines.get(at)?;
-        let count = |start: usize| int_endf(field(first, start, start + 11)).max(0) as usize;
+        let count = |start: usize| int(field(first, start, start + 11)).max(0) as usize;
         let (regions, points) = (count(44), count(55));
         let data = at + 1 + regions.div_ceil(3);
         let end = data + points.div_ceil(3);
@@ -173,7 +184,7 @@ fn extended_table(lines: &[&str], regions: usize, points: usize, top: f64) -> Op
     let mut values: Vec<String> = fields(1 + regions.div_ceil(3), 2 * points)
         .map(|v| format!("{v:>11}"))
         .collect();
-    let energy = |values: &[String], i: usize| float_endf(&values[2 * i]);
+    let energy = |values: &[String], i: usize| float(&values[2 * i]);
     // JEFF-4.0's short tables count two more points than they have. The
     // energies missing at the end are blank, and so read as zero.
     let present = (1..points)
@@ -186,13 +197,13 @@ fn extended_table(lines: &[&str], regions: usize, points: usize, top: f64) -> Op
     }
 
     let zero = a11s(0.0);
-    if float_endf(&values[2 * last + 1]) != 0.0 {
+    if float(&values[2 * last + 1]) != 0.0 {
         values.extend([values[2 * last].clone(), zero.clone()]);
     }
     values.extend([a11s(top), zero]);
 
     // The regions the points it has are in, then a linear one.
-    let laws: Vec<i64> = fields(1, 2 * regions).map(int_endf).collect();
+    let laws: Vec<i64> = fields(1, 2 * regions).map(int).collect();
     let mut law: Vec<i64> = Vec::new();
     for region in laws.as_chunks::<2>().0 {
         law.extend([region[0].min(present as i64), region[1]]);
@@ -230,13 +241,13 @@ fn rewritten(
     let mut card = 0;
     let mut directory = usize::MAX;
     for line in tape.split_inclusive(|&b| b == b'\n') {
-        let int = |start: usize, end: usize| -> i32 {
+        let number = |start: usize, end: usize| -> i32 {
             line.get(start..end)
                 .and_then(|b| std::str::from_utf8(b).ok())
-                .map_or(0, |s| int_endf(s) as i32)
+                .map_or(0, |s| int(s) as i32)
         };
-        let here = (int(70, 72), int(72, 75));
-        let ours = int(66, 70) == mat;
+        let here = (number(70, 72), number(72, 75));
+        let ours = number(66, 70) == mat;
         // A section's SEND record goes with it.
         if ours && here.1 == 0 && left_out.contains(&section) {
             section = (0, 0);
@@ -257,15 +268,15 @@ fn rewritten(
             // ENDF-6's fourth card: the number of description cards, then of
             // directory cards, which follow the description.
             if card == 4 {
-                directory = 4 + int(44, 55) as usize;
+                directory = 4 + number(44, 55) as usize;
                 out.extend_from_slice(&line[..55]);
                 out.extend_from_slice(
-                    format!("{:>11}", int(55, 66) - left_out.len() as i32).as_bytes(),
+                    format!("{:>11}", number(55, 66) - left_out.len() as i32).as_bytes(),
                 );
                 out.extend_from_slice(&line[66..]);
                 continue;
             }
-            if card > directory && left_out.contains(&(int(22, 33), int(33, 44))) {
+            if card > directory && left_out.contains(&(number(22, 33), number(33, 44))) {
                 continue;
             }
         }
@@ -376,7 +387,7 @@ mod tests {
             for (i, line) in text.lines().enumerate() {
                 // The directory's count, on the material's fourth card.
                 if i == 4 {
-                    let n = int_endf(field(line, 55, 66)) + 1;
+                    let n = int(field(line, 55, 66)) + 1;
                     lines.push(format!("{}{n:>11}{}", &line[..55], &line[66..]));
                     continue;
                 }

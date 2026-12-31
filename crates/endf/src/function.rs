@@ -1,18 +1,17 @@
-//! Tabulated functions: the TAB1 and TAB2 types of the ENDF-6 format.
+//! Functions given as tables or coefficients, and ENDF's laws for the values between the
+//! points of a table (ENDF-102 section 0.5.2).
 
-/// A one-dimensional tabulated function, mirroring the format's TAB1 type.
+/// A function given at points: a TAB1 record.
 ///
-/// The `(x, y)` pairs are interpolated according to `interpolation`, one scheme
-/// per region, where `breakpoints` holds the one-based index of each region's
-/// last point.
+/// The points are in ranges, each with its own interpolation law.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tabulated1D {
     pub x: Vec<f64>,
     pub y: Vec<f64>,
-    /// One-based index of the last point in each interpolation region.
+    /// The last point of each range, counted from one (NBT).
     pub breakpoints: Vec<i32>,
-    /// ENDF interpolation scheme per region: 1 histogram, 2 linear-linear,
-    /// 3 linear-log, 4 log-linear, 5 log-log.
+    /// The law of each range (INT): 1 constant, 2 linear, 3 linear in ln(x), 4 ln(y)
+    /// linear in x, 5 ln(y) linear in ln(x).
     pub interpolation: Vec<i32>,
     /// Where this function starts on the nuclide's own energy grid.
     ///
@@ -23,18 +22,14 @@ pub struct Tabulated1D {
 }
 
 impl Tabulated1D {
-    /// A function with a single linear-linear region, the format's default.
+    /// A function that is linear between its points.
     pub fn new(x: Vec<f64>, y: Vec<f64>) -> Self {
-        let n = x.len() as i32;
-        Tabulated1D {
-            x,
-            y,
-            breakpoints: vec![n],
-            interpolation: vec![2],
-            threshold_idx: None,
-        }
+        let last = x.len() as i32;
+        Tabulated1D::with_regions(x, y, vec![last], vec![2])
     }
 
+    /// A function with the given ranges and laws. Without any it is linear between its
+    /// points.
     pub fn with_regions(
         x: Vec<f64>,
         y: Vec<f64>,
@@ -53,112 +48,103 @@ impl Tabulated1D {
         }
     }
 
-    pub fn n_pairs(&self) -> usize {
-        self.x.len()
-    }
-
-    pub fn n_regions(&self) -> usize {
-        self.breakpoints.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.x.is_empty()
-    }
-
-    /// Evaluate the function at `x`, clamping to the tabulated range.
+    /// The value at `x`, or at the nearest end of the table if `x` is outside it.
     pub fn eval(&self, x: f64) -> f64 {
-        if self.x.is_empty() {
-            return 0.0;
+        let next = self.x.partition_point(|&point| point <= x);
+        if next == 0 || next == self.x.len() {
+            return self.y.get(next.max(1) - 1).copied().unwrap_or(0.0);
         }
-        if x <= self.x[0] {
-            return self.y[0];
-        }
-        let last = self.x.len() - 1;
-        if x >= self.x[last] {
-            return self.y[last];
-        }
+        self.between(next).eval(x)
+    }
 
-        // Index of the bin containing x: the count of points at or below it,
-        // less one.
-        let idx = self.x.partition_point(|&v| v <= x) - 1;
-
-        // The scheme for the region this bin falls in. Regions are ordered, so
-        // the first breakpoint past the bin wins; if none is, the last scheme
-        // applies.
-        let mut scheme = *self.interpolation.last().unwrap_or(&2);
-        for (b, p) in self.breakpoints.iter().zip(&self.interpolation) {
-            if (idx as i64) < (*b as i64) - 1 {
-                scheme = *p;
-                break;
-            }
-        }
-
-        let (xi, xi1) = (self.x[idx], self.x[idx + 1]);
-        let (yi, yi1) = (self.y[idx], self.y[idx + 1]);
-
-        match scheme {
-            1 => yi,
-            2 => yi + (x - xi) / (xi1 - xi) * (yi1 - yi),
-            3 => yi + (x / xi).ln() / (xi1 / xi).ln() * (yi1 - yi),
-            4 => yi * ((x - xi) / (xi1 - xi) * (yi1 / yi).ln()).exp(),
-            5 => yi * ((x / xi).ln() / (xi1 / xi).ln() * (yi1 / yi).ln()).exp(),
-            _ => yi + (x - xi) / (xi1 - xi) * (yi1 - yi),
+    /// The function between point `next` and the one before it.
+    fn between(&self, next: usize) -> Between {
+        // A range that ends at `next` has it as its point number `next + 1`.
+        let range = self
+            .breakpoints
+            .partition_point(|&last| last <= next as i32);
+        let law = self.interpolation.get(range).or(self.interpolation.last());
+        Between {
+            law: law.copied().unwrap_or(2),
+            from: (self.x[next - 1], self.y[next - 1]),
+            to: (self.x[next], self.y[next]),
         }
     }
 
-    /// Partial integrals from the start of the range to each tabulated point.
-    ///
-    /// The returned vector is the same length as `x`, beginning at zero.
+    /// The integral from the first point to each point.
     pub fn integral(&self) -> Vec<f64> {
-        let n = self.x.len();
-        if n == 0 {
-            return Vec::new();
-        }
-        let mut partial = vec![0.0; n.saturating_sub(1)];
+        let mut sum = 0.0;
+        (0..self.x.len())
+            .map(|point| {
+                if point > 0 {
+                    sum += self.between(point).integral();
+                }
+                sum
+            })
+            .collect()
+    }
+}
 
-        let mut i_low = 0usize;
-        for (k, &b) in self.breakpoints.iter().enumerate() {
-            let i_high = ((b as i64 - 1).max(0) as usize).min(n.saturating_sub(1));
-            let scheme = *self.interpolation.get(k).unwrap_or(&2);
-            // The bin index reads x and y at both i and i+1, so it is the index
-            // itself that is wanted here, not an iterator over one of them.
-            #[allow(clippy::needless_range_loop)]
-            for i in i_low..i_high {
-                let (x0, x1) = (self.x[i], self.x[i + 1]);
-                let (y0, y1) = (self.y[i], self.y[i + 1]);
-                partial[i] = match scheme {
-                    1 => y0 * (x1 - x0),
-                    2 => {
-                        let m = (y1 - y0) / (x1 - x0);
-                        (y0 - m * x0) * (x1 - x0) + m * (x1 * x1 - x0 * x0) / 2.0
-                    }
-                    3 => {
-                        let logx = (x1 / x0).ln();
-                        let m = (y1 - y0) / logx;
-                        y0 + m * (x1 * (logx - 1.0) + x0)
-                    }
-                    4 => {
-                        let m = (y1 / y0).ln() / (x1 - x0);
-                        y0 / m * ((m * (x1 - x0)).exp() - 1.0)
-                    }
-                    5 => {
-                        let m = (y1 / y0).ln() / (x1 / x0).ln();
-                        y0 / ((m + 1.0) * x0.powf(m)) * (x1.powf(m + 1.0) - x0.powf(m + 1.0))
-                    }
-                    _ => 0.0,
-                };
-            }
-            i_low = i_high;
-        }
+/// A function between two points of a table.
+struct Between {
+    law: i32,
+    from: (f64, f64),
+    to: (f64, f64),
+}
 
-        let mut out = Vec::with_capacity(n);
-        out.push(0.0);
-        let mut running = 0.0;
-        for v in partial {
-            running += v;
-            out.push(running);
+impl Between {
+    /// Whether the law takes the logarithm of x, and of y. Zero has none, so next to one
+    /// the function is linear.
+    fn logarithms(&self) -> (bool, bool) {
+        let (from, to) = (self.from, self.to);
+        (
+            matches!(self.law, 3 | 5) && from.0 > 0.0,
+            matches!(self.law, 4 | 5) && from.1 > 0.0 && to.1 > 0.0,
+        )
+    }
+
+    fn eval(&self, x: f64) -> f64 {
+        let ((x0, y0), (x1, y1)) = (self.from, self.to);
+        let (log_x, log_y) = self.logarithms();
+        if self.law == 1 {
+            return y0;
         }
-        out
+        let share = if log_x {
+            (x / x0).ln() / (x1 / x0).ln()
+        } else {
+            (x - x0) / (x1 - x0)
+        };
+        if log_y {
+            y0 * (y1 / y0).powf(share)
+        } else {
+            y0 + share * (y1 - y0)
+        }
+    }
+
+    fn integral(&self) -> f64 {
+        let ((x0, y0), (x1, y1)) = (self.from, self.to);
+        let width = x1 - x0;
+        if self.law == 1 || width == 0.0 {
+            return y0 * width;
+        }
+        match self.logarithms() {
+            (false, false) => width * (y0 + y1) / 2.0,
+            // The integral of ln(x / x0) by parts.
+            (true, false) => width * (y0 + (y1 - y0) * (x1 / width - 1.0 / (x1 / x0).ln())),
+            (false, true) => width * logarithmic_mean(y0, y1),
+            // y dx is x y d(ln x), and ln(x y) is linear in ln(x) as well.
+            (true, true) => (x1 / x0).ln() * logarithmic_mean(x0 * y0, x1 * y1),
+        }
+    }
+}
+
+/// The mean of a function whose logarithm goes linearly from ln(a) to ln(b).
+fn logarithmic_mean(a: f64, b: f64) -> f64 {
+    let more = (b - a) / a;
+    if more == 0.0 {
+        a
+    } else {
+        (b - a) / more.ln_1p()
     }
 }
 
@@ -224,18 +210,14 @@ fn legval(x: f64, c: &[f64]) -> f64 {
     }
 }
 
-/// Interpolation metadata for a two-dimensional function, the format's TAB2.
-///
-/// TAB2 carries no values of its own: it describes how to interpolate between
-/// the subrecords that follow it.
+/// The ranges and laws for interpolation between the records after a TAB2 record.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tabulated2D {
     pub breakpoints: Vec<i32>,
     pub interpolation: Vec<i32>,
 }
 
-/// A polynomial in ascending powers, used where the format gives coefficients
-/// rather than a table (nu-bar in MF=1, for instance).
+/// A sum of powers, given by their coefficients from the zeroth up.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Polynomial {
     pub coefficients: Vec<f64>,
@@ -247,11 +229,8 @@ impl Polynomial {
     }
 
     pub fn eval(&self, x: f64) -> f64 {
-        // Horner, from the highest power down.
-        self.coefficients
-            .iter()
-            .rev()
-            .fold(0.0, |acc, &c| acc * x + c)
+        let downwards = self.coefficients.iter().rev();
+        downwards.fold(0.0, |sum, coefficient| sum * x + coefficient)
     }
 }
 
@@ -259,43 +238,88 @@ impl Polynomial {
 mod tests {
     use super::*;
 
+    /// A table of two points with one law.
+    fn two(law: i32, from: (f64, f64), to: (f64, f64)) -> Tabulated1D {
+        let (x, y) = (vec![from.0, to.0], vec![from.1, to.1]);
+        Tabulated1D::with_regions(x, y, vec![2], vec![law])
+    }
+
+    /// Each law on a function it holds exactly: 7 for the constant, then 3 + 2x,
+    /// 3 + 2 ln(x), 5 exp(x / 2) and 5 / x^1.5.
     #[test]
-    fn linear_linear_matches_the_docstring_example() {
-        // >>> f = Tabulated1D([0, 10], [4, 5])
-        // [4.0, 4.25, 4.5, 4.75, 5.0]
-        let f = Tabulated1D::new(vec![0.0, 10.0], vec![4.0, 5.0]);
-        let got: Vec<f64> = [0.0, 2.5, 5.0, 7.5, 10.0]
-            .iter()
-            .map(|&x| f.eval(x))
-            .collect();
-        for (a, b) in got.iter().zip([4.0, 4.25, 4.5, 4.75, 5.0]) {
-            assert!((a - b).abs() < 1e-12, "{a} != {b}");
+    fn each_law_gives_the_function_it_is_for() {
+        let functions: [fn(f64) -> f64; 5] = [
+            |_| 7.0,
+            |x| 3.0 + 2.0 * x,
+            |x| 3.0 + 2.0 * x.ln(),
+            |x| 5.0 * (x / 2.0).exp(),
+            |x| 5.0 / (x * x.sqrt()),
+        ];
+        for (law, f) in (1..).zip(functions) {
+            let table = two(law, (0.5, f(0.5)), (4.0, f(4.0)));
+            for x in [0.5, 0.6, 1.0, 2.5, 3.9, 4.0] {
+                assert!((table.eval(x) / f(x) - 1.0).abs() < 1e-14, "INT={law} {x}");
+            }
+        }
+    }
+
+    /// The integral of each law is that of its own values, by Simpson's rule on ten
+    /// thousand intervals.
+    #[test]
+    fn the_integral_is_that_of_the_values() {
+        let points = [
+            ((0.5, 3.0), (4.0, 11.0)),
+            ((2.0, 9.0), (2.001, 9.0001)),
+            ((1.0, 6.0), (3.0, 2.0)),
+            ((1.0, 6.0), (3.0, 6.0)),
+            ((0.0, 6.0), (3.0, 2.0)),
+            ((1.0, 0.0), (3.0, 2.0)),
+        ];
+        for law in 2..=5 {
+            for (from, to) in points {
+                let table = two(law, from, to);
+                let n = 10_000;
+                let step = (to.0 - from.0) / n as f64;
+                let sum: f64 = (0..=n)
+                    .map(|i| {
+                        let weight = [2.0, 4.0][i % 2] - f64::from(i == 0 || i == n);
+                        weight * table.eval(from.0 + step * i as f64)
+                    })
+                    .sum();
+                let (got, want) = (table.integral()[1], sum * step / 3.0);
+                assert!(
+                    (got / want - 1.0).abs() < 1e-11,
+                    "INT={law} {from:?} {to:?}: {got} {want}"
+                );
+            }
+        }
+    }
+
+    /// Three ranges, the middle one of a single interval, and a step where x is given
+    /// twice, as in the manual's Figure 2.
+    #[test]
+    fn each_range_has_its_own_law() {
+        let x = vec![1.0, 2.0, 3.0, 3.0, 4.0, 5.0];
+        let y = vec![1.0, 2.0, 4.0, 10.0, 20.0, 40.0];
+        let table = Tabulated1D::with_regions(x, y, vec![3, 5, 6], vec![1, 2, 4]);
+        assert_eq!(table.eval(1.5), 1.0);
+        assert_eq!(table.eval(2.9), 2.0);
+        assert_eq!(table.eval(3.0), 10.0);
+        assert_eq!(table.eval(3.5), 15.0);
+        assert!((table.eval(4.5) - 800f64.sqrt()).abs() < 1e-13);
+        let last = 20.0 / 2f64.ln();
+        let want = [0.0, 1.0, 3.0, 3.0, 18.0, 18.0 + last];
+        for (got, want) in table.integral().iter().zip(want) {
+            assert!((got - want).abs() < 1e-13, "{got} {want}");
         }
     }
 
     #[test]
-    fn clamps_outside_the_tabulated_range() {
-        let f = Tabulated1D::new(vec![1.0, 2.0], vec![10.0, 20.0]);
-        assert_eq!(f.eval(-5.0), 10.0);
-        assert_eq!(f.eval(99.0), 20.0);
-    }
-
-    #[test]
-    fn histogram_holds_the_left_value() {
-        let f =
-            Tabulated1D::with_regions(vec![0.0, 1.0, 2.0], vec![3.0, 7.0, 9.0], vec![3], vec![1]);
-        assert_eq!(f.eval(0.5), 3.0);
-        assert_eq!(f.eval(1.5), 7.0);
-    }
-
-    #[test]
-    fn integral_of_a_constant_is_the_width() {
-        let f = Tabulated1D::new(vec![0.0, 1.0, 2.0], vec![5.0, 5.0, 5.0]);
-        let it = f.integral();
-        assert_eq!(it.len(), 3);
-        assert!((it[0] - 0.0).abs() < 1e-12);
-        assert!((it[1] - 5.0).abs() < 1e-12);
-        assert!((it[2] - 10.0).abs() < 1e-12);
+    fn outside_the_table_is_its_nearest_end() {
+        let table = two(5, (1.0, 10.0), (2.0, 20.0));
+        assert_eq!((table.eval(-5.0), table.eval(99.0)), (10.0, 20.0));
+        assert_eq!(Tabulated1D::default().eval(1.0), 0.0);
+        assert!(Tabulated1D::default().integral().is_empty());
     }
 
     #[test]

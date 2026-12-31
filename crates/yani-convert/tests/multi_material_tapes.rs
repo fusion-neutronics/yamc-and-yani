@@ -288,7 +288,7 @@ fn a_file_with_no_material_is_refused() {
     .expect_err("a decay file with no material converted");
     let message = err.to_string();
     assert!(
-        message.contains(&empty[0]) && message.contains("no ENDF material"),
+        message.contains(&empty[0]) && message.contains("holds no material"),
         "{message}"
     );
 

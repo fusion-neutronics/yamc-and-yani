@@ -173,8 +173,8 @@ pub fn normalisation_block(material: &Material) -> Option<String> {
 /// x (a jump) the first and the last of them. Between points they are the
 /// region's interpolation law, except that a log law over a zero or negative
 /// end states nothing and gives `None`, unless both ends are zero, where the
-/// only value it admits is zero. `Tabulated1D::eval` would give NaN there
-/// (`0 * exp(ln(0/0))`) and returns one side only at a jump, so it is not used.
+/// only value it admits is zero. `Tabulated1D::eval` reads such a bin linearly
+/// and returns one side only at a jump, so it is not used.
 fn tape_limits(curve: &Tabulated1D, e: f64) -> (Option<f64>, Option<f64>) {
     let (Some(&lo), Some(&hi)) = (curve.x.first(), curve.x.last()) else {
         return (None, None);
@@ -2194,17 +2194,15 @@ mod tests {
     }
 
     /// JEFF-4.0's Cs134 MT=102 is one log-log region starting (1e-5, 0),
-    /// (308.92, 0), (308.92, 6.01). `Tabulated1D::eval` gives NaN between the
-    /// two zeros; the tape admits only zero there, and states nothing where a
-    /// log law has one zero end.
+    /// (308.92, 0), (308.92, 6.01). The tape admits only zero between the two
+    /// zeros, and states nothing where a log law has one zero end.
     #[test]
-    fn a_log_law_over_zeros_is_zero_or_unstated_never_nan() {
+    fn a_log_law_over_zeros_is_zero_or_unstated() {
         let curve = tab(
             vec![1e-5, 308.92, 308.92, 1000.0, 2000.0],
             vec![0.0, 0.0, 6.01, 3.0, 0.0],
             5,
         );
-        assert!(curve.eval(10.0).is_nan(), "the case this guards against");
         let sampled = sampled_on(&curve, &[1e-6, 1e-5, 10.0, 500.0, 1500.0, 2000.0, 3000.0]);
         assert_eq!(sampled[0], None, "below the table");
         assert_eq!(sampled[1], Some(0.0), "a tape point");

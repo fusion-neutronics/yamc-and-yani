@@ -201,7 +201,7 @@ impl Table {
 ///
 /// Mostly ordinary, but NJOY drops the `e` from values below 1e-100, writing
 /// `1.234567-120`. Unlike an ENDF field this is not fixed-width, so the
-/// eleven-character rule of [`crate::records::float_endf`] does not apply.
+/// eleven-character rule of [`crate::records::real`] does not apply.
 fn parse_float(s: &str) -> Result<f64> {
     if let Ok(v) = s.parse::<f64>() {
         return Ok(v);

@@ -50,11 +50,7 @@ use endf::{Decay, Material};
 /// its materials split into one file each, in tape order, convert to. A file
 /// with no material is refused rather than read as nothing.
 pub(crate) fn read_materials(path: &Path) -> Result<Vec<Material>, String> {
-    let materials = endf::get_materials(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if materials.is_empty() {
-        return Err(format!("{}: no ENDF material in the file", path.display()));
-    }
-    Ok(materials)
+    endf::get_materials(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Every material of every file, in file order and then tape order.
