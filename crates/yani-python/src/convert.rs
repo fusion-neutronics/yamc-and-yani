@@ -362,10 +362,7 @@ pub fn convert_branching(
 /// input_path : str
 ///     An ENDF evaluation, or an ACE table when ``source_format="ace"``.
 /// output_dir : str
-///     Directory to write ``{nuclide}.arrow/`` into. With
-///     ``source_format="endf"``, NJOY's tapes go in a hidden directory here,
-///     so this disk needs room for them; the directory is removed when the
-///     conversion ends.
+///     Directory to write ``{nuclide}.arrow/`` into.
 /// source_format : {"endf", "ace"}
 ///     ``"endf"`` runs NJOY to reconstruct resonances and Doppler broaden,
 ///     which is the documented route and the only one that can reach an
@@ -374,7 +371,7 @@ pub fn convert_branching(
 ///     ``"ace"`` reads a table you already have, at the cost of being stuck
 ///     with the temperature it was processed at.
 /// temperatures : list[float], optional
-///     Temperatures in Kelvin. Defaults to NJOY's own default. Ignored for
+///     Temperatures in Kelvin. Defaults to 293.6 K. Ignored for
 ///     ``source_format="ace"``.
 /// library, data_version, created_utc
 ///     Recorded in ``version.json``. ``data_version`` identifies the published
@@ -467,12 +464,10 @@ pub fn convert_neutron_xs(
 /// input_path : str
 ///     Path to the ENDF evaluation.
 /// output_dir : str
-///     Directory to write ``{Nuclide}.arrow/`` into. NJOY's tapes go in a
-///     hidden directory here, so this disk needs room for them; the directory
-///     is removed when the conversion ends. NJOY is built in (rustjoy), so
-///     there is nothing to install.
+///     Directory to write ``{Nuclide}.arrow/`` into. NJOY is built in
+///     (rustjoy), so there is nothing to install.
 /// temperatures : list[float], optional
-///     Temperatures in Kelvin. Defaults to NJOY's own default.
+///     Temperatures in Kelvin. Defaults to 293.6 K.
 /// library, data_version, created_utc
 ///     Recorded in ``version.json``.
 /// covariance : bool

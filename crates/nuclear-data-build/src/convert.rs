@@ -545,8 +545,8 @@ fn thermal_jobs(
 fn temperature_count(path: &Path) -> usize {
     endf::Material::from_file(path)
         .ok()
-        .and_then(|m| endf::njoy::thermal_temperatures(&m).ok())
-        .map_or(1, |t| t.len().max(1))
+        .and_then(|m| endf::ThermalScattering::from_endf(&m).ok())
+        .map_or(1, |law| law.temperatures.len().max(1))
 }
 
 /// The element symbols MF=7 MT=451 names, or `None` when the evaluation has

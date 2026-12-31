@@ -16,7 +16,6 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::path::Path;
 
 use endf::{FissionEnergyRelease, IncidentNeutron, Material};
 
@@ -134,7 +133,7 @@ pub fn fission_energy_release(
 pub fn correct_fission_heating(
     data: &mut IncidentNeutron,
     evaluation: &Material,
-    heatr: &Path,
+    heatr: &endf::njoy::Tape,
 ) -> Result<(), Box<dyn Error>> {
     let Some(release) = fission_energy_release(evaluation)? else {
         return Ok(());
@@ -143,7 +142,7 @@ pub fn correct_fission_heating(
 
     // The tape holds one material per temperature, in the order NJOY wrote
     // them, which is the order the temperatures were asked for.
-    let tapes = endf::get_materials(heatr)?;
+    let tapes = endf::materials_from_str(&endf::njoy::tape_text(heatr))?;
     if tapes.len() != temperatures.len() {
         return Err(format!(
             "the HEATR tape holds {} materials for {} temperatures; they are \

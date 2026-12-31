@@ -150,11 +150,15 @@ fn first_material_line(lines: &[&str]) -> usize {
 /// read such a tape to split it into one file per material, so the tape
 /// reads as its split files do.
 pub fn read_text(path: &Path) -> Result<String> {
-    let bytes = std::fs::read(path)?;
-    Ok(match String::from_utf8(bytes) {
+    Ok(text_from_bytes(std::fs::read(path)?))
+}
+
+/// The text of a file's bytes, as [`read_text`] reads them.
+pub(crate) fn text_from_bytes(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(not_utf8) => not_utf8.into_bytes().into_iter().map(char::from).collect(),
-    })
+    }
 }
 
 /// What [`Material::interpret`] built, one variant per sublibrary that has a

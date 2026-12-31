@@ -45,12 +45,10 @@ pub enum Source<'a> {
     /// An ENDF evaluation, reconstructed and broadened by NJOY first. This is
     /// the documented route: it is the only one that can reach an arbitrary
     /// temperature, and the only one a transport conversion could ever use.
-    /// NJOY runs in this process (rustjoy, see `endf::njoy::run`), and its
-    /// tapes go to a hidden directory inside the output directory, which is
-    /// removed when the conversion returns.
+    /// NJOY runs in this process and in memory (rustjoy, see `endf::njoy`).
     Endf {
         path: &'a Path,
-        /// Temperatures in Kelvin. Empty means NJOY's own default.
+        /// Temperatures in Kelvin. Empty means room temperature, 293.6 K.
         temperatures: Vec<f64>,
         /// Threads NJOY may use. The output does not depend on it: a library
         /// build, which converts many evaluations at once, gives each one.
@@ -96,9 +94,8 @@ struct Read {
     material: Option<Material>,
 }
 
-/// Read a nuclide from either source. An ENDF source runs NJOY in a working
-/// directory inside `output_dir`.
-fn read(source: &Source, output_dir: &Path) -> Result<Read, Box<dyn Error>> {
+/// Read a nuclide from either source.
+fn read(source: &Source) -> Result<Read, Box<dyn Error>> {
     match source {
         Source::Ace { path } => {
             let text =
@@ -126,78 +123,34 @@ fn read(source: &Source, output_dir: &Path) -> Result<Read, Box<dyn Error>> {
             let material =
                 Material::from_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
 
-            // NJOY's tapes go into a directory of their own so a failed run
-            // leaves nothing behind to be mistaken for output. It is removed
-            // when `work` drops, on an error or a panic too.
-            //
-            // It sits inside the output directory, not the system temporary
-            // directory: one evaluation's tapes can run to hundreds of MB, and
-            // /tmp is often a small tmpfs or under a per-user quota on the
-            // machines that build libraries.
-            //
-            // Every conversion gets its own directory, even two of the SAME
-            // evaluation in one process. Keying on the process id and the file
-            // name alone once gave them one directory between them, and the
-            // first to finish deleted it under the second: a library converted
-            // across threads would fail, or worse, read half of someone else's
-            // ACE file.
-            std::fs::create_dir_all(output_dir)
-                .map_err(|e| format!("could not create {}: {e}", output_dir.display()))?;
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("nuclide");
-            let work = endf::njoy::Scratch::new_in(output_dir, stem)?;
+            let tape =
+                endf::njoy::read_tape(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let endf::njoy::NeutronTapes { pendf, heatr, ace } =
+                endf::njoy::neutron_ace(&tape, &material, temperatures, *threads)
+                    .map_err(|e| format!("NJOY failed on {}: {e}", path.display()))?;
+            drop(tape);
 
-            // Keep the HEATR tape rather than letting it be cleaned up: the
-            // fission KERMA (MT 318) the heating correction reads is on it and
-            // not in the ACE file.
-            let heatr = work.path().join("heatr");
-            // The 0 K grid comes off the RECONR output, which is the only
-            // place it exists: every ACE table has been broadened to a
-            // temperature. The published files carry it, and the reader keeps
-            // it deliberately, so it is kept here too.
-            let pendf = work.path().join("pendf");
-            let options = endf::njoy::AceOptions {
-                temperatures: temperatures.clone(),
-                output_dir: work.path().to_path_buf(),
-                threads: *threads,
-                heatr: Some(Some(heatr.clone())),
-                pendf: Some(Some(pendf.clone())),
-                ..Default::default()
-            };
-            endf::njoy::make_ace(path, &material, &options)
-                .map_err(|e| format!("NJOY failed on {}: {e}", path.display()))?;
-
-            let ace = work.path().join("ace");
-            let text = std::fs::read_to_string(&ace)
-                .map_err(|e| format!("{}: NJOY produced no ACE file ({e})", ace.display()))?;
-            let tables = endf::ace::tables_from_str(&text, None)?;
-            let (first, rest) = tables
-                .split_first()
-                .ok_or("NJOY produced an ACE file with no tables")?;
-            // ACER writes one table per temperature, so all of them are read
-            // rather than just the first. Taking only the first produced a
-            // one-temperature nuclide from a six-temperature run, and the
-            // remaining five were dropped without a word.
-            let mut data = IncidentNeutron::from_ace(first, MetastableScheme::Mcnp)?;
-            for table in rest {
-                data.add_temperature_from_ace(table, MetastableScheme::Mcnp)?;
+            // ACER writes one table per temperature. Each is parsed and let go
+            // before the next, as the text of one can be tens of MB.
+            let mut data: Option<IncidentNeutron> = None;
+            for table in ace {
+                let tables = endf::ace::tables_from_str(&endf::njoy::tape_text(&table), None)?;
+                drop(table);
+                for table in &tables {
+                    match &mut data {
+                        None => {
+                            data = Some(IncidentNeutron::from_ace(table, MetastableScheme::Nndc)?)
+                        }
+                        Some(data) => {
+                            data.add_temperature_from_ace(table, MetastableScheme::Nndc)?
+                        }
+                    }
+                }
             }
+            let mut data = data.ok_or("NJOY wrote no ACE table")?;
 
-            // The isomeric state, taken from the EVALUATION rather than left to
-            // the ZAID the ACE carries.
-            //
-            // ACER records no isomeric state, so `metastable_zaid` encodes one
-            // by adding 400 to the mass number, the way MCNP libraries do:
-            // Am242 with LISO=1 is written 95642. Reading it back with
-            // `MetastableScheme::Mcnp` then applies that scheme's Am242
-            // exception, which says 95242 IS the metastable and 95642 the
-            // ground state. Encoder and decoder disagree for exactly this
-            // nuclide, so Am242 and Am242_m1 came out with each other's data,
-            // under each other's names. A swap, not a rounding difference.
-            //
-            // MF=1/MT=451 knows the answer, so it is asked instead of inferred.
+            // The isomeric state, which ACER does not record: every table reads
+            // as the ground state, and MF=1/MT=451 has the answer.
             if let Some(meta) = material.mf1_mt451() {
                 let liso = meta.liso.max(0) as u32;
                 if data.metastable != liso {
@@ -213,60 +166,33 @@ fn read(source: &Source, output_dir: &Path) -> Result<Read, Box<dyn Error>> {
             // A LAW=2 photon, which ACER can write with zero probability.
             crate::two_body_photon::restore(&mut data, &material)?;
 
-            // The MT 301 fission correction. Not fatal if the tape is missing:
-            // a caller who turned HEATR off gets a conversion with NJOY's own
-            // heating rather than no conversion, and the message says so.
-            if heatr.is_file() {
-                crate::heating::correct_fission_heating(&mut data, &material, &heatr)?;
-            } else if material.mf1_mt458().is_some() {
-                eprintln!(
-                    "warning: no HEATR tape at {}, so MT 301 keeps NJOY's \
-                     fragment-only fission heating in this conversion",
-                    heatr.display()
-                );
-            }
+            // The MT 301 fission correction.
+            crate::heating::correct_fission_heating(&mut data, &material, &heatr)?;
+            drop(heatr);
 
             // The 0 K energy grid, under its own label. Nothing normally
             // interpolates on it, since a material's temperature is never 0 K,
             // but it is what the file format holds and dropping it would make
             // a regenerated file provide less than a downloaded one.
-            if pendf.is_file() {
-                match endf::get_materials(&pendf) {
-                    Ok(materials) => {
-                        if let Some(zero_k) = materials.first() {
-                            // From MT 2, not MT 1. Both readers this format
-                            // is shared with take the 0 K grid from elastic
-                            // scattering, and RECONR does not always give the
-                            // two the same range: FENDL's Cl35 has a negative
-                            // File-3 elastic background at thermal, so MT 2's
-                            // PENDF section is trimmed to start at 1.3954e-5 eV
-                            // where MT 1 still starts at 1e-5, a ten-point
-                            // difference in the grid this writes.
-                            if let Some(section) = zero_k.mf3(2) {
-                                data.energy
-                                    .insert("0K".to_string(), section.sigma.x.clone());
-                            }
-                            // The 0 K elastic cross section too, and only that
-                            // one: it is the unbroadened scattering an exact
-                            // resonance treatment needs, and it is the single
-                            // reaction the published files carry at 0 K.
-                            if let (Some(section), Some(elastic)) =
-                                (zero_k.mf3(2), data.reactions.get_mut(&2))
-                            {
-                                elastic.xs.insert("0K".to_string(), section.sigma.clone());
-                            }
-                        }
-                    }
-                    Err(e) => eprintln!(
-                        "warning: could not read the PENDF tape at {} ({e}), so the \
-                         0 K energy grid is absent from this conversion",
-                        pendf.display()
-                    ),
-                }
+            let zero_k = Material::from_str(&endf::njoy::tape_text(&pendf))
+                .map_err(|e| format!("RECONR's tape for {}: {e}", path.display()))?;
+            drop(pendf);
+            // From MT 2, not MT 1. Both readers this format is shared with take
+            // the 0 K grid from elastic scattering, and RECONR does not always
+            // give the two the same range: FENDL's Cl35 has a negative File-3
+            // elastic background at thermal, so MT 2's PENDF section is trimmed
+            // to start at 1.3954e-5 eV where MT 1 still starts at 1e-5, a
+            // ten-point difference in the grid this writes.
+            if let Some(section) = zero_k.mf3(2) {
+                data.energy
+                    .insert("0K".to_string(), section.sigma.x.clone());
             }
-
-            // Every tape has been read, so the directory can go now.
-            drop(work);
+            // The 0 K elastic cross section too, and only that one: it is the
+            // unbroadened scattering an exact resonance treatment needs, and it
+            // is the single reaction the published files carry at 0 K.
+            if let (Some(section), Some(elastic)) = (zero_k.mf3(2), data.reactions.get_mut(&2)) {
+                elastic.xs.insert("0K".to_string(), section.sigma.clone());
+            }
 
             // Read from the evaluation, for the same reason the heating
             // correction is: MT 458 is evaluated data and is not on any tape
@@ -300,7 +226,7 @@ pub fn convert_neutron_xs(
     provenance: &Provenance,
     covariance: bool,
 ) -> Result<PathBuf, Box<dyn Error>> {
-    let Read { data, material, .. } = read(source, output_dir)?;
+    let Read { data, material, .. } = read(source)?;
     let dir = output_dir.join(format!("{}.arrow", data.name()));
     std::fs::create_dir_all(&dir)?;
 
@@ -452,7 +378,7 @@ pub fn convert_neutron_transport(
         data,
         release,
         material,
-    } = read(source, output_dir)?;
+    } = read(source)?;
     let dir = output_dir.join(format!("{}.arrow", data.name()));
     std::fs::create_dir_all(&dir)?;
 

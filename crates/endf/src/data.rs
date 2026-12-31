@@ -224,8 +224,7 @@ pub fn temperature_str(t: f64) -> String {
 /// encoding packs a chain of modes as the digits of a decimal and decodes it
 /// by stripping the zeros and the point, which only works because `str()`
 /// always writes a fractional part, `10.0` keeps its trailing zero where a
-/// bare shortest-round-trip format gives `10` and loses it. An NJOY input deck
-/// interpolates temperatures the same way, so `900.0` has to stay `900.0`.
+/// bare shortest-round-trip format gives `10` and loses it.
 pub fn python_float_str(value: f64) -> String {
     let s = format!("{value}");
     if s.contains('.')
@@ -245,8 +244,7 @@ mod tests {
     #[test]
     fn formats_floats_the_way_python_str_does() {
         // Python always writes a fractional part; Rust's shortest form does
-        // not, and both the decay mode encoding and the NJOY deck depend on
-        // it being there.
+        // not, and the decay mode encoding depends on it being there.
         assert_eq!(python_float_str(1.0), "1.0");
         assert_eq!(python_float_str(10.0), "10.0");
         assert_eq!(python_float_str(0.0), "0.0");

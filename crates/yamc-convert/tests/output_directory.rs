@@ -1,11 +1,6 @@
-//! Where NJOY's tapes go during an ENDF conversion, and what is left behind.
-//!
-//! One evaluation's NJOY tapes can run to hundreds of MB, so they go in a
-//! hidden directory inside the output directory, not in the system temporary
-//! directory, which on many build machines is a small tmpfs or under a
-//! per-user quota. The conversion removes that directory however it ends
-//! (`endf::njoy::Scratch`, whose own tests cover an early return and a
-//! panic), so only the nuclide's folder is left.
+//! What an ENDF conversion leaves in the output directory: the nuclide's
+//! folder and nothing else. NJOY's tapes, which can run to hundreds of MB,
+//! stay in memory.
 
 use std::path::{Path, PathBuf};
 

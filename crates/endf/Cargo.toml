@@ -22,9 +22,9 @@ categories = ["science", "parser-implementations"]
 #
 # rustjoy is a Rust port of NJOY2016 that has no dependencies of its own. Every
 # build has it, for the few routines `resonance` calls: what a wasm build does
-# not call is not in its file. The `njoy` feature runs NJOY decks in process
-# with it, for the crates that process evaluations; the wasm and plotting builds
-# leave that off. Pinned to one commit, for the faster PURR: `njoy::ENGINE` names
+# not call is not in its file. The `njoy` feature runs NJOY's modules in
+# process with it, for the crates that process evaluations; the wasm and
+# plotting builds leave that off. Pinned to one commit, for the faster PURR: `njoy::ENGINE` names
 # the commit, and a test checks the two agree.
 [dependencies]
 # `erfc` for the free-gas Doppler kernel: `f64::erfc` is not stable.
