@@ -116,6 +116,23 @@ pub struct UrrSlabPartials {
     pub fired: u32,
 }
 
+/// One channel's value `fraction` of the way from place `low` in `values` to
+/// place `high`, by logarithm if `log` and both are positive, and never negative
+/// (CPU: `UrrData::sample`).
+#[cube]
+fn between_tables(values: &[f64], low: u32, high: u32, fraction: f64, log: bool) -> f64 {
+    let below = values[low as usize];
+    let above = values[high as usize];
+    let mut value = (1.0 - fraction) * below + fraction * above;
+    if log && below > 0.0 && above > 0.0 {
+        value = exp_f64((1.0 - fraction) * ln_f64(below) + fraction * ln_f64(above));
+    }
+    if value < 0.0 {
+        value = 0.0;
+    }
+    value
+}
+
 /// Perturb one slab's smooth macroscopic partials with its URR probability
 /// table, at the band the shared per-collision base `r_base` selects for it.
 ///
@@ -217,36 +234,13 @@ pub fn urr_slab_partials(
 
                 let xs_off_lo = (cdf_off_lo + j_lo) * 4u32; // URR_XS_COLS
                 let xs_off_hi = (cdf_off_hi + j_hi) * 4u32;
-                let xs_e_lo_t = urr_xs[(xs_off_lo + 1u32) as usize];
-                let xs_e_hi_t = urr_xs[(xs_off_hi + 1u32) as usize];
-                let xs_f_lo_t = urr_xs[(xs_off_lo + 2u32) as usize];
-                let xs_f_hi_t = urr_xs[(xs_off_hi + 2u32) as usize];
-                let xs_g_lo_t = urr_xs[(xs_off_lo + 3u32) as usize];
-                let xs_g_hi_t = urr_xs[(xs_off_hi + 3u32) as usize];
-                let mut urr_micro_e = if interp_kind == 1u32 && xs_e_lo_t > 0.0 && xs_e_hi_t > 0.0 {
-                    exp_f64((1.0 - interp_f) * ln_f64(xs_e_lo_t) + interp_f * ln_f64(xs_e_hi_t))
-                } else {
-                    (1.0 - interp_f) * xs_e_lo_t + interp_f * xs_e_hi_t
-                };
-                let mut urr_micro_f = if interp_kind == 1u32 && xs_f_lo_t > 0.0 && xs_f_hi_t > 0.0 {
-                    exp_f64((1.0 - interp_f) * ln_f64(xs_f_lo_t) + interp_f * ln_f64(xs_f_hi_t))
-                } else {
-                    (1.0 - interp_f) * xs_f_lo_t + interp_f * xs_f_hi_t
-                };
-                let mut urr_micro_g = if interp_kind == 1u32 && xs_g_lo_t > 0.0 && xs_g_hi_t > 0.0 {
-                    exp_f64((1.0 - interp_f) * ln_f64(xs_g_lo_t) + interp_f * ln_f64(xs_g_hi_t))
-                } else {
-                    (1.0 - interp_f) * xs_g_lo_t + interp_f * xs_g_hi_t
-                };
-                if urr_micro_e < 0.0 {
-                    urr_micro_e = 0.0;
-                }
-                if urr_micro_f < 0.0 {
-                    urr_micro_f = 0.0;
-                }
-                if urr_micro_g < 0.0 {
-                    urr_micro_g = 0.0;
-                }
+                let log = interp_kind == 1u32;
+                let urr_micro_e =
+                    between_tables(urr_xs, xs_off_lo + 1u32, xs_off_hi + 1u32, interp_f, log);
+                let urr_micro_f =
+                    between_tables(urr_xs, xs_off_lo + 2u32, xs_off_hi + 2u32, interp_f, log);
+                let urr_micro_g =
+                    between_tables(urr_xs, xs_off_lo + 3u32, xs_off_hi + 3u32, interp_f, log);
 
                 // multiply_smooth = 1: table entries are factors on the smooth
                 // macroscopic baseline; else absolute micro XS scaled by atom
@@ -262,8 +256,7 @@ pub fn urr_slab_partials(
                     out_a = n_dens * urr_micro_g;
                     out_f = n_dens * urr_micro_f;
                 }
-                // Smooth-inelastic exclusion: with inelastic_flag <= 0
-                // the CPU drops inelastic from the URR-window total.
+                // No inelastic scattering among the tables (CPU: `has_inelastic`).
                 if inel_flag == 0u32 {
                     out_i = 0.0;
                 }

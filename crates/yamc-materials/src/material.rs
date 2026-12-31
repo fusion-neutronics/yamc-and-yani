@@ -1773,7 +1773,7 @@ impl Material {
                 // factors per partial -- and is what we want for a
                 // majorant.
                 let scaled = smooth_partials * urr_max_in_table;
-                let inelastic_contrib = if urr.inelastic_flag > 0 {
+                let inelastic_contrib = if urr.has_inelastic() {
                     smooth_micro_inelastic
                 } else {
                     0.0
@@ -1782,7 +1782,7 @@ impl Material {
             } else {
                 // Table values are absolute -- max sum of partials
                 // from `urr.max_total_in_table` plus inelastic.
-                let inelastic_contrib = if urr.inelastic_flag > 0 {
+                let inelastic_contrib = if urr.has_inelastic() {
                     smooth_micro_inelastic
                 } else {
                     0.0

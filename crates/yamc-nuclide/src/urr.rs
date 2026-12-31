@@ -72,12 +72,12 @@ pub struct UrrData {
     /// Interpolation type (lin-lin or log-log)
     pub interp: UrrInterpolation,
 
-    /// Inelastic competition flag
-    /// -1 = compute from (total - elastic - capture - fission)
-    /// >0 = MT number of reaction to use for inelastic
+    /// The format's inelastic competition flag, ILF: below 0 for no inelastic
+    /// scattering, the MT number that has it, or 0 for the smooth balance.
     pub inelastic_flag: i32,
 
-    /// Other absorption flag (0 or 1)
+    /// The format's other absorption flag, IOA, which has the same meanings for
+    /// absorption other than (n, gamma).
     pub absorption_flag: i32,
 
     /// If true, table values are relative factors to multiply by smooth XS
@@ -103,6 +103,23 @@ pub struct UrrData {
     /// respond to a perturbation alike. `None` reads the table as stored.
     #[serde(skip)]
     pub nominal_smooth: Option<Arc<FastXSGrid>>,
+}
+
+/// One nuclide's cross sections at one energy by channel, in barns.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UrrPartials {
+    pub elastic: f64,
+    /// Neutron-emitting non-elastic scattering.
+    pub inelastic: f64,
+    /// Disappearance: absorption less fission.
+    pub capture: f64,
+    pub fission: f64,
+}
+
+impl UrrPartials {
+    pub fn total(&self) -> f64 {
+        self.elastic + self.inelastic + self.capture + self.fission
+    }
 }
 
 /// One nuclide's probability-table band at one energy, beside the smooth
@@ -162,7 +179,7 @@ impl UrrData {
     /// How far each smooth channel (elastic, disappearance, fission) at `e`
     /// has moved from [`Self::nominal_smooth`], as `now / nominal`: all ones
     /// without a nominal, and one for a channel that is nominally zero.
-    fn absolute_scale(&self, e: f64, elastic: f64, capture: f64, fission: f64) -> [f64; 3] {
+    fn absolute_scale(&self, e: f64, smooth: &UrrPartials) -> [f64; 3] {
         let Some(nominal) = &self.nominal_smooth else {
             return [1.0; 3];
         };
@@ -174,10 +191,16 @@ impl UrrData {
             .unwrap_or(0.0);
         let ratio = |now: f64, was: f64| if was > 0.0 { now / was } else { 1.0 };
         [
-            ratio(elastic, nominal_elastic),
-            ratio(capture, nominal_capture),
-            ratio(fission, nominal_fission),
+            ratio(smooth.elastic, nominal_elastic),
+            ratio(smooth.capture, nominal_capture),
+            ratio(smooth.fission, nominal_fission),
         ]
+    }
+
+    /// Whether inelastic scattering is open among the tables. Its cross section
+    /// is then the smooth one, whichever way the flag says to find it.
+    pub fn has_inelastic(&self) -> bool {
+        self.inelastic_flag >= 0
     }
 
     /// Check if energy is within URR bounds
@@ -187,22 +210,6 @@ impl UrrData {
             return false;
         }
         e > self.energy[0] && e < *self.energy.last().unwrap()
-    }
-
-    /// Get number of energy grid points
-    #[inline]
-    pub fn n_energy(&self) -> usize {
-        self.energy.len()
-    }
-
-    /// Get number of CDF values per energy point
-    #[inline]
-    pub fn n_cdf(&self) -> usize {
-        if self.cdf_values.is_empty() {
-            0
-        } else {
-            self.cdf_values[0].len()
-        }
     }
 
     /// Largest `elastic + n_gamma + fission` value across the
@@ -240,33 +247,11 @@ impl UrrData {
         max_total
     }
 
-    /// Find the energy grid index below the given energy
-    /// Returns index i such that `energy[i] <= e < energy[i+1]`
-    pub fn find_energy_index(&self, e: f64) -> usize {
-        if self.energy.is_empty() {
-            return 0;
-        }
-
-        // Binary search for upper bound (first element > e)
-        let mut left = 0;
-        let mut right = self.energy.len();
-
-        while left < right {
-            let mid = left + (right - left) / 2;
-            if self.energy[mid] <= e {
-                left = mid + 1;
-            } else {
-                right = mid;
-            }
-        }
-
-        // Return index of element just at or below e
-        // left now points to first element > e, so left-1 is <= e
-        if left > 0 {
-            left - 1
-        } else {
-            0
-        }
+    /// The tabulated energy at or below `e`, the first one if none is.
+    fn find_energy_index(&self, e: f64) -> usize {
+        self.energy
+            .partition_point(|&tabulated| tabulated <= e)
+            .saturating_sub(1)
     }
 
     /// Find the probability-table band for a random number at a given
@@ -278,235 +263,56 @@ impl UrrData {
     /// `k`: a plain upper bound, with no `+1` band offset.
     fn find_cdf_index(&self, i_energy: usize, r: f64) -> usize {
         let cdf = &self.cdf_values[i_energy];
-
-        // Binary search for upper bound (first element > r). After the loop,
-        // `left` is the index of the first element strictly greater than `r`,
-        // so `r ∈ [cdf[left-1], cdf[left])` and the band that contains `r` is
-        // `left`.
-        //
-        // For `r < cdf[0]`, `left == 0` selects band 0. For `r` near 1.0 the
-        // clamp guards the unlikely `left == cdf.len()` case.
-        let mut left = 0;
-        let mut right = cdf.len();
-
-        while left < right {
-            let mid = left + (right - left) / 2;
-            if cdf[mid] <= r {
-                left = mid + 1;
-            } else {
-                right = mid;
-            }
-        }
-
-        left.min(cdf.len().saturating_sub(1))
+        cdf.partition_point(|&sum| sum <= r).min(cdf.len() - 1)
     }
 
-    /// Sample cross-sections from the probability tables
+    /// The cross sections at `energy` in the band that the random number `r`
+    /// falls in, `smooth` being those there without a table. `smooth` itself
+    /// outside the energies of the tables.
     ///
-    /// # Arguments
-    /// * `e` - Particle energy (eV)
-    /// * `r` - Random number [0, 1)
-    /// * `smooth_elastic` - Smooth elastic XS (used if multiply_smooth is true)
-    /// * `smooth_absorption` - Smooth absorption XS (capture + fission + other_abs)
-    /// * `smooth_fission` - Smooth fission XS
-    /// * `smooth_inelastic` - Smooth inelastic XS (used when inelastic_flag > 0)
-    /// * `smooth_ngamma` - Smooth n_gamma (MT=102) XS, used for multiply_smooth=false to
-    ///   correctly separate n_gamma from other absorption. If None, falls back to
-    ///   using (smooth_absorption - smooth_fission) which may include other_abs.
-    ///
-    /// # Returns
-    /// Tuple of (urr_total, elastic, capture, fission, smooth_total_for_ratio)
-    /// - urr_total: Total XS computed as elastic + inelastic + capture + fission
-    /// - smooth_total_for_ratio: The smooth total that matches what's included in urr_total,
-    ///   for proper ratio calculation. When inelastic_flag <= 0, this excludes inelastic.
-    ///   For multiply_smooth=false, this ONLY includes reactions that URR modifies
-    ///   (elastic + ngamma + fission), NOT other absorption like (n,p), (n,alpha).
-    ///
-    /// Inelastic handling:
-    /// - If inelastic_flag > 0: use smooth_inelastic
-    /// - If inelastic_flag <= 0: inelastic = 0
-    #[allow(clippy::too_many_arguments)]
-    pub fn sample(
-        &self,
-        e: f64,
-        r: f64,
-        smooth_elastic: f64,
-        smooth_absorption: f64,
-        smooth_fission: f64,
-        smooth_inelastic: f64,
-        smooth_ngamma: Option<f64>,
-    ) -> (f64, f64, f64, f64, f64) {
-        // Skip if no URR data or outside energy range
-        if self.energy.is_empty() || !self.energy_in_bounds(e) {
-            let smooth_capture = smooth_absorption - smooth_fission;
-            let smooth_total = smooth_elastic + smooth_inelastic + smooth_capture + smooth_fission;
-            return (
-                smooth_total,
-                smooth_elastic,
-                smooth_capture,
-                smooth_fission,
-                smooth_total,
-            );
+    /// The band is picked at the energies either side by the same `r`, and each
+    /// channel interpolated between them by the table's own law (the UNR block
+    /// of the ACE format, LA-UR-19-29016, section 4.3.18). The table holds
+    /// either factors on the smooth cross sections or cross sections. Its total
+    /// is not used, so the channels always sum to the total.
+    pub fn sample(&self, energy: f64, r: f64, smooth: UrrPartials) -> UrrPartials {
+        if !self.energy_in_bounds(energy) {
+            return smooth;
         }
-
-        // Find energy grid index
-        let i_energy = self.find_energy_index(e);
-        let i_energy_next = (i_energy + 1).min(self.energy.len() - 1);
-
-        // Calculate interpolation factor
-        let f = match self.interp {
-            UrrInterpolation::LinLin => {
-                if i_energy_next > i_energy {
-                    (e - self.energy[i_energy])
-                        / (self.energy[i_energy_next] - self.energy[i_energy])
-                } else {
-                    0.0
-                }
-            }
-            UrrInterpolation::LogLog => {
-                if i_energy_next > i_energy && self.energy[i_energy] > 0.0 {
-                    (e / self.energy[i_energy]).ln()
-                        / (self.energy[i_energy_next] / self.energy[i_energy]).ln()
-                } else {
-                    0.0
-                }
-            }
-        };
-
-        // Find CDF indices at both energy points
-        let i_low = self.find_cdf_index(i_energy, r);
-        let i_up = self.find_cdf_index(i_energy_next, r);
-
-        // Get cross-section sets
-        let xs_low = &self.xs_values[i_energy][i_low];
-        let xs_up = &self.xs_values[i_energy_next][i_up];
-
-        // Interpolate cross-sections from the URR table
-        // Note: Some URR tables (e.g., Cd106) have negative values in extreme probability bands
-        // which are physically impossible. We clamp all values to be non-negative.
-        let (_table_total, elastic, capture, fission) = match self.interp {
-            UrrInterpolation::LinLin => {
-                let total = ((1.0 - f) * xs_low.total + f * xs_up.total).max(0.0);
-                let elastic = ((1.0 - f) * xs_low.elastic + f * xs_up.elastic).max(0.0);
-                let capture = ((1.0 - f) * xs_low.n_gamma + f * xs_up.n_gamma).max(0.0);
-                let fission = ((1.0 - f) * xs_low.fission + f * xs_up.fission).max(0.0);
-                (total, elastic, capture, fission)
-            }
-            UrrInterpolation::LogLog => {
-                let total = if xs_low.total > 0.0 && xs_up.total > 0.0 {
-                    ((1.0 - f) * xs_low.total.ln() + f * xs_up.total.ln()).exp()
-                } else {
-                    ((1.0 - f) * xs_low.total + f * xs_up.total).max(0.0)
-                };
-
-                let elastic = if xs_low.elastic > 0.0 && xs_up.elastic > 0.0 {
-                    ((1.0 - f) * xs_low.elastic.ln() + f * xs_up.elastic.ln()).exp()
-                } else {
-                    ((1.0 - f) * xs_low.elastic + f * xs_up.elastic).max(0.0)
-                };
-
-                let capture = if xs_low.n_gamma > 0.0 && xs_up.n_gamma > 0.0 {
-                    ((1.0 - f) * xs_low.n_gamma.ln() + f * xs_up.n_gamma.ln()).exp()
-                } else {
-                    ((1.0 - f) * xs_low.n_gamma + f * xs_up.n_gamma).max(0.0)
-                };
-
-                let fission = if xs_low.fission > 0.0 && xs_up.fission > 0.0 {
-                    ((1.0 - f) * xs_low.fission.ln() + f * xs_up.fission.ln()).exp()
-                } else {
-                    ((1.0 - f) * xs_low.fission + f * xs_up.fission).max(0.0)
-                };
-
-                (total, elastic, capture, fission)
-            }
-        };
-
-        // Determine inelastic cross-section based on inelastic_flag
-        // If inelastic_flag > 0: use smooth_inelastic (the MT specified by the flag)
-        // If inelastic_flag <= 0 (C_NONE): inelastic = 0
-        let inelastic = if self.inelastic_flag > 0 {
-            smooth_inelastic
+        let i = self.find_energy_index(energy);
+        let (low, high) = (self.energy[i], self.energy[i + 1]);
+        let below = &self.xs_values[i][self.find_cdf_index(i, r)];
+        let above = &self.xs_values[i + 1][self.find_cdf_index(i + 1, r)];
+        let log = self.interp == UrrInterpolation::LogLog;
+        let fraction = if log {
+            (energy / low).ln() / (high / low).ln()
         } else {
-            0.0
+            (energy - low) / (high - low)
+        };
+        let between = |below: f64, above: f64| {
+            if log && below > 0.0 && above > 0.0 {
+                return ((1.0 - fraction) * below.ln() + fraction * above.ln()).exp();
+            }
+            // Some tables (Cd106 is one) have negative values in their extreme
+            // bands.
+            ((1.0 - fraction) * below + fraction * above).max(0.0)
         };
 
-        // Apply smooth cross-section multiplication if required
-        if self.multiply_smooth {
-            // When multiply_smooth=true, table values are FACTORS to multiply by smooth
-            let elastic_final = elastic * smooth_elastic;
-            let capture_final = capture * (smooth_absorption - smooth_fission);
-            let fission_final = fission * smooth_fission;
-            // IMPORTANT: Compute total as sum of partials, NOT from table's total column
-            // The total XS is calculated as a sum of partials instead of the
-            // table-provided value
-            let total_final = elastic_final + inelastic + capture_final + fission_final;
-
-            // For multiply_smooth=true, smooth_total_for_ratio includes all of smooth_absorption
-            // because the URR factors scale the entire absorption (capture + fission).
-            let smooth_total_for_ratio = if self.inelastic_flag > 0 {
-                smooth_elastic + smooth_inelastic + smooth_absorption
-            } else {
-                smooth_elastic + smooth_absorption
-            };
-
-            (
-                total_final,
-                elastic_final,
-                capture_final,
-                fission_final,
-                smooth_total_for_ratio,
-            )
+        let [elastic, capture, fission] = if self.multiply_smooth {
+            [smooth.elastic, smooth.capture, smooth.fission]
         } else {
-            // When multiply_smooth=false, table values are ABSOLUTE cross-sections.
-            //
-            // When multiply_smooth=false:
-            // 1. Use elastic, capture, fission directly from URR table (no multiplication)
-            // 2. Total is recomputed as sum of partials (NOT using table's total column)
-            // 3. micro.absorption = capture + fission (no other_abs added)
-            //
-            // IMPORTANT: When absorption_flag=0, the URR table's capture column only contains
-            // n_gamma. For the ratio calculation, smooth_total_for_ratio must also only include
-            // n_gamma (not full absorption with other_abs), otherwise the ratio will be wrong.
-
             // A perturbed copy moves each band by its smooth channel's change.
-            let [scale_elastic, scale_capture, scale_fission] = self.absolute_scale(
-                e,
-                smooth_elastic,
-                smooth_absorption - smooth_fission,
-                smooth_fission,
-            );
-            let elastic = elastic * scale_elastic;
-            let capture = capture * scale_capture;
-            let fission = fission * scale_fission;
-
-            // Recompute total from partials (sum of partials instead of table-provided value)
-            let total_computed = elastic + inelastic + capture + fission;
-
-            // For ratio calculation, smooth_total_for_ratio must match total_computed's components.
-            // When absorption_flag=0 (URR capture = n_gamma only), we must use smooth n_gamma,
-            // NOT the full smooth_absorption (which includes other_abs like n,p, n,alpha).
-            let smooth_ngamma_val = if self.absorption_flag == 0 {
-                // Use smooth n_gamma if available, else fall back to (absorption - fission)
-                // which is an approximation that includes other_abs
-                smooth_ngamma.unwrap_or(smooth_absorption - smooth_fission)
+            self.absolute_scale(energy, &smooth)
+        };
+        UrrPartials {
+            elastic: between(below.elastic, above.elastic) * elastic,
+            inelastic: if self.has_inelastic() {
+                smooth.inelastic
             } else {
-                // When absorption_flag != 0, URR capture includes all absorption
-                smooth_absorption - smooth_fission
-            };
-
-            let smooth_total_for_ratio = if self.inelastic_flag > 0 {
-                smooth_elastic + smooth_inelastic + smooth_ngamma_val + smooth_fission
-            } else {
-                smooth_elastic + smooth_ngamma_val + smooth_fission
-            };
-
-            (
-                total_computed,
-                elastic,
-                capture,
-                fission,
-                smooth_total_for_ratio,
-            )
+                0.0
+            },
+            capture: between(below.n_gamma, above.n_gamma) * capture,
+            fission: between(below.fission, above.fission) * fission,
         }
     }
 }
@@ -628,10 +434,8 @@ mod tests {
     /// An off-by-one (returning band `i + 1`) systematically biases the
     /// URR sample to higher cross sections, inflating reaction rates by
     /// ~10–20% on isotopes with URR tables (Fe55, Fe58 in ENDF/B-VIII.1).
-    /// Cross-checked against a reference code's URR sampling
-    /// (`upper_bound_index(...) + 1`).
     #[test]
-    fn test_find_cdf_index_matches_reference_band_convention() {
+    fn test_find_cdf_index_returns_the_band_containing_r() {
         let mut urr = UrrData::new();
         urr.energy = vec![1.0e5];
         urr.cdf_values = vec![vec![0.10, 0.30, 0.60, 1.00]];
@@ -735,5 +539,81 @@ mod tests {
             (mean_capture - 0.25).abs() < 1e-12,
             "URR capture bias: got {mean_capture}, expected 0.25"
         );
+    }
+
+    /// Two energies, two bands each, every channel different.
+    fn table(interp: UrrInterpolation, multiply_smooth: bool, inelastic_flag: i32) -> UrrData {
+        let set = |elastic, n_gamma, fission| UrrXsSet {
+            // Never read: the channels make the total.
+            total: f64::NAN,
+            elastic,
+            fission,
+            n_gamma,
+            heating: 0.0,
+        };
+        UrrData {
+            interp,
+            inelastic_flag,
+            multiply_smooth,
+            energy: vec![1.0e3, 4.0e3],
+            cdf_values: vec![vec![0.5, 1.0], vec![0.25, 1.0]],
+            xs_values: vec![
+                vec![set(1.0, 2.0, -3.0), set(4.0, 0.0, 9.0)],
+                vec![set(7.0, 7.0, 7.0), set(16.0, 8.0, 1.0)],
+            ],
+            ..UrrData::new()
+        }
+    }
+
+    const SMOOTH: UrrPartials = UrrPartials {
+        elastic: 10.0,
+        inelastic: 0.5,
+        capture: 2.0,
+        fission: 3.0,
+    };
+
+    /// The same random number is in the first band below and the second above.
+    /// 2 keV is a third of the way linearly and half way in the logarithm.
+    #[test]
+    fn a_band_is_interpolated_by_the_tables_own_law() {
+        let close = |got: UrrPartials, elastic: f64, capture: f64, fission: f64| {
+            for (got, want) in [
+                (got.elastic, elastic),
+                (got.capture, capture),
+                (got.fission, fission),
+            ] {
+                assert!((got - want).abs() < 1e-12, "{got} against {want}");
+            }
+        };
+        let linear = table(UrrInterpolation::LinLin, false, -1);
+        // Fission is -3 below and 1 above, so negative at 2 keV: no fission.
+        close(linear.sample(2.0e3, 0.3, SMOOTH), 6.0, 4.0, 0.0);
+        let log = table(UrrInterpolation::LogLog, false, -1);
+        // Geometric means, and linear for fission, which is negative below.
+        close(log.sample(2.0e3, 0.3, SMOOTH), 4.0, 4.0, 0.0);
+        // The upper band of each: linear where one end is zero.
+        close(log.sample(2.0e3, 0.8, SMOOTH), 8.0, 4.0, 3.0);
+        let factors = table(UrrInterpolation::LogLog, true, -1);
+        close(factors.sample(2.0e3, 0.8, SMOOTH), 80.0, 8.0, 9.0);
+    }
+
+    #[test]
+    fn inelastic_scattering_is_smooth_unless_the_flag_rules_it_out() {
+        for (flag, inelastic) in [(-1, 0.0), (0, 0.5), (4, 0.5), (51, 0.5)] {
+            let urr = table(UrrInterpolation::LinLin, true, flag);
+            let got = urr.sample(2.0e3, 0.3, SMOOTH);
+            assert_eq!(got.inelastic, inelastic, "flag {flag}");
+            let channels = got.elastic + got.inelastic + got.capture + got.fission;
+            assert_eq!(got.total(), channels);
+        }
+    }
+
+    #[test]
+    fn the_smooth_cross_sections_stand_outside_the_tables() {
+        let urr = table(UrrInterpolation::LinLin, true, -1);
+        for energy in [1.0, 1.0e3, 4.0e3, 1.0e6] {
+            assert_eq!(urr.sample(energy, 0.3, SMOOTH), SMOOTH);
+        }
+        assert_eq!(UrrData::new().sample(2.0e3, 0.3, SMOOTH), SMOOTH);
     }
 }
