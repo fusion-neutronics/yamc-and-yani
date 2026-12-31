@@ -8,28 +8,7 @@
 // in `yamc_physics::photon::bremsstrahlung`.
 
 use crate::photon::MASS_ELECTRON_EV;
-
-// ============================================================================
-// CONSTANTS
-// ============================================================================
-
-/// Planck's constant times c in eV-Angstroms.
-const PLANCK_C: f64 = 1.2398419839593942e4;
-
-/// Inverse fine structure constant.
-const FINE_STRUCTURE: f64 = 137.035999084;
-
-/// Avogadro's number in 10^24/mol.
-const N_AVOGADRO: f64 = 0.602214076;
-
-/// Neutron mass in amu.
-const MASS_NEUTRON: f64 = 1.00866491595;
-
-/// Barn per cm^2.
-const BARN_PER_CM_SQ: f64 = 1.0e24;
-
-/// cm per Angstrom.
-const CM_PER_ANGSTROM: f64 = 1.0e-8;
+use crate::stopping_power::{ElectronStopping, ElementElectrons};
 
 // ============================================================================
 // DATA STRUCTURES
@@ -148,229 +127,6 @@ fn spline_integrate(x: &[f64], y: &[f64], z: &[f64], xa: f64, xb: f64) -> f64 {
 }
 
 // ============================================================================
-// STERNHEIMER DENSITY EFFECT
-// ============================================================================
-
-/// Compute the Sternheimer adjustment factor rho using Newton's method.
-/// Uses Newton's method to solve for the adjustment parameter.
-fn sternheimer_adjustment(
-    f: &[f64],
-    e_b_sq: &[f64],
-    e_p_sq: f64,
-    n_conduction: f64,
-    log_i: f64,
-) -> f64 {
-    let n = f.len();
-    let tol = 1.0e-6;
-    let max_iter = 100;
-
-    let mut rho = 2.0;
-    for _iter in 0..max_iter {
-        let rho_0 = rho;
-
-        let mut g = 0.0;
-        let mut gp = 0.0;
-
-        for i in 0..n {
-            let e_r_sq = e_b_sq[i] * rho * rho + 2.0 / 3.0 * f[i] * e_p_sq;
-            g += f[i] * e_r_sq.ln();
-            gp += e_b_sq[i] * f[i] * rho / e_r_sq;
-        }
-
-        if n_conduction > 0.0 {
-            g += n_conduction * (n_conduction * e_p_sq).ln();
-        }
-
-        rho -= (g - 2.0 * log_i) / (2.0 * gp);
-
-        if rho < 0.0 {
-            rho = rho_0 / 2.0;
-        }
-
-        if ((rho - rho_0) / rho_0).abs() < tol {
-            return rho;
-        }
-    }
-
-    // Did not converge
-    yamc_nuclide::output::warn("Sternheimer adjustment Newton's method did not converge");
-    1.0e-6
-}
-
-/// Compute the density effect correction delta at a given energy.
-/// Computes the density effect correction using the Sternheimer model.
-fn density_effect(
-    f: &[f64],
-    e_b_sq: &[f64],
-    e_p_sq: f64,
-    n_conduction: f64,
-    rho: f64,
-    energy: f64,
-) -> f64 {
-    let n = f.len();
-    let tol = 1.0e-6;
-    let max_iter = 100;
-
-    let beta_sq = energy * (energy + 2.0 * MASS_ELECTRON_EV)
-        / ((energy + MASS_ELECTRON_EV) * (energy + MASS_ELECTRON_EV));
-
-    // For non-metals, delta = 0 for beta < beta_0
-    let mut beta_0_sq = 0.0;
-    if n_conduction == 0.0 {
-        for i in 0..n {
-            beta_0_sq += f[i] * e_p_sq / (e_b_sq[i] * rho * rho);
-        }
-        beta_0_sq = 1.0 / (1.0 + beta_0_sq);
-    }
-    if beta_sq < beta_0_sq {
-        return 0.0;
-    }
-
-    // Compute w^2 using Newton's method
-    let mut w_sq = energy / MASS_ELECTRON_EV * (energy / MASS_ELECTRON_EV + 2.0);
-    for _iter in 0..max_iter {
-        let w_sq_0 = w_sq;
-
-        let mut g = 0.0;
-        let mut gp = 0.0;
-
-        for i in 0..n {
-            let c = e_b_sq[i] * rho * rho / e_p_sq + w_sq;
-            g += f[i] / c;
-            gp -= f[i] / (c * c);
-        }
-
-        g += n_conduction / w_sq;
-        gp -= n_conduction / (w_sq * w_sq);
-
-        w_sq -= (g + 1.0 - 1.0 / beta_sq) / gp;
-
-        if w_sq < 0.0 {
-            w_sq = w_sq_0 / 2.0;
-        }
-
-        if ((w_sq - w_sq_0) / w_sq_0).abs() < tol {
-            // Converged -- compute delta
-            let mut delta = 0.0;
-            for i in 0..n {
-                let l_sq = e_b_sq[i] * rho * rho / e_p_sq + 2.0 / 3.0 * f[i];
-                delta += f[i] * ((l_sq + w_sq) / l_sq).ln();
-            }
-            if n_conduction > 0.0 {
-                delta += n_conduction * ((n_conduction + w_sq) / n_conduction).ln();
-            }
-            return delta - w_sq * (1.0 - beta_sq);
-        }
-    }
-
-    // Did not converge
-    yamc_nuclide::output::warn("Density effect Newton's method did not converge");
-    0.0
-}
-
-// ============================================================================
-// COLLISION STOPPING POWER
-// ============================================================================
-
-/// Compute collision stopping power for a material at each TTB energy grid point.
-/// Uses the Bethe formula with shell and density effect corrections.
-///
-/// The TTB energy grid must be in LINEAR space (eV) when this is called.
-#[allow(clippy::type_complexity)]
-fn collision_stopping_power(
-    ttb_e_grid: &[f64],
-    element_data: &[(f64, u32, &[f64], &[f64], f64)], // (atom_density, Z, n_electrons, ionization_energy, I)
-    nuclide_awrs: &[f64],                             // AWR for each element/nuclide pair
-    positron: bool,
-) -> Vec<f64> {
-    let n_e = ttb_e_grid.len();
-
-    // Accumulate material properties
-    let mut electron_density = 0.0_f64;
-    let mut mass_density = 0.0_f64;
-    let mut log_i = 0.0_f64;
-    let mut n_conduction = 0.0_f64;
-    let mut f_vec: Vec<f64> = Vec::new();
-    let mut e_b_sq_vec: Vec<f64> = Vec::new();
-
-    for (idx, &(atom_density, z, n_electrons, ionization_energy, mean_i)) in
-        element_data.iter().enumerate()
-    {
-        electron_density += atom_density * z as f64;
-        mass_density += atom_density * nuclide_awrs[idx] * MASS_NEUTRON;
-        log_i += atom_density * z as f64 * mean_i.ln();
-
-        for j in 0..n_electrons.len() {
-            if n_electrons[j] < 0.0 {
-                n_conduction -= n_electrons[j] * atom_density;
-                continue;
-            }
-            e_b_sq_vec.push(ionization_energy[j] * ionization_energy[j]);
-            f_vec.push(n_electrons[j] * atom_density);
-        }
-    }
-
-    log_i /= electron_density;
-    n_conduction /= electron_density;
-    for fi in &mut f_vec {
-        *fi /= electron_density;
-    }
-
-    // Get density in g/cm^3
-    let density = mass_density / N_AVOGADRO;
-
-    // Square of the plasma energy
-    let e_p_sq = PLANCK_C * PLANCK_C * PLANCK_C * N_AVOGADRO * electron_density * density
-        / (2.0
-            * std::f64::consts::PI
-            * std::f64::consts::PI
-            * FINE_STRUCTURE
-            * MASS_ELECTRON_EV
-            * mass_density);
-
-    // Sternheimer adjustment factor
-    let rho = sternheimer_adjustment(&f_vec, &e_b_sq_vec, e_p_sq, n_conduction, log_i);
-
-    // Classical electron radius in cm
-    let r_e = CM_PER_ANGSTROM * PLANCK_C
-        / (2.0 * std::f64::consts::PI * FINE_STRUCTURE * MASS_ELECTRON_EV);
-
-    // Constant in the collision stopping power expression
-    let c = BARN_PER_CM_SQ
-        * 2.0
-        * std::f64::consts::PI
-        * r_e
-        * r_e
-        * MASS_ELECTRON_EV
-        * electron_density;
-
-    let mut s_col = vec![0.0; n_e];
-
-    for i in 0..n_e {
-        let energy = ttb_e_grid[i];
-
-        let delta = density_effect(&f_vec, &e_b_sq_vec, e_p_sq, n_conduction, rho, energy);
-
-        let beta_sq = energy * (energy + 2.0 * MASS_ELECTRON_EV)
-            / ((energy + MASS_ELECTRON_EV) * (energy + MASS_ELECTRON_EV));
-
-        let tau = energy / MASS_ELECTRON_EV;
-
-        let f_correction = if positron {
-            let t = tau + 2.0;
-            4.0_f64.ln() - (beta_sq / 12.0) * (23.0 + 14.0 / t + 10.0 / (t * t) + 4.0 / (t * t * t))
-        } else {
-            (1.0 - beta_sq) * (1.0 + tau * tau / 8.0 - (2.0 * tau + 1.0) * 2.0_f64.ln())
-        };
-
-        s_col[i] = c / beta_sq
-            * (2.0 * (energy.ln() - log_i) + (1.0 + tau / 2.0).ln() + f_correction - delta);
-    }
-
-    s_col
-}
-
-// ============================================================================
 // INIT BREMSSTRAHLUNG (preprocessing)
 // ============================================================================
 
@@ -383,13 +139,11 @@ fn collision_stopping_power(
 /// * `ttb_e_grid` - Electron energy grid in LINEAR space (eV).
 /// * `ttb_k_grid` - Reduced photon energy grid (k = E_photon / E_electron).
 /// * `element_data` - Per-element: `(atom_density, Z, &dcs[n_e][n_k], &stopping_power_radiative[n_e], &n_electrons, &ionization_energy, mean_excitation_energy)`
-/// * `nuclide_awrs` - AWR for each element/nuclide pair
 #[allow(clippy::type_complexity)]
 pub fn init_bremsstrahlung(
     ttb_e_grid: &[f64],
     ttb_k_grid: &[f64],
     element_data: &[(f64, u32, &[Vec<f64>], &[f64], &[f64], &[f64], f64)],
-    nuclide_awrs: &[f64],
 ) -> Bremsstrahlung {
     let n_e = ttb_e_grid.len();
     let n_k = ttb_k_grid.len();
@@ -408,17 +162,26 @@ pub fn init_bremsstrahlung(
         },
     };
 
+    let electrons: Vec<ElementElectrons> = element_data
+        .iter()
+        .map(
+            |&(atom_density, atomic_number, _, _, n_electrons, ionization_energy, excitation)| {
+                ElementElectrons {
+                    atom_density,
+                    atomic_number,
+                    n_electrons,
+                    ionization_energy,
+                    mean_excitation_energy: excitation,
+                }
+            },
+        )
+        .collect();
+    let stopping = ElectronStopping::new(&electrons);
+
     for particle in 0..2 {
         let positron = particle == 1;
 
-        // Collect data for collision stopping power
-        let csp_data: Vec<(f64, u32, &[f64], &[f64], f64)> = element_data
-            .iter()
-            .map(|&(ad, z, _dcs, _srad, ne, ie, mei)| (ad, z, ne, ie, mei))
-            .collect();
-
-        let stopping_power_collision =
-            collision_stopping_power(ttb_e_grid, &csp_data, nuclide_awrs, positron);
+        let stopping_power_collision = ttb_e_grid.iter().map(|&e| stopping.at(e, positron));
 
         // Aggregate material DCS and radiative stopping power via Bragg additivity
         let mut dcs = vec![vec![0.0; n_k]; n_e];
@@ -462,9 +225,8 @@ pub fn init_bremsstrahlung(
 
         // Total stopping power
         let stopping_power: Vec<f64> = stopping_power_collision
-            .iter()
             .zip(stopping_power_radiative.iter())
-            .map(|(&c, &r)| c + r)
+            .map(|(c, &r)| c + r)
             .collect();
 
         // Get mutable reference to the right particle's data
