@@ -6,26 +6,10 @@
 //! term with a polynomial delayed one. That distinction is preserved here
 //! rather than collapsed, because it is what the converted data has to carry.
 
-use crate::data::EV_PER_MEV;
 use crate::error::{Error, Result};
 use crate::function::{Polynomial, Tabulated1D};
 use crate::material::Material;
-use crate::mf::mf1::{FissionEnergyRelease as Mt458Component, Nu};
-
-/// The components of the fission energy release, in the order MT=458 stores
-/// them. `recoverable` and `total` are recomputed from the others rather than
-/// read, so they do not appear here.
-pub const COMPONENT_NAMES: [&str; 9] = [
-    "fragments",
-    "prompt_neutrons",
-    "delayed_neutrons",
-    "prompt_photons",
-    "delayed_photons",
-    "betas",
-    "neutrinos",
-    "recoverable",
-    "total",
-];
+use crate::mf::mf1::{FissionEnergyRelease as Given, Mf1Mt458, Nu};
 
 /// One component's energy release as a function of incident energy, in eV.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,125 +65,104 @@ impl FissionEnergyRelease {
 
     /// Read the fission energy release from an evaluation.
     ///
-    /// `nu` is only consulted when the evaluation gives a single coefficient
-    /// per component, in which case the prompt neutron term takes its energy
-    /// dependence from the Sher-Beck formula, which needs nu-bar. Pass the
-    /// prompt or total neutron yield from the fission reaction; the delayed
-    /// fraction is small enough that ENDF-102 does not distinguish them.
+    /// `nu` is the neutron yield of fission, prompt or total: the two differ by
+    /// under a percent, and ENDF-102 does not say which it means. It is needed
+    /// only by an evaluation that gives the release at zero energy alone, for
+    /// the prompt neutrons (see [`Slope`]).
     pub fn from_material(material: &Material, nu: Option<&Nu>) -> Result<FissionEnergyRelease> {
-        let metadata = material.header().ok_or(Error::Unsupported {
-            what: "an evaluation with no MF=1 MT=451 section",
-        })?;
-        if metadata.lfi != 1 {
-            return Err(Error::Unsupported {
-                what: "fission energy release from a non-fissionable evaluation",
-            });
+        let unsupported = |what| Error::Unsupported { what };
+        let fissionable = material
+            .header()
+            .ok_or(unsupported("an evaluation with no MF=1 MT=451 section"))?
+            .lfi
+            == 1;
+        if !fissionable {
+            return Err(unsupported(
+                "fission energy release from a non-fissionable evaluation",
+            ));
         }
-        let section = material.mf1_mt458().ok_or(Error::Unsupported {
-            what: "an evaluation with no MF=1 MT=458 section",
-        })?;
-
-        let npoly = section.nply;
-        let mut functions: Vec<Option<Component>> = vec![None; COMPONENT_NAMES.len()];
-
-        for (i, name) in COMPONENT_NAMES.iter().enumerate() {
-            // These two are recomputed from the components above.
-            if matches!(*name, "recoverable" | "total") {
-                continue;
-            }
-            let Some(Mt458Component::Polynomial(pairs)) = section.components.get(i) else {
-                continue;
-            };
-            let mut coeffs: Vec<f64> = pairs.iter().map(|&(c, _)| c).collect();
-
-            // ENDF/B-VII.1 left the second-order coefficients in MeV by
-            // mistake. A 5 MeV neutron cannot change the release by more than
-            // 100 MeV, so a term that large is the units error rather than
-            // physics.
-            if npoly == 2
-                && let Some(c2) = coeffs.get_mut(2)
-                && c2.abs() * (5.0e6f64).powi(2) > 1.0e8
-            {
-                *c2 /= EV_PER_MEV;
-            }
-
-            if npoly > 0 {
-                functions[i] = Some(Component::Polynomial(Polynomial::new(coeffs)));
-                continue;
-            }
-
-            // A single coefficient, so the energy dependence is Sher-Beck.
-            let zeroth = coeffs.first().copied().unwrap_or(0.0);
-            let func = match *name {
-                "delayed_photons" | "betas" => {
-                    Component::Polynomial(Polynomial::new(vec![zeroth, -0.075]))
-                }
-                "neutrinos" => Component::Polynomial(Polynomial::new(vec![zeroth, -0.105])),
-                "prompt_neutrons" => sher_beck_prompt_neutrons(zeroth, nu)?,
-                _ => Component::Polynomial(Polynomial::new(coeffs)),
-            };
-            functions[i] = Some(func);
-        }
-
-        // A tabulated component replaces the polynomial form. IFC indexes the
-        // component list, one-based.
-        for (i, component) in section.components.iter().enumerate() {
-            if let Mt458Component::Tabulated { eifc, .. } = component {
-                functions[i] = Some(Component::Tabulated(eifc.clone()));
-            }
-        }
-
-        let take = |i: usize| -> Result<Component> {
-            functions[i].clone().ok_or(Error::Unsupported {
-                what: "an MF=1 MT=458 section missing a required component",
-            })
-        };
+        let section = material
+            .mf1_mt458()
+            .ok_or(unsupported("an evaluation with no MF=1 MT=458 section"))?;
 
         Ok(FissionEnergyRelease {
-            fragments: take(0)?,
-            prompt_neutrons: take(1)?,
-            delayed_neutrons: take(2)?,
-            prompt_photons: take(3)?,
-            delayed_photons: take(4)?,
-            betas: take(5)?,
-            neutrinos: take(6)?,
+            fragments: component(section, "EFR", Slope::Constant(0.0))?,
+            prompt_neutrons: component(section, "ENP", Slope::PromptNeutrons(nu))?,
+            delayed_neutrons: component(section, "END", Slope::Constant(0.0))?,
+            prompt_photons: component(section, "EGP", Slope::Constant(0.0))?,
+            delayed_photons: component(section, "EGD", Slope::Constant(-0.075))?,
+            betas: component(section, "EB", Slope::Constant(-0.075))?,
+            neutrinos: component(section, "ENU", Slope::Constant(-0.105))?,
         })
     }
 }
 
-/// The Sher-Beck energy dependence of the prompt neutron kinetic energy, which
-/// is written in terms of nu-bar.
-fn sher_beck_prompt_neutrons(zeroth: f64, nu: Option<&Nu>) -> Result<Component> {
-    let nu = nu.ok_or(Error::Unsupported {
-        what: "the Sher-Beck fission energy release without a nu-bar to build it from",
-    })?;
-    Ok(match nu {
-        Nu::Tabulated(t) => {
-            let y0 = t.y.first().copied().unwrap_or(0.0);
-            let y =
-                t.x.iter()
-                    .zip(&t.y)
-                    .map(|(&x, &y)| zeroth + 1.307 * x - 8.07e6 * (y - y0))
-                    .collect();
-            Component::Tabulated(Tabulated1D {
-                x: t.x.clone(),
-                y,
-                breakpoints: t.breakpoints.clone(),
-                interpolation: t.interpolation.clone(),
-                threshold_idx: None,
-            })
+/// How a release that is given at zero energy alone changes with the energy of
+/// the incident neutron, in eV per eV: the systematics of R. Sher and C. Beck,
+/// EPRI NP-1771 (1981), which ENDF-102 prescribes for such a section.
+enum Slope<'a> {
+    Constant(f64),
+    /// Up by 1.307 of the incident energy, and down by 8.07 MeV for each
+    /// neutron that fission yields more of than at zero energy.
+    PromptNeutrons(Option<&'a Nu>),
+}
+
+/// The energy a component of the section releases, in whichever of the three
+/// forms of MT=458 it is given.
+fn component(section: &Mf1Mt458, name: &str, slope: Slope) -> Result<Component> {
+    let missing = Error::Unsupported {
+        what: "an MF=1 MT=458 section missing a required component",
+    };
+    let mut powers: Vec<f64> = match section.component(name).ok_or(missing)? {
+        Given::Tabulated { eifc, .. } => return Ok(Component::Tabulated(eifc.clone())),
+        Given::Polynomial(pairs) => pairs.iter().map(|&(value, _uncertainty)| value).collect(),
+    };
+    if section.nply == 0 {
+        return from_zero_energy(powers.first().copied().unwrap_or(0.0), slope);
+    }
+
+    // ENDF/B-VII.1 gives some of its quadratic terms per MeV rather than per
+    // eV. They stand out: this many eV per eV² is 100 MeV, half of all that
+    // fission releases, for a neutron of only 5 MeV.
+    const TOO_LARGE: f64 = 4.0e-6;
+    if let [_, _, quadratic] = powers.as_mut_slice()
+        && quadratic.abs() > TOO_LARGE
+    {
+        *quadratic /= 1.0e6;
+    }
+    Ok(Component::Polynomial(Polynomial::new(powers)))
+}
+
+/// The release that is `at_zero` for a neutron without energy.
+fn from_zero_energy(at_zero: f64, slope: Slope) -> Result<Component> {
+    const PER_INCIDENT_EV: f64 = 1.307;
+    const PER_NEUTRON: f64 = 8.07e6;
+
+    let powers = match slope {
+        Slope::Constant(0.0) => vec![at_zero],
+        Slope::Constant(slope) => vec![at_zero, slope],
+        Slope::PromptNeutrons(Some(Nu::Polynomial(nu))) => {
+            let mut powers: Vec<f64> = nu.iter().map(|nu| -PER_NEUTRON * nu).collect();
+            powers.resize(nu.len().max(2), 0.0);
+            powers[0] = at_zero;
+            powers[1] += PER_INCIDENT_EV;
+            powers
         }
-        Nu::Polynomial(coef) => {
-            let mut out = vec![zeroth];
-            if coef.len() <= 1 {
-                out.push(1.307);
-            } else {
-                out.push(1.307 - 8.07e6 * coef[1]);
-                out.extend(coef[2..].iter().map(|&c| -8.07e6 * c));
+        Slope::PromptNeutrons(Some(Nu::Tabulated(nu))) => {
+            let nu_at_zero = nu.y.first().copied().unwrap_or(0.0);
+            let mut release = nu.clone();
+            for (y, e) in release.y.iter_mut().zip(&nu.x) {
+                *y = at_zero + PER_INCIDENT_EV * e - PER_NEUTRON * (*y - nu_at_zero);
             }
-            Component::Polynomial(Polynomial::new(out))
+            return Ok(Component::Tabulated(release));
         }
-    })
+        Slope::PromptNeutrons(None) => {
+            return Err(Error::Unsupported {
+                what: "the Sher-Beck fission energy release without a nu-bar to build it from",
+            });
+        }
+    };
+    Ok(Component::Polynomial(Polynomial::new(powers)))
 }
 
 #[cfg(test)]
@@ -267,6 +230,42 @@ mod tests {
 
         // The neutrinos escape, so the recoverable release is strictly less.
         assert!(fer.recoverable(0.0253) < fer.total(0.0253));
+    }
+
+    /// A yield that is a straight line gives the same release as its table, and
+    /// the release follows the two slopes.
+    #[test]
+    fn prompt_neutrons_given_at_zero_energy_follow_the_yield() {
+        let line = Nu::Polynomial(vec![2.4, 1.5e-7]);
+        let table = Nu::Tabulated(Tabulated1D {
+            x: vec![0.0, 1.0e7, 2.0e7],
+            y: vec![2.4, 3.9, 5.4],
+            breakpoints: vec![3],
+            interpolation: vec![2],
+            threshold_idx: None,
+        });
+        let release = |nu| from_zero_energy(4.8e6, Slope::PromptNeutrons(nu));
+        let (line, table) = (
+            release(Some(&line)).unwrap(),
+            release(Some(&table)).unwrap(),
+        );
+        for e in [0.0, 2.5e6, 1.0e7, 1.4e7] {
+            let want = 4.8e6 + 1.307 * e - 8.07e6 * 1.5e-7 * e;
+            assert!(
+                (line.eval(e) - want).abs() < 1e-6,
+                "{} at {e}",
+                line.eval(e)
+            );
+            assert!(
+                (table.eval(e) - want).abs() < 1e-6,
+                "{} at {e}",
+                table.eval(e)
+            );
+        }
+        let same_yield = Nu::Polynomial(vec![2.4]);
+        let steady = release(Some(&same_yield)).unwrap();
+        assert_eq!(steady.eval(1.0e6), 4.8e6 + 1.307e6);
+        assert!(release(None).is_err());
     }
 
     #[test]
