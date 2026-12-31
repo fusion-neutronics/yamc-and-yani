@@ -155,7 +155,7 @@ pub(super) fn scatter_elastically(
 }
 
 /// Scatter off an atom of a gas at `kt`, by the cosine `mu_cm` in the centre of
-/// mass (CPU: `sample_cxs_target_velocity`, a constant cross section).
+/// mass (CPU: `sample_free_gas_elastic`, a constant cross section).
 /// Velocities are in units where the square of the neutron's is its energy.
 #[cube]
 #[allow(clippy::too_many_arguments)]

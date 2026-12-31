@@ -27,48 +27,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_elastic_scatter_energy_and_direction() {
-        let mut rng = StdRng::seed_from_u64(123);
-        // Dummy particle: energy = 2.0, direction = [0,0,1]
-        let mut particle = Particle {
-            particle_type: ParticleType::Neutron,
-            energy: 2.0,
-            direction: [0.0, 0.0, 1.0],
-            weight: 1.0,
-            alive: true,
-            position: [0.0, 0.0, 0.0],
-            last_position: [0.0, 0.0, 0.0],
-            id: 0,
-            current_cell_index: yamc_particle::particle::NO_CELL,
-            urr_random: yamc_particle::particle::NO_URR,
-            urr_energy: 0.0,
-            previous_cell_index: yamc_particle::particle::NO_CELL,
-            last_surface_id: yamc_particle::particle::NO_SURFACE,
-            on_surface_id: yamc_particle::particle::NO_SURFACE,
-            parent_nuclide: None,
-            replica: None,
-            importance_entry: yamc_particle::NO_IMPORTANCE_ENTRY,
-            configuration: 0,
-            decay_class: yamc_particle::NO_DECAY_CLASS,
-            streaming: false,
-            birth_mt: 0,
-            #[cfg(feature = "debug_history")]
-            history: Vec::new(),
-        };
-        let awr = 1.0; // hydrogen
-        let temperature_k = 294.0; // room temperature
-        elastic_scatter(&mut particle, awr, temperature_k, &mut rng);
-        // Energy should be positive
-        assert!(particle.energy > 0.0);
-        // Direction should be unit vector
-        let norm = (particle.direction[0].powi(2)
-            + particle.direction[1].powi(2)
-            + particle.direction[2].powi(2))
-        .sqrt();
-        assert!((norm - 1.0).abs() < 1e-12, "norm = {}", norm);
-    }
-
     // =====================
     //   MAXWELL SPECTRUM TESTS
     // =====================

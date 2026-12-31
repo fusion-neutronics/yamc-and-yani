@@ -7,7 +7,7 @@
 //!
 //! Modules:
 //! - [`util::bank`] -- per-history secondary-particle stack
-//! - [`neutron::interaction`] -- direction rotation, target-velocity sampling,
+//! - [`neutron::interaction`] -- direction rotation,
 //!   fission-neutron sampling, the `SecondaryNeutrons` smallvec type
 //! - [`neutron::scatter`] -- elastic kinematics on a sampled angle
 //! - [`neutron::inelastic`] -- inelastic kinematics dispatching on a sampled
