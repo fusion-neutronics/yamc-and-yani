@@ -470,7 +470,7 @@ impl<T: Tracker> Walk<'_, T> {
             // bit-identical to the GPU twin too. `None` means the flat layer
             // does not recognise this reaction's outgoing-energy law, so the
             // legacy FastRng sampler (which covers more laws) still handles it.
-            50..=91 | 875..=890 => scatter_inelastic_shared(
+            50..=91 | 875..=890 => scatter_by_law(
                 self.particle,
                 nuclide,
                 constituent,
@@ -481,7 +481,7 @@ impl<T: Tracker> Walk<'_, T> {
                 flat,
             )
             .unwrap_or_else(|| {
-                scatter_inelastic(
+                scatter_by_products(
                     self.particle,
                     nuclide,
                     constituent,
@@ -495,10 +495,12 @@ impl<T: Tracker> Walk<'_, T> {
             // GPU packs into its per-MT buffers, so these collisions are
             // bit-identical to the GPU twin. `None` means the flat layer does
             // not recognise this reaction's outgoing-energy law (or it emits
-            // no neutron), so the legacy FastRng `scatter_other` still handles
-            // it. Either way this arm always proceeds.
+            // no neutron), so the legacy FastRng `scatter_by_products` still
+            // handles it. Either way this arm always proceeds.
             _ => {
-                scatter_other_shared(
+                #[cfg(feature = "debug_runtime")]
+                TOTAL_SCATTER_MT_OTHER.fetch_add(1, Ordering::Relaxed);
+                let emitted = scatter_by_law(
                     self.particle,
                     nuclide,
                     constituent,
@@ -509,15 +511,18 @@ impl<T: Tracker> Walk<'_, T> {
                     flat,
                 )
                 .unwrap_or_else(|| {
-                    scatter_other(
+                    scatter_by_products(
                         self.particle,
                         nuclide,
-                        struck.name,
                         constituent,
+                        self.particle_idx,
                         self.bank,
                         self.rng,
                     )
                 });
+                // Some reactions, such as MT 5 (n,misc), give no neutron at some
+                // energies.
+                self.particle.alive &= emitted;
                 true
             }
         };
@@ -540,7 +545,7 @@ impl<T: Tracker> Walk<'_, T> {
                 let xi3 = next_xi(self.pcg);
                 self.scatter_on(struck, constituent, xi3)
             }
-            50..=91 | 875..=890 => scatter_inelastic(
+            50..=91 | 875..=890 => scatter_by_products(
                 self.particle,
                 struck.nuclide,
                 constituent,
@@ -549,11 +554,13 @@ impl<T: Tracker> Walk<'_, T> {
                 self.rng,
             ),
             _ => {
-                scatter_other(
+                #[cfg(feature = "debug_runtime")]
+                TOTAL_SCATTER_MT_OTHER.fetch_add(1, Ordering::Relaxed);
+                self.particle.alive &= scatter_by_products(
                     self.particle,
                     struck.nuclide,
-                    struck.name,
                     constituent,
+                    self.particle_idx,
                     self.bank,
                     self.rng,
                 );

@@ -401,7 +401,7 @@ pub fn extract_xs_from_nuclide(
             }
             q_inelastic_per_mt[slot] = rxn.q_value;
             // First neutron product carries the yield. Mirrors
-            // `sample_from_products_with_awr` in yamc::inelastic.
+            // `multiplicity` in yamc_physics::neutron::inelastic.
             for product in rxn.products.iter() {
                 if !product.is_particle_type(&yamc_nuclide::particle_type::ParticleType::Neutron) {
                     continue;
@@ -999,7 +999,7 @@ pub fn extract_material_xs(
     // contributes that MT at that energy); fall back to `1.0` when
     // no nuclide carries the MT at that energy point -- matches the
     // CPU's `unwrap_or(1.0)` default in
-    // `sample_from_products_with_awr`.
+    // `multiplicity`.
     let mut yield_per_mt = vec![1.0_f64; MT_INELASTIC_COUNT * n_coarse];
     for (i, slot_data) in yield_per_mt.iter_mut().enumerate() {
         if yield_weight_per_mt[i] > 0.0 {

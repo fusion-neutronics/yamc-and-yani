@@ -2,6 +2,7 @@
 //! channels, the CM elastic-mu sampler, and weight-cutoff roulette.
 
 use super::*;
+use yamc_physics::neutron::inelastic::{emitted_neutrons, multiplicity, neutron_product};
 
 /// MT 2 elastic scattering, routed through the shared GPU/CPU samplers
 /// `yamc_physics::gpu::flat::{elastic_mu_cm, free_gas_elastic}` driven by a
@@ -410,106 +411,149 @@ fn free_elastic_xs(nuclide: &Nuclide, material: &Material, elastic: &Reaction, e
     yamc_nuclide::interpolate_linear(energies, &elastic.cross_section, e_in)
 }
 
-/// Inelastic scatter (MT 50-91) and level-specific (n,2n) (MT 875-890):
-/// sample the tabulated product distributions, update the primary, and
-/// bank any extra outgoing neutrons. Returns `false` when the reaction
-/// produces no particles (terminate the history, matching the original
-/// inline `return`); `true` otherwise.
-pub(super) fn scatter_inelastic(
+/// The neutrons `reaction` gives on the shared PCG stream, each drawn on its own
+/// by `outgoing` from an angle seed: its cosine and energy in the lab, and
+/// whether the collision was possible at all. The particle becomes the first of
+/// them and the rest are banked. False, with nothing drawn, if there are none.
+///
+/// The draws are in the GPU twin's order: the first neutron's kinematics, off
+/// `xi3` (the angle seed drawn at the reaction-type split); for each other one an
+/// angle seed, its kinematics and its azimuth; and last the first one's azimuth,
+/// whatever came of it. All turn from the incident direction. An impossible
+/// collision ends the particle, and gives no secondary.
+fn emit_on_shared_stream(
+    particle: &mut yamc_particle::particle::Particle,
+    reaction: &Reaction,
+    particle_bank: &mut ParticleBank,
+    xi3: f64,
+    pcg: &mut u64,
+    mut outgoing: impl FnMut(f64, &mut u64) -> (f64, f64, bool),
+) -> bool {
+    use yamc_rng::next_xi;
+    let Some(product) = neutron_product(reaction) else {
+        return false;
+    };
+    let (neutrons, weight) = multiplicity(product, particle.energy);
+    if neutrons == 0 {
+        return false;
+    }
+    particle.weight *= weight;
+    let [dx, dy, dz] = particle.direction;
+    let head = |of: &mut yamc_particle::particle::Particle, mu: f64, energy: f64, pcg: &mut u64| {
+        of.direction = rotate_direction_fast(dx, dy, dz, mu, std::f64::consts::TAU * next_xi(pcg));
+        of.energy = if energy > 1e-20 { energy } else { 1e-11 };
+    };
+    let (mu, energy, possible) = outgoing(xi3, pcg);
+    for _ in 1..neutrons {
+        let xi = next_xi(pcg);
+        let (mu, energy, possible) = outgoing(xi, pcg);
+        if possible {
+            let mut secondary = particle.clone();
+            head(&mut secondary, mu, energy, pcg);
+            particle_bank.bank_secondary(secondary);
+        }
+    }
+    if possible {
+        head(particle, mu, energy, pcg);
+    } else {
+        next_xi(pcg);
+        particle.alive = false;
+    }
+    true
+}
+
+/// DISCRETE inelastic levels (MT 51-90, and LevelInelastic MT 875-890) with
+/// closed-form-Q kinematics on the shared PCG stream.
+///
+/// Routed here (from the analog single-nuclide path) only when the constituent's
+/// first neutron product carries a `LevelInelastic` energy distribution. The CM
+/// outgoing energy is the closed-form Q value and the CM cosine is drawn from
+/// the same `elastic_mu_cm` sampler the GPU reuses for inelastic, so the level
+/// kinematics are bit-identical to the GPU twin. The lab azimuth uses
+/// `TAU * next_xi(pcg)` (matching `scatter_elastic`).
+///
+/// Returns `false` only when the yield is zero (no neutron produced).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scatter_inelastic_level(
     particle: &mut yamc_particle::particle::Particle,
     nuclide: &Nuclide,
     constituent_reaction: &Reaction,
     particle_idx: usize,
     particle_bank: &mut ParticleBank,
-    rng: &mut FastRng,
+    xi3: f64,
+    pcg: &mut u64,
 ) -> bool {
     let awr = nuclide
         .atomic_weight_ratio
         .expect("No atomic weight ratio for nuclide");
-    if constituent_reaction.products.is_empty() {
-        panic!(
-            "Missing product distributions for sampled inelastic reaction MT {} at E={:.4e} eV",
-            constituent_reaction.mt_number, particle.energy
-        );
-    }
+    let e_in = particle.energy;
 
-    // Save incoming energy for debug logging
-    #[cfg(feature = "debug_collision")]
-    let e_in_inelastic = particle.energy;
+    // The first neutron product carries the level's angular distribution.
+    let Some(product) = neutron_product(constituent_reaction) else {
+        return false;
+    };
+    let angle = product.distribution.first().and_then(|d| match d {
+        AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } => Some(angle),
+        _ => None,
+    });
+    let flat = nuclide
+        .inelastic_angle_flat_cache
+        .get_or_build(constituent_reaction.mt_number, angle);
 
-    let outgoing_particles = yamc_physics::neutron::inelastic::sample_from_products_with_awr(
+    // Closed-form-Q energy + shared CM-cosine sampler (bit-identical to the GPU).
+    let outgoing = |xi: f64, pcg: &mut u64| {
+        yamc_physics::neutron::inelastic::sample_level_inelastic(
+            e_in,
+            awr,
+            constituent_reaction.q_value,
+            constituent_reaction.scatter_in_cm,
+            xi,
+            &flat.energy_grid,
+            &flat.n_mu,
+            &flat.interp,
+            &flat.mu,
+            &flat.cdf,
+            &flat.pdf,
+            &flat.mu_offset,
+            pcg,
+        )
+        .map_or((0.0, e_in, false), |(energy, mu)| (mu, energy, true))
+    };
+    let proceed = emit_on_shared_stream(
         particle,
         constituent_reaction,
-        awr,
-        rng,
+        particle_bank,
+        xi3,
+        pcg,
+        outgoing,
     );
-
-    // These reactions may produce multiple particles (yield > 1 for n,2n)
-    if outgoing_particles.is_empty() {
-        // No particles produced - this shouldn't happen for these MTs
-        return false;
-    }
-
-    // Handle single or multiple outgoing particles
-    if outgoing_particles.len() == 1 {
-        let outgoing = &outgoing_particles[0];
-        particle.energy = outgoing.energy;
-        particle.direction = outgoing.direction;
-        particle.position = outgoing.position;
-        particle.weight = outgoing.weight;
-        // Debug collision logging: inelastic scatter result
-        #[cfg(feature = "debug_collision")]
-        log_scatter_result(
-            particle_idx,
-            e_in_inelastic,
-            outgoing.energy,
-            constituent_reaction.mt_number,
-        );
-    } else {
-        // Multi-neutron reaction - bank secondary particles
-        for (i, outgoing_particle) in outgoing_particles.into_iter().enumerate() {
-            if i == 0 {
-                particle.energy = outgoing_particle.energy;
-                particle.direction = outgoing_particle.direction;
-                particle.position = outgoing_particle.position;
-                particle.weight = outgoing_particle.weight;
-            } else {
-                particle_bank.bank_secondary(outgoing_particle);
-            }
-        }
-    }
+    #[cfg(feature = "debug_collision")]
+    log_scatter_result(
+        particle_idx,
+        e_in,
+        particle.energy,
+        constituent_reaction.mt_number,
+    );
     let _ = particle_idx; // used only under `debug_collision`
-    true
+    proceed
 }
 
-/// CONTINUUM / tabulated inelastic (MT 50-91, MT 875-890) on the shared PCG
-/// stream: the same
-/// `yamc_physics::gpu::flat::inelastic_dispatch::sample_inelastic_kinematics`
-/// the GPU kernel and its CPU twin call, driven by the threaded 64-bit PCG
-/// state instead of the legacy `FastRng`.
+/// Reactions with a law for the energy of their neutrons, on the shared PCG
+/// stream: continuum inelastic scattering (MT 91), tabulated levels, and (n,xn) /
+/// (n,n'x) (MT 5 / 16 / 17 / 22 / 28 / ...).
 ///
-/// The reaction's per-law outgoing-energy + angular tables come from the
-/// run-scoped [`InelasticFlatCache`], which flattens the reaction through the
-/// SAME extractors yamc-gpu packs into its per-material buffers, so the CPU
-/// and the GPU read byte-identical data (pinned by yamc-gpu's
-/// `inelastic_flat_cache_parity` test).
+/// The law's tables come from the run-scoped [`InelasticFlatCache`], which
+/// flattens the reaction through the SAME extractors yamc-gpu packs into its
+/// per-material buffers, so the CPU and the GPU read byte-identical data (pinned
+/// by yamc-gpu's `inelastic_flat_cache_parity` test) and a collision is
+/// bit-identical to the GPU twin's.
 ///
-/// Draw schedule, matching the GPU twin's inelastic arm
-/// (`yamc-gpu::neutron::transport::twin`) exactly: `xi3` (the angle seed
-/// drawn once at the reaction-type split) is passed in and seeds the
-/// isotropic fallback, `sample_inelastic_kinematics` then makes the law's
-/// draws, and finally ONE azimuth draw `phi = TAU * next_xi(pcg)` feeds
-/// `rotate_direction_fast` (as `scatter_inelastic_level` does).
-///
-/// Returns `None` when the reaction carries no outgoing-energy law this flat
-/// layer recognises (`InelasticFlat::has_outgoing_energy_law`); the caller
-/// then keeps the legacy [`scatter_inelastic`] path so no CPU behaviour is
-/// lost. Otherwise returns `Some(proceed)` with the same meaning as
-/// `scatter_inelastic_level`: `false` only when the yield is zero (no neutron
-/// produced), `true` otherwise, including the rare failed-kinematics case
-/// where the particle is left unchanged.
+/// `None`, with nothing drawn and the particle untouched, when the flat layer
+/// does not recognise the law (`InelasticFlat::has_outgoing_energy_law`, which
+/// also covers a reaction with no neutron product). The caller then keeps the
+/// `FastRng` path, which knows more laws. Otherwise whether a neutron came out.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn scatter_inelastic_shared(
+pub(super) fn scatter_by_law(
     particle: &mut yamc_particle::particle::Particle,
     nuclide: &Nuclide,
     constituent_reaction: &Reaction,
@@ -520,19 +564,10 @@ pub(super) fn scatter_inelastic_shared(
     pcg: &mut u64,
     flat_cache: &InelasticFlatCache,
 ) -> Option<bool> {
-    use yamc_rng::next_xi;
-
     let flat = flat_cache.get_or_build(nuclide, constituent_reaction);
     if !flat.has_outgoing_energy_law() {
         return None;
     }
-    // First neutron product carries the yield (the kinematics tables are
-    // already flattened); no neutron product means nothing to sample here.
-    let neutron_product = constituent_reaction
-        .products
-        .iter()
-        .find(|p| p.is_particle_type(&yamc_nuclide::reaction_product::ParticleType::Neutron))?;
-
     let awr = nuclide
         .atomic_weight_ratio
         .expect("No atomic weight ratio for nuclide");
@@ -547,353 +582,60 @@ pub(super) fn scatter_inelastic_shared(
     let mass_ratio = (awr / (awr + 1.0)).powi(2);
     let e_cm_closed = mass_ratio * (e_in - threshold);
 
-    let (mu_lab, e_out, ok) = flat.sample_kinematics(e_in, awr, e_cm_closed, xi3, pcg);
-    if ok {
-        let phi = std::f64::consts::TAU * next_xi(pcg);
-        let [dx, dy, dz] = particle.direction;
-        particle.direction = rotate_direction_fast(dx, dy, dz, mu_lab, phi);
-        particle.energy = if e_out > 1e-20 { e_out } else { 1e-11 };
-        #[cfg(feature = "debug_collision")]
-        log_scatter_result(
-            particle_idx,
-            e_in,
-            particle.energy,
-            constituent_reaction.mt_number,
-        );
-    }
-
-    // Yield / multi-neutron handling, identical to `scatter_inelastic_level`
-    // (itself mirroring `sample_from_products_with_awr`).
-    let yield_val = neutron_product
-        .product_yield
-        .as_ref()
-        .map(|y| y.evaluate(e_in))
-        .unwrap_or(1.0);
-    if yield_val.abs() < 1e-10 {
-        return Some(false);
-    }
-    let is_integral = (yield_val - yield_val.floor()).abs() < 1e-10;
-    if is_integral {
-        let n_total = yield_val.round() as usize;
-        for _ in 1..n_total {
-            particle_bank.bank_secondary(particle.clone());
-        }
-    } else {
-        particle.weight *= yield_val;
-    }
-    let _ = particle_idx; // used only under `debug_collision`
-    Some(true)
-}
-
-/// DISCRETE inelastic levels (MT 51-90, and LevelInelastic MT 875-890) with
-/// closed-form-Q kinematics on the shared PCG stream.
-///
-/// Routed here (from the analog single-nuclide path) only when the constituent's
-/// first neutron product carries a `LevelInelastic` energy distribution. The CM
-/// outgoing energy is the closed-form Q value and the CM cosine is drawn from
-/// the same `elastic_mu_cm` sampler the GPU reuses for inelastic, so the level
-/// kinematics are bit-identical to the GPU twin. The lab azimuth uses
-/// `TAU * next_xi(pcg)` (matching `scatter_elastic`). Yield / multi-neutron
-/// handling preserves the existing convention (`sample_from_products_with_awr`):
-/// integral yield banks copies, fractional yield scales the weight; the common
-/// single-neutron levels are a no-op there.
-///
-/// Returns `false` only when the yield is zero (no neutron produced); `true`
-/// otherwise, including the rare `e_lab <= 0` case where the particle is left
-/// unchanged (matching the GPU fallback).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn scatter_inelastic_level(
-    particle: &mut yamc_particle::particle::Particle,
-    nuclide: &Nuclide,
-    constituent_reaction: &Reaction,
-    particle_idx: usize,
-    particle_bank: &mut ParticleBank,
-    xi3: f64,
-    pcg: &mut u64,
-) -> bool {
-    use yamc_rng::next_xi;
-    let awr = nuclide
-        .atomic_weight_ratio
-        .expect("No atomic weight ratio for nuclide");
-    let e_in = particle.energy;
-
-    // First neutron product carries the level's angular distribution + yield.
-    let Some(neutron_product) = constituent_reaction
-        .products
-        .iter()
-        .find(|p| p.is_particle_type(&yamc_nuclide::reaction_product::ParticleType::Neutron))
-    else {
-        return false;
-    };
-    let angle = neutron_product.distribution.first().and_then(|d| match d {
-        AngleEnergyDistribution::UncorrelatedAngleEnergy { angle, .. } => Some(angle),
-        _ => None,
-    });
-    let flat = nuclide
-        .inelastic_angle_flat_cache
-        .get_or_build(constituent_reaction.mt_number, angle);
-
-    // Closed-form-Q energy + shared CM-cosine sampler (bit-identical to the GPU);
-    // `None` => non-positive lab energy, leave the particle unchanged.
-    if let Some((e_lab, mu_lab)) = yamc_physics::neutron::inelastic::sample_level_inelastic(
-        e_in,
-        awr,
-        constituent_reaction.q_value,
-        constituent_reaction.scatter_in_cm,
-        xi3,
-        &flat.energy_grid,
-        &flat.n_mu,
-        &flat.interp,
-        &flat.mu,
-        &flat.cdf,
-        &flat.pdf,
-        &flat.mu_offset,
-        pcg,
-    ) {
-        let phi = std::f64::consts::TAU * next_xi(pcg);
-        let [dx, dy, dz] = particle.direction;
-        particle.direction = rotate_direction_fast(dx, dy, dz, mu_lab, phi);
-        particle.energy = if e_lab > 1e-20 { e_lab } else { 1e-11 };
-        #[cfg(feature = "debug_collision")]
-        log_scatter_result(
-            particle_idx,
-            e_in,
-            particle.energy,
-            constituent_reaction.mt_number,
-        );
-    }
-
-    // Yield / multi-neutron handling, mirroring sample_from_products_with_awr.
-    let yield_val = neutron_product
-        .product_yield
-        .as_ref()
-        .map(|y| y.evaluate(e_in))
-        .unwrap_or(1.0);
-    if yield_val.abs() < 1e-10 {
-        return false;
-    }
-    let is_integral = (yield_val - yield_val.floor()).abs() < 1e-10;
-    if is_integral {
-        let n_total = yield_val.round() as usize;
-        for _ in 1..n_total {
-            particle_bank.bank_secondary(particle.clone());
-        }
-    } else {
-        particle.weight *= yield_val;
-    }
-    let _ = particle_idx; // used only under `debug_collision`
-    true
-}
-
-/// (n,xn) / (n,n'x) channels -- MT 5 / 16 / 17 / 22 / 28 / 32 / 33 / 34 / ...,
-/// everything outside the `50..=91 | 875..=890` inelastic series -- on the
-/// shared PCG stream. The GPU twin samples these MTs from the same
-/// flat tables through the same `sample_inelastic_kinematics` dispatcher, so
-/// after this routing a collision on one of them is bit-identical across the two
-/// backends instead of diverging in [`scatter_other`]'s legacy `FastRng`
-/// kinematics.
-///
-/// Draw schedule, mirroring the GPU twin's `k_out` loop
-/// (`yamc-gpu::neutron::transport::twin`) draw-for-draw:
-///   * `xi3` (the angle seed drawn once at the reaction-type split) is passed
-///     in and seeds the walk's isotropic fallback;
-///   * `sample_kinematics` makes the walk's law draws;
-///   * each ANALOG (n,xn) secondary (`yield - 1` of them, see below) then draws
-///     its own fresh isotropic-fallback uniform, its own law draws, and ONE
-///     azimuth `TAU * next_xi(pcg)`, and is rotated around the INCIDENT
-///     direction before being banked;
-///   * finally ONE azimuth draw rotates the continuing walk, exactly as
-///     [`scatter_inelastic_shared`] does. The walk's azimuth comes AFTER the
-///     secondaries, as it does in the kernel.
-///
-/// MULTIPLICITY: an integral yield
-/// banks `yield - 1` extra neutrons at the walk's weight; a fractional yield
-/// multiplies the walk's weight instead. Each extra neutron is sampled
-/// INDEPENDENTLY from the reaction's distributions, as the GPU kernel does.
-/// (The legacy [`scatter_other`] path banks `yield - 1` CLONES of the one
-/// sampled outcome, which has the same mean and the same multiplicity but
-/// perfectly correlated secondaries; independent secondaries are what the GPU
-/// samples and what the estimator variance should see.)
-///
-/// Returns `None` -- with no draw consumed and the particle untouched -- when
-/// the flat layer does not recognise the reaction's outgoing-energy law
-/// (`InelasticFlat::has_outgoing_energy_law`, which also covers a reaction with
-/// no neutron product at all, i.e. the charged-particle-only channels). The
-/// caller then keeps the legacy [`scatter_other`] path, so no CPU behaviour is
-/// lost. `Some(())` means the collision was fully handled here; like
-/// [`scatter_other`] this arm never terminates the history early (the caller
-/// always proceeds to score the collision), it only marks the particle dead.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn scatter_other_shared(
-    particle: &mut yamc_particle::particle::Particle,
-    nuclide: &Nuclide,
-    constituent_reaction: &Reaction,
-    particle_idx: usize,
-    particle_bank: &mut ParticleBank,
-    // Angle seed drawn once at the reaction-type split, the twin's `xi3`.
-    xi3: f64,
-    pcg: &mut u64,
-    flat_cache: &InelasticFlatCache,
-) -> Option<()> {
-    use yamc_rng::next_xi;
-
-    let flat = flat_cache.get_or_build(nuclide, constituent_reaction);
-    if !flat.has_outgoing_energy_law() {
-        return None;
-    }
-    // First neutron product carries the yield (the kinematics tables are
-    // already flattened); no neutron product means nothing to sample here.
-    let neutron_product = constituent_reaction
-        .products
-        .iter()
-        .find(|p| p.is_particle_type(&yamc_nuclide::reaction_product::ParticleType::Neutron))?;
-
-    // Debug: count non-elastic scattering, as `scatter_other` does.
-    #[cfg(feature = "debug_runtime")]
-    TOTAL_SCATTER_MT_OTHER.fetch_add(1, Ordering::Relaxed);
-
-    let awr = nuclide
-        .atomic_weight_ratio
-        .expect("No atomic weight ratio for nuclide");
-    let e_in = particle.energy;
-    // INCIDENT direction: the walk and every secondary are rotated around it
-    // (the GPU rotates the walk only after its `k_out` loop, so the extras see
-    // the pre-collision direction).
-    let [dx, dy, dz] = particle.direction;
-
-    // Yield / multi-neutron handling, keeping this arm's existing convention
-    // (`sample_from_products_with_awr`): zero yield is absorption, an integral
-    // yield emits that many neutrons, a fractional yield scales the weight.
-    // This coincides with the kernel's rule for every yield >= 1.
-    let yield_val = neutron_product
-        .product_yield
-        .as_ref()
-        .map(|y| y.evaluate(e_in))
-        .unwrap_or(1.0);
-    if yield_val.abs() < 1e-10 {
-        // No neutron produced: absorption, primary killed with its incident
-        // energy / direction intact (the legacy path's empty-product outcome).
-        particle.alive = false;
-        return Some(());
-    }
-    let is_integral = (yield_val - yield_val.floor()).abs() < 1e-10;
-    let n_out = if is_integral {
-        yield_val.round() as usize
-    } else {
-        particle.weight *= yield_val;
-        1
-    };
-
-    // Closed-form CM energy, computed exactly as the GPU twin does before its
-    // `sample_inelastic_kinematics` call (only the `LevelInelastic` fallback
-    // branch consumes it, but it is passed the same way regardless).
-    let abs_q = flat.q_value.abs();
-    let threshold = (awr + 1.0) / awr * abs_q;
-    let mass_ratio = (awr / (awr + 1.0)).powi(2);
-    let e_cm_closed = mass_ratio * (e_in - threshold);
-
-    // Iteration 0 is the continuing walk; iterations 1.. are the analog (n,xn)
-    // secondaries. Twin of the kernel's `k_out` loop.
-    let mut walk_mu = 0.0;
-    let mut walk_e = e_in;
-    let mut walk_ok = false;
-    for k_out in 0..n_out {
-        let xi3_k = if k_out == 0 { xi3 } else { next_xi(pcg) };
-        let (mu, e_out, ok) = flat.sample_kinematics(e_in, awr, e_cm_closed, xi3_k, pcg);
-        if k_out == 0 {
-            walk_mu = mu;
-            walk_e = e_out;
-            walk_ok = ok;
-        } else if ok {
-            // Extra analog secondary: one azimuth draw, rotated around the
-            // INCIDENT direction, banked at the walk's weight and position.
-            // A failed-kinematics extra is dropped, as the kernel drops it.
-            let phi = std::f64::consts::TAU * next_xi(pcg);
-            let mut secondary = particle.clone();
-            secondary.energy = if e_out > 1e-20 { e_out } else { 1e-11 };
-            secondary.direction = rotate_direction_fast(dx, dy, dz, mu, phi);
-            particle_bank.bank_secondary(secondary);
-        }
-    }
-
-    // The walk's own lab azimuth, drawn AFTER the secondaries and
-    // unconditionally (the kernel draws it for every non-absorption channel),
-    // then the rotation. Failed walk kinematics leave the energy untouched and
-    // kill the walk, matching the kernel's `alive = 0` on that branch.
-    let phi = std::f64::consts::TAU * next_xi(pcg);
-    particle.direction = rotate_direction_fast(dx, dy, dz, walk_mu, phi);
-    if walk_ok {
-        particle.energy = if walk_e > 1e-20 { walk_e } else { 1e-11 };
-        #[cfg(feature = "debug_collision")]
-        log_scatter_result(
-            particle_idx,
-            e_in,
-            particle.energy,
-            constituent_reaction.mt_number,
-        );
-    } else {
-        particle.alive = false;
-    }
-    let _ = particle_idx; // used only under `debug_collision`
-    Some(())
-}
-
-/// General "other" scattering reactions -- (n,2n), (n,3n), (n,n'alpha),
-/// etc. -- via the scatter module, with CM→LAB conversion. Updates the
-/// primary and banks extra neutrons; an empty product set is treated as
-/// absorption (the primary is killed). Never terminates the history early.
-///
-/// Legacy `FastRng` path: reached from the analog single-nuclide arm only when
-/// [`scatter_other_shared`] does not recognise the reaction's outgoing-energy
-/// law, and from the survival-biasing / multi-nuclide path (which selects its
-/// constituent off `FastRng` and is not stream-matched to the GPU).
-pub(super) fn scatter_other(
-    particle: &mut yamc_particle::particle::Particle,
-    nuclide: &Nuclide,
-    nuclide_name: &str,
-    constituent_reaction: &Reaction,
-    particle_bank: &mut ParticleBank,
-    rng: &mut FastRng,
-) {
-    // Debug: count non-elastic scattering
-    #[cfg(feature = "debug_runtime")]
-    TOTAL_SCATTER_MT_OTHER.fetch_add(1, Ordering::Relaxed);
-
-    let awr = nuclide
-        .atomic_weight_ratio
-        .expect("No atomic weight ratio for nuclide");
-    let outgoing_particles = yamc_physics::neutron::scatter::scatter_with_awr(
+    let proceed = emit_on_shared_stream(
         particle,
         constituent_reaction,
-        nuclide_name,
-        awr,
-        rng,
+        particle_bank,
+        xi3,
+        pcg,
+        |xi, pcg| flat.sample_kinematics(e_in, awr, e_cm_closed, xi, pcg),
     );
+    #[cfg(feature = "debug_collision")]
+    log_scatter_result(
+        particle_idx,
+        e_in,
+        particle.energy,
+        constituent_reaction.mt_number,
+    );
+    let _ = particle_idx; // used only under `debug_collision`
+    Some(proceed)
+}
 
-    // Some reactions like MT 5 (n,misc) may produce no neutrons at certain energies
-    // (e.g., when only charged particles are emitted). Treat this as absorption.
-    if outgoing_particles.is_empty() {
-        particle.alive = false;
-    } else if outgoing_particles.len() == 1 {
-        // Single neutron - update current particle
-        let outgoing = &outgoing_particles[0];
-        particle.energy = outgoing.energy;
-        particle.direction = outgoing.direction;
-        particle.position = outgoing.position;
-        particle.weight = outgoing.weight;
-    } else {
-        // Multi-neutron reaction - bank secondary particles
-        for (i, outgoing_particle) in outgoing_particles.into_iter().enumerate() {
-            if i == 0 {
-                particle.energy = outgoing_particle.energy;
-                particle.direction = outgoing_particle.direction;
-                particle.position = outgoing_particle.position;
-                particle.weight = outgoing_particle.weight;
-            } else {
-                particle_bank.bank_secondary(outgoing_particle);
-            }
-        }
+/// Any reaction that gives neutrons, by the laws of its products: the particle
+/// becomes the first of them and the rest are banked. False, with nothing changed,
+/// if there are none.
+///
+/// Draws on `FastRng`, so not stream-matched to the GPU. Reached only when
+/// [`scatter_by_law`] does not recognise the reaction's outgoing-energy law, and
+/// for a nuclide without a `fast_xs` grid.
+pub(super) fn scatter_by_products(
+    particle: &mut yamc_particle::particle::Particle,
+    nuclide: &Nuclide,
+    constituent_reaction: &Reaction,
+    particle_idx: usize,
+    particle_bank: &mut ParticleBank,
+    rng: &mut FastRng,
+) -> bool {
+    let awr = nuclide
+        .atomic_weight_ratio
+        .expect("No atomic weight ratio for nuclide");
+    let mut neutrons = emitted_neutrons(particle, constituent_reaction, awr, rng).into_iter();
+    let Some(first) = neutrons.next() else {
+        return false;
+    };
+    #[cfg(feature = "debug_collision")]
+    log_scatter_result(
+        particle_idx,
+        particle.energy,
+        first.energy,
+        constituent_reaction.mt_number,
+    );
+    let _ = particle_idx; // used only under `debug_collision`
+    *particle = first;
+    for neutron in neutrons {
+        particle_bank.bank_secondary(neutron);
     }
+    true
 }
 
 /// Weight-cutoff Russian-roulette decision. Given the pre-roulette weight,

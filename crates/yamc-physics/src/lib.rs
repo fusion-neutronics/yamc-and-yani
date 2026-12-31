@@ -9,9 +9,7 @@
 //! - [`util::bank`] -- per-history secondary-particle stack
 //! - [`neutron::interaction`] -- direction rotation,
 //!   fission-neutron sampling, the `SecondaryNeutrons` smallvec type
-//! - [`neutron::scatter`] -- elastic kinematics on a sampled angle
-//! - [`neutron::inelastic`] -- inelastic kinematics dispatching on a sampled
-//!   reaction product table
+//! - [`neutron::inelastic`] -- the neutrons of inelastic and (n,xn) reactions
 //! - [`photon::bremsstrahlung`] -- thick-target bremsstrahlung tabulation and
 //!   photon sampling for charged secondaries
 //! - [`photon::photon_production`] -- secondary photon sampling for (n,γ) and

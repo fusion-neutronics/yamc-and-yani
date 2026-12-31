@@ -55,7 +55,7 @@ pub struct GpuNuclideXs {
     /// where `product` is the first neutron product on the MT's
     /// reaction. Slots without a neutron product carry `1.0`
     /// everywhere -- the CPU fallback default in
-    /// `yamc::inelastic::sample_from_products_with_awr`. The kernel
+    /// `yamc_physics::neutron::inelastic::multiplicity`. The kernel
     /// multiplies the surviving particle's weight by the interpolated
     /// value at MT-sampling time. Replaces the hardcoded `MT_YIELDS`
     /// constant lookup; for libraries with energy-dependent yields
