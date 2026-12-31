@@ -34,6 +34,9 @@ pyo3-stub-gen = "0.23.3"
 radiological-material-clearance-finder = "0.2.2"
 rand = "0.10"
 rayon = "1.10"
+# At a commit of a fork, for the functions `endf` and `yamc-convert` call that
+# are not in a release yet (nuclidahq/rustjoy pull request 55).
+rustjoy = { git = "https://github.com/shimwell/rustjoy", rev = "b83b007822d92a4cc59f072f6edaf347e7b57c99" }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0.129"
 sha2 = "0.10"
