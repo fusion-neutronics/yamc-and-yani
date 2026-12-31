@@ -2,19 +2,13 @@
 //! MF=9 and MF=10. The layouts are those of ENDF-102 chapters 8 to 10, whose
 //! names the fields keep.
 
+use super::rows;
 use crate::error::Result;
 use crate::function::Tabulated1D;
 use crate::records::{ListRecord, Reader};
 
 /// A value and its uncertainty of one standard deviation.
 pub type WithUncertainty = (f64, f64);
-
-/// The rows of `N` numbers a LIST record is made of. A last row that the record
-/// cuts short is completed with zeros, which is what a blank field means.
-fn rows<const N: usize>(values: &[f64]) -> Vec<[f64; N]> {
-    let row = |short: &[f64]| std::array::from_fn(|i| short.get(i).copied().unwrap_or(0.0));
-    values.chunks(N).map(row).collect()
-}
 
 /// The first `count` rows. A file with fewer has zeros for the rest.
 fn counted<const N: usize>(values: &[f64], count: i64) -> Vec<[f64; N]> {

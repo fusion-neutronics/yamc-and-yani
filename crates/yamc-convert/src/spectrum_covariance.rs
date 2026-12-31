@@ -39,16 +39,16 @@ pub fn write_spectrum_covariance(material: &Material, dir: &Path) -> Result<bool
         let Some(mf35) = material.mf35(section_mt) else {
             continue;
         };
-        for (idx, block) in mf35.blocks.iter().enumerate() {
+        for (idx, range) in mf35.blocks.iter().enumerate() {
             mt.push(section_mt);
             block_idx.push(idx as i32);
-            e1.push(Some(block.e1));
-            e2.push(Some(block.e2));
-            ls.push(Some(narrow(block.ls)));
-            lb.push(Some(narrow(block.lb)));
-            ne.push(Some(narrow(block.ne)));
-            ek.push(block.ek.clone());
-            fkk.push(block.fkk.clone());
+            e1.push(Some(range.e1));
+            e2.push(Some(range.e2));
+            ls.push(Some(narrow(range.block.ls)));
+            lb.push(Some(narrow(range.block.lb)));
+            ne.push(Some(narrow(range.block.ne)));
+            ek.push(range.block.ek.clone());
+            fkk.push(range.block.fkk.clone());
         }
     }
     if mt.is_empty() {

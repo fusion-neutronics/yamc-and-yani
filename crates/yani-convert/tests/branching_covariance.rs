@@ -229,7 +229,7 @@ fn every_block_round_trips_exactly() {
     for mt in [4, 16] {
         let mf40 = nb93.mf40(mt).expect("MF=40 on the tape");
         for (i, state) in mf40.subsections.iter().enumerate() {
-            for (j, sub) in state.subsubsections.iter().enumerate() {
+            for (j, sub) in state.covariances.iter().enumerate() {
                 let blocks_of_sub: Vec<_> = sub
                     .nc_subsections
                     .iter()
@@ -317,7 +317,7 @@ fn a_cross_state_lb6_block_round_trips() {
         .iter()
         .find(|b| b.block.mt == 4 && b.lfs == 0 && b.block.subsection_idx == 1)
         .expect("the cross-state block");
-    let tape_block = &nb93.mf40(4).expect("MF=40 MT 4").subsections[0].subsubsections[1];
+    let tape_block = &nb93.mf40(4).expect("MF=40 MT 4").subsections[0].covariances[1];
     assert_eq!(
         b.block.data,
         CovarianceData::Ni(tape_block.ni_subsections[0].clone())
@@ -378,7 +378,7 @@ fn an_nc_block_round_trips_ahead_of_its_ni_block() {
         .filter(|b| b.block.mt == 4 && b.lfs == 0 && b.block.subsection_idx == 0)
         .collect();
     assert_eq!(of.len(), 2);
-    let tape_sub = &nb93.mf40(4).expect("MF=40 MT 4").subsections[0].subsubsections[0];
+    let tape_sub = &nb93.mf40(4).expect("MF=40 MT 4").subsections[0].covariances[0];
     let (nc, ni) = (of[0], of[1]);
     assert_eq!((nc.block.block_idx, ni.block.block_idx), (0, 1));
     assert_eq!(
@@ -1088,10 +1088,8 @@ fn parts_without_a_block_are_listed_with_their_tape_values() {
     let tape = drop_lines(tape, "16", 11..=17);
     let nb93 = material(&tape);
     let mf40 = nb93.mf40(16).expect("MF=40 MT 16");
-    assert!(mf40.subsections[0].subsubsections[0]
-        .ni_subsections
-        .is_empty());
-    assert!(mf40.subsections[1].subsubsections.is_empty());
+    assert!(mf40.subsections[0].covariances[0].ni_subsections.is_empty());
+    assert!(mf40.subsections[1].covariances.is_empty());
 
     let out = extract(std::slice::from_ref(&nb93), &nb_decay());
     assert_eq!(

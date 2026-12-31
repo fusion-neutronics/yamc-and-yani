@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use endf::ace;
 use endf::ace_blocks::Law;
 use endf::mf::atomic::ElectroAtomicDistribution;
-use endf::mf::covariance::Mf33Subsection;
+use endf::mf::covariance::{LegendrePair, Mf33Subsection, NiSubsection};
 use endf::mf::mf1::{FissionEnergyRelease, Nu, FISSION_ENERGY_COMPONENTS};
 use endf::mf::mf2::{ResonanceParameters, UnresolvedParameters};
 use endf::mf::mf32::{
@@ -478,8 +478,8 @@ fn dump_mf33_subsection(d: &mut Dump, sp: &str, sub: &Mf33Subsection) {
     for (key, value) in [
         ("MAT1", sub.mat1),
         ("MT1", sub.mt1),
-        ("NC", sub.nc),
-        ("NI", sub.ni),
+        ("NC", sub.nc_subsections.len() as i64),
+        ("NI", sub.ni_subsections.len() as i64),
     ] {
         d.int(format!("{sp}/{key}"), value);
     }
@@ -2151,7 +2151,7 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
             d.int(format!("{path}/MTL"), s.mtl);
-            d.int(format!("{path}/NL"), s.nl);
+            d.int(format!("{path}/NL"), s.subsections.len() as i64);
             for (i, sub) in s.subsections.iter().enumerate() {
                 dump_mf33_subsection(d, &format!("{path}/subsections/{i}"), sub);
             }
@@ -2161,7 +2161,7 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
             d.int(format!("{path}/LTT"), s.ltt);
-            d.int(format!("{path}/NMT1"), s.nmt1);
+            d.int(format!("{path}/NMT1"), s.subsections.len() as i64);
             for (i, sub) in s.subsections.iter().enumerate() {
                 let sp = format!("{path}/subsections/{i}");
                 for (key, value) in [
@@ -2169,26 +2169,41 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
                     ("MT1", sub.mt1),
                     ("NL", sub.nl),
                     ("NL1", sub.nl1),
-                    ("NSS", sub.nss),
+                    ("NSS", sub.pairs.len() as i64),
                 ] {
                     d.int(format!("{sp}/{key}"), value);
                 }
-                for (key, values) in [("L", &sub.l), ("L1", &sub.l1), ("NI", &sub.ni)] {
-                    d.floats(format!("{sp}/{key}"), values.clone());
-                }
-                for (j, ss) in sub.subsubsections.iter().enumerate() {
+                let of_pairs = |f: fn(&LegendrePair) -> i64| {
+                    sub.pairs.iter().map(|pair| f(pair) as f64).collect()
+                };
+                d.floats(format!("{sp}/L"), of_pairs(|pair| pair.l));
+                d.floats(format!("{sp}/L1"), of_pairs(|pair| pair.l1));
+                d.floats(
+                    format!("{sp}/NI"),
+                    of_pairs(|pair| pair.blocks.len() as i64),
+                );
+                for (j, pair) in sub.pairs.iter().enumerate() {
                     let ssp = format!("{sp}/subsubsections/{j}");
-                    d.int(format!("{ssp}/LCT"), ss.lct);
-                    for (key, values) in [
-                        ("LS", &ss.ls),
-                        ("LB", &ss.lb),
-                        ("NT", &ss.nt),
-                        ("NE", &ss.ne),
-                    ] {
-                        d.floats(format!("{ssp}/{key}"), values.clone());
-                    }
-                    for (k, values) in ss.data.iter().enumerate() {
-                        d.floats(format!("{ssp}/Data/{k}"), values.clone());
+                    d.int(format!("{ssp}/LCT"), pair.lct);
+                    let of_blocks = |f: fn(&NiSubsection) -> i64| {
+                        pair.blocks.iter().map(|block| f(block) as f64).collect()
+                    };
+                    d.floats(format!("{ssp}/LS"), of_blocks(|block| block.ls));
+                    d.floats(format!("{ssp}/LB"), of_blocks(|block| block.lb));
+                    d.floats(format!("{ssp}/NT"), of_blocks(|block| block.nt));
+                    // The record has the number of rows in this field if LB is 6.
+                    d.floats(
+                        format!("{ssp}/NE"),
+                        of_blocks(|block| block.ne.max(block.ner)),
+                    );
+                    for (k, block) in pair.blocks.iter().enumerate() {
+                        let pairs = block.ek.iter().zip(&block.fk);
+                        let values = match block.lb {
+                            5 => [&block.ek[..], &block.fkk].concat(),
+                            6 => [&block.er[..], &block.ec, &block.fkl].concat(),
+                            _ => pairs.flat_map(|(e, f)| [*e, *f]).collect(),
+                        };
+                        d.floats(format!("{ssp}/Data/{k}"), values);
                     }
                 }
             }
@@ -2201,11 +2216,11 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
                 let bp = format!("{path}/blocks/{i}");
                 d.float(format!("{bp}/E1"), b.e1);
                 d.float(format!("{bp}/E2"), b.e2);
-                d.int(format!("{bp}/LS"), b.ls);
-                d.int(format!("{bp}/LB"), b.lb);
-                d.int(format!("{bp}/NE"), b.ne);
-                d.floats(format!("{bp}/Ek"), b.ek.clone());
-                d.floats(format!("{bp}/Fkk"), b.fkk.clone());
+                d.int(format!("{bp}/LS"), b.block.ls);
+                d.int(format!("{bp}/LB"), b.block.lb);
+                d.int(format!("{bp}/NE"), b.block.ne);
+                d.floats(format!("{bp}/Ek"), b.block.ek.clone());
+                d.floats(format!("{bp}/Fkk"), b.block.fkk.clone());
             }
         }
 
@@ -2213,15 +2228,15 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
             d.int(format!("{path}/LIS"), s.lis);
-            d.int(format!("{path}/NS"), s.ns);
+            d.int(format!("{path}/NS"), s.subsections.len() as i64);
             for (i, sub) in s.subsections.iter().enumerate() {
                 let sp = format!("{path}/subsections/{i}");
                 d.float(format!("{sp}/QM"), sub.qm);
                 d.float(format!("{sp}/QI"), sub.qi);
                 d.int(format!("{sp}/IZAP"), sub.izap);
                 d.int(format!("{sp}/LFS"), sub.lfs);
-                d.int(format!("{sp}/NL"), sub.nl);
-                for (j, ss) in sub.subsubsections.iter().enumerate() {
+                d.int(format!("{sp}/NL"), sub.covariances.len() as i64);
+                for (j, ss) in sub.covariances.iter().enumerate() {
                     dump_mf33_subsection(d, &format!("{sp}/subsubsections/{j}"), ss);
                 }
             }

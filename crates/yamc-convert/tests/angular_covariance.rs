@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use endf::mf::covariance::split_mf34_block;
 use endf::Material;
 use yamc_nuclide::arrow::covariance_arrow::read_angular_covariance;
 
@@ -36,35 +35,27 @@ fn u235_angular_covariance_round_trips_through_the_section() {
     // Every block the parser holds, in tape order, and nothing else.
     let mut expected = Vec::new();
     for (s, sub) in mf34.subsections.iter().enumerate() {
-        for (p, pair) in sub.subsubsections.iter().enumerate() {
-            for (b, values) in pair.data.iter().enumerate() {
-                expected.push((s, p, b, sub, pair, values));
+        for (p, pair) in sub.pairs.iter().enumerate() {
+            for (b, block) in pair.blocks.iter().enumerate() {
+                expected.push((s, p, b, sub, pair, block));
             }
         }
     }
     assert!(!expected.is_empty());
     assert_eq!(blocks.len(), expected.len());
 
-    for (got, (s, p, b, sub, pair, values)) in blocks.iter().zip(expected) {
+    for (got, (s, p, b, sub, pair, block)) in blocks.iter().zip(expected) {
         assert_eq!(
             (got.mt, got.subsection_idx, got.pair_idx, got.block_idx),
             (51, s as i32, p as i32, b as i32)
         );
         assert_eq!((got.mat1, got.mt1), (sub.mat1 as i32, sub.mt1 as i32));
         assert_eq!((got.nl, got.nl1), (sub.nl as i32, sub.nl1 as i32));
-        assert_eq!((got.l, got.l1), (sub.l[p] as i32, sub.l1[p] as i32));
+        assert_eq!((got.l, got.l1), (pair.l as i32, pair.l1 as i32));
         assert_eq!(got.lct, pair.lct as i32);
         assert_eq!(got.ltt, mf34.ltt as i32);
         assert_eq!(got.mat, material.mat);
-        let want = split_mf34_block(
-            pair.ls[b] as i64,
-            pair.lb[b] as i64,
-            pair.nt[b] as i64,
-            pair.ne[b] as i64,
-            values,
-        )
-        .expect("the block splits");
-        assert_eq!(got.block, want, "block ({s}, {p}, {b})");
+        assert_eq!(&got.block, block, "block ({s}, {p}, {b})");
     }
 }
 

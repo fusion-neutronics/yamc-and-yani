@@ -1422,7 +1422,7 @@ impl Evaluation<'_> {
                     .and_then(|states| states.get(&(mf40_zap(sub, mt, za), sub.lfs)));
                 note_mf40_state(stats, &format!("{parent} MT{mt}"), sub, *found, keyed);
                 let state = found.ok();
-                if sub.subsubsections.is_empty() {
+                if sub.covariances.is_empty() {
                     stats.mf40_without_blocks.push(format!(
                         "{parent} MT{mt} state {state_idx}: QM {} QI {} IZAP {} LFS {} has no sub-subsection",
                         sub.qm, sub.qi, sub.izap, sub.lfs
@@ -1440,7 +1440,7 @@ impl Evaluation<'_> {
                             .is_some_and(|&n| n > 1)
                     })
                     .map(|(_, (_, curve))| curve.clone());
-                for (subsection_idx, ss) in sub.subsubsections.iter().enumerate() {
+                for (subsection_idx, ss) in sub.covariances.iter().enumerate() {
                     if ss.mat1 == own_mat {
                         stats.mf40_mat1_naming_itself += 1;
                     }

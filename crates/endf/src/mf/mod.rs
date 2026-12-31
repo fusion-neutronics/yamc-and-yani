@@ -1,15 +1,9 @@
 //! One module per ENDF file (MF), each turning a section's records into a
 //! typed struct.
 //!
-//! # Porting the rest
-//!
-//! The Python package covers MF 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15,
-//! 23, 26, 27, 28, 33, 34 and 40. [`mf3`] is the worked example: a module
-//! exposes a struct and a `parse_mfN(&mut Reader) -> Result<MfN>` function,
-//! gains a variant in [`crate::material::Section`], and an arm in that module's
-//! dispatch. Sections without a Rust parser stay
-//! [`crate::material::Section::Unparsed`] with their text intact, so the two
-//! readers can run side by side while the port is checked file by file.
+//! [`mf3`] is the shortest example: a struct, and a function that reads it from a
+//! [`crate::records::Reader`]. [`crate::material::Section`] has a variant for each
+//! and keeps the text of any other section.
 
 pub mod atomic;
 pub mod covariance;
@@ -23,3 +17,10 @@ pub mod mf6;
 pub mod mf7;
 pub mod mf8;
 pub mod photon;
+
+/// The rows of `N` numbers a LIST record is made of. A last row that the record
+/// cuts short is completed with zeros, which is what a blank field means.
+fn rows<const N: usize>(values: &[f64]) -> Vec<[f64; N]> {
+    let row = |short: &[f64]| std::array::from_fn(|i| short.get(i).copied().unwrap_or(0.0));
+    values.chunks(N).map(row).collect()
+}

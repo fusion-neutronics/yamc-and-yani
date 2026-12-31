@@ -80,6 +80,7 @@ fn ac225_spectrum_covariance_round_trips_through_the_section() {
     for (k, (got, want)) in blocks.iter().zip(&mf35.blocks).enumerate() {
         assert_eq!((got.mt, got.block_idx), (18, k as i32));
         assert_eq!((got.e1, got.e2), (want.e1, want.e2));
+        let want = &want.block;
         assert_eq!(
             (got.ls, got.lb, got.ne),
             (want.ls as i32, want.lb as i32, want.ne as i32)
