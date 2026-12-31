@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use endf::ace;
 use endf::ace_blocks::Law;
-use endf::mf::atomic::ElectroAtomicDistribution;
+use endf::angle_energy::{AngleAtEnergy, AngleDistribution, EnergyDistribution};
 use endf::mf::covariance::{LegendrePair, Mf33Subsection, NiSubsection};
 use endf::mf::mf1::{FissionEnergyRelease, Nu, FISSION_ENERGY_COMPONENTS};
 use endf::mf::mf2::{ResonanceParameters, UnresolvedParameters};
@@ -34,9 +34,6 @@ use endf::mf::mf32::{
     CompactCorrelation, Covariance as Mf32Covariance, Mf32, PackedCovariance,
     ScatteringRadiusUncertainty,
 };
-use endf::mf::mf4::{AngleAtEnergy, AngleDistribution};
-use endf::mf::mf5::EnergyDistribution;
-use endf::mf::mf6::Distribution as Mf6Distribution;
 use endf::univariate::Univariate;
 use endf::AngleEnergy;
 use endf::{materials_from_str, Material, Section, Tabulated1D, Tabulated2D};
@@ -400,77 +397,6 @@ fn dump_mf2_parameters(d: &mut Dump, rp: &str, p: &ResonanceParameters) {
     }
 }
 
-fn dump_mf6_distribution(d: &mut Dump, dp: &str, dist: &Mf6Distribution) {
-    match dist {
-        Mf6Distribution::None => {}
-        Mf6Distribution::ContinuumEnergyAngle(c) => {
-            d.int(format!("{dp}/LANG"), c.lang);
-            d.int(format!("{dp}/LEP"), c.lep);
-            d.int(format!("{dp}/NR"), c.nr);
-            d.int(format!("{dp}/NE"), c.ne);
-            d.tab2(&format!("{dp}/E_int"), &c.e_int);
-            d.floats(format!("{dp}/E"), c.energy.clone());
-            for (j, s) in c.distribution.iter().enumerate() {
-                let sp = format!("{dp}/distribution/{j}");
-                d.int(format!("{sp}/ND"), s.nd);
-                d.int(format!("{sp}/NA"), s.na);
-                d.int(format!("{sp}/NW"), s.nw);
-                d.int(format!("{sp}/NEP"), s.nep);
-                d.floats(format!("{sp}/Eout"), s.e_out.clone());
-                for (r, row) in s.b.iter().enumerate() {
-                    d.floats(format!("{sp}/b/{r}"), row.clone());
-                }
-            }
-        }
-        Mf6Distribution::DiscreteTwoBody(t) => {
-            d.int(format!("{dp}/NR"), t.nr);
-            d.int(format!("{dp}/NE"), t.ne);
-            d.tab2(&format!("{dp}/E_int"), &t.e_int);
-            d.floats(format!("{dp}/E"), t.energy.clone());
-            for (j, s) in t.distribution.iter().enumerate() {
-                let sp = format!("{dp}/distribution/{j}");
-                d.int(format!("{sp}/LANG"), s.lang);
-                d.int(format!("{sp}/NW"), s.nw);
-                d.int(format!("{sp}/NL"), s.nl);
-                d.floats(format!("{sp}/A_l"), s.a_l.clone());
-            }
-        }
-        Mf6Distribution::ChargedParticleElastic(c) => {
-            d.float(format!("{dp}/SPI"), c.spi);
-            d.int(format!("{dp}/LIDP"), c.lidp);
-            d.int(format!("{dp}/NE"), c.ne);
-            d.tab2(&format!("{dp}/E_int"), &c.e_int);
-            for (j, s) in c.distribution.iter().enumerate() {
-                let sp = format!("{dp}/distribution/{j}");
-                d.float(format!("{sp}/E"), s.energy);
-                d.int(format!("{sp}/LTP"), s.ltp);
-                d.int(format!("{sp}/NW"), s.nw);
-                d.int(format!("{sp}/NL"), s.nl);
-                d.floats(format!("{sp}/A"), s.a.clone());
-            }
-        }
-        Mf6Distribution::NBodyPhaseSpace { apsx, npsx } => {
-            d.float(format!("{dp}/APSX"), *apsx);
-            d.int(format!("{dp}/NPSX"), *npsx);
-        }
-        Mf6Distribution::LaboratoryAngleEnergy(l) => {
-            d.int(format!("{dp}/NE"), l.ne);
-            d.tab2(&format!("{dp}/E_int"), &l.e_int);
-            for (j, s) in l.distribution.iter().enumerate() {
-                let sp = format!("{dp}/distribution/{j}");
-                d.float(format!("{sp}/E"), s.energy);
-                d.int(format!("{sp}/NRM"), s.nrm);
-                d.int(format!("{sp}/NMU"), s.nmu);
-                d.tab2(&format!("{sp}/mu_int"), &s.mu_int);
-                for (k, entry) in s.mu.iter().enumerate() {
-                    d.float(format!("{sp}/mu/{k}/mu"), entry.mu);
-                    d.tab1(&format!("{sp}/mu/{k}/f"), &entry.f);
-                }
-            }
-        }
-    }
-}
-
 /// One MF=33 subsection. Shared with MF=40, which reuses the format.
 fn dump_mf33_subsection(d: &mut Dump, sp: &str, sub: &Mf33Subsection) {
     d.float(format!("{sp}/XMF1"), sub.xmf1);
@@ -731,14 +657,6 @@ fn dump_angle_distribution(d: &mut Dump, path: &str, dist: &AngleDistribution) {
     for (i, mu) in dist.mu.iter().enumerate() {
         let p = format!("{path}/mu/{i}");
         match mu {
-            AngleAtEnergy::Legendre(l) => {
-                d.text(format!("{p}/kind"), "legendre");
-                d.floats(format!("{p}/coef"), l.coefficients.clone());
-            }
-            AngleAtEnergy::Tabulated(f) => {
-                d.text(format!("{p}/kind"), "tabulated");
-                d.tab1(&format!("{p}/f"), f);
-            }
             AngleAtEnergy::Tabular(t) => {
                 dump_univariate(d, &p, &Univariate::Tabular(t.clone()));
             }
@@ -746,23 +664,6 @@ fn dump_angle_distribution(d: &mut Dump, path: &str, dist: &AngleDistribution) {
                 dump_univariate(d, &p, &Univariate::Uniform(u.clone()));
             }
         }
-    }
-}
-
-fn dump_reactions(d: &mut Dump, path: &str, material: &Material) {
-    let mts: Vec<i32> = material
-        .section_data
-        .keys()
-        .filter(|&&(mf, _)| mf == 3)
-        .map(|&(_, mt)| mt)
-        .collect();
-    d.ints(
-        format!("{path}/mts"),
-        mts.iter().map(|&mt| mt as i64).collect(),
-    );
-    for mt in mts {
-        let rx = endf::Reaction::from_endf(mt, material).unwrap();
-        dump_reaction(d, &format!("{path}/{mt}"), &rx);
     }
 }
 
@@ -890,19 +791,6 @@ fn dump_univariate(d: &mut Dump, p: &str, u: &Univariate) {
 
 fn dump_energy_distribution(d: &mut Dump, p: &str, dist: &EnergyDistribution) {
     match dist {
-        EnergyDistribution::ArbitraryTabulated { energy, g, .. } => {
-            d.text(format!("{p}/kind"), "arbitrary-tabulated");
-            d.floats(format!("{p}/E"), energy.clone());
-            for (j, t) in g.iter().enumerate() {
-                d.tab1(&format!("{p}/g/{j}"), t);
-            }
-        }
-        EnergyDistribution::GeneralEvaporation { u, theta, g } => {
-            d.text(format!("{p}/kind"), "general-evaporation");
-            d.float(format!("{p}/U"), *u);
-            d.tab1(&format!("{p}/theta"), theta);
-            d.tab1(&format!("{p}/g"), g);
-        }
         EnergyDistribution::MaxwellEnergy { u, theta } => {
             d.text(format!("{p}/kind"), "maxwell");
             d.float(format!("{p}/U"), *u);
@@ -918,12 +806,6 @@ fn dump_energy_distribution(d: &mut Dump, p: &str, dist: &EnergyDistribution) {
             d.float(format!("{p}/U"), *u);
             d.tab1(&format!("{p}/a"), a);
             d.tab1(&format!("{p}/b"), b);
-        }
-        EnergyDistribution::MadlandNix { efl, efh, t_m } => {
-            d.text(format!("{p}/kind"), "madland-nix");
-            d.float(format!("{p}/EFL"), *efl);
-            d.float(format!("{p}/EFH"), *efh);
-            d.tab1(&format!("{p}/T_M"), t_m);
         }
         EnergyDistribution::LevelInelastic {
             threshold,
@@ -1275,32 +1157,6 @@ fn dump_decay_section(d: &mut Dump, path: &str, decay: &endf::Decay) {
     d.text(format!("{path}/radiations"), &radiations.join(","));
 }
 
-fn dump_incident_neutron_endf(d: &mut Dump, path: &str, material: &Material) {
-    if material.mf1_mt451().is_none() {
-        return;
-    }
-    let n = endf::IncidentNeutron::from_endf(material).unwrap();
-    d.text(format!("{path}/name"), &n.name());
-    d.int(format!("{path}/atomic_number"), n.atomic_number as i64);
-    d.int(format!("{path}/mass_number"), n.mass_number as i64);
-    d.int(format!("{path}/metastable"), n.metastable as i64);
-    d.text(format!("{path}/atomic_symbol"), n.atomic_symbol());
-    let mts: Vec<i32> = n.reactions.keys().copied().collect();
-    d.ints(
-        format!("{path}/mts"),
-        mts.iter().map(|&m| m as i64).collect(),
-    );
-    for mt in &mts {
-        d.ints(
-            format!("{path}/components/{mt}"),
-            n.reaction_components(*mt)
-                .iter()
-                .map(|&m| m as i64)
-                .collect(),
-        );
-    }
-}
-
 fn dump_ace_reactions(d: &mut Dump, path: &str, t: &ace::Table) {
     // MTR (JXS(3)) lists the reactions; without it there are none to read.
     if t.data_type().ok() != Some(ace::TableType::NeutronContinuous) || t.jxs[3] <= 0 {
@@ -1584,25 +1440,6 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             dump_nu(d, path, &s.nu);
         }
 
-        Section::Mf1Mt455(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/LDG"), s.ldg);
-            d.int(format!("{path}/LNU"), s.lnu);
-            if s.ldg == 0 {
-                d.floats(format!("{path}/lambda"), s.lambda.clone());
-            }
-            if let Some(e_int) = &s.e_int {
-                d.tab2(&format!("{path}/E_int"), e_int);
-            }
-            for (i, c) in s.constants.iter().enumerate() {
-                d.float(format!("{path}/constants/{i}/E"), c.energy);
-                d.floats(format!("{path}/constants/{i}/lambda"), c.lambda.clone());
-                d.floats(format!("{path}/constants/{i}/alpha"), c.alpha.clone());
-            }
-            dump_nu(d, path, &s.nu);
-        }
-
         Section::Mf1Mt458(s) => {
             d.float(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
@@ -1622,22 +1459,6 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
                         d.tab1(&format!("{path}/{name}/EIFC"), eifc);
                     }
                 }
-            }
-        }
-
-        Section::Mf1Mt460(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/LO"), s.lo);
-            if s.lo == 1 {
-                d.int(format!("{path}/NG"), s.ng);
-                d.floats(format!("{path}/E"), s.energy.clone());
-            }
-            for (i, t) in s.time.iter().enumerate() {
-                d.tab1(&format!("{path}/T/{i}"), t);
-            }
-            if s.lo == 2 {
-                d.floats(format!("{path}/lambda"), s.lambda.clone());
             }
         }
 
@@ -1673,89 +1494,10 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             d.tab1(&format!("{path}/sigma"), &s.sigma);
         }
 
-        Section::Mf4(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/LTT"), s.ltt);
-            d.int(format!("{path}/LI"), s.li);
-            d.int(format!("{path}/LCT"), s.lct);
-            if let Some(l) = &s.legendre {
-                let sp = format!("{path}/legendre");
-                d.tab2(&format!("{sp}/E_int"), &l.e_int);
-                d.float(format!("{sp}/T"), l.t);
-                d.int(format!("{sp}/LT"), l.lt);
-                d.floats(format!("{sp}/E"), l.energy.clone());
-                for (i, a) in l.a_l.iter().enumerate() {
-                    d.floats(format!("{sp}/a_l/{i}"), a.clone());
-                }
-            }
-            if let Some(t) = &s.tabulated {
-                let sp = format!("{path}/tabulated");
-                d.tab2(&format!("{sp}/E_int"), &t.e_int);
-                d.float(format!("{sp}/T"), t.t);
-                d.int(format!("{sp}/LT"), t.lt);
-                d.floats(format!("{sp}/E"), t.energy.clone());
-                for (i, mu) in t.mu.iter().enumerate() {
-                    d.tab1(&format!("{sp}/mu/{i}"), mu);
-                }
-            }
-
-            // The interpreted form, which is what a consumer actually uses.
-            let dist = AngleDistribution::from_mf4(s);
-            dump_angle_distribution(d, &format!("{path}/angle"), &dist);
-        }
-
-        Section::Mf5(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/NK"), s.nk);
-            for (i, sub) in s.subsections.iter().enumerate() {
-                let sp = format!("{path}/subsections/{i}");
-                d.int(format!("{sp}/LF"), sub.lf);
-                d.tab1(&format!("{sp}/p"), &sub.p);
-                let dp = format!("{sp}/distribution");
-                match &sub.distribution {
-                    EnergyDistribution::ArbitraryTabulated { e_int, energy, g } => {
-                        d.tab2(&format!("{dp}/E_int"), e_int);
-                        d.floats(format!("{dp}/E"), energy.clone());
-                        for (j, t) in g.iter().enumerate() {
-                            d.tab1(&format!("{dp}/g/{j}"), t);
-                        }
-                    }
-                    EnergyDistribution::GeneralEvaporation { u, theta, g } => {
-                        d.float(format!("{dp}/U"), *u);
-                        d.tab1(&format!("{dp}/theta"), theta);
-                        d.tab1(&format!("{dp}/g"), g);
-                    }
-                    EnergyDistribution::MaxwellEnergy { u, theta }
-                    | EnergyDistribution::Evaporation { u, theta } => {
-                        d.float(format!("{dp}/U"), *u);
-                        d.tab1(&format!("{dp}/theta"), theta);
-                    }
-                    EnergyDistribution::WattEnergy { u, a, b } => {
-                        d.float(format!("{dp}/U"), *u);
-                        d.tab1(&format!("{dp}/a"), a);
-                        d.tab1(&format!("{dp}/b"), b);
-                    }
-                    EnergyDistribution::MadlandNix { efl, efh, t_m } => {
-                        d.float(format!("{dp}/EFL"), *efl);
-                        d.float(format!("{dp}/EFH"), *efh);
-                        d.tab1(&format!("{dp}/T_M"), t_m);
-                    }
-                    // The remaining three have no ENDF law and can only come
-                    // from an ACE table, where `dump_energy_distribution`
-                    // handles them.
-                    other => unreachable!("{dp}: {other:?} is not an ENDF law"),
-                }
-            }
-        }
-
         Section::Mf6(s) => {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/JP"), s.jp);
             d.int(format!("{path}/LCT"), s.lct);
-            d.int(format!("{path}/NK"), s.nk);
             for (i, p) in s.products.iter().enumerate() {
                 let pp = format!("{path}/products/{i}");
                 d.int(format!("{pp}/ZAP"), p.zap);
@@ -1763,7 +1505,12 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
                 d.int(format!("{pp}/LIP"), p.lip);
                 d.int(format!("{pp}/LAW"), p.law);
                 d.tab1(&format!("{pp}/y_i"), &p.yield_);
-                dump_mf6_distribution(d, &format!("{pp}/distribution"), &p.distribution);
+                for (j, a) in p.two_body.iter().enumerate() {
+                    let ap = format!("{pp}/two_body/{j}");
+                    d.float(format!("{ap}/E"), a.energy);
+                    d.int(format!("{ap}/LANG"), a.lang);
+                    d.floats(format!("{ap}/values"), a.values.clone());
+                }
             }
         }
 
@@ -1982,140 +1729,12 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             }
         }
 
-        Section::Mf12(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/LO"), s.lo);
-            d.int(format!("{path}/NK"), s.nk);
-            if let Some(y) = &s.total_yield {
-                d.tab1(&format!("{path}/Y"), y);
-            }
-            for (i, k) in s.multiplicities.iter().enumerate() {
-                let kp = format!("{path}/multiplicities/{i}");
-                d.float(format!("{kp}/Eg"), k.eg);
-                d.float(format!("{kp}/ES"), k.es);
-                d.int(format!("{kp}/LP"), k.lp);
-                d.int(format!("{kp}/LF"), k.lf);
-                d.tab1(&format!("{kp}/y"), &k.y);
-            }
-            if let Some(lg) = s.lg {
-                d.int(format!("{path}/LG"), lg);
-                d.float(format!("{path}/ES_NS"), s.es_ns);
-                d.int(format!("{path}/LP"), s.lp);
-                d.int(format!("{path}/NT"), s.nt);
-                for (i, t) in s.transitions.iter().enumerate() {
-                    let tp = format!("{path}/transitions/{i}");
-                    d.float(format!("{tp}/ES"), t.es);
-                    d.float(format!("{tp}/TP"), t.tp);
-                    if let Some(gp) = t.gp {
-                        d.float(format!("{tp}/GP"), gp);
-                    }
-                }
-            }
-        }
-
-        Section::Mf13(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/NK"), s.nk);
-            if let Some(t) = &s.sigma_total {
-                d.tab1(&format!("{path}/sigma_total"), t);
-            }
-            for (i, p) in s.photons.iter().enumerate() {
-                let pp = format!("{path}/photons/{i}");
-                d.float(format!("{pp}/EG"), p.eg);
-                d.float(format!("{pp}/ES"), p.es);
-                d.int(format!("{pp}/LP"), p.lp);
-                d.int(format!("{pp}/LF"), p.lf);
-                d.tab1(&format!("{pp}/sigma"), &p.sigma);
-            }
-        }
-
-        Section::Mf14(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/LI"), s.li);
-            d.int(format!("{path}/NK"), s.nk);
-            if let (Some(ltt), Some(ni)) = (s.ltt, s.ni) {
-                d.int(format!("{path}/LTT"), ltt);
-                d.int(format!("{path}/NI"), ni);
-            }
-            for (i, sub) in s.subsections.iter().enumerate() {
-                let sp = format!("{path}/subsections/{i}");
-                d.float(format!("{sp}/EG"), sub.eg);
-                d.float(format!("{sp}/ES"), sub.es);
-                if let Some(e_int) = &sub.e_int {
-                    d.tab2(&format!("{sp}/E_int"), e_int);
-                    d.int(format!("{sp}/NE"), sub.ne);
-                    d.floats(format!("{sp}/E"), sub.energy.clone());
-                }
-                if !sub.nl.is_empty() {
-                    d.floats(format!("{sp}/NL"), sub.nl.clone());
-                }
-                for (j, a) in sub.a_lk.iter().enumerate() {
-                    d.floats(format!("{sp}/a_lk/{j}"), a.clone());
-                }
-                for (j, p) in sub.p_k.iter().enumerate() {
-                    d.tab1(&format!("{sp}/p_k/{j}"), p);
-                }
-            }
-        }
-
-        Section::Mf15(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/NC"), s.nc);
-            for (i, sub) in s.subsections.iter().enumerate() {
-                let sp = format!("{path}/subsections/{i}");
-                d.int(format!("{sp}/LF"), sub.lf);
-                d.tab1(&format!("{sp}/p"), &sub.p);
-                d.tab2(&format!("{sp}/E_int"), &sub.e_int);
-                d.int(format!("{sp}/NE"), sub.ne);
-                d.floats(format!("{sp}/E"), sub.energy.clone());
-                for (j, g) in sub.g.iter().enumerate() {
-                    d.tab1(&format!("{sp}/g/{j}"), g);
-                }
-            }
-        }
-
         Section::Mf23(s) => {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
             d.float(format!("{path}/EPE"), s.epe);
             d.float(format!("{path}/EFL"), s.efl);
             d.tab1(&format!("{path}/sigma"), &s.sigma);
-        }
-
-        Section::Mf26(s) => {
-            d.int(format!("{path}/ZA"), s.za);
-            d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/NK"), s.nk);
-            for (i, p) in s.products.iter().enumerate() {
-                let pp = format!("{path}/products/{i}");
-                d.int(format!("{pp}/ZAP"), p.zap);
-                d.float(format!("{pp}/AWI"), p.awi);
-                d.int(format!("{pp}/LAW"), p.law);
-                d.tab1(&format!("{pp}/y"), &p.yield_);
-                let dp = format!("{pp}/distribution");
-                match &p.distribution {
-                    ElectroAtomicDistribution::None => {}
-                    ElectroAtomicDistribution::EnergyTransfer(t) => d.tab1(&format!("{dp}/ET"), t),
-                    ElectroAtomicDistribution::ContinuumEnergyAngle(c) => {
-                        dump_mf6_distribution(
-                            d,
-                            &dp,
-                            &Mf6Distribution::ContinuumEnergyAngle((**c).clone()),
-                        );
-                    }
-                    ElectroAtomicDistribution::DiscreteTwoBody(t) => {
-                        dump_mf6_distribution(
-                            d,
-                            &dp,
-                            &Mf6Distribution::DiscreteTwoBody((**t).clone()),
-                        );
-                    }
-                }
-            }
         }
 
         Section::Mf27(s) => {
@@ -2590,8 +2209,6 @@ fn build(header: &Golden) -> Golden {
             dump_section(&mut d, &format!("{m}/{mf}/{mt}"), section);
         }
         dump_radionuclide_production(&mut d, &format!("{m}/production"), material);
-        dump_reactions(&mut d, &format!("{m}/reaction"), material);
-        dump_incident_neutron_endf(&mut d, &format!("{m}/nuclide"), material);
         dump_decay(&mut d, &format!("{m}/decay"), material);
         dump_incident_photon(&mut d, &format!("{m}/photon"), material);
     }
@@ -2848,9 +2465,7 @@ fn unported_files_keep_their_text() {
 const UNCOVERED_BY_ANY_FIXTURE: [i32; 0] = [];
 
 /// The MF files that have a Rust parser at all.
-const PORTED: [i32; 24] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 23, 26, 27, 28, 31, 32, 33, 34, 35, 40,
-];
+const READ: [i32; 17] = [1, 2, 3, 6, 7, 8, 9, 10, 23, 27, 28, 31, 32, 33, 34, 35, 40];
 
 #[test]
 fn the_uncovered_parser_list_is_accurate() {
@@ -2866,7 +2481,7 @@ fn the_uncovered_parser_list_is_accurate() {
         }
     }
 
-    let uncovered: BTreeSet<i32> = PORTED
+    let uncovered: BTreeSet<i32> = READ
         .iter()
         .copied()
         .filter(|mf| !seen.contains(mf))
@@ -2882,21 +2497,14 @@ fn the_uncovered_parser_list_is_accurate() {
 
 /// Every distribution shape the object dumpers can write.
 ///
-/// Three ENDF laws are missing on purpose. LF=1, LF=5 and LF=12 reach the
-/// golden files through the MF=5 section dump, which writes no `kind` line,
-/// so this scan cannot see them. Their fixture coverage is tracked in `golden/README.md` instead.
-///
-/// ACE law 5 is missing for a different reason: the reader refuses the general
-/// evaporation spectrum from ACE by name, so there is nothing to dump.
-const DISTRIBUTION_SHAPES: [&str; 16] = [
+/// ACE law 5 is missing on purpose: the reader refuses the general evaporation
+/// spectrum by name, so there is nothing to dump.
+const DISTRIBUTION_SHAPES: [&str; 14] = [
     // Univariate shapes.
     "discrete",
     "tabular",
     "uniform",
     "mixture",
-    // Angular distribution shapes, from ENDF.
-    "legendre",
-    "tabulated",
     // Energy distribution laws an ACE table can carry.
     "maxwell",
     "evaporation",
@@ -2952,12 +2560,20 @@ fn every_distribution_shape_has_a_fixture() {
     );
 }
 
-/// Every fixture is now fully parsed. This guards the claim: if a fixture is
-/// added that contains a file with no Rust parser, it says so by name rather
-/// than the coverage quietly slipping.
+/// The sections of the fixtures that nothing reads: the distributions a
+/// transport code takes from ACE tables, the delayed neutrons and photons of
+/// MF=1, and the secondary particles of electrons.
+fn not_read(mf: i32, mt: i32) -> bool {
+    matches!(mf, 4 | 5 | 12..=15 | 26) || (mf == 1 && matches!(mt, 455 | 460))
+}
+
+/// Every other section of every fixture has a parser. If a fixture is added
+/// that contains one without, this says so by name rather than the coverage
+/// quietly slipping.
 #[test]
 fn every_fixture_section_has_a_parser() {
-    let mut missing: BTreeSet<(String, i32, i32)> = BTreeSet::new();
+    let mut unparsed: BTreeSet<(String, i32, i32)> = BTreeSet::new();
+    let mut parsed: BTreeSet<(i32, i32)> = BTreeSet::new();
     for entry in std::fs::read_dir(fixture_dir()).unwrap() {
         let path = entry.unwrap().path();
         if !has_kind(&path, "endf") {
@@ -2967,14 +2583,25 @@ fn every_fixture_section_has_a_parser() {
         let text = read_text(&path);
         for m in materials_from_str(&text).unwrap() {
             for (&(mf, mt), section) in &m.section_data {
-                if matches!(section, Section::Unparsed { .. }) {
-                    missing.insert((name.clone(), mf, mt));
+                match section {
+                    Section::Unparsed { .. } if !not_read(mf, mt) => {
+                        unparsed.insert((name.clone(), mf, mt));
+                    }
+                    Section::Unparsed { .. } => {}
+                    _ if not_read(mf, mt) => {
+                        parsed.insert((mf, mt));
+                    }
+                    _ => {}
                 }
             }
         }
     }
     assert!(
-        missing.is_empty(),
-        "fixtures contain files with no Rust parser: {missing:?}"
+        unparsed.is_empty(),
+        "fixtures contain files with no Rust parser: {unparsed:?}"
+    );
+    assert!(
+        parsed.is_empty(),
+        "these have a parser now, so take them out of `not_read`: {parsed:?}"
     );
 }

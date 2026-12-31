@@ -6,12 +6,12 @@
 //! `IncidentNeutron` value the writer saw and compare against it rather than
 //! against a second parse of the same bytes.
 //!
-//! Two routes are exercised, because they reach different branches. The ACE
-//! route (`Li6.ace.xz`) carries one temperature, a real 721 point grid and
-//! twelve threshold reactions. The ENDF route
-//! (`n-003_Li_006_trimmed.endf.xz` through `IncidentNeutron::from_endf`) sets
-//! no `k_ts`, no `atomic_weight_ratio` and no nuclide grid, and keys every
-//! cross section at `"0K"`. The unresolved resonance tables come from
+//! Two inputs are exercised, because they reach different branches. The ACE
+//! table (`Li6.ace.xz`) carries one temperature, a real 721 point grid and
+//! twelve threshold reactions. The unprocessed cross sections
+//! (`n-003_Li_006_trimmed.endf.xz` through `unprocessed_nuclide`) come with no
+//! `k_ts`, no `atomic_weight_ratio` and no nuclide grid, and every one is keyed
+//! `"0K"`. The unresolved resonance tables come from
 //! `synthetic-urr.ace.xz`, the only vendored input that reaches
 //! `write_urr`'s write branch at all.
 //!
@@ -26,8 +26,8 @@
 //!   (the writer lays a reaction out one row per (MT, temperature));
 //! * the single one that carries unresolved resonance tables carries a single
 //!   row whose scalar columns are all equal to each other or to a constant;
-//! * Li6 carries its OWN MT 1 and MT 101, and the ENDF route synthesizes
-//!   nothing at all, so no vendored route writes a synthesized MT 1 or MT 101
+//! * Li6 carries its OWN MT 1 and MT 101, and the unprocessed cross sections
+//!   synthesize nothing at all, so neither writes a synthesized MT 1 or MT 101
 //!   with a number in it;
 //! * no vendored reaction has more than one cross section at a temperature
 //!   outside `temperatures()`, so the extras phase has no order to get wrong.
@@ -316,23 +316,20 @@ fn nuclide_columns_are_the_parsed_tables_own_numbers() {
     assert_eq!(grids[0][720], 2e8);
 }
 
-/// A failure means the ENDF branch of `write_nuclide` started inventing a
-/// temperature or an energy grid the evaluation does not carry. It is the only
-/// hermetic case that reaches the `atomic_weight_ratio` fallback, because
-/// `IncidentNeutron::from_endf` never sets `k_ts`, never sets
-/// `atomic_weight_ratio` and leaves `data.energy` empty
-/// (crates/endf/src/incident_neutron.rs:41-43, :106-119).
+/// A failure means `write_nuclide` started inventing a temperature or an
+/// energy grid the nuclide does not carry. It is the only case that reaches the
+/// `atomic_weight_ratio` fallback.
 ///
-/// It does not separate temperatures from energy_temperatures: on this route BOTH lists are empty, so swapping the two
-/// `string_list` arguments at nuclide.rs:65 and :67 leaves every assertion
-/// here true. That separation is done by
+/// It does not separate temperatures from energy_temperatures: BOTH lists are
+/// empty here, so swapping the two `string_list` arguments of the writer leaves
+/// every assertion true. That separation is done by
 /// `constructed_two_temperature_nuclide_separates_the_two_temperature_columns`.
 /// What the emptiness assertions below do carry is the other direction: a
-/// writer that invented a temperature, a kT or a grid on this route fails
+/// writer that invented a temperature, a kT or a grid here fails
 /// them, and empty against null is a real difference in the written file.
 #[test]
-fn the_endf_route_writes_no_temperature_and_no_grid_it_was_not_given() {
-    let data = endf_nuclide(LI6_ENDF);
+fn unprocessed_data_is_written_with_no_temperature_and_no_grid() {
+    let data = unprocessed_nuclide(LI6_ENDF);
     let dir = scratch();
     yamc_convert::nuclide::write_nuclide(&data, dir.path()).expect("nuclide.arrow is written");
     let batch = section(dir.path(), "nuclide.arrow");
@@ -342,10 +339,7 @@ fn the_endf_route_writes_no_temperature_and_no_grid_it_was_not_given() {
     assert_eq!(i32_at(&batch, "Z", 0), 3);
     assert_eq!(i32_at(&batch, "A", 0), 6);
 
-    // Pinning the fallback at nuclide.rs:64, so a later change that starts
-    // writing a real AWR on this route is a deliberate edit rather than a
-    // surprise. `from_endf` leaves the field None even though the evaluation's
-    // MF=1 MT=451 does carry AWR = 5.961817.
+    // Pinning the writer's fallback for a nuclide with no weight ratio.
     assert_eq!(data.atomic_weight_ratio, None);
     assert_eq!(f64_at(&batch, "atomic_weight_ratio", 0), 0.0);
 
@@ -358,7 +352,7 @@ fn the_endf_route_writes_no_temperature_and_no_grid_it_was_not_given() {
     assert!(str_list(&batch, "temperatures", 0).is_empty());
     assert!(f64_list(&batch, "kTs", 0).is_empty());
 
-    // And no energy.arrow at all. This route carries no processed temperature,
+    // And no energy.arrow at all. The nuclide carries no processed temperature,
     // so there is no union grid to publish; an Arrow file with no record
     // batches would be damage rather than emptiness, so the writer declines to
     // make one. The loader pairs that with the empty `temperatures` above and
@@ -822,9 +816,9 @@ fn the_synthesized_rows_are_the_sum_of_the_rows_beside_them() {
     // while MT 27 is synthesized as the sum of MT 102, and on this fixture the
     // two are bit identical. So this pins the synthesized absorption against a
     // column the evaluation stored itself. It says nothing about a SYNTHESIZED
-    // MT 101, which no VENDORED route in this file reaches: MT 101 is parsed on
-    // the ACE route and empty on the ENDF route. The synthesized row is checked
-    // in
+    // MT 101, which no VENDORED input in this file reaches: MT 101 is parsed
+    // from the ACE table and empty for the unprocessed data. The synthesized
+    // row is checked in
     // `constructed_partials_pin_synthesized_mt_101_and_the_mt_3_term_of_mt_1`,
     // on a hand-built nuclide with two disappearance channels rather than
     // Li6's one. If a future fixture or parser change breaks the bit equality
@@ -842,7 +836,7 @@ fn the_synthesized_rows_are_the_sum_of_the_rows_beside_them() {
 /// `constructed_extra_temperatures_follow_the_processed_ones_in_map_order`
 /// adds beside it.
 ///
-/// It also pins what the writer does with the synthesized MTs on this route,
+/// It also pins what the writer does with the synthesized MTs here,
 /// which is to write no row at all. `n_energy` is 0 at every temperature, so
 /// nothing is synthesized, and the row loop skips an MT that no temperature
 /// synthesized rather than writing one whose xs_temperatures, xs_values and
@@ -854,15 +848,15 @@ fn the_synthesized_rows_are_the_sum_of_the_rows_beside_them() {
 /// load as silently empty reactions rather than as an error. The row count is
 /// the assertion that pins this.
 #[test]
-fn the_endf_route_writes_no_synthetic_rows_and_keys_its_cross_sections_at_0k() {
-    let data = endf_nuclide(LI6_ENDF);
+fn unprocessed_data_is_written_with_no_synthetic_rows_and_keyed_at_0k() {
+    let data = unprocessed_nuclide(LI6_ENDF);
     assert!(
         data.energy.is_empty(),
-        "the ENDF route carries no nuclide grid"
+        "unprocessed data carries no nuclide grid"
     );
     assert!(
         data.temperatures().is_empty(),
-        "the ENDF route carries no k_ts"
+        "unprocessed data carries no k_ts"
     );
 
     let dir = scratch();
@@ -893,7 +887,7 @@ fn the_endf_route_writes_no_synthetic_rows_and_keys_its_cross_sections_at_0k() {
         let values = nested_f64_list(&batch, "xs_values", row);
         assert_eq!(values.len(), 1, "MT {mt}");
         assert_f64_slice_eq(&format!("MT {mt} xs_values"), &values[0], &rx.xs["0K"].y);
-        // Both hard-coded on this route at crates/endf/src/reaction.rs:361-362.
+        // As `Reaction::new` sets them.
         assert!(bool_at(&batch, "center_of_mass", row), "MT {mt}");
         assert!(!bool_at(&batch, "redundant", row), "MT {mt}");
     }
@@ -954,7 +948,7 @@ fn two_temperature_nuclide() -> IncidentNeutron {
 /// confuse them.
 ///
 /// No vendored evaluation reaches this: on Li6 ACE both columns hold
-/// `["294K"]` and on the ENDF route both are empty, so swapping the two
+/// `["294K"]` and for unprocessed data both are empty, so swapping the two
 /// `string_list` arguments at nuclide.rs:65 and :67 writes a valid, loadable,
 /// wrong file that every test built from vendored bytes accepts. That is why
 /// the input is built by hand, and it is why nothing below should be read as
@@ -1237,7 +1231,7 @@ fn partial_xs(x: Vec<f64>, y: Vec<f64>, threshold_idx: usize) -> Tabulated1D {
 /// rows of one MT come out in the processed order.
 ///
 /// No vendored evaluation reaches this: every vendored neutron evaluation has
-/// exactly one temperature ("294K" on the ACE route, "0K" on the ENDF route),
+/// exactly one temperature ("294K" in the ACE table, "0K" unprocessed),
 /// so every MT is one row in every other test here and no permutation of rows
 /// exists to be caught. The input is built by hand with two temperatures whose
 /// curves have different lengths, different thresholds and no shared value, so
@@ -1367,7 +1361,7 @@ fn multi_channel_nuclide() -> IncidentNeutron {
 ///
 /// No vendored evaluation reaches either. Li6 ACE carries its own MT 1 and its
 /// own MT 101 in the ESZ block, so both rows are PARSED there and the
-/// synthesized values are computed and thrown away; the ENDF route has no
+/// synthesized values are computed and thrown away; unprocessed data has no
 /// nuclide grid, so it synthesizes nothing and writes those rows empty; and the
 /// only other constructed nuclide in this file has elastic alone, which makes
 /// its MT 3 identically zero and its MT 101 all zeros. Against all three, a
@@ -1595,7 +1589,7 @@ fn constructed_synthesized_rows_are_redundant_so_the_rest_sum_to_the_total() {
 /// is finally visible.
 ///
 /// No vendored evaluation reaches this. `write_reactions`'s extras branch is
-/// reached only on the ENDF route, where `temperatures()` is empty and `rx.xs`
+/// reached only by unprocessed data, where `temperatures()` is empty and `rx.xs`
 /// holds the single key "0K": one extra has no order. Everything else in this
 /// file has one temperature and no extras at all. So a writer that reversed or
 /// re-sorted the extras is green everywhere else, and the input here is built

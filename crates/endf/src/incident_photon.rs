@@ -49,17 +49,6 @@ pub fn photon_reaction_name(mt: i32) -> Option<&'static str> {
     None
 }
 
-/// The MT of a named photon reaction.
-pub fn photon_reaction_mt(name: &str) -> Option<i32> {
-    if let Some(&(mt, _)) = PHOTON_REACTION_NAME_BASE.iter().find(|&&(_, n)| n == name) {
-        return Some(mt);
-    }
-    SUBSHELLS
-        .iter()
-        .position(|&s| s == name && !s.is_empty())
-        .map(|i| 533 + i as i32)
-}
-
 /// One photon interaction channel.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PhotonReaction {
@@ -334,11 +323,6 @@ impl IncidentPhoton {
         self.reactions.get(&mt)
     }
 
-    /// One reaction, by name: `"coherent"`, `"K"`.
-    pub fn get_by_name(&self, name: &str) -> Option<&PhotonReaction> {
-        self.get(photon_reaction_mt(name)?)
-    }
-
     /// Read MF=23 data from a photoatomic or electroatomic evaluation.
     ///
     /// `relaxation` is a separate atomic relaxation evaluation, for libraries
@@ -496,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_photon_reactions_both_ways() {
+    fn names_the_photon_reactions() {
         assert_eq!(photon_reaction_name(502), Some("coherent"));
         assert_eq!(photon_reaction_name(522), Some("photoelectric"));
         // The subshell photoelectric reactions are named for their subshell.
@@ -504,19 +488,6 @@ mod tests {
         assert_eq!(photon_reaction_name(535), Some("L1"));
         assert_eq!(photon_reaction_name(572), Some("Q3"));
         assert_eq!(photon_reaction_name(1), None);
-
-        assert_eq!(photon_reaction_mt("coherent"), Some(502));
-        assert_eq!(photon_reaction_mt("K"), Some(534));
-        assert_eq!(photon_reaction_mt("Q3"), Some(572));
-        assert_eq!(photon_reaction_mt("nonsense"), None);
-        // The empty string is the unused zeroth entry, not a subshell.
-        assert_eq!(photon_reaction_mt(""), None);
-
-        for mt in 501..600 {
-            if let Some(name) = photon_reaction_name(mt) {
-                assert_eq!(photon_reaction_mt(name), Some(mt), "{name} came back wrong");
-            }
-        }
     }
 
     #[test]
@@ -570,8 +541,8 @@ mod tests {
 
         // The K-shell photoelectric reaction carries its binding energy and
         // fluorescence yield; the total does not.
-        let k = d.get_by_name("K").unwrap();
-        assert_eq!(k.mt, 534);
+        let k = d.get(534).unwrap();
+        assert_eq!(k.name(), Some("K"));
         assert_eq!(k.subshell_binding_energy, Some(13.6));
         assert!(k.fluorescence_yield.is_some());
         assert!(d.get(501).unwrap().subshell_binding_energy.is_none());

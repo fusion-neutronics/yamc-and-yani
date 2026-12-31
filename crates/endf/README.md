@@ -9,27 +9,24 @@ built on top, which is then free to depend on whatever it needs without that
 cost reaching everyone who just wants to read a file.
 
 ```rust
-use endf::{IncidentNeutron, Material};
+use endf::Material;
 
 let material = Material::from_file("n-095_Am_244.endf")?;
 
 // The whole file, section by section, keyed by (MF, MT).
 let capture = material.mf3(102).expect("a capture cross section");
 println!("{} barns at 0.0253 eV", capture.sigma.eval(0.0253));
-
-// Or the high-level view of an incident-neutron evaluation.
-let nuclide = IncidentNeutron::from_endf(&material)?;
-println!("{} has {} reactions", nuclide.name(), nuclide.reactions.len());
 # Ok::<(), endf::Error>(())
 ```
 
-ACE tables are read the same way, and produce the same types:
+An ACE table gives a nuclide with its reactions and their products:
 
 ```rust
 use endf::{get_tables, IncidentNeutron, MetastableScheme};
 
 let tables = get_tables("Li6.ace")?;
 let nuclide = IncidentNeutron::from_ace(&tables[0], MetastableScheme::default())?;
+println!("{} has {} reactions", nuclide.name(), nuclide.reactions.len());
 # Ok::<(), endf::Error>(())
 ```
 
@@ -49,12 +46,13 @@ for header in endf::get_headers("IRDFF-II.endf")? {
 
 | | |
 |---|---|
-| ENDF files | MF 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 23, 26, 27, 28, 32, 33, 34, 40 |
+| ENDF files | MF 1, 2, 3, 6 (yields, and distributions with LAW=2), 7, 8, 9, 10, 23, 27, 28, 31, 32, 33, 34, 35, 40 |
 | ACE | Type 1 tables: the ESZ, AND, DLW, MTR, LSIG/SIG, TYR and URR blocks |
 | Derived | reactions, products and their distributions, incident neutron and photon data, decay data, fission product yields, radionuclide production, depletion chains |
 
-Each file is read in every representation it defines, not only the ones common
-evaluations happen to use.
+The angle and energy distributions of MF 4, 5, 6 and 12 to 15 are not read:
+transport takes them from ACE tables, which hold them processed. Their text is
+kept in `Material::section_text`.
 
 ## Correctness
 

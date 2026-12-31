@@ -178,7 +178,7 @@ fn a_zero_izap_is_named_by_mf8() {
 /// level 2, so the MF=9 yield for level 1 has IZAP = 0 and nothing in MF=8 to
 /// name it. The file then does not say which nuclide the level is, and the
 /// state is reported and left out rather than given a product: no branching
-/// row, and no reaction product named from a zero ZA.
+/// row.
 #[test]
 fn a_zero_izap_mf8_does_not_name_is_skipped_with_its_reason() {
     let tape = unxz_text(local_fixture!("n-013_Al_027_fendl-3.2d_trimmed.endf.xz"));
@@ -220,13 +220,5 @@ fn a_zero_izap_mf8_does_not_name_is_skipped_with_its_reason() {
             "Al27 MT107 level 1: no product named: IZAP = 0 in MF=9/10, and MF=8 has no \
           single subsection for the level naming one (none, several, or ZAP = 0)"
         ]
-    );
-
-    let reaction = endf::Reaction::from_endf(107, &al27).expect("the reaction reads");
-    let names: Vec<&str> = reaction.products.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(
-        names,
-        ["Na24"],
-        "only the resolved ground state is a product"
     );
 }

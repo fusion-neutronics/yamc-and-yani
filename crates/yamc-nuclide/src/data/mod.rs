@@ -349,10 +349,6 @@ pub static REACTION_MT: Lazy<HashMap<&'static str, i32>> = Lazy::new(|| {
     // whole alias set, and `tests/data_tests.rs` holds it to exactly that: an
     // MT with two names has no single inverse, so every addition here has to
     // be a deliberate one.
-    //
-    // `endf::reaction_mt` accepts four more (`total`, `elastic`, `absorption`,
-    // `capture`) and this does not, because widening the set of names a tally
-    // accepts is a separate decision from removing a duplicated table.
     map.insert("nonelastic", 3);
     map.insert("fission", 18);
 

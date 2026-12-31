@@ -1,310 +1,124 @@
-//! MF=6, energy-angle distributions of reaction products.
+//! MF=6: the products of a reaction, how many of each it makes, and their
+//! distributions in energy and angle.
 //!
-//! These are the four distribution shapes a transport code has to sample, and
-//! the ones an Arrow projection of this data carries columns for.
+//! Written from ENDF-102 (the ENDF-6 formats manual), chapter 6. Every product
+//! opens with a TAB1 record of its yield, and the records of its distribution
+//! follow in the layout of its LAW. The transport data takes its distributions
+//! from ACE tables, so only LAW=2 is kept here (see
+//! `yamc-convert/src/two_body_photon.rs`), and the other laws' records are
+//! read past.
 
-use crate::error::Result;
-use crate::function::{Tabulated1D, Tabulated2D};
+use crate::error::{Error, Result};
+use crate::function::Tabulated1D;
 use crate::records::Reader;
 
-/// MF=6: the products of one reaction and their distributions.
+/// The products of one reaction.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf6 {
     pub za: i64,
     pub awr: f64,
-    /// Particle-production flag.
-    pub jp: i64,
-    /// 1 laboratory frame, 2 centre-of-mass.
+    /// Which frame the distributions are in: 1 laboratory, 2 centre of mass,
+    /// 3 centre of mass for the products up to A=4 and laboratory for the
+    /// heavier ones, 4 centre of mass for the first products of a break-up and
+    /// laboratory for what they break up into.
     pub lct: i64,
-    pub nk: i64,
     pub products: Vec<Product>,
 }
 
-/// One product, its yield, and its distribution.
+/// One product.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Product {
-    /// ZA of the product, 1000*Z + A. 0 is a photon, 1 a neutron.
+    /// 1000 Z + A of the product: 0 a photon, 1 a neutron.
     pub zap: i64,
+    /// The product's mass in neutron masses, or the energy in eV of a primary
+    /// photon.
     pub awp: f64,
-    /// Product modifier flag.
+    /// Which isomeric state a nuclide is left in, 0 for the ground state. For a
+    /// light particle it only tells two products of the same ZAP apart.
     pub lip: i64,
-    /// Which distribution law the product uses.
+    /// Which law gives its distribution.
     pub law: i64,
-    /// Multiplicity as a function of incident energy.
+    /// How many the reaction makes, against the incident energy.
     pub yield_: Tabulated1D,
-    pub distribution: Distribution,
+    /// The angular distribution of a LAW=2 product, one per incident energy.
+    pub two_body: Vec<TwoBodyAngle>,
 }
 
-/// The distribution of a product, in whichever law it uses.
+/// The angular distribution of a two-body product (LAW=2) at one incident
+/// energy.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Distribution {
-    /// LAW<0 (given elsewhere), LAW=0 (none), LAW=3 (isotropic discrete) and
-    /// LAW=4 (discrete two-body recoil) carry no data of their own.
-    None,
-    /// LAW=1.
-    ContinuumEnergyAngle(ContinuumEnergyAngle),
-    /// LAW=2.
-    DiscreteTwoBody(DiscreteTwoBody),
-    /// LAW=5.
-    ChargedParticleElastic(ChargedParticleElastic),
-    /// LAW=6.
-    NBodyPhaseSpace { apsx: f64, npsx: i64 },
-    /// LAW=7.
-    LaboratoryAngleEnergy(LaboratoryAngleEnergy),
-}
-
-/// LAW=1: continuum energy-angle distribution.
-///
-/// `lang` selects the angular representation: 1 Legendre, 2 Kalbach-Mann,
-/// 11 to 15 tabulated with the given interpolation.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ContinuumEnergyAngle {
-    pub lang: i64,
-    /// Interpolation scheme for secondary energy.
-    pub lep: i64,
-    pub nr: i64,
-    pub ne: i64,
-    pub e_int: Tabulated2D,
-    /// Incident energies.
-    pub energy: Vec<f64>,
-    pub distribution: Vec<ContinuumSubsection>,
-}
-
-/// The outgoing distribution at one incident energy.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ContinuumSubsection {
-    /// Number of discrete outgoing energies leading the list.
-    pub nd: i64,
-    /// Number of angular parameters per outgoing energy.
-    pub na: i64,
-    pub nw: i64,
-    /// Number of outgoing energies.
-    pub nep: i64,
-    /// Outgoing energies.
-    pub e_out: Vec<f64>,
-    /// The angular parameters at each outgoing energy: `nep` rows of `na + 1`.
-    /// The first column is the probability; the rest depend on `lang`.
-    pub b: Vec<Vec<f64>>,
-}
-
-/// LAW=2: discrete two-body scattering.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DiscreteTwoBody {
-    pub nr: i64,
-    pub ne: i64,
-    pub e_int: Tabulated2D,
-    pub energy: Vec<f64>,
-    pub distribution: Vec<DiscreteTwoBodySubsection>,
-}
-
-/// The angular distribution at one incident energy.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DiscreteTwoBodySubsection {
-    /// 0 Legendre coefficients, 12 or 14 tabulated.
-    pub lang: i64,
-    pub nw: i64,
-    pub nl: i64,
-    pub a_l: Vec<f64>,
-}
-
-/// LAW=5: charged-particle elastic scattering.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ChargedParticleElastic {
-    pub spi: f64,
-    /// Identical-particle flag.
-    pub lidp: i64,
-    pub ne: i64,
-    pub e_int: Tabulated2D,
-    pub distribution: Vec<ChargedParticleSubsection>,
-}
-
-/// The distribution at one incident energy.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ChargedParticleSubsection {
+pub struct TwoBodyAngle {
+    /// The incident energy in eV.
     pub energy: f64,
-    /// 1 nuclear amplitude, 2 nuclear plus interference, 12 to 15 tabulated.
-    pub ltp: i64,
-    pub nw: i64,
-    pub nl: i64,
-    pub a: Vec<f64>,
+    /// How the values are to be read: 0 Legendre coefficients from the first
+    /// order up, 12 pairs of cosine and density with the density linear in
+    /// between, 14 the same with its logarithm linear.
+    pub lang: i64,
+    pub values: Vec<f64>,
 }
 
-/// LAW=7: laboratory energy-angle distribution.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct LaboratoryAngleEnergy {
-    pub ne: i64,
-    pub e_int: Tabulated2D,
-    pub distribution: Vec<LaboratorySubsection>,
-}
-
-/// The distribution at one incident energy.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct LaboratorySubsection {
-    pub energy: f64,
-    pub nrm: i64,
-    pub nmu: i64,
-    /// Interpolation across the outgoing cosine.
-    pub mu_int: Tabulated2D,
-    pub mu: Vec<AngleEntry>,
-}
-
-/// The outgoing energy distribution at one cosine.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct AngleEntry {
-    pub mu: f64,
-    pub f: Tabulated1D,
-}
-
-/// LAW=1. Public because MF=26 shares this law.
-pub fn parse_continuum_energy_angle(reader: &mut Reader) -> Result<ContinuumEnergyAngle> {
-    let tab2 = reader.tab2_record()?;
-    let mut data = ContinuumEnergyAngle {
-        lang: tab2.cont.l1,
-        lep: tab2.cont.l2,
-        nr: tab2.cont.n1,
-        ne: tab2.cont.n2,
-        e_int: tab2.table,
-        ..Default::default()
-    };
-
-    for _ in 0..data.ne.max(0) {
-        let list = reader.list_record()?;
-        let (nd, na, nw, nep) = (list.cont.l1, list.cont.l2, list.cont.n1, list.cont.n2);
-        data.energy.push(list.cont.c2);
-
-        // The values are `nep` rows of `na + 2`: an outgoing energy, then the
-        // probability and `na` angular parameters.
-        let stride = (na.max(0) as usize) + 2;
-        let mut sub = ContinuumSubsection {
-            nd,
-            na,
-            nw,
-            nep,
-            e_out: Vec::with_capacity(nep.max(0) as usize),
-            b: Vec::with_capacity(nep.max(0) as usize),
-        };
-        for row in list.values.chunks(stride).take(nep.max(0) as usize) {
-            sub.e_out.push(row.first().copied().unwrap_or(0.0));
-            sub.b.push(row.get(1..).unwrap_or(&[]).to_vec());
-        }
-        data.distribution.push(sub);
-    }
-
-    Ok(data)
-}
-
-/// LAW=2. Public because MF=26 shares this law.
-pub fn parse_discrete_two_body(reader: &mut Reader) -> Result<DiscreteTwoBody> {
-    let tab2 = reader.tab2_record()?;
-    let mut data = DiscreteTwoBody {
-        nr: tab2.cont.n1,
-        ne: tab2.cont.n2,
-        e_int: tab2.table,
-        ..Default::default()
-    };
-    for _ in 0..data.ne.max(0) {
-        let list = reader.list_record()?;
-        data.energy.push(list.cont.c2);
-        data.distribution.push(DiscreteTwoBodySubsection {
-            lang: list.cont.l1,
-            nw: list.cont.n1,
-            nl: list.cont.n2,
-            a_l: list.values,
-        });
-    }
-    Ok(data)
-}
-
-fn parse_charged_particle(reader: &mut Reader) -> Result<ChargedParticleElastic> {
-    let tab2 = reader.tab2_record()?;
-    let mut data = ChargedParticleElastic {
-        spi: tab2.cont.c1,
-        lidp: tab2.cont.l1,
-        ne: tab2.cont.n2,
-        e_int: tab2.table,
-        ..Default::default()
-    };
-    for _ in 0..data.ne.max(0) {
-        let list = reader.list_record()?;
-        data.distribution.push(ChargedParticleSubsection {
-            energy: list.cont.c2,
-            ltp: list.cont.l1,
-            nw: list.cont.n1,
-            nl: list.cont.n2,
-            a: list.values,
-        });
-    }
-    Ok(data)
-}
-
-fn parse_laboratory(reader: &mut Reader) -> Result<LaboratoryAngleEnergy> {
-    let tab2 = reader.tab2_record()?;
-    let mut data = LaboratoryAngleEnergy {
-        ne: tab2.cont.n2,
-        e_int: tab2.table,
-        ..Default::default()
-    };
-    for _ in 0..data.ne.max(0) {
-        let tab2 = reader.tab2_record()?;
-        let mut sub = LaboratorySubsection {
-            energy: tab2.cont.c2,
-            nrm: tab2.cont.n1,
-            nmu: tab2.cont.n2,
-            mu_int: tab2.table,
-            mu: Vec::new(),
-        };
-        for _ in 0..sub.nmu.max(0) {
-            let tab = reader.tab1_record()?;
-            sub.mu.push(AngleEntry {
-                mu: tab.c2,
-                f: tab.table,
-            });
-        }
-        data.distribution.push(sub);
-    }
-    Ok(data)
-}
-
-/// Parse an MF=6 section.
+/// Read an MF=6 section.
 pub fn parse_mf6(reader: &mut Reader) -> Result<Mf6> {
     let head = reader.head_record()?;
-    let mut data = Mf6 {
+    let products = (0..head.n1)
+        .map(|_| product(reader))
+        .collect::<Result<_>>()?;
+    Ok(Mf6 {
         za: head.za,
         awr: head.awr,
-        jp: head.l1,
         lct: head.l2,
-        nk: head.n1,
-        products: Vec::new(),
-    };
+        products,
+    })
+}
 
-    for _ in 0..data.nk.max(0) {
-        let tab = reader.tab1_record()?;
-        let law = tab.l2;
-        let distribution = match law {
-            1 => Distribution::ContinuumEnergyAngle(parse_continuum_energy_angle(reader)?),
-            2 => Distribution::DiscreteTwoBody(parse_discrete_two_body(reader)?),
-            5 => Distribution::ChargedParticleElastic(parse_charged_particle(reader)?),
-            6 => {
-                let c = reader.cont_record()?;
-                Distribution::NBodyPhaseSpace {
-                    apsx: c.c1,
-                    npsx: c.n2,
+fn product(reader: &mut Reader) -> Result<Product> {
+    let first = reader.tab1_record()?;
+    let law = first.l2;
+    let mut two_body = Vec::new();
+    match law {
+        // Given in another file, not given, isotropic, or the recoil of
+        // another product: no records of its own.
+        ..=0 | 3 | 4 => {}
+        2 => {
+            for _ in 0..reader.tab2_record()?.cont.n2 {
+                let list = reader.list_record()?;
+                two_body.push(TwoBodyAngle {
+                    energy: list.cont.c2,
+                    lang: list.cont.l1,
+                    values: list.values,
+                });
+            }
+        }
+        // One LIST per incident energy.
+        1 | 5 => {
+            for _ in 0..reader.tab2_record()?.cont.n2 {
+                reader.list_record()?;
+            }
+        }
+        // The number of bodies and their mass.
+        6 => {
+            reader.cont_record()?;
+        }
+        // A TAB2 over the cosine per incident energy, with a TAB1 at each.
+        7 => {
+            for _ in 0..reader.tab2_record()?.cont.n2 {
+                for _ in 0..reader.tab2_record()?.cont.n2 {
+                    reader.tab1_record()?;
                 }
             }
-            7 => Distribution::LaboratoryAngleEnergy(parse_laboratory(reader)?),
-            // LAW<0, 0, 3 and 4 carry nothing of their own.
-            _ => Distribution::None,
-        };
-
-        data.products.push(Product {
-            zap: tab.c1 as i64,
-            awp: tab.c2,
-            lip: tab.l1,
-            law,
-            yield_: tab.table,
-            distribution,
-        });
+        }
+        _ => {
+            return Err(Error::Unsupported {
+                what: "an MF=6 distribution law the format does not define",
+            })
+        }
     }
-
-    Ok(data)
+    Ok(Product {
+        zap: first.c1 as i64,
+        awp: first.c2,
+        lip: first.l1,
+        law,
+        yield_: first.table,
+        two_body,
+    })
 }

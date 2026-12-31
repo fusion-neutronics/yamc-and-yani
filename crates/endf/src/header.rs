@@ -402,7 +402,6 @@ mod tests {
                 .name()
                 .to_string(),
             4 => crate::Decay::from_material(m).unwrap().nuclide.name,
-            10 => crate::IncidentNeutron::from_endf(m).unwrap().name(),
             11 => {
                 crate::FissionProductYields::from_material(m)
                     .unwrap()
@@ -446,7 +445,7 @@ mod tests {
                 named.insert(headers[0].nsub);
             }
         }
-        assert_eq!(named, [3, 4, 10, 11, 113].into(), "sublibraries named");
+        assert_eq!(named, [3, 4, 11, 113].into(), "sublibraries named");
     }
 
     #[test]
