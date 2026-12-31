@@ -62,7 +62,8 @@ def _scored(mesh, **kwargs):
         tallies=[tally],
         verbose=[],
     )
-    model.simulate_transport(total_particles=2000, seed=1)
+    # With 2000, one run in twenty leaves a bin of the regular mesh empty.
+    model.simulate_transport(total_particles=20000, seed=1)
     assert np.all(tally.mean)
     return tally
 
