@@ -429,8 +429,10 @@ air = yani.data.mass_energy_absorption_coefficient_air()
 ```
 
 Fluence-to-dose coefficients for folding with a transport tally come from
-`yani.data.dose_coefficients()`. Effective dose is the default, from ICRP-116 or
-ICRP-74 for an irradiation geometry; `dose_quantity="ambient"` gives the ambient
+`yani.data.dose_coefficients()`. Effective dose is the default, from
+[ICRP-116](https://doi.org/10.1016/j.icrp.2011.10.001) or
+[ICRP-74](https://doi.org/10.1016/S0146-6453(96)90010-X) for an irradiation
+geometry; `dose_quantity="ambient"` gives the ambient
 dose equivalent H*(10) from ICRP-74, the quantity most area-monitoring
 regulations still reference. H*(10) is defined in an aligned and expanded field,
 so it takes no `geometry`:
@@ -452,7 +454,8 @@ decay electrons is not modelled, so a strong beta emitter reads low at contact.
 `ingestion_dose()` and `inhalation_dose()` give the committed effective dose
 from swallowing or breathing in the material: each radionuclide's activity times
 its dose coefficient, the dose to an adult member of the public per becquerel
-taken in. The coefficients are ICRP Publication 72's, as ICRP Publication 119
+taken in. The coefficients are ICRP Publication 72's, as
+[ICRP Publication 119](https://doi.org/10.1016/j.icrp.2012.06.038)
 compiles them, with inhaled particles 1 µm across. They take units as
 `activity()` does, in sieverts:
 

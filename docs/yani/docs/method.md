@@ -485,7 +485,7 @@ for absorbed dose in air, where $S_{i\ell}$ is the emission rate of line $\ell$
 per atom and $\mu = \sum_e \rho_e\,(\mu/\rho)_e$ is calculated from each
 element's partial density and its NIST XCOM mass attenuation coefficient.
 $(\mu_\text{en}/\rho)_\text{air}$ is from NIST SRD 126. For effective dose,
-$E\,(\mu_\text{en}/\rho)_\text{air}$ is replaced by the ICRP-116 photon
+$E\,(\mu_\text{en}/\rho)_\text{air}$ is replaced by the [ICRP-116][icrp116] photon
 fluence-to-effective-dose coefficient for the AP geometry. Both tables are
 interpolated log-log, and lines outside the energy range of both tables are
 not counted. Continua are integrated exactly under their interpolation law,
@@ -521,8 +521,9 @@ in steel 16 to 17% high.
 
 Dose rates away from the material need a photon transport calculation. The
 photon lines can be used as its source, and `dose_coefficients()` provides the
-ICRP-116 and ICRP-74 coefficients, including H*(10), to fold with its flux
-tally.
+[ICRP-116][icrp116] and [ICRP-74][icrp74] coefficients, including H*(10), to
+fold with its flux tally. The ICRP-116 photon table is the one corrected in the
+[2015 corrigenda][icrp116c].
 
 ### Intake dose
 
@@ -534,8 +535,8 @@ $$
 
 where $a_i$ is the nuclide's activity in Bq and $e_i$ its dose coefficient in
 Sv/Bq: the committed effective dose to age 70 of an adult member of the public
-per becquerel taken in. The coefficients are ICRP Publication 72's as ICRP
-Publication 119 compiles them, ingestion from Annex F Table F.1 and inhalation
+per becquerel taken in. The coefficients are [ICRP Publication 72][icrp72]'s as
+[ICRP Publication 119][icrp119] compiles them, ingestion from Annex F Table F.1 and inhalation
 of particles of 1 µm activity median aerodynamic diameter from Annex G Table
 G.1, with the ICRP Publication 123 corrigenda applied. yamc-nuclide bundles
 them, with ICRP's copyright notice, beside the ICRP-74 and ICRP-116 tables
@@ -1302,5 +1303,10 @@ Without `data_uncertainty`, no covariance is read from disk, no matrix is
 folded or factorised, and no replica is solved. The means are bit-identical
 to a build without uncertainty support.
 
+[icrp72]: https://doi.org/10.1016/S0146-6453(00)89192-7
+[icrp74]: https://doi.org/10.1016/S0146-6453(96)90010-X
+[icrp116]: https://doi.org/10.1016/j.icrp.2011.10.001
+[icrp116c]: https://doi.org/10.1177/0146645315577925
+[icrp119]: https://doi.org/10.1016/j.icrp.2012.06.038
 [pusa2010]: https://doi.org/10.13182/NSE09-14
 [pusa2015]: https://doi.org/10.13182/NSE15-26

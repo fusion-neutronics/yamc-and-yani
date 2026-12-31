@@ -1,4 +1,4 @@
-Photons: Ambient dose equivalent H*(10) per fluence, in units of pSv cm², for monoenergetic particles incident. ICRP Publication 74 (1996) Table A.21.
+Photon ambient dose equivalent H*(10) per fluence, pSv cm². ICRP Publication 74, Ann. ICRP 26(3-4) (1996), Table A.21. https://doi.org/10.1016/S0146-6453(96)90010-X
 
 Energy (MeV)    H*(10)
 0.010           0.061

@@ -709,8 +709,9 @@ absorbed dose.
 
 ### Dose
 
-Dose is a flux tally weighted by a dose coefficient $f(E)$: ICRP 74 or
-ICRP 116 effective dose per fluence, for a chosen irradiation geometry. The
+Dose is a flux tally weighted by a dose coefficient $f(E)$: effective dose per
+fluence from [ICRP Publication 74 or 116](#references), for a chosen irradiation
+geometry, or ambient dose equivalent H*(10) per fluence from Publication 74. The
 coefficients are interpolated log-log, the way the tables are read everywhere
 else; events outside the table are not scored.
 
@@ -1007,6 +1008,14 @@ sections only beside the statistical source.
 - S. Harper, P. Romano, B. Forget and K. S. Smith, "Threadsafe dynamic
   neighbor lists for Monte Carlo ray tracing", Nucl. Sci. Eng. 194
   (2020) 1009-1015.
+- ICRP, "Conversion coefficients for use in radiological protection against
+  external radiation", ICRP Publication 74, Ann. ICRP 26(3-4) (1996),
+  [doi:10.1016/S0146-6453(96)90010-X](https://doi.org/10.1016/S0146-6453(96)90010-X).
+- ICRP, "Conversion coefficients for radiological protection quantities for
+  external radiation exposures", ICRP Publication 116, Ann. ICRP 40(2-5) (2010),
+  [doi:10.1016/j.icrp.2011.10.001](https://doi.org/10.1016/j.icrp.2011.10.001),
+  with the corrigenda in Ann. ICRP 44(1) (2015) 128-135,
+  [doi:10.1177/0146645315577925](https://doi.org/10.1177/0146645315577925).
 - C. J. Josey, "Development and analysis of high order neutron
   transport-depletion coupling algorithms", Ph.D. thesis, Massachusetts
   Institute of Technology (2017),
