@@ -58,12 +58,16 @@ mod tests {
         let li: f64 = ["Li6", "Li7"].iter().map(|k| n[*k]).sum();
         let all: f64 = n.values().sum();
         assert!((li / all - 0.17).abs() < 1e-4, "{}", li / all);
-        // Activation-deciding impurities are in the -with-impurities steel
+        // Activation-deciding impurities are in the -with-impurities alloys
         // only.
-        let steel = FUSION.material("316L(N)-IG-with-impurities").unwrap();
-        assert!(steel.nuclides.contains_key("Co59") && steel.nuclides.contains_key("Nb93"));
-        let clean = FUSION.material("316L(N)-IG").unwrap();
-        assert!(!clean.nuclides.contains_key("Co59") && !clean.nuclides.contains_key("Nb93"));
+        for name in ["316L(N)-IG", "CuCrZr-IG"] {
+            let clean = FUSION.material(name).unwrap();
+            let impure = FUSION.material(&format!("{name}-with-impurities")).unwrap();
+            for nuclide in ["Co59", "Nb93", "Ta181"] {
+                assert!(impure.nuclides.contains_key(nuclide), "{name}: {nuclide}");
+                assert!(!clean.nuclides.contains_key(nuclide), "{name}: {nuclide}");
+            }
+        }
     }
 
     #[test]
