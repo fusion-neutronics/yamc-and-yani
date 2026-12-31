@@ -47,9 +47,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use endf::function::Tabulated1D;
-use endf::incident_photon::{
-    AtomicRelaxation, Bremsstrahlung, ComptonProfiles, PhotonReaction, Transitions, SUBSHELLS,
-};
+use endf::incident_photon::{Bremsstrahlung, ComptonProfiles, Transition, SUBSHELLS};
+use endf::mf::atomic::Subshell;
 use endf::{IncidentPhoton, PhotonData};
 
 // ---------------------------------------------------------------------------
@@ -141,7 +140,7 @@ fn convert(relaxation: bool, tabulations_on: bool) -> Converted {
     }
 }
 
-/// The union of every reaction's abscissa, restated from `photon.rs:48-58`.
+/// The union of every cross section's abscissa, restated from the converter.
 ///
 /// A restatement, so on its own it checks wiring rather than arithmetic. The
 /// properties that do not depend on the writer's implementation are asserted
@@ -149,9 +148,8 @@ fn convert(relaxation: bool, tabulations_on: bool) -> Converted {
 /// abscissa is a subset of it.
 fn union_grid_expected(data: &IncidentPhoton) -> Vec<f64> {
     let mut grid: Vec<f64> = data
-        .reactions
+        .cross_sections
         .values()
-        .filter_map(|rx| rx.xs.as_ref())
         .flat_map(|xs| xs.x.iter().copied())
         .collect();
     grid.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -161,10 +159,7 @@ fn union_grid_expected(data: &IncidentPhoton) -> Vec<f64> {
 
 /// One reaction's cross section evaluated over the union grid.
 fn eval_on(data: &IncidentPhoton, mt: i32, grid: &[f64]) -> Vec<f64> {
-    let f = data
-        .get(mt)
-        .and_then(|rx| rx.xs.as_ref())
-        .unwrap_or_else(|| panic!("MT {mt} has no cross section"));
+    let f = &data.cross_sections[&mt];
     grid.iter().map(|&e| f.eval(e)).collect()
 }
 
@@ -219,8 +214,7 @@ fn element_cross_section_columns_are_the_parsed_reactions_on_the_union_grid() {
         grid.windows(2).all(|w| w[1] > w[0]),
         "the union grid must be strictly increasing"
     );
-    for (&mt, rx) in &c.data.reactions {
-        let Some(f) = rx.xs.as_ref() else { continue };
+    for (&mt, f) in &c.data.cross_sections {
         for &e in &f.x {
             assert!(
                 grid.binary_search_by(|g| g.partial_cmp(&e).unwrap())
@@ -231,7 +225,7 @@ fn element_cross_section_columns_are_the_parsed_reactions_on_the_union_grid() {
     }
     // Where the missing point went: MT 501 carries 2021 abscissae with 13.6
     // eV twice, once each side of the K edge.
-    let total = &c.data.get(501).unwrap().xs.as_ref().unwrap().x;
+    let total = &c.data.cross_sections[&501].x;
     assert_eq!(total.len(), 2021);
     assert_eq!(total.iter().filter(|&&e| e == 13.6).count(), 2);
 
@@ -303,20 +297,17 @@ fn element_cross_section_columns_are_the_parsed_reactions_on_the_union_grid() {
         first_nuclear < first_electron,
         "the nuclear-field threshold 1.022 MeV is below the electron-field 2.044 MeV"
     );
-    assert_eq!(
-        c.data.get(517).unwrap().xs.as_ref().unwrap().x[0],
-        1_022_000.0
-    );
-    assert_eq!(
-        c.data.get(515).unwrap().xs.as_ref().unwrap().x[0],
-        2_044_000.0
-    );
+    assert_eq!(c.data.cross_sections[&517].x[0], 1_022_000.0);
+    assert_eq!(c.data.cross_sections[&515].x[0], 2_044_000.0);
 
     // MT 525 is absent from this evaluation, as it is from every ENDF
     // photoatomic file: MF=23 does not carry it. There is no heating column to
     // check, and `constructed_mt_525_writes_no_heating_column` pins that even a
     // constructed MT 525 does not bring one back.
-    assert!(!c.data.reactions.contains_key(&525), "H carries no MT 525");
+    assert!(
+        !c.data.cross_sections.contains_key(&525),
+        "H carries no MT 525"
+    );
 }
 
 /// A failure means an interpolated cross section is no longer the number the
@@ -433,11 +424,7 @@ fn element_interior_spot_values_are_the_lin_lin_interpolant_of_two_fixture_point
         // And consecutive points of the reaction the column names, so the
         // transcription is the right bracket rather than two points from
         // elsewhere on the curve.
-        let f = c
-            .data
-            .get(p.mt)
-            .and_then(|rx| rx.xs.as_ref())
-            .unwrap_or_else(|| panic!("MT {} has no cross section", p.mt));
+        let f = &c.data.cross_sections[&p.mt];
         let k =
             f.x.iter()
                 .position(|&v| v == x0)
@@ -484,9 +471,8 @@ fn element_interior_spot_values_are_the_lin_lin_interpolant_of_two_fixture_point
 /// These ten columns are the densest interchangeable block in the format, and
 /// the real and imaginary anomalous terms share the same 297-point abscissa on
 /// this element, so only their first ordinate can tell them apart. The MF=27
-/// MT 505 to imaginary and MT 506 to real mapping is a deliberate crossing at
-/// `crates/endf/src/incident_photon.rs:383-392` and is exactly the kind of
-/// thing a slot swap reproduces.
+/// lower number, MT 505, is the imaginary one, while the real one comes first in the
+/// section, which is exactly the kind of thing a slot swap reproduces.
 ///
 /// The `coherent_int_ff_y` comparison rebuilds the writer's own expression, so
 /// it pins the CONSTRUCTION (squared axes, the original region scheme carried
@@ -501,8 +487,7 @@ fn element_form_factor_columns_come_from_the_reaction_they_name() {
     let batch = section(&c.dir, "element.arrow");
     let z = c.data.atomic_number as f64;
 
-    let coherent = c.data.get(502).expect("MT 502");
-    let ff = coherent.scattering_factor.as_ref().expect("MF=27 MT=502");
+    let ff = &c.data.form_factors[&502];
 
     let ff_x = f64_list(&batch, "coherent_ff_x", 0);
     let ff_y = f64_list(&batch, "coherent_ff_y", 0);
@@ -554,8 +539,8 @@ fn element_form_factor_columns_come_from_the_reaction_they_name() {
 
     // Real and imaginary anomalous terms. Same abscissa, so y[0] is the only
     // discriminator on hydrogen.
-    let real = coherent.anomalous_real.as_ref().expect("MF=27 MT=506");
-    let imag = coherent.anomalous_imag.as_ref().expect("MF=27 MT=505");
+    let real = &c.data.form_factors[&506];
+    let imag = &c.data.form_factors[&505];
     let real_x = f64_list(&batch, "coherent_anomalous_real_x", 0);
     let real_y = f64_list(&batch, "coherent_anomalous_real_y", 0);
     let imag_x = f64_list(&batch, "coherent_anomalous_imag_x", 0);
@@ -587,11 +572,7 @@ fn element_form_factor_columns_come_from_the_reaction_they_name() {
     // The incoherent scattering function rises from zero to Z. It has 398
     // points against the coherent 1253, so the two length literals are
     // themselves a slot check.
-    let iff = c
-        .data
-        .get(504)
-        .and_then(|rx| rx.scattering_factor.as_ref())
-        .expect("MF=27 MT=504");
+    let iff = &c.data.form_factors[&504];
     let iff_x = f64_list(&batch, "incoherent_ff_x", 0);
     let iff_y = f64_list(&batch, "incoherent_ff_y", 0);
     assert_f64_slice_eq("incoherent_ff_x", &iff_x, &iff.x);
@@ -639,43 +620,23 @@ fn subshell_rows_are_the_relaxation_shells_on_the_thresholded_grid() {
     let batch = section(&c.dir, "subshells.arrow");
     assert_schema_is_declared(&batch, "subshells.arrow");
 
-    // BTreeMap order is ascending MT, which is most-bound-first, and is the
-    // order write_compton refuses to proceed without.
-    let shells: Vec<(i32, &str)> = c
-        .data
-        .reactions
-        .range(534..=572)
-        .filter(|(_, rx)| rx.xs.is_some())
-        .map(|(&mt, rx)| (mt, rx.name().expect("a subshell MT has a name")))
-        .collect();
-    assert_eq!(batch.num_rows(), shells.len());
-    assert_eq!(shells.len(), 1, "hydrogen has one photoionization channel");
-    for (row, &(mt, name)) in shells.iter().enumerate() {
-        assert_eq!(
-            str_at(&batch, "designator", row),
-            name,
-            "row {row} is not MT {mt}"
-        );
-    }
-    assert_eq!(shells[0], (534, "K"));
+    // Hydrogen has one photoionization channel.
+    assert_eq!(batch.num_rows(), 1);
+    assert_eq!(str_at(&batch, "designator", 0), "K");
 
-    let relaxation = c.data.atomic_relaxation.as_ref().expect("MF=28 was read");
-    assert_eq!(
-        f64_at(&batch, "binding_energy", 0),
-        relaxation.binding_energy["K"]
-    );
+    let [relaxation] = &c.data.subshells[..] else {
+        panic!("one subshell, not {:?}", c.data.subshells);
+    };
+    assert_eq!(f64_at(&batch, "binding_energy", 0), relaxation.ebi);
     assert_eq!(f64_at(&batch, "binding_energy", 0), 13.6);
-    assert_eq!(
-        f64_at(&batch, "num_electrons", 0),
-        relaxation.num_electrons["K"]
-    );
+    assert_eq!(f64_at(&batch, "num_electrons", 0), relaxation.eln);
     assert_eq!(f64_at(&batch, "num_electrons", 0), 1.0);
 
     // The zero-default branch, which is what a caller with no relaxation
     // sublibrary gets, and the reason compton's subshell map comes out empty
     // there.
     let bare = convert(false, false);
-    assert!(bare.data.atomic_relaxation.is_none());
+    assert!(bare.data.subshells.is_empty());
     let bare_batch = section(&bare.dir, "subshells.arrow");
     assert_eq!(str_at(&bare_batch, "designator", 0), "K");
     assert_eq!(f64_at(&bare_batch, "binding_energy", 0), 0.0);
@@ -685,11 +646,7 @@ fn subshell_rows_are_the_relaxation_shells_on_the_thresholded_grid() {
     // abscissa feeds the union grid, so the threshold is always itself a grid
     // point and grid[idx] == threshold.
     let grid = union_grid_expected(&c.data);
-    let k = c
-        .data
-        .get(534)
-        .and_then(|rx| rx.xs.as_ref())
-        .expect("MT 534");
+    let k = &c.data.cross_sections[&534];
     let idx = i32_at(&batch, "threshold_idx", 0);
     assert_eq!(idx, 137);
     let idx = idx as usize;
@@ -1053,59 +1010,58 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
 ///   ravel of `J_data` is observable.
 /// * MT 525 carries a cross section, which no vendored photoatomic file does.
 fn constructed_element() -> IncidentPhoton {
-    fn channel(mt: i32, x: &[f64], y: &[f64]) -> PhotonReaction {
-        let mut rx = PhotonReaction::new(mt);
-        rx.xs = Some(Tabulated1D::new(x.to_vec(), y.to_vec()));
-        rx
+    fn table(x: &[f64], y: &[f64]) -> Tabulated1D {
+        Tabulated1D::new(x.to_vec(), y.to_vec())
     }
 
     let mut data = IncidentPhoton::new(10);
+    data.cross_sections = [
+        (502, table(&[1.0, 10.0, 100.0], &[2.0, 3.0, 5.0])),
+        (504, table(&[1.0, 10.0, 100.0], &[7.0, 11.0, 13.0])),
+        (522, table(&[10.0, 100.0], &[17.0, 19.0])),
+        (525, table(&[1.0, 10.0, 100.0], &[23.0, 29.0, 31.0])),
+        // K is zero at its own threshold, which is what reaches the log floor.
+        (534, table(&[50.0, 100.0], &[0.0, 4.0])),
+        (535, table(&[20.0, 100.0], &[6.0, 8.0])),
+        (536, table(&[5.0, 100.0], &[9.0, 12.0])),
+    ]
+    .into();
 
-    let mut coherent = channel(502, &[1.0, 10.0, 100.0], &[2.0, 3.0, 5.0]);
-    // A triangle: Z at zero momentum transfer falling to zero at 2. Squared
-    // and divided by Z^2 that is a line from 1 to 0 over [0, 4], whose area is
-    // exactly 2.
-    coherent.scattering_factor = Some(Tabulated1D::new(vec![0.0, 2.0], vec![10.0, 0.0]));
-    // Different abscissae as well as different ordinates, which hydrogen does
-    // not have: there MT 505 and MT 506 share one 297-point grid.
-    coherent.anomalous_real = Some(Tabulated1D::new(vec![1.0, 2.0], vec![-1.5, -0.5]));
-    coherent.anomalous_imag = Some(Tabulated1D::new(vec![1.0, 3.0], vec![0.25, 0.75]));
-    data.reactions.insert(502, coherent);
+    data.form_factors = [
+        // A triangle: Z at zero momentum transfer falling to zero at 2. Squared
+        // and divided by Z^2 that is a line from 1 to 0 over [0, 4], whose area is
+        // exactly 2.
+        (502, table(&[0.0, 2.0], &[10.0, 0.0])),
+        (504, table(&[0.0, 3.0], &[0.0, 10.0])),
+        // Different abscissae as well as different ordinates, which hydrogen does
+        // not have: there MT 505 and MT 506 share one 297-point grid.
+        (505, table(&[1.0, 3.0], &[0.25, 0.75])),
+        (506, table(&[1.0, 2.0], &[-1.5, -0.5])),
+    ]
+    .into();
 
-    let mut incoherent = channel(504, &[1.0, 10.0, 100.0], &[7.0, 11.0, 13.0]);
-    incoherent.scattering_factor = Some(Tabulated1D::new(vec![0.0, 3.0], vec![0.0, 10.0]));
-    data.reactions.insert(504, incoherent);
-
-    data.reactions
-        .insert(522, channel(522, &[10.0, 100.0], &[17.0, 19.0]));
-    data.reactions
-        .insert(525, channel(525, &[1.0, 10.0, 100.0], &[23.0, 29.0, 31.0]));
-
-    // K is zero at its own threshold, which is what reaches the log floor.
-    data.reactions
-        .insert(534, channel(534, &[50.0, 100.0], &[0.0, 4.0]));
-    data.reactions
-        .insert(535, channel(535, &[20.0, 100.0], &[6.0, 8.0]));
-    data.reactions
-        .insert(536, channel(536, &[5.0, 100.0], &[9.0, 12.0]));
-
-    let mut relaxation = AtomicRelaxation::default();
-    for (shell, binding, electrons) in [("K", 50.0, 2.0), ("L1", 20.0, 2.0), ("L2", 5.0, 6.0)] {
-        relaxation.binding_energy.insert(shell, binding);
-        relaxation.num_electrons.insert(shell, electrons);
-    }
-    // One radiative transition, with no tertiary subshell, and one
-    // non-radiative one that has both. The two rows differ in every column.
-    relaxation.transitions.insert(
-        "K",
-        Transitions {
-            secondary_subshell: vec!["L1", "L2"],
-            tertiary_subshell: vec!["", "L2"],
-            energy: vec![30.0, 40.0],
-            probability: vec![0.4, 0.6],
-        },
-    );
-    data.atomic_relaxation = Some(relaxation);
+    let [k, l1, l2] =
+        [(1, 50.0, 2.0), (2, 20.0, 2.0), (3, 5.0, 6.0)].map(|(subi, ebi, eln)| Subshell {
+            subi,
+            ebi,
+            eln,
+            transitions: vec![],
+        });
+    // An electron of L1 with an X-ray, and one of L2 with a second one of L2. The two
+    // rows differ in every column.
+    let transitions =
+        [(2, 0, 30.0, 0.4), (3, 3, 40.0, 0.6)].map(|(subj, subk, etr, ftr)| Transition {
+            subj,
+            subk,
+            etr,
+            ftr,
+        });
+    let k = Subshell {
+        transitions: transitions.to_vec(),
+        ..k
+    };
+    // The order they are in does not matter: a row takes the subshell with its designator.
+    data.subshells = vec![l2, k, l1];
 
     data.compton_profiles = Some(ComptonProfiles {
         subshells: vec![vec!["K"], vec!["L1", "L2"]],
@@ -1140,7 +1096,7 @@ const CONSTRUCTED_GRID: [f64; 6] = [1.0, 5.0, 10.0, 20.0, 50.0, 100.0];
 /// normalisation.
 ///
 /// CONSTRUCTED INPUT, not an evaluation: no vendored photoatomic file has
-/// Z > 1, so on `photoat-001_H_000.endf` the divide at `photon.rs:115` is a
+/// Z > 1, so on `photoat-001_H_000.endf` the divide in `write_element` is a
 /// divide by one and `.powi(2)` can be changed to `.powi(5)`, or deleted
 /// outright, with every other test in this file still green.
 ///
@@ -1192,9 +1148,7 @@ fn constructed_element_divides_the_integrated_form_factor_by_z_squared() {
 /// terms are tabulated on different abscissae of different lengths, so all
 /// four slots are independent.
 ///
-/// The MT 505 to imaginary and MT 506 to real mapping is a deliberate crossing
-/// at `crates/endf/src/incident_photon.rs:383-392`; this test is downstream of
-/// it and pins the writer's slots, not the parser's crossing.
+/// MT 505 is the imaginary one and MT 506 the real one.
 #[test]
 fn constructed_anomalous_scattering_columns_keep_their_own_abscissae() {
     let data = constructed_element();
@@ -1238,8 +1192,8 @@ fn constructed_anomalous_scattering_columns_keep_their_own_abscissae() {
 
 /// A failure means `element.arrow` grew a heating column back.
 ///
-/// `heating_xs` was declared but unfillable and is now gone. MT 525 is the MT
-/// named `"heating"` in `crates/endf/src/incident_photon.rs`; the converter
+/// `heating_xs` was declared but unfillable and is now gone. A processed (ACE)
+/// photoatomic table has heating numbers as MT 525; the converter
 /// reads ENDF only, where photoatomic MF=23 has no MT 525. The column was empty in all 261
 /// published elements across endf-b8.1, fendl-3.2d and jendl-5.0, so nothing
 /// ever read a value from it.
@@ -1252,20 +1206,17 @@ fn constructed_anomalous_scattering_columns_keep_their_own_abscissae() {
 #[test]
 fn constructed_mt_525_writes_no_heating_column() {
     let data = constructed_element();
-    // The input really does carry a heating cross section, under the name a
-    // writer of that column would ask for.
-    let heating = data.get(525).expect("the constructed element has MT 525");
-    assert_eq!(heating.name(), Some("heating"));
+    // The input really does carry it.
     assert_f64_slice_eq(
         "the MT 525 cross section handed to the writer",
-        &heating.xs.as_ref().expect("MT 525 has a cross section").y,
+        &data.cross_sections[&525].y,
         &[23.0, 29.0, 31.0],
     );
 
     let (_scratch, dir) = write_constructed(&data);
     let batch = section(&dir, "element.arrow");
 
-    // The channels ELEMENT_MTS lists are on the union grid.
+    // The channels with a column are on the union grid.
     assert_eq!(list_len(&batch, "ln_energy", 0), CONSTRUCTED_GRID.len());
     assert_eq!(list_len(&batch, "coherent_xs", 0), CONSTRUCTED_GRID.len());
 
@@ -1283,8 +1234,7 @@ fn constructed_mt_525_writes_no_heating_column() {
 ///
 /// CONSTRUCTED INPUT, not an evaluation: hydrogen has one photoionization
 /// channel, so on the vendored fixture the row order is the order of a single
-/// row and replacing the loop at `photon.rs:180` with
-/// `data.reactions.iter().rev()` leaves every other test in this file green.
+/// row and writing the rows in reverse leaves every other test in this file green.
 #[test]
 fn constructed_subshell_rows_are_written_most_bound_first() {
     let mut data = constructed_element();
@@ -1338,7 +1288,7 @@ fn constructed_subshell_rows_are_written_most_bound_first() {
 ///
 /// CONSTRUCTED INPUT, not an evaluation: every K-shell value in
 /// `photoat-001_H_000.endf` is strictly positive, so `safe_log`'s floor
-/// (`photon.rs:43`) is never taken there and changing `1e-300` to `1e-30`
+/// is never taken there and changing `1e-300` to `1e-30`
 /// leaves every other test in this file green. The constructed K-shell cross
 /// section is exactly zero at its own threshold, which is the first point of
 /// its stored curve.
@@ -1379,14 +1329,8 @@ fn constructed_zero_cross_section_reaches_the_safe_log_floor() {
 #[test]
 fn constructed_subshell_step_at_its_edge_is_stored_from_the_value_above() {
     let mut data = constructed_element();
-    let l1 = data
-        .reactions
-        .get_mut(&535)
-        .expect("the constructed element has L1");
-    l1.xs = Some(Tabulated1D::new(
-        vec![20.0, 20.0, 100.0],
-        vec![0.0, 6.0, 8.0],
-    ));
+    let l1 = Tabulated1D::new(vec![20.0, 20.0, 100.0], vec![0.0, 6.0, 8.0]);
+    data.cross_sections.insert(535, l1);
     let (_scratch, dir) = write_constructed(&data);
     let batch = section(&dir, "subshells.arrow");
 
@@ -1410,8 +1354,8 @@ fn constructed_subshell_step_at_its_edge_is_stored_from_the_value_above() {
 ///
 /// CONSTRUCTED INPUT, not an evaluation: `atom-001_H_000.endf` gives hydrogen
 /// one subshell with NTR = 0, and it is the only relaxation file in the tree,
-/// so `transitions_table` (`photon.rs:66-77`) is never called on any vendored
-/// input and both cascade columns are only ever null. The NULL branch is
+/// so no vendored input has a transition
+/// and both cascade columns are only ever null. The NULL branch is
 /// covered by the vendored test; this is the populated one.
 ///
 /// The two subshell columns are indices into
@@ -1521,40 +1465,6 @@ fn constructed_compton_shells_map_onto_the_subshell_rows_by_name() {
     );
 }
 
-/// A failure means the Compton subshell map went back to depending on the
-/// order of the subshell rows.
-///
-/// CONSTRUCTED INPUT, and one no parser produces: the rows come out in MT
-/// order, so the only way to reverse them is to insert a reaction under a key
-/// that is not its `mt`.
-#[test]
-fn constructed_out_of_order_subshell_rows_are_still_mapped_by_name() {
-    let mut data = constructed_element();
-    let k = data.reactions.remove(&534).expect("the K shell");
-    let l2 = data.reactions.remove(&536).expect("the L2 shell");
-    data.reactions.insert(534, l2);
-    data.reactions.insert(536, k);
-
-    let (_scratch, dir) = write_constructed(&data);
-    let subshells = section(&dir, "subshells.arrow");
-    let designators: Vec<String> = (0..3)
-        .map(|r| str_at(&subshells, "designator", r))
-        .collect();
-    assert_eq!(designators, ["L2", "L1", "K"]);
-
-    let batch = section(&dir, "compton.arrow");
-    assert_i32_slice_eq(
-        "subshell_map_indices",
-        &i32_list(&batch, "subshell_map_indices", 0),
-        &[2, 0, 1],
-    );
-    assert_f64_slice_eq(
-        "subshell_map_weights",
-        &f64_list(&batch, "subshell_map_weights", 0),
-        &[1.0, 0.75, 0.25],
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Remaining coverage gaps, closed where a constructed input can reach the
 // writer at all.
@@ -1584,19 +1494,16 @@ fn constructed_element_fully_populated() -> IncidentPhoton {
         (517, [20.0, 100.0], [41.0, 43.0]),
         (515, [50.0, 100.0], [47.0, 53.0]),
     ] {
-        let mut rx = PhotonReaction::new(mt);
-        rx.xs = Some(Tabulated1D::new(x.to_vec(), y.to_vec()));
-        data.reactions.insert(mt, rx);
+        let xs = Tabulated1D::new(x.to_vec(), y.to_vec());
+        data.cross_sections.insert(mt, xs);
     }
-
-    data.reactions
-        .get_mut(&502)
-        .expect("MT 502")
-        .scattering_factor = Some(Tabulated1D::new(vec![0.0, 3.0], vec![10.0, 0.0]));
-    data.reactions
-        .get_mut(&504)
-        .expect("MT 504")
-        .scattering_factor = Some(Tabulated1D::new(vec![0.0, 7.0], vec![0.0, 10.0]));
+    for (mt, x, y) in [
+        (502, [0.0, 3.0], [10.0, 0.0]),
+        (504, [0.0, 7.0], [0.0, 10.0]),
+    ] {
+        let table = Tabulated1D::new(x.to_vec(), y.to_vec());
+        data.form_factors.insert(mt, table);
+    }
 
     data
 }
@@ -1754,10 +1661,10 @@ fn constructed_element_columns_are_pairwise_distinct_so_no_permutation_is_invisi
 ///
 /// CONSTRUCTED INPUT, and a deliberately malformed one. No parser can produce
 /// a ragged `ComptonProfiles`: `IncidentPhoton::add_photon_data`
-/// (`crates/endf/src/incident_photon.rs:286-300`) builds every row as
+/// builds every row as
 /// `Tabulated1D::new(data.pz.clone(), row)`, one shared abscissa, so on every
 /// input the writer can be handed through a parser `first.x` and `last.x` are
-/// the same values and `photon.rs:281` could read either. Nothing here says an
+/// the same values and `write_compton` could read either. Nothing here says an
 /// evaluation can be ragged; it says what the writer does when it is handed
 /// one, which is to use shell 0's abscissa for every shell and say nothing.
 ///
@@ -1765,7 +1672,7 @@ fn constructed_element_columns_are_pairwise_distinct_so_no_permutation_is_invisi
 /// validates nothing about the shape of `profiles.j`, so when the rows differ
 /// in length it writes a `J_shape` that describes the first row alone while
 /// `J_data` concatenates all of them, and `compton_profile_cdfs`
-/// (`crates/endf/src/incident_photon.rs:551-564`) stops each row at
+/// stops each row at
 /// `pz.len()`, leaving the tail of a longer row at zero and the cumulative
 /// distribution decreasing. A writer that refused a ragged input, or that
 /// wrote the true row length, would turn this test red; see the assertions

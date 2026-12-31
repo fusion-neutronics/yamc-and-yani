@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use endf::ace;
 use endf::ace_blocks::Law;
 use endf::angle_energy::{AngleAtEnergy, AngleDistribution, EnergyDistribution};
+use endf::mf::atomic::Transition;
 use endf::mf::covariance::{LegendrePair, Mf33Subsection, NiSubsection};
 use endf::mf::mf1::{FissionEnergyRelease, Nu, FISSION_ENERGY_COMPONENTS};
 use endf::mf::mf2::{ResonanceParameters, UnresolvedParameters};
@@ -1007,74 +1008,18 @@ fn dump_chain(d: &mut Dump, path: &str, chain: &endf::Chain) {
 }
 
 fn dump_incident_photon(d: &mut Dump, path: &str, material: &Material) {
-    let has_photoatomic = material.section_data.keys().any(|&(mf, _)| mf == 23);
-    if has_photoatomic {
-        let n = endf::IncidentPhoton::from_endf(material, None).unwrap();
-        d.int(format!("{path}/atomic_number"), n.atomic_number);
-        d.text(format!("{path}/name"), n.name());
-        let mts: Vec<i32> = n.reactions.keys().copied().collect();
-        d.ints(
-            format!("{path}/mts"),
-            mts.iter().map(|&m| m as i64).collect(),
-        );
-        for mt in &mts {
-            let rx = &n.reactions[mt];
-            let rp = format!("{path}/{mt}");
-            if let Some(name) = rx.name() {
-                d.text(format!("{rp}/name"), name);
-            }
-            for (key, value) in [
-                ("xs", &rx.xs),
-                ("scattering_factor", &rx.scattering_factor),
-                ("anomalous_real", &rx.anomalous_real),
-                ("anomalous_imag", &rx.anomalous_imag),
-            ] {
-                if let Some(value) = value {
-                    d.tab1(&format!("{rp}/{key}"), value);
-                }
-            }
-            if let Some(value) = rx.subshell_binding_energy {
-                d.float(format!("{rp}/subshell_binding_energy"), value);
-            }
-            if let Some(value) = rx.fluorescence_yield {
-                d.float(format!("{rp}/fluorescence_yield"), value);
-            }
-            d.ints(
-                format!("{rp}/components"),
-                n.reaction_components(*mt)
-                    .iter()
-                    .map(|&m| m as i64)
-                    .collect(),
-            );
+    let Ok(n) = endf::IncidentPhoton::from_endf(material, None) else {
+        return;
+    };
+    d.int(format!("{path}/atomic_number"), n.atomic_number);
+    d.text(format!("{path}/name"), n.name());
+    for (kind, tables) in [
+        ("cross_sections", &n.cross_sections),
+        ("form_factors", &n.form_factors),
+    ] {
+        for (mt, table) in tables {
+            d.tab1(&format!("{path}/{kind}/{mt}"), table);
         }
-    }
-
-    if material.mf28(533).is_some() {
-        let relaxation = endf::AtomicRelaxation::from_endf(material).unwrap();
-        dump_atomic_relaxation(d, &format!("{path}/relaxation"), &relaxation);
-    }
-}
-
-fn dump_atomic_relaxation(d: &mut Dump, path: &str, relaxation: &endf::AtomicRelaxation) {
-    for (i, shell) in relaxation.subshells().iter().enumerate() {
-        d.text(format!("{path}/subshells/{i}"), shell);
-    }
-    for (shell, value) in &relaxation.binding_energy {
-        d.float(format!("{path}/binding_energy/{shell}"), *value);
-    }
-    for (shell, value) in &relaxation.num_electrons {
-        d.float(format!("{path}/num_electrons/{shell}"), *value);
-    }
-    for (shell, t) in &relaxation.transitions {
-        let tp = format!("{path}/transitions/{shell}");
-        for (i, s) in t.secondary_subshell.iter().enumerate() {
-            d.text(format!("{tp}/secondary/{i}"), s);
-        }
-        for (i, s) in t.tertiary_subshell.iter().enumerate() {
-            d.text(format!("{tp}/tertiary/{i}"), s);
-        }
-        d.floats(format!("{tp}/energy"), t.energy.clone());
-        d.floats(format!("{tp}/probability"), t.probability.clone());
     }
 }
 
@@ -1747,21 +1692,21 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
         Section::Mf28(s) => {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/NSS"), s.nss);
-            for (i, sh) in s.shells.iter().enumerate() {
+            d.int(format!("{path}/NSS"), s.subshells.len() as i64);
+            for (i, sh) in s.subshells.iter().enumerate() {
                 let sp = format!("{path}/shells/{i}");
-                d.float(format!("{sp}/SUBI"), sh.subi);
-                d.int(format!("{sp}/NTR"), sh.ntr);
+                d.float(format!("{sp}/SUBI"), sh.subi as f64);
+                d.int(format!("{sp}/NTR"), sh.transitions.len() as i64);
                 d.float(format!("{sp}/EBI"), sh.ebi);
                 d.float(format!("{sp}/ELN"), sh.eln);
-                for (key, values) in [
-                    ("SUBJ", &sh.subj),
-                    ("SUBK", &sh.subk),
-                    ("ETR", &sh.etr),
-                    ("FTR", &sh.ftr),
-                ] {
-                    d.floats(format!("{sp}/{key}"), values.clone());
-                }
+                let mut column = |key: &str, of: &dyn Fn(&Transition) -> f64| {
+                    let values = sh.transitions.iter().map(of).collect();
+                    d.floats(format!("{sp}/{key}"), values);
+                };
+                column("SUBJ", &|t| t.subj as f64);
+                column("SUBK", &|t| t.subk as f64);
+                column("ETR", &|t| t.etr);
+                column("FTR", &|t| t.ftr);
             }
         }
 

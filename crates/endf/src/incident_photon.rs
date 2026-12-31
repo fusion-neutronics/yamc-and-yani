@@ -1,180 +1,33 @@
-//! Photon interaction data for one element.
+//! What an element does to photons.
 //!
-//! Built from the photoatomic sublibrary (MF=23 cross sections, MF=27 form
-//! factors, MF=28 atomic relaxation) or from a processed ACE photoatomic
-//! table.
+//! The evaluations have the cross sections and form factors (files 23 and 27) and how
+//! the atom relaxes afterwards (file 28), the last often in a file of its own.
 
 use std::collections::BTreeMap;
 
-use crate::data::{sum_components, ATOMIC_SYMBOL};
+use crate::data::ATOMIC_SYMBOL;
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::material::Material;
-
-/// Atomic subshells, indexed by the designator the format uses. Index 0 is
-/// unused, so a designator can be looked up directly.
-pub const SUBSHELLS: [&str; 40] = [
-    "", "K", "L1", "L2", "L3", "M1", "M2", "M3", "M4", "M5", "N1", "N2", "N3", "N4", "N5", "N6",
-    "N7", "O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "P1", "P2", "P3", "P4", "P5", "P6",
-    "P7", "P8", "P9", "P10", "P11", "Q1", "Q2", "Q3",
-];
-
-/// The photon reactions the format names outright. The subshell
-/// photoelectric reactions, MT=534 upward, are named for their subshell.
-const PHOTON_REACTION_NAME_BASE: [(i32, &str); 11] = [
-    (501, "total"),
-    (502, "coherent"),
-    (504, "incoherent"),
-    (515, "pair_production_electron"),
-    (516, "pair_production_total"),
-    (517, "pair_production_nuclear"),
-    (522, "photoelectric"),
-    (525, "heating"),
-    (526, "electro_atomic_scat"),
-    (527, "electro_atomic_brem"),
-    (528, "electro_atomic_excit"),
-];
-
-/// The name of a photon reaction, e.g. `"coherent"` for MT=502 or `"K"` for
-/// MT=534, the K-shell photoelectric cross section.
-pub fn photon_reaction_name(mt: i32) -> Option<&'static str> {
-    if let Some(&(_, name)) = PHOTON_REACTION_NAME_BASE.iter().find(|&&(m, _)| m == mt) {
-        return Some(name);
-    }
-    // MT = 533 + designator.
-    let designator = mt - 533;
-    if designator >= 1 {
-        return SUBSHELLS.get(designator as usize).copied();
-    }
-    None
-}
-
-/// One photon interaction channel.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PhotonReaction {
-    pub mt: i32,
-    /// Cross section against incident photon energy, in barns and eV.
-    pub xs: Option<Tabulated1D>,
-    /// The coherent or incoherent form factor.
-    pub scattering_factor: Option<Tabulated1D>,
-    /// Real part of the anomalous scattering factor, MT=502 only.
-    pub anomalous_real: Option<Tabulated1D>,
-    /// Imaginary part, likewise.
-    pub anomalous_imag: Option<Tabulated1D>,
-    /// Binding energy in eV, for the subshell photoelectric reactions.
-    pub subshell_binding_energy: Option<f64>,
-    /// Fluorescence yield, for MT=534 to 572.
-    pub fluorescence_yield: Option<f64>,
-}
-
-impl PhotonReaction {
-    pub fn new(mt: i32) -> PhotonReaction {
-        PhotonReaction {
-            mt,
-            ..Default::default()
-        }
-    }
-
-    pub fn name(&self) -> Option<&'static str> {
-        photon_reaction_name(self.mt)
-    }
-}
-
-/// One radiative or non-radiative transition filling a vacancy.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Transitions {
-    /// The subshell the electron falls from.
-    pub secondary_subshell: Vec<&'static str>,
-    /// For a non-radiative transition, the subshell the Auger electron leaves.
-    /// Empty for a radiative one.
-    pub tertiary_subshell: Vec<&'static str>,
-    /// Energy of the emitted particle in eV.
-    pub energy: Vec<f64>,
-    /// Fractional probability of each transition.
-    pub probability: Vec<f64>,
-}
-
-/// How an atom relaxes after a photoelectric event leaves a vacancy.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct AtomicRelaxation {
-    /// Binding energy in eV, by subshell.
-    pub binding_energy: BTreeMap<&'static str, f64>,
-    /// Electron occupancy of the neutral atom, by subshell.
-    pub num_electrons: BTreeMap<&'static str, f64>,
-    /// The transitions that fill a vacancy in each subshell.
-    pub transitions: BTreeMap<&'static str, Transitions>,
-}
-
-impl AtomicRelaxation {
-    /// The subshells present, in the format's own order rather than
-    /// alphabetically.
-    pub fn subshells(&self) -> Vec<&'static str> {
-        let mut out: Vec<&'static str> = self.binding_energy.keys().copied().collect();
-        out.sort_by_key(|s| {
-            SUBSHELLS
-                .iter()
-                .position(|&x| x == *s)
-                .unwrap_or(usize::MAX)
-        });
-        out
-    }
-
-    /// Read atomic relaxation data from an MF=28 MT=533 section.
-    pub fn from_endf(material: &Material) -> Result<AtomicRelaxation> {
-        let section = material.mf28(533).ok_or(Error::Unsupported {
-            what: "atomic relaxation from a material with no MF=28 MT=533",
-        })?;
-
-        let name = |designator: f64| -> Result<&'static str> {
-            SUBSHELLS
-                .get(designator as usize)
-                .copied()
-                .ok_or(Error::Unsupported {
-                    what: "an atomic subshell designator the format does not define",
-                })
-        };
-
-        let mut out = AtomicRelaxation::default();
-        for shell in &section.shells {
-            let subi = name(shell.subi)?;
-            out.binding_energy.insert(subi, shell.ebi);
-            out.num_electrons.insert(subi, shell.eln);
-            if shell.ntr > 0 {
-                out.transitions.insert(
-                    subi,
-                    Transitions {
-                        secondary_subshell: shell
-                            .subj
-                            .iter()
-                            .map(|&s| name(s))
-                            .collect::<Result<_>>()?,
-                        tertiary_subshell: shell
-                            .subk
-                            .iter()
-                            .map(|&s| name(s))
-                            .collect::<Result<_>>()?,
-                        energy: shell.etr.clone(),
-                        probability: shell.ftr.clone(),
-                    },
-                );
-            }
-        }
-        Ok(out)
-    }
-}
+use crate::mf::atomic::Subshell;
+pub use crate::mf::atomic::{Transition, SUBSHELLS};
 
 /// Photon interaction data for one element.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct IncidentPhoton {
     pub atomic_number: i64,
-    pub reactions: BTreeMap<i32, PhotonReaction>,
-    pub atomic_relaxation: Option<AtomicRelaxation>,
-    /// Compton profiles. An ACE photoatomic table carries them; an ENDF
-    /// evaluation does not, so for those they come from the auxiliary
-    /// tabulations via [`IncidentPhoton::add_photon_data`].
+    /// Cross sections in barns against energy in eV, by MT: the numbers are in table
+    /// 23.1 of ENDF-102. Those of the subshells follow 533, see
+    /// [`IncidentPhoton::photoelectric`].
+    pub cross_sections: BTreeMap<i32, Tabulated1D>,
+    /// What [`crate::mf::atomic::Mf27`] has, by its MT.
+    pub form_factors: BTreeMap<i32, Tabulated1D>,
+    /// The subshells and how a hole in each is filled. Empty without relaxation data.
+    pub subshells: Vec<Subshell>,
+    /// Compton profiles. No evaluation has them: see
+    /// [`IncidentPhoton::add_photon_data`].
     pub compton_profiles: Option<ComptonProfiles>,
-    /// Bremsstrahlung and density-effect data, which no evaluation carries.
-    /// Filled by [`IncidentPhoton::add_photon_data`].
+    /// Bremsstrahlung and density-effect data, likewise.
     pub bremsstrahlung: Option<Bremsstrahlung>,
 }
 
@@ -209,6 +62,58 @@ pub struct ComptonProfiles {
 }
 
 impl IncidentPhoton {
+    pub fn new(atomic_number: i64) -> IncidentPhoton {
+        IncidentPhoton {
+            atomic_number,
+            ..Default::default()
+        }
+    }
+
+    /// Puts together the evaluation of an element for photons (or electrons) and, if it
+    /// is in a file of its own, the one for its relaxation.
+    pub fn from_endf(
+        photoatomic: &Material,
+        relaxation: Option<&Material>,
+    ) -> Result<IncidentPhoton> {
+        let header = photoatomic.mf1_mt451();
+        let Some(header) = header.filter(|header| [3, 113].contains(&header.nsub)) else {
+            return Err(Error::Unsupported {
+                what: "photon data from an evaluation that is not of the photoatomic \
+                       (NSUB=3) or electroatomic (NSUB=113) sublibrary",
+            });
+        };
+        let mut data = IncidentPhoton::new(header.za / 1000);
+        for &(mf, mt) in photoatomic.section_data.keys() {
+            if let (23, Some(section)) = (mf, photoatomic.mf23(mt)) {
+                data.cross_sections.insert(mt, section.sigma.clone());
+            } else if let (27, Some(section)) = (mf, photoatomic.mf27(mt)) {
+                data.form_factors.insert(mt, section.h.clone());
+            }
+        }
+        let section = relaxation.unwrap_or(photoatomic).mf28(533);
+        if relaxation.is_some() && section.is_none() {
+            return Err(Error::Unsupported {
+                what: "relaxation data from an evaluation without MF=28 MT=533",
+            });
+        }
+        data.subshells = section.map_or(Vec::new(), |section| section.subshells.clone());
+        Ok(data)
+    }
+
+    /// The element's symbol, e.g. `"Fe"`.
+    pub fn name(&self) -> &'static str {
+        let symbol = usize::try_from(self.atomic_number).ok();
+        symbol
+            .and_then(|z| ATOMIC_SYMBOL.get(z).copied())
+            .unwrap_or("?")
+    }
+
+    /// The photoelectric cross section of each subshell, with its designator.
+    pub fn photoelectric(&self) -> impl Iterator<Item = (usize, &Tabulated1D)> {
+        let of_subshells = self.cross_sections.range(534..=572);
+        of_subshells.map(|(mt, xs)| (*mt as usize - 533, xs))
+    }
+
     /// Attach the auxiliary Compton profile and bremsstrahlung data.
     ///
     /// None of it is in the evaluation: it is looked up by atomic number in
@@ -263,24 +168,17 @@ impl IncidentPhoton {
     /// where EADL has neither), so a valence subshell this one leaves empty
     /// takes the energy of its least bound electron.
     fn binding_energy(&self, names: &[&'static str]) -> Result<f64> {
-        let bound: BTreeMap<&str, (f64, f64)> = match &self.atomic_relaxation {
-            Some(ar) => ar
-                .binding_energy
-                .iter()
-                .map(|(&name, &e)| {
-                    (
-                        name,
-                        (e, ar.num_electrons.get(name).copied().unwrap_or(0.0)),
-                    )
-                })
-                .collect(),
-            None => self
-                .reactions
-                .values()
-                .filter_map(|rx| Some((rx.name()?, (*rx.xs.as_ref()?.x.first()?, 1.0))))
-                .filter(|(name, _)| SUBSHELLS.contains(name))
-                .collect(),
-        };
+        let mut bound: BTreeMap<&str, (f64, f64)> = self
+            .subshells
+            .iter()
+            .map(|subshell| (SUBSHELLS[subshell.subi], (subshell.ebi, subshell.eln)))
+            .collect();
+        if bound.is_empty() {
+            let edges = self.photoelectric();
+            bound = edges
+                .filter_map(|(subshell, xs)| Some((SUBSHELLS[subshell], (*xs.x.first()?, 1.0))))
+                .collect();
+        }
         let found: Vec<(f64, f64)> = names.iter().filter_map(|n| bound.get(n).copied()).collect();
         let electrons: f64 = found.iter().map(|&(_, n)| n).sum();
         if electrons > 0.0 {
@@ -298,112 +196,6 @@ impl IncidentPhoton {
                 ),
             }),
         }
-    }
-
-    pub fn new(atomic_number: i64) -> IncidentPhoton {
-        IncidentPhoton {
-            atomic_number,
-            ..Default::default()
-        }
-    }
-
-    /// The element's symbol, e.g. `"Fe"`.
-    pub fn name(&self) -> &'static str {
-        ATOMIC_SYMBOL
-            .get(self.atomic_number as usize)
-            .copied()
-            .unwrap_or("?")
-    }
-
-    pub fn contains(&self, mt: i32) -> bool {
-        self.reactions.contains_key(&mt)
-    }
-
-    pub fn get(&self, mt: i32) -> Option<&PhotonReaction> {
-        self.reactions.get(&mt)
-    }
-
-    /// Read MF=23 data from a photoatomic or electroatomic evaluation.
-    ///
-    /// `relaxation` is a separate atomic relaxation evaluation, for libraries
-    /// that ship one apart from the photoatomic file. When the photoatomic
-    /// material carries its own MF=28, that is used and this overrides it.
-    pub fn from_endf(
-        photoatomic: &Material,
-        relaxation: Option<&Material>,
-    ) -> Result<IncidentPhoton> {
-        let metadata = photoatomic.mf1_mt451().ok_or(Error::Unsupported {
-            what: "a photoatomic evaluation with no MF=1 MT=451",
-        })?;
-        if ![3, 113].contains(&metadata.nsub) {
-            return Err(Error::Unsupported {
-            what: "IncidentPhoton requires photoatomic (NSUB=3) or electroatomic (NSUB=113) data, not photonuclear data",
-            });
-        }
-        let mut data = IncidentPhoton::new(metadata.za / 1000);
-
-        for &(mf, mt) in photoatomic.section_data.keys() {
-            if mf != 23 {
-                continue;
-            }
-            let Some(section) = photoatomic.mf23(mt) else {
-                continue;
-            };
-            let mut rx = PhotonReaction::new(mt);
-            rx.xs = Some(section.sigma.clone());
-            if (534..=599).contains(&mt) {
-                rx.subshell_binding_energy = Some(section.epe);
-            }
-            if (534..=572).contains(&mt) {
-                rx.fluorescence_yield = Some(section.efl);
-            }
-            data.reactions.insert(mt, rx);
-        }
-
-        // MF=27 carries the form factors, keyed by their own MT numbers, which
-        // belong to the MF=23 reactions rather than standing alone.
-        for &(mf, mt) in photoatomic.section_data.keys() {
-            if mf != 27 {
-                continue;
-            }
-            let Some(section) = photoatomic.mf27(mt) else {
-                continue;
-            };
-            let h = section.h.clone();
-            match mt {
-                502 | 504 => {
-                    if let Some(rx) = data.reactions.get_mut(&mt) {
-                        rx.scattering_factor = Some(h);
-                    }
-                }
-                505 => {
-                    if let Some(rx) = data.reactions.get_mut(&502) {
-                        rx.anomalous_imag = Some(h);
-                    }
-                }
-                506 => {
-                    if let Some(rx) = data.reactions.get_mut(&502) {
-                        rx.anomalous_real = Some(h);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        if photoatomic.mf28(533).is_some() {
-            data.atomic_relaxation = Some(AtomicRelaxation::from_endf(photoatomic)?);
-        }
-        if let Some(relaxation) = relaxation {
-            data.atomic_relaxation = Some(AtomicRelaxation::from_endf(relaxation)?);
-        }
-
-        Ok(data)
-    }
-
-    /// Which reactions make up a redundant one, by the same sum rules the
-    /// neutron data uses.
-    pub fn reaction_components(&self, mt: i32) -> Vec<i32> {
-        sum_components(mt, &|mt| self.contains(mt))
     }
 }
 
@@ -480,18 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_photon_reactions() {
-        assert_eq!(photon_reaction_name(502), Some("coherent"));
-        assert_eq!(photon_reaction_name(522), Some("photoelectric"));
-        // The subshell photoelectric reactions are named for their subshell.
-        assert_eq!(photon_reaction_name(534), Some("K"));
-        assert_eq!(photon_reaction_name(535), Some("L1"));
-        assert_eq!(photon_reaction_name(572), Some("Q3"));
-        assert_eq!(photon_reaction_name(1), None);
-    }
-
-    #[test]
-    fn rejects_non_photoatomic_evaluations() {
+    fn rejects_other_sublibraries() {
         let evaluation = material(ATOM_H);
         let error = IncidentPhoton::from_endf(&evaluation, None).unwrap_err();
         assert!(error.to_string().contains("photoatomic (NSUB=3)"));
@@ -502,85 +283,55 @@ mod tests {
         let evaluation = material(include_bytes!("../fixtures/e-001_H_000.endf.xz"));
         assert_eq!(evaluation.mf1_mt451().unwrap().nsub, 113);
         let data = IncidentPhoton::from_endf(&evaluation, None).unwrap();
-        let mts: Vec<i32> = evaluation
-            .section_data
-            .keys()
-            .filter_map(|&(mf, mt)| (mf == 23).then_some(mt))
-            .collect();
-        assert!(!mts.is_empty());
-        assert_eq!(data.reactions.keys().copied().collect::<Vec<_>>(), mts);
-        for mt in mts {
-            assert_eq!(
-                data.get(mt).unwrap().xs.as_ref().unwrap(),
-                &evaluation.mf23(mt).unwrap().sigma
-            );
+        assert_eq!(
+            data.cross_sections.keys().copied().collect::<Vec<_>>(),
+            [501, 522, 525, 526, 527, 528, 534]
+        );
+        for (&mt, xs) in &data.cross_sections {
+            assert_eq!(xs, &evaluation.mf23(mt).unwrap().sigma);
         }
     }
 
     #[test]
-    fn reads_a_photoatomic_evaluation() {
-        let m = material(PHOTOAT_H);
-        let d = IncidentPhoton::from_endf(&m, None).unwrap();
-        assert_eq!(d.atomic_number, 1);
-        assert_eq!(d.name(), "H");
+    fn puts_a_photoatomic_evaluation_together() {
+        let evaluation = material(PHOTOAT_H);
+        let data = IncidentPhoton::from_endf(&evaluation, None).unwrap();
+        assert_eq!((data.atomic_number, data.name()), (1, "H"));
         assert_eq!(
-            d.reactions.keys().copied().collect::<Vec<_>>(),
+            data.cross_sections.keys().copied().collect::<Vec<_>>(),
             [501, 502, 504, 515, 516, 517, 522, 534]
         );
-
-        // Coherent scattering carries a form factor and both anomalous terms,
-        // which arrive from MF=27 under MTs of their own.
-        let coherent = d.get(502).unwrap();
-        assert!(coherent.scattering_factor.is_some());
-        assert!(coherent.anomalous_real.is_some());
-        assert!(coherent.anomalous_imag.is_some());
-        // Incoherent has a form factor and no anomalous terms.
-        let incoherent = d.get(504).unwrap();
-        assert!(incoherent.scattering_factor.is_some());
-        assert!(incoherent.anomalous_real.is_none());
-
-        // The K-shell photoelectric reaction carries its binding energy and
-        // fluorescence yield; the total does not.
-        let k = d.get(534).unwrap();
-        assert_eq!(k.name(), Some("K"));
-        assert_eq!(k.subshell_binding_energy, Some(13.6));
-        assert!(k.fluorescence_yield.is_some());
-        assert!(d.get(501).unwrap().subshell_binding_energy.is_none());
-
-        // The total is a sum of the channels below it.
-        let components = d.reaction_components(501);
-        assert!(components.len() > 1);
-        assert!(!components.contains(&501));
+        for (&mt, xs) in &data.cross_sections {
+            assert_eq!(xs, &evaluation.mf23(mt).unwrap().sigma);
+        }
+        assert_eq!(
+            data.form_factors.keys().copied().collect::<Vec<_>>(),
+            [502, 504, 505, 506]
+        );
+        for (&mt, table) in &data.form_factors {
+            assert_eq!(table, &evaluation.mf27(mt).unwrap().h);
+        }
+        let photoelectric: Vec<_> = data.photoelectric().collect();
+        assert_eq!(photoelectric, [(1, &data.cross_sections[&534])]);
     }
 
     #[test]
-    fn relaxation_data_can_come_from_a_separate_evaluation() {
+    fn relaxation_data_can_be_in_a_file_of_its_own() {
         let photoatomic = material(PHOTOAT_H);
-        let relaxation = material(ATOM_H);
-
-        // Hydrogen's photoatomic file carries no MF=28 of its own.
         let without = IncidentPhoton::from_endf(&photoatomic, None).unwrap();
-        assert!(without.atomic_relaxation.is_none());
+        assert!(without.subshells.is_empty());
 
-        let with = IncidentPhoton::from_endf(&photoatomic, Some(&relaxation)).unwrap();
-        let ar = with.atomic_relaxation.unwrap();
-        // Hydrogen has one electron, in the K shell, bound by 13.6 eV.
-        assert_eq!(ar.subshells(), ["K"]);
-        assert_eq!(ar.binding_energy["K"], 13.6);
-        assert_eq!(ar.num_electrons["K"], 1.0);
-        // Nothing to relax into, so no transitions.
-        assert!(ar.transitions.is_empty());
-    }
-
-    #[test]
-    fn subshells_come_back_in_the_formats_order() {
-        // Alphabetically L1 sorts before M1 but after K; the format's order is
-        // by binding energy, which is what `subshells` has to give.
-        let ar = AtomicRelaxation {
-            binding_energy: BTreeMap::from([("M1", 1.0), ("K", 3.0), ("L2", 2.0)]),
-            ..Default::default()
+        let with = IncidentPhoton::from_endf(&photoatomic, Some(&material(ATOM_H))).unwrap();
+        let k = Subshell {
+            subi: 1,
+            ebi: 13.6,
+            eln: 1.0,
+            transitions: vec![],
         };
-        assert_eq!(ar.subshells(), ["K", "L2", "M1"]);
+        assert_eq!(with.subshells, [k]);
+
+        let error = IncidentPhoton::from_endf(&photoatomic, Some(&photoatomic)).unwrap_err();
+        assert!(error.to_string().contains("relaxation"), "{error}");
     }
 
     #[test]
@@ -624,11 +375,13 @@ mod tests {
 
     fn bound(z: i64, shells: &[(&'static str, f64, f64)]) -> IncidentPhoton {
         let mut data = IncidentPhoton::new(z);
-        data.atomic_relaxation = Some(AtomicRelaxation {
-            binding_energy: shells.iter().map(|s| (s.0, s.1)).collect(),
-            num_electrons: shells.iter().map(|s| (s.0, s.2)).collect(),
-            ..Default::default()
-        });
+        let subshell = |&(name, ebi, eln): &(&str, f64, f64)| Subshell {
+            subi: SUBSHELLS.iter().position(|known| *known == name).unwrap(),
+            ebi,
+            eln,
+            transitions: vec![],
+        };
+        data.subshells = shells.iter().map(subshell).collect();
         data
     }
 

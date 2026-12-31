@@ -78,7 +78,7 @@ pub use fission_energy::FissionEnergyRelease;
 pub use function::{Polynomial, Tabulated1D, Tabulated2D};
 pub use header::{get_headers, headers_from_str, Header};
 pub use incident_neutron::IncidentNeutron;
-pub use incident_photon::{AtomicRelaxation, IncidentPhoton, PhotonReaction};
+pub use incident_photon::IncidentPhoton;
 pub use material::{get_materials, materials_from_str, Material, Section};
 pub use photon_data::{ComptonProfile, PhotonData};
 pub use product::{EmissionMode, Product, Yield};
