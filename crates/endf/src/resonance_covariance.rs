@@ -371,31 +371,13 @@ fn orbital(
     mf32: (f64, f64),
     claimed: &std::collections::HashSet<Location>,
 ) -> Result<Option<(Location, bool)>> {
-    type Columns<'a> = (&'a [f64], &'a [f64], &'a [f64], &'a [f64]);
-    let sections: Vec<Columns> = match parameters {
-        ResonanceParameters::BreitWigner(bw) => bw
-            .sections
-            .iter()
-            .map(|s| {
-                (
-                    s.er.as_slice(),
-                    s.aj.as_slice(),
-                    s.gn.as_slice(),
-                    s.gg.as_slice(),
-                )
-            })
+    // The energy, the spin and the neutron and radiation widths of each resonance.
+    let sections: Vec<Vec<[f64; 4]>> = match parameters {
+        ResonanceParameters::BreitWigner(bw) => (bw.sections.iter())
+            .map(|s| (s.resonances.iter().map(|r| [r.er, r.aj, r.gn, r.gg])).collect())
             .collect(),
-        ResonanceParameters::ReichMoore(rm) => rm
-            .sections
-            .iter()
-            .map(|s| {
-                (
-                    s.er.as_slice(),
-                    s.aj.as_slice(),
-                    s.gn.as_slice(),
-                    s.gg.as_slice(),
-                )
-            })
+        ResonanceParameters::ReichMoore(rm) => (rm.sections.iter())
+            .map(|s| (s.resonances.iter().map(|r| [r.er, r.aj, r.gn, r.gg])).collect())
             .collect(),
         _ => {
             return Err(Error::Mismatched {
@@ -404,17 +386,13 @@ fn orbital(
         }
     };
     let mut best: Option<((f64, bool, f64), Location)> = None;
-    for (section, (energies, spins, gn, gg)) in sections.iter().enumerate() {
-        for (index, (&e, &j)) in energies.iter().zip(spins.iter()).enumerate() {
+    for (section, resonances) in sections.iter().enumerate() {
+        for (index, &[e, j, gn, gg]) in resonances.iter().enumerate() {
             if !close(j.abs(), aj.abs()) {
                 continue;
             }
             let location = Location::Orbital { section, index };
-            let widths = (
-                gn.get(index).copied().unwrap_or(0.0),
-                gg.get(index).copied().unwrap_or(0.0),
-            );
-            let f = fit((e - er).abs(), claimed.contains(&location), widths, mf32);
+            let f = fit((e - er).abs(), claimed.contains(&location), (gn, gg), mf32);
             if best.is_none_or(|(b, _)| better(f, b)) {
                 best = Some((f, location));
             }
@@ -628,7 +606,9 @@ fn read_range(range: &Range, parameters: &ResonanceParameters, b: &mut Builder) 
                 let group = (next..rml.spin_groups.len())
                     .find(|&g| {
                         let m = &rml.spin_groups[g];
-                        m.nch == sg.nch && m.aj == sg.aj && m.er.len() == sg.nrsa as usize
+                        m.channels.len() as i64 == sg.nch
+                            && m.aj == sg.aj
+                            && m.resonances.len() == sg.nrsa as usize
                     })
                     .ok_or(Error::Mismatched {
                         what: "an MF=32 spin group and the MF=2 spin groups",
@@ -637,7 +617,10 @@ fn read_range(range: &Range, parameters: &ResonanceParameters, b: &mut Builder) 
                 let mf2_group = &rml.spin_groups[group];
                 // Slicing to NRSA keeps the panic on a group shorter than the
                 // covariance says, rather than silently stopping early.
-                for (index, &e) in mf2_group.er[..sg.nrsa as usize].iter().enumerate() {
+                for (index, resonance) in
+                    mf2_group.resonances[..sg.nrsa as usize].iter().enumerate()
+                {
+                    let e = resonance.er;
                     let (p, d) = (sg.parameters(index), sg.uncertainties(index));
                     let location = if (p[0] - e).abs() <= ENERGY_TOLERANCE * e.abs().max(1e-30) {
                         if !close(p[0], e) {
@@ -701,16 +684,12 @@ fn read_unresolved(
             Quantity::CompetitiveWidth,
         ]
     };
-    let spin_of = |p: &crate::mf::mf2::UnresolvedParameters| match p {
-        crate::mf::mf2::UnresolvedParameters::CaseB { aj, .. } => *aj,
-        crate::mf::mf2::UnresolvedParameters::CaseC { aj, .. } => *aj,
-    };
     let mut rows = Vec::new();
     for lv in &u.l_values {
         // An l MF=2 does not have (FENDL-3.2d La138 gives l=2, MF=2 only 0
         // and 1) moves no cross section: its spins are left out of the
         // matrix and listed as unmatched, as a missing resonance is.
-        let Some(orbital) = mf2.ranges.iter().position(|r| r.l == lv.l) else {
+        let Some(orbital) = mf2.sections.iter().position(|r| r.l == lv.l) else {
             for par in &lv.parameters {
                 b.unmatched.push(par[1]);
                 for _ in 0..mpar {
@@ -719,12 +698,9 @@ fn read_unresolved(
             }
             continue;
         };
-        let section = &mf2.ranges[orbital];
-        let spins: Vec<f64> = if section.parameters.is_empty() {
-            section.aj.clone()
-        } else {
-            section.parameters.iter().map(spin_of).collect()
-        };
+        let spins: Vec<f64> = (mf2.sections[orbital].spins.iter())
+            .map(|spin| spin.aj)
+            .collect();
         // By J where every J agrees; JEFF-4.0 writes many unresolved MF=32
         // sections whose J column does not (Ni66: 5, 1, 2 for MF=2's 0.5,
         // 1.5, 2.5), and there by position within the section, the order the
@@ -781,10 +757,10 @@ fn spin_group_resonance(
 ) -> Option<(Location, bool)> {
     let mut best: Option<((f64, bool, f64), Location)> = None;
     for (group, sg) in rml.spin_groups.iter().enumerate() {
-        if sg.nch != nch {
+        if sg.channels.len() as i64 != nch {
             continue;
         }
-        for (index, &e) in sg.er.iter().enumerate() {
+        for (index, e) in sg.resonances.iter().map(|r| r.er).enumerate() {
             let location = Location::SpinGroup { group, index };
             let f = ((e - er).abs(), claimed.contains(&location), 0.0);
             if best.is_none_or(|(b, _)| better(f, b)) {
@@ -808,7 +784,7 @@ fn channel_radii(
     };
     let mut k = 0;
     for (group, sg) in rml.spin_groups.iter().enumerate() {
-        for channel in 0..sg.nch as usize {
+        for (channel, of) in sg.channels.iter().enumerate() {
             let Some(&d) = values.get(k) else {
                 return;
             };
@@ -816,11 +792,10 @@ fn channel_radii(
             if d == 0.0 {
                 continue;
             }
-            let radius = sg.channels.apt.get(channel).copied().unwrap_or(0.0);
             let p = b.push(
                 Location::Channel { group, channel },
                 Quantity::ScatteringRadius,
-                radius,
+                of.apt,
             );
             b.set(p, p, d * d);
         }
@@ -887,32 +862,30 @@ pub fn with_parameters(
         let shift = v - p.value;
         match (&mut out.parameters, p.location) {
             (ResonanceParameters::ReichMoore(rm), Location::Orbital { section, index }) => {
-                let s = rm.sections.get_mut(section).ok_or_else(misplaced)?;
-                let column = match p.quantity {
-                    Quantity::Energy => &mut s.er,
-                    Quantity::NeutronWidth => &mut s.gn,
-                    Quantity::CaptureWidth => &mut s.gg,
-                    Quantity::FissionWidth => &mut s.gfa,
-                    Quantity::SecondFissionWidth => &mut s.gfb,
+                let section = rm.sections.get_mut(section).ok_or_else(misplaced)?;
+                let r = section.resonances.get_mut(index).ok_or_else(misplaced)?;
+                *match p.quantity {
+                    Quantity::Energy => &mut r.er,
+                    Quantity::NeutronWidth => &mut r.gn,
+                    Quantity::CaptureWidth => &mut r.gg,
+                    Quantity::FissionWidth => &mut r.gfa,
+                    Quantity::SecondFissionWidth => &mut r.gfb,
                     _ => return Err(misplaced()),
-                };
-                *column.get_mut(index).ok_or_else(misplaced)? += shift;
+                } += shift;
             }
             (ResonanceParameters::BreitWigner(bw), Location::Orbital { section, index }) => {
-                let s = bw.sections.get_mut(section).ok_or_else(misplaced)?;
-                let (column, total) = match p.quantity {
-                    Quantity::Energy => (Some(&mut s.er), false),
-                    Quantity::NeutronWidth => (Some(&mut s.gn), true),
-                    Quantity::CaptureWidth => (Some(&mut s.gg), true),
-                    Quantity::FissionWidth => (Some(&mut s.gf), true),
-                    Quantity::CompetitiveWidth => (None, true),
+                let section = bw.sections.get_mut(section).ok_or_else(misplaced)?;
+                let r = section.resonances.get_mut(index).ok_or_else(misplaced)?;
+                match p.quantity {
+                    Quantity::Energy => r.er += shift,
+                    Quantity::NeutronWidth => r.gn += shift,
+                    Quantity::CaptureWidth => r.gg += shift,
+                    Quantity::FissionWidth => r.gf += shift,
+                    Quantity::CompetitiveWidth => {}
                     _ => return Err(misplaced()),
-                };
-                if let Some(column) = column {
-                    *column.get_mut(index).ok_or_else(misplaced)? += shift;
                 }
-                if total {
-                    *s.gt.get_mut(index).ok_or_else(misplaced)? += shift;
+                if p.quantity != Quantity::Energy {
+                    r.gt += shift;
                 }
             }
             (ResonanceParameters::ReichMoore(rm), Location::Range)
@@ -930,86 +903,43 @@ pub fn with_parameters(
                 bw.ap += shift * cov.radius_steps.first().copied().unwrap_or(0.0);
             }
             (ResonanceParameters::RMatrixLimited(rml), Location::SpinGroup { group, index }) => {
-                let sg = rml.spin_groups.get_mut(group).ok_or_else(misplaced)?;
-                let column = match p.quantity {
-                    Quantity::Energy => &mut sg.er,
-                    Quantity::ChannelWidth(c) => sg.gam.get_mut(c).ok_or_else(misplaced)?,
+                let group = rml.spin_groups.get_mut(group).ok_or_else(misplaced)?;
+                let r = group.resonances.get_mut(index).ok_or_else(misplaced)?;
+                *match p.quantity {
+                    Quantity::Energy => &mut r.er,
+                    Quantity::ChannelWidth(c) => r.gam.get_mut(c).ok_or_else(misplaced)?,
                     _ => return Err(misplaced()),
-                };
-                *column.get_mut(index).ok_or_else(misplaced)? += shift;
+                } += shift;
             }
             (ResonanceParameters::RMatrixLimited(rml), Location::Channel { group, channel })
                 if p.quantity == Quantity::ScatteringRadius =>
             {
-                let sg = rml.spin_groups.get_mut(group).ok_or_else(misplaced)?;
-                if !crate::resonance::shift_channel_radius(&mut sg.channels, channel, shift) {
-                    return Err(misplaced());
-                }
+                let group = rml.spin_groups.get_mut(group).ok_or_else(misplaced)?;
+                let channel = group.channels.get_mut(channel).ok_or_else(misplaced)?;
+                crate::resonance::shift_channel_radius(channel, shift);
             }
             (ResonanceParameters::Unresolved(u), Location::Unresolved { orbital, spin }) => {
                 if p.value == 0.0 {
                     return Err(misplaced());
                 }
                 let factor = v / p.value;
-                let section = u.ranges.get_mut(orbital).ok_or_else(misplaced)?;
-                scale_unresolved(section, spin, p.quantity, factor).ok_or_else(misplaced)?;
+                let section = u.sections.get_mut(orbital).ok_or_else(misplaced)?;
+                let spin = section.spins.get_mut(spin).ok_or_else(misplaced)?;
+                for row in &mut spin.rows {
+                    *match p.quantity {
+                        Quantity::LevelSpacing => &mut row.d,
+                        Quantity::ReducedNeutronWidth => &mut row.gn0,
+                        Quantity::CaptureWidth => &mut row.gg,
+                        Quantity::FissionWidth => &mut row.gf,
+                        Quantity::CompetitiveWidth => &mut row.gx,
+                        _ => return Err(misplaced()),
+                    } *= factor;
+                }
             }
             _ => return Err(misplaced()),
         }
     }
     Ok(out)
-}
-
-/// Scale the `quantity` column of spin `spin` of an unresolved section by
-/// `factor`, at every energy: `None` where the section has no such spin or
-/// the quantity is not an unresolved parameter. A width the case does not
-/// tabulate is zero and is left so.
-fn scale_unresolved(
-    section: &mut crate::mf::mf2::UnresolvedRange,
-    spin: usize,
-    quantity: Quantity,
-    factor: f64,
-) -> Option<()> {
-    use crate::mf::mf2::UnresolvedParameters;
-    let scale = |x: &mut f64| *x *= factor;
-    if section.parameters.is_empty() {
-        // Case A: D, GN0 and GG per J, no fission or competition.
-        let column = match quantity {
-            Quantity::LevelSpacing => &mut section.d,
-            Quantity::ReducedNeutronWidth => &mut section.gno,
-            Quantity::CaptureWidth => &mut section.gg,
-            Quantity::FissionWidth | Quantity::CompetitiveWidth => {
-                return (spin < section.aj.len()).then_some(());
-            }
-            _ => return None,
-        };
-        scale(column.get_mut(spin)?);
-        return Some(());
-    }
-    match section.parameters.get_mut(spin)? {
-        UnresolvedParameters::CaseB { d, gn0, gg, gf, .. } => match quantity {
-            Quantity::LevelSpacing => scale(d),
-            Quantity::ReducedNeutronWidth => scale(gn0),
-            Quantity::CaptureWidth => scale(gg),
-            Quantity::FissionWidth => gf.iter_mut().for_each(scale),
-            Quantity::CompetitiveWidth => {}
-            _ => return None,
-        },
-        UnresolvedParameters::CaseC {
-            d, gx, gn0, gg, gf, ..
-        } => {
-            let column = match quantity {
-                Quantity::LevelSpacing => d,
-                Quantity::ReducedNeutronWidth => gn0,
-                Quantity::CaptureWidth => gg,
-                Quantity::FissionWidth => gf,
-                Quantity::CompetitiveWidth => gx,
-                _ => return None,
-            };
-            column.iter_mut().for_each(scale);
-        }
-    }
-    Some(())
 }
 
 /// The reconstruction of `range` with `cov`'s parameters at `values`: the
@@ -1359,17 +1289,26 @@ mod tests {
     use crate::material::Material;
     use crate::mf::mf32::Covariance;
 
-    /// The MF=2 spin each MF=32 unresolved spin of one l=0 section lands on,
-    /// for MF=2 spins 1/2, 3/2 and 5/2, and the builder's counts.
-    fn unresolved_spins(mf32_j: &[f64]) -> (Vec<Option<usize>>, usize, Vec<f64>) {
-        let mf2 = ResonanceParameters::Unresolved(Box::new(crate::mf::mf2::Unresolved {
-            ranges: vec![crate::mf::mf2::UnresolvedRange {
+    /// MF=2 unresolved parameters of l=0 with these spins.
+    fn s_wave_spins(spins: &[f64]) -> ResonanceParameters {
+        let spin = |&aj| crate::mf::mf2::UnresolvedSpin {
+            aj,
+            ..Default::default()
+        };
+        ResonanceParameters::Unresolved(crate::mf::mf2::Unresolved {
+            sections: vec![crate::mf::mf2::UnresolvedSection {
                 l: 0,
-                aj: vec![0.5, 1.5, 2.5],
+                spins: spins.iter().map(spin).collect(),
                 ..Default::default()
             }],
             ..Default::default()
-        }));
+        })
+    }
+
+    /// The MF=2 spin each MF=32 unresolved spin of one l=0 section lands on,
+    /// for MF=2 spins 1/2, 3/2 and 5/2, and the builder's counts.
+    fn unresolved_spins(mf32_j: &[f64]) -> (Vec<Option<usize>>, usize, Vec<f64>) {
+        let mf2 = s_wave_spins(&[0.5, 1.5, 2.5]);
         let n = mf32_j.len();
         let range = Range {
             el: 1e3,
@@ -1430,14 +1369,7 @@ mod tests {
     fn an_unresolved_l_mf2_does_not_have_is_left_out() {
         // MF=32 lists l=1 before l=0, MF=2 has only l=0 (FENDL-3.2d La138
         // gives l=2 over MF=2's 0 and 1): the matrix is l=0's own block.
-        let mf2 = ResonanceParameters::Unresolved(Box::new(crate::mf::mf2::Unresolved {
-            ranges: vec![crate::mf::mf2::UnresolvedRange {
-                l: 0,
-                aj: vec![0.5],
-                ..Default::default()
-            }],
-            ..Default::default()
-        }));
+        let mf2 = s_wave_spins(&[0.5]);
         let section = |l: i64, js: &[f64]| crate::mf::mf32::UnresolvedL {
             l,
             njs: js.len() as i64,
@@ -1492,10 +1424,13 @@ mod tests {
                 .enumerate()
                 .map(|(l, &gn)| crate::mf::mf2::ReichMooreSection {
                     l: l as i64,
-                    er: vec![8.0e6],
-                    aj: vec![0.5],
-                    gn: vec![gn],
-                    gg: vec![1.0],
+                    resonances: vec![crate::mf::mf2::ReichMooreResonance {
+                        er: 8.0e6,
+                        aj: 0.5,
+                        gn,
+                        gg: 1.0,
+                        ..Default::default()
+                    }],
                     ..Default::default()
                 })
                 .collect(),
@@ -1652,10 +1587,10 @@ mod tests {
         let mut checked = 0;
         for p in &r.parameters {
             if let Location::SpinGroup { group, index } = p.location {
-                let sg = &rml.spin_groups[group];
+                let resonance = &rml.spin_groups[group].resonances[index];
                 let want = match p.quantity {
-                    Quantity::Energy => sg.er[index],
-                    Quantity::ChannelWidth(c) => sg.gam[c][index],
+                    Quantity::Energy => resonance.er,
+                    Quantity::ChannelWidth(c) => resonance.gam[c],
                     _ => unreachable!(),
                 };
                 assert!(close(p.value, want), "{p:?} against {want}");
@@ -1666,8 +1601,8 @@ mod tests {
     }
 
     /// MF=2 R-matrix limited resonances are read with their line padding: a
-    /// spin group of two or three channels has exactly NRS energies and NRS
-    /// widths per channel, not the padding read as further resonances.
+    /// spin group of two or three channels has no zero read from the padding as the
+    /// energy of a further resonance.
     #[test]
     fn mf2_r_matrix_resonances_skip_their_line_padding() {
         let (m, _) = read(CL35);
@@ -1677,10 +1612,12 @@ mod tests {
             panic!("Cl35 is R-matrix limited");
         };
         for sg in &rml.spin_groups {
-            assert!(sg.nch < 6);
-            assert_eq!(sg.er.len(), sg.nrs as usize);
-            assert!(sg.gam.iter().all(|row| row.len() == sg.nrs as usize));
-            assert!(sg.er.windows(2).all(|w| w[0] <= w[1]), "energies ascend");
+            assert!(sg.channels.len() < 6);
+            assert!(sg
+                .resonances
+                .iter()
+                .all(|r| r.gam.len() == sg.channels.len()));
+            assert!(sg.resonances.is_sorted_by_key(|r| r.er), "energies ascend");
         }
     }
 
@@ -1764,7 +1701,7 @@ mod tests {
 mod rebuild_tests {
     use super::*;
     use crate::material::Material;
-    use crate::mf::mf2::{Unresolved, UnresolvedParameters, UnresolvedRange};
+    use crate::mf::mf2::{Unresolved, UnresolvedRow, UnresolvedSection, UnresolvedSpin};
     use crate::resonance::{cross_sections_on, reconstruction, REACTIONS};
 
     /// Every MF=2 and MF=32 fixture: multi-level Breit-Wigner (Na23, Pu244),
@@ -2020,17 +1957,17 @@ mod rebuild_tests {
         };
         let s = &rm.sections[0];
         let mut parameters = vec![parameter(Location::Range, Quantity::ScatteringRadius, 0.0)];
-        for index in (0..s.er.len())
-            .filter(|&i| s.gfb[i] != 0.0 && s.er[i] > range.el && s.er[i] < range.eh)
+        for (index, r) in (s.resonances.iter().enumerate())
+            .filter(|(_, r)| r.gfb != 0.0 && r.er > range.el && r.er < range.eh)
             .step_by(40)
         {
             let location = Location::Orbital { section: 0, index };
             for (q, v) in [
-                (Quantity::Energy, s.er[index]),
-                (Quantity::NeutronWidth, s.gn[index]),
-                (Quantity::CaptureWidth, s.gg[index]),
-                (Quantity::FissionWidth, s.gfa[index]),
-                (Quantity::SecondFissionWidth, s.gfb[index]),
+                (Quantity::Energy, r.er),
+                (Quantity::NeutronWidth, r.gn),
+                (Quantity::CaptureWidth, r.gg),
+                (Quantity::FissionWidth, r.gfa),
+                (Quantity::SecondFissionWidth, r.gfb),
             ] {
                 parameters.push(parameter(location, q, v));
             }
@@ -2064,22 +2001,21 @@ mod rebuild_tests {
         let s = &mut bw.sections[0];
         s.lrx = 1;
         s.qx = -100.0;
-        for i in 0..s.er.len() {
-            s.gt[i] += 0.2 * s.gn[i];
+        for r in &mut s.resonances {
+            r.gt += 0.2 * r.gn;
         }
         let s = s.clone();
         let mut parameters = vec![parameter(Location::Range, Quantity::ScatteringRadius, 0.0)];
-        for index in (0..s.er.len()).filter(|&i| s.er[i] > range.el && s.er[i] < range.eh) {
+        for (index, r) in
+            (s.resonances.iter().enumerate()).filter(|(_, r)| r.er > range.el && r.er < range.eh)
+        {
             let location = Location::Orbital { section: 0, index };
             for (q, v) in [
-                (Quantity::Energy, s.er[index]),
-                (Quantity::NeutronWidth, s.gn[index]),
-                (Quantity::CaptureWidth, s.gg[index]),
-                (Quantity::FissionWidth, s.gf[index]),
-                (
-                    Quantity::CompetitiveWidth,
-                    s.gt[index] - s.gn[index] - s.gg[index] - s.gf[index],
-                ),
+                (Quantity::Energy, r.er),
+                (Quantity::NeutronWidth, r.gn),
+                (Quantity::CaptureWidth, r.gg),
+                (Quantity::FissionWidth, r.gf),
+                (Quantity::CompetitiveWidth, r.gt - r.gn - r.gg - r.gf),
             ] {
                 parameters.push(parameter(location, q, v));
             }
@@ -2107,9 +2043,10 @@ mod rebuild_tests {
         else {
             unreachable!()
         };
-        assert_eq!(m.sections[0].gn[index], s.gn[index] + 0.5);
-        assert_eq!(m.sections[0].gt[index], s.gt[index] + 0.5 + 0.25);
-        assert_eq!(m.sections[0].gg[index], s.gg[index]);
+        let (now, was) = (m.sections[0].resonances[index], s.resonances[index]);
+        assert_eq!(now.gn, was.gn + 0.5);
+        assert_eq!(now.gt, was.gt + 0.5 + 0.25);
+        assert_eq!(now.gg, was.gg);
         let ResonanceParameters::BreitWigner(b) = &range.parameters else {
             unreachable!()
         };
@@ -2128,18 +2065,18 @@ mod rebuild_tests {
             };
             let mut parameters = Vec::new();
             for (group, sg) in rml.spin_groups.iter().enumerate().take(3) {
-                for (channel, &apt) in sg.channels.apt[..sg.nch as usize].iter().enumerate() {
+                for (channel, apt) in sg.channels.iter().map(|c| c.apt).enumerate() {
                     parameters.push(parameter(
                         Location::Channel { group, channel },
                         Quantity::ScatteringRadius,
                         apt,
                     ));
                 }
-                for index in (0..sg.er.len()).step_by(5) {
+                for (index, r) in sg.resonances.iter().enumerate().step_by(5) {
                     let location = Location::SpinGroup { group, index };
-                    parameters.push(parameter(location, Quantity::Energy, sg.er[index]));
-                    for (c, row) in sg.gam.iter().enumerate() {
-                        parameters.push(parameter(location, Quantity::ChannelWidth(c), row[index]));
+                    parameters.push(parameter(location, Quantity::Energy, r.er));
+                    for (c, &width) in r.gam.iter().enumerate() {
+                        parameters.push(parameter(location, Quantity::ChannelWidth(c), width));
                     }
                 }
             }
@@ -2160,9 +2097,7 @@ mod rebuild_tests {
                 unreachable!()
             };
             for (group, sg) in rml.spin_groups.iter().enumerate().take(3) {
-                let ch = &m.spin_groups[group].channels;
-                for c in 0..sg.nch as usize {
-                    let (ape, apt) = (sg.channels.ape[c], sg.channels.apt[c]);
+                for (now, was) in m.spin_groups[group].channels.iter().zip(&sg.channels) {
                     let want = |x: f64, other: f64| {
                         if x != 0.0 || other == 0.0 {
                             x + 0.01
@@ -2170,8 +2105,8 @@ mod rebuild_tests {
                             0.0
                         }
                     };
-                    assert_eq!(ch.ape[c], want(ape, apt));
-                    assert_eq!(ch.apt[c], want(apt, ape));
+                    assert_eq!(now.ape, want(was.ape, was.apt));
+                    assert_eq!(now.apt, want(was.apt, was.ape));
                 }
             }
         }
@@ -2182,47 +2117,49 @@ mod rebuild_tests {
     /// competitive width (Rh103 given one) and a fission width (Pu244).
     #[test]
     fn unresolved_places_every_quantity_in_every_case() {
-        let case_a = UnresolvedRange {
-            awri: 100.0,
-            l: 0,
-            njs: 2,
-            d: vec![20.0, 15.0],
-            aj: vec![0.0, 1.0],
-            amun: vec![1.0, 1.0],
-            gno: vec![2e-3, 1e-3],
-            gg: vec![0.05, 0.06],
-            ..Default::default()
+        let row = |e, d, gn0, gg, gf| UnresolvedRow {
+            e,
+            d,
+            gx: 0.0,
+            gn0,
+            gg,
+            gf,
         };
-        let case_b = UnresolvedRange {
-            awri: 100.0,
-            l: 0,
-            njs: 1,
-            parameters: vec![UnresolvedParameters::CaseB {
-                muf: 2,
-                d: 20.0,
-                aj: 0.5,
-                amun: 1.0,
-                gn0: 2e-3,
-                gg: 0.05,
-                gf: vec![0.1, 0.12, 0.15],
-            }],
-            ..Default::default()
+        let spin = |aj, amuf, rows| UnresolvedSpin {
+            aj,
+            int: 2,
+            amux: 1.0,
+            amun: 1.0,
+            amuf,
+            rows,
         };
-        let synthetic_range = |section: UnresolvedRange, spi: f64, lrf: i64| ResonanceRange {
+        let case_a = vec![
+            spin(0.0, 1.0, vec![row(1e3, 20.0, 2e-3, 0.05, 0.0)]),
+            spin(1.0, 1.0, vec![row(1e3, 15.0, 1e-3, 0.06, 0.0)]),
+        ];
+        let fission = [(1e3, 0.1), (1e4, 0.12), (3e4, 0.15)];
+        let case_b = vec![spin(
+            0.5,
+            2.0,
+            fission.map(|(e, gf)| row(e, 20.0, 2e-3, 0.05, gf)).to_vec(),
+        )];
+        let synthetic_range = |spins: Vec<UnresolvedSpin>, spi: f64, lrf: i64| ResonanceRange {
             el: 1e3,
             eh: 3e4,
             lru: 2,
             lrf,
-            nro: 0,
             naps: 0,
-            parameters: ResonanceParameters::Unresolved(Box::new(Unresolved {
+            ape: None,
+            parameters: ResonanceParameters::Unresolved(Unresolved {
                 spi,
                 ap: 0.6,
-                nls: 1,
-                es: vec![1e3, 1e4, 3e4],
-                ranges: vec![section],
-                ..Default::default()
-            })),
+                lssf: 0,
+                sections: vec![UnresolvedSection {
+                    awri: 100.0,
+                    l: 0,
+                    spins,
+                }],
+            }),
         };
         let mut ranges = vec![
             synthetic_range(case_a, 0.5, 1),
@@ -2237,12 +2174,10 @@ mod rebuild_tests {
                 .unwrap()
                 .clone();
             if let ResonanceParameters::Unresolved(u) = &mut range.parameters {
-                for p in u.ranges.iter_mut().flat_map(|s| s.parameters.iter_mut()) {
-                    if let UnresolvedParameters::CaseC { amux, gx, gg, .. } = p
-                        && gx.iter().all(|x| *x == 0.0)
-                    {
-                        *gx = gg.iter().map(|g| 0.3 * g).collect();
-                        *amux = amux.max(1.0);
+                for spin in u.sections.iter_mut().flat_map(|s| s.spins.iter_mut()) {
+                    if spin.rows.iter().all(|row| row.gx == 0.0) {
+                        spin.rows.iter_mut().for_each(|row| row.gx = 0.3 * row.gg);
+                        spin.amux = spin.amux.max(1.0);
                     }
                 }
             }
@@ -2260,9 +2195,8 @@ mod rebuild_tests {
                 unreachable!()
             };
             let mut parameters = Vec::new();
-            for (orbital, s) in u.ranges.iter().enumerate() {
-                let spins = s.parameters.len().max(s.aj.len());
-                for spin in 0..spins {
+            for (orbital, s) in u.sections.iter().enumerate() {
+                for spin in 0..s.spins.len() {
                     for q in quantities {
                         parameters.push(parameter(Location::Unresolved { orbital, spin }, q, 1.0));
                     }
@@ -2279,20 +2213,10 @@ mod rebuild_tests {
             let ResonanceParameters::Unresolved(m) = &moved.parameters else {
                 unreachable!()
             };
-            let (was, now) = (&u.ranges[0], &m.ranges[0]);
-            match (was.parameters.first(), now.parameters.first()) {
-                (None, None) => assert_eq!(now.d[0], 2.0 * was.d[0]),
-                (
-                    Some(UnresolvedParameters::CaseB { d: a, .. }),
-                    Some(UnresolvedParameters::CaseB { d: b, .. }),
-                ) => assert_eq!(*b, 2.0 * a),
-                (
-                    Some(UnresolvedParameters::CaseC { d: a, .. }),
-                    Some(UnresolvedParameters::CaseC { d: b, .. }),
-                ) => {
-                    assert!(a.iter().zip(b).all(|(a, b)| *b == 2.0 * a));
-                }
-                _ => unreachable!(),
+            let rows = |u: &Unresolved| u.sections[0].spins[0].rows.clone();
+            for (was, now) in rows(u).into_iter().zip(rows(m)) {
+                assert_eq!(now.d, 2.0 * was.d);
+                assert_eq!(UnresolvedRow { d: was.d, ..now }, was);
             }
         }
     }

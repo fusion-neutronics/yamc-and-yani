@@ -1286,13 +1286,9 @@ mod tests {
             eh,
             lru,
             lrf: 3,
-            nro: 0,
             naps: 0,
-            parameters: Parameters::ScatteringRadius {
-                spi: 0.0,
-                ap: 0.0,
-                nls: 0,
-            },
+            ape: None,
+            parameters: Parameters::ScatteringRadius { spi: 0.0, ap: 0.0 },
         }
     }
 
