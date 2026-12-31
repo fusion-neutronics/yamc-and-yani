@@ -2,4 +2,3 @@
 
 pub mod inelastic;
 pub mod interaction;
-pub mod scatter;

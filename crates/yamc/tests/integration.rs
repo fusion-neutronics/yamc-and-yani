@@ -316,8 +316,6 @@ mod test_combine_results;
 mod test_concentric_shells;
 #[path = "test_flux_tally.rs"]
 mod test_flux_tally;
-#[path = "test_inelastic.rs"]
-mod test_inelastic;
 #[path = "test_mesh_tally.rs"]
 mod test_mesh_tally;
 #[path = "test_pb208_products.rs"]

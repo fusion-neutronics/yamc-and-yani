@@ -1,120 +1,74 @@
+//! The neutrons that come out of inelastic scattering and (n,xn) reactions.
+
+use crate::gpu::flat::cm_to_lab::cm_to_lab;
 use crate::neutron::interaction::SecondaryNeutrons;
 use rand::RngExt;
-use smallvec::smallvec;
 use yamc_nuclide::reaction::Reaction;
-use yamc_nuclide::reaction_product::ParticleType;
+use yamc_nuclide::reaction_product::{ParticleType, ReactionProduct};
 use yamc_particle::particle::Particle;
 
-/// Handle inelastic scattering reactions
-/// Returns vector of outgoing neutrons based on reaction products or analytical models
-pub fn inelastic_scatter<R: rand::Rng>(
-    particle: &Particle,
-    reaction: &Reaction,
-    awr: f64,
-    rng: &mut R,
-) -> SecondaryNeutrons {
-    // Sampled reactions are expected to have product data
-    if reaction.products.is_empty() {
-        panic!(
-            "Missing product distributions for sampled inelastic reaction MT {} at E={:.4e} eV",
-            reaction.mt_number, particle.energy
-        );
-    }
-
-    // Sample from product distributions when available
-    sample_from_products_with_awr(particle, reaction, awr, rng)
-}
-
-/// Sample outgoing particles with explicit AWR for CM to LAB conversion
-/// 1. Sample energy/angle from first neutron product only
-/// 2. Apply CM-to-LAB transformation if needed
-/// 3. If yield is integral, create (yield-1) secondaries with SAME energy/direction
-/// 4. If yield is non-integral, use stochastic rounding
-pub fn sample_from_products_with_awr<R: rand::Rng>(
-    particle: &Particle,
-    reaction: &Reaction,
-    awr: f64,
-    rng: &mut R,
-) -> SecondaryNeutrons {
-    let e_in = particle.energy;
-
-    // Find the FIRST neutron product only
-    let neutron_product = reaction
-        .products
-        .iter()
-        .find(|product| product.is_particle_type(&ParticleType::Neutron));
-
-    let Some(neutron_product) = neutron_product else {
-        // No neutron products - particle is absorbed (e.g., (n,gamma), (n,p), etc.)
-        return SecondaryNeutrons::new();
-    };
-
-    // Sample outgoing energy and scattering cosine from product distribution ONCE
-    let (mut e_out, mut mu) = neutron_product.sample(e_in, rng);
-
-    // If scattering is in center-of-mass frame, convert to LAB frame
-    if reaction.scatter_in_cm {
-        let e_cm = e_out;
-        let a = awr;
-
-        // Determine outgoing energy in lab frame
-        // E = E_cm + (E_in + 2*mu*(A+1)*sqrt(E_in*E_cm)) / ((A+1)^2)
-        e_out =
-            e_cm + (e_in + 2.0 * mu * (a + 1.0) * (e_in * e_cm).sqrt()) / ((a + 1.0) * (a + 1.0));
-
-        // Determine outgoing angle in lab frame
-        // mu = mu * sqrt(E_cm/E) + 1/(A+1) * sqrt(E_in/E)
-        mu = mu * (e_cm / e_out).sqrt() + 1.0 / (a + 1.0) * (e_in / e_out).sqrt();
-
-        // Clamp mu to [-1, 1] due to floating point roundoff
-        if mu.abs() > 1.0 {
-            mu = 1.0_f64.copysign(mu);
-        }
-    }
-
-    // Create the primary outgoing neutron
-    let mut primary_particle = particle.clone();
-    primary_particle.energy = e_out;
-    rotate_direction(&mut primary_particle.direction, mu, rng);
-
-    // Evaluate yield at incident energy
-    let yield_val = neutron_product
+/// How many neutrons `product` gives at an incident `energy`, and the factor on
+/// the weight of each: a whole yield is that many neutrons, any other is one that
+/// carries the yield in its weight.
+pub fn multiplicity(product: &ReactionProduct, energy: f64) -> (usize, f64) {
+    let mean = product
         .product_yield
         .as_ref()
-        .map(|y| y.evaluate(e_in))
-        .unwrap_or(1.0);
-
-    // Yield handling:
-    // - If yield is zero: treat as absorption (no neutrons produced)
-    // - If yield is integral (e.g., 2.0 for (n,2n)): create exactly (yield-1) secondary particles
-    // - If yield is non-integral: modify particle weight by yield (no extra particles)
-    if yield_val.abs() < 1e-10 {
-        return SecondaryNeutrons::new();
-    }
-
-    let is_integral = (yield_val - yield_val.floor()).abs() < 1e-10;
-
-    if is_integral {
-        // Integral yield - create exactly yield particles, all with SAME energy/direction
-        let n_total = yield_val.round() as usize;
-        let mut outgoing_neutrons = SecondaryNeutrons::with_capacity(n_total);
-
-        // First particle is the primary
-        outgoing_neutrons.push(primary_particle.clone());
-
-        // Create (yield-1) additional particles with SAME energy and direction
-        for _ in 1..n_total {
-            outgoing_neutrons.push(primary_particle.clone());
-        }
-
-        outgoing_neutrons
+        .map_or(1.0, |y| y.evaluate(energy));
+    let whole = mean.round();
+    if (mean - whole).abs() < 1e-10 {
+        (whole as usize, 1.0)
     } else {
-        // Non-integral yield - modify particle weight
-        // This is more accurate than stochastic rounding for variance reduction
-        primary_particle.weight *= yield_val;
-        smallvec![primary_particle]
+        (1, mean)
     }
 }
+
+/// The neutrons `reaction` gives for `particle`, by the energy and angle laws of
+/// its neutron product, on a target of `awr` neutron masses. None if it has no
+/// such product or its yield is zero there.
+///
+/// Each neutron is drawn on its own. The evaluation gives the distribution of one
+/// neutron and nothing on how two of them go together, so independent ones are
+/// all it supports. Copies of one draw have the same mean but add variance.
+///
+/// Panics if the reaction has no products, as it cannot then be sampled.
+pub fn emitted_neutrons<R: rand::Rng>(
+    particle: &Particle,
+    reaction: &Reaction,
+    awr: f64,
+    rng: &mut R,
+) -> SecondaryNeutrons {
+    let energy = particle.energy;
+    assert!(
+        !reaction.products.is_empty(),
+        "Missing product distributions for sampled reaction MT {} at E={energy:.4e} eV",
+        reaction.mt_number
+    );
+    let is_neutron = |p: &&ReactionProduct| p.is_particle_type(&ParticleType::Neutron);
+    let Some(product) = reaction.products.iter().find(is_neutron) else {
+        return SecondaryNeutrons::new();
+    };
+    let (count, weight) = multiplicity(product, energy);
+    let emit = |_| {
+        let (e_out, mu) = product.sample(energy, rng);
+        let lab = if reaction.scatter_in_cm {
+            cm_to_lab(energy, e_out, mu, awr)
+        } else {
+            Some((mu, e_out))
+        };
+        let mut neutron = particle.clone();
+        neutron.weight *= weight;
+        // No energy left in the lab, which only rounding brings about, leaves
+        // the neutron as it came, as in the samplers on the shared stream.
+        if let Some((mu, e_out)) = lab {
+            neutron.energy = e_out.max(1e-11);
+            rotate_direction(&mut neutron.direction, mu, rng);
+        }
+        neutron
+    };
+    (0..count).map(emit).collect()
+}
+
 /// Rotate particle direction by scattering angle with cosine mu
 /// This implements isotropic azimuthal angle sampling
 /// Applies the standard Rodrigues rotation formula for particle direction change
@@ -258,5 +212,135 @@ mod level_inelastic_tests {
             (mu_lab - mu_lab_exp).abs() <= 1e-12,
             "mu_lab {mu_lab} vs {mu_lab_exp}"
         );
+    }
+}
+
+#[cfg(test)]
+mod emission_tests {
+    use super::*;
+    use rand::{rngs::StdRng, SeedableRng};
+    use yamc_nuclide::reaction_product::{
+        AngleDistribution, AngleEnergyDistribution, EnergyDistribution, Yield,
+    };
+
+    /// Neutrons of 1 or 3 MeV, equally likely, in every direction.
+    fn reaction(neutrons: f64, scatter_in_cm: bool) -> Reaction {
+        let product = ReactionProduct {
+            particle: ParticleType::Neutron,
+            emission_mode: "prompt".into(),
+            decay_rate: 0.0,
+            applicability: vec![],
+            distribution: vec![AngleEnergyDistribution::UncorrelatedAngleEnergy {
+                angle: AngleDistribution {
+                    energy: vec![],
+                    mu: vec![],
+                },
+                energy: Some(EnergyDistribution::Tabulated {
+                    energy: vec![1.0e6],
+                    energy_out: vec![vec![1.0e6, 3.0e6]],
+                }),
+            }],
+            product_yield: Some(Yield::Tabulated {
+                x: vec![1.0, 2.0e7],
+                y: vec![neutrons; 2],
+            }),
+        };
+        Reaction {
+            cross_section: vec![1.0].into(),
+            threshold_idx: 0,
+            energy: vec![1.0e5].into(),
+            mt_number: 16,
+            q_value: -6.0e6,
+            products: vec![product].into(),
+            scatter_in_cm,
+            redundant: false,
+        }
+    }
+
+    fn incident() -> Particle {
+        let mut particle = Particle::new([1.0, 2.0, 3.0], [0.0, 0.6, 0.8], 1.4e7);
+        particle.weight = 0.5;
+        particle
+    }
+
+    /// Whole yields give that many neutrons, any other one of that weight.
+    #[test]
+    fn the_yield_sets_the_number_or_the_weight() {
+        let mut rng = StdRng::seed_from_u64(1);
+        for (neutrons, count, weight) in
+            [(0.0, 0, 0.5), (1.0, 1, 0.5), (3.0, 3, 0.5), (1.7, 1, 0.85)]
+        {
+            let out = emitted_neutrons(&incident(), &reaction(neutrons, false), 9.0, &mut rng);
+            assert_eq!(out.len(), count, "yield {neutrons}");
+            for neutron in out {
+                assert_eq!(neutron.weight, weight, "yield {neutrons}");
+                assert_eq!(neutron.position, incident().position);
+            }
+        }
+    }
+
+    /// The energies and directions of two neutrons from one collision do not
+    /// depend on each other, and each has the tabulated distribution.
+    #[test]
+    fn neutrons_from_one_collision_are_independent() {
+        let mut rng = StdRng::seed_from_u64(2);
+        let n = 40_000;
+        let (mut high, mut both, mut dot) = (0, 0, 0.0);
+        for _ in 0..n {
+            let out = emitted_neutrons(&incident(), &reaction(2.0, false), 9.0, &mut rng);
+            let is_high = |i: usize| out[i].energy == 3.0e6;
+            assert!(out.iter().all(|p| p.energy == 1.0e6 || p.energy == 3.0e6));
+            high += usize::from(is_high(0)) + usize::from(is_high(1));
+            both += usize::from(is_high(0) && is_high(1));
+            let (a, b) = (out[0].direction, out[1].direction);
+            dot += a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        }
+        let n = n as f64;
+        assert!((high as f64 / (2.0 * n) - 0.5).abs() < 0.01);
+        assert!((both as f64 / n - 0.25).abs() < 0.01);
+        assert!(
+            (dot / n).abs() < 0.015,
+            "mean cosine between them {}",
+            dot / n
+        );
+    }
+
+    /// Emission even in the centre of mass carries on average that frame's own
+    /// momentum and energy into the lab.
+    #[test]
+    fn neutrons_are_moved_from_the_centre_of_mass() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let (awr, n) = (9.0, 100_000);
+        let (mut energy, mut along) = (0.0, 0.0);
+        for _ in 0..n {
+            for p in emitted_neutrons(&incident(), &reaction(1.0, true), awr, &mut rng) {
+                energy += p.energy;
+                let mu = 0.6 * p.direction[1] + 0.8 * p.direction[2];
+                along += p.energy.sqrt() * mu;
+            }
+        }
+        // The frame moves at 1 / (A + 1) of the incident speed.
+        let frame = 1.4e7f64 / (awr + 1.0f64).powi(2);
+        let n = n as f64;
+        assert!((energy / n / (2.0e6 + frame) - 1.0).abs() < 0.01);
+        assert!((along / n / frame.sqrt() - 1.0).abs() < 0.03);
+    }
+
+    #[test]
+    fn no_neutron_product_gives_no_neutron() {
+        let mut rng = StdRng::seed_from_u64(4);
+        let mut capture = reaction(1.0, false);
+        let mut photon = capture.products[0].clone();
+        photon.particle = ParticleType::Photon;
+        capture.products = vec![photon].into();
+        assert!(emitted_neutrons(&incident(), &capture, 9.0, &mut rng).is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "Missing product distributions for sampled reaction MT 16")]
+    fn a_reaction_without_products_cannot_be_sampled() {
+        let mut bare = reaction(2.0, false);
+        bare.products = vec![].into();
+        emitted_neutrons(&incident(), &bare, 9.0, &mut StdRng::seed_from_u64(5));
     }
 }

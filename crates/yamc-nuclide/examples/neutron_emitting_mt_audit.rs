@@ -39,7 +39,7 @@ fn main() {
                 continue;
             }
             // First neutron product carries the multiplicity (mirror of
-            // sample_from_products_with_awr).
+            // emitted_neutrons).
             let Some(neutron) = rxn
                 .products
                 .iter()

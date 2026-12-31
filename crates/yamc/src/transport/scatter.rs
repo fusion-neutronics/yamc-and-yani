@@ -2,6 +2,7 @@
 //! channels, the CM elastic-mu sampler, and weight-cutoff roulette.
 
 use super::*;
+use yamc_physics::neutron::inelastic::{emitted_neutrons, multiplicity};
 
 /// MT 2 elastic scattering, routed through the shared GPU/CPU samplers
 /// `yamc_physics::gpu::flat::{elastic_mu_cm, free_gas_elastic}` driven by a
@@ -423,61 +424,18 @@ pub(super) fn scatter_inelastic(
     particle_bank: &mut ParticleBank,
     rng: &mut FastRng,
 ) -> bool {
-    let awr = nuclide
-        .atomic_weight_ratio
-        .expect("No atomic weight ratio for nuclide");
-    if constituent_reaction.products.is_empty() {
-        panic!(
-            "Missing product distributions for sampled inelastic reaction MT {} at E={:.4e} eV",
-            constituent_reaction.mt_number, particle.energy
-        );
-    }
-
-    // Save incoming energy for debug logging
     #[cfg(feature = "debug_collision")]
-    let e_in_inelastic = particle.energy;
-
-    let outgoing_particles = yamc_physics::neutron::inelastic::sample_from_products_with_awr(
-        particle,
-        constituent_reaction,
-        awr,
-        rng,
-    );
-
-    // These reactions may produce multiple particles (yield > 1 for n,2n)
-    if outgoing_particles.is_empty() {
-        // No particles produced - this shouldn't happen for these MTs
+    let e_in = particle.energy;
+    if !take_emitted(particle, nuclide, constituent_reaction, particle_bank, rng) {
         return false;
     }
-
-    // Handle single or multiple outgoing particles
-    if outgoing_particles.len() == 1 {
-        let outgoing = &outgoing_particles[0];
-        particle.energy = outgoing.energy;
-        particle.direction = outgoing.direction;
-        particle.position = outgoing.position;
-        particle.weight = outgoing.weight;
-        // Debug collision logging: inelastic scatter result
-        #[cfg(feature = "debug_collision")]
-        log_scatter_result(
-            particle_idx,
-            e_in_inelastic,
-            outgoing.energy,
-            constituent_reaction.mt_number,
-        );
-    } else {
-        // Multi-neutron reaction - bank secondary particles
-        for (i, outgoing_particle) in outgoing_particles.into_iter().enumerate() {
-            if i == 0 {
-                particle.energy = outgoing_particle.energy;
-                particle.direction = outgoing_particle.direction;
-                particle.position = outgoing_particle.position;
-                particle.weight = outgoing_particle.weight;
-            } else {
-                particle_bank.bank_secondary(outgoing_particle);
-            }
-        }
-    }
+    #[cfg(feature = "debug_collision")]
+    log_scatter_result(
+        particle_idx,
+        e_in,
+        particle.energy,
+        constituent_reaction.mt_number,
+    );
     let _ = particle_idx; // used only under `debug_collision`
     true
 }
@@ -562,24 +520,13 @@ pub(super) fn scatter_inelastic_shared(
         );
     }
 
-    // Yield / multi-neutron handling, identical to `scatter_inelastic_level`
-    // (itself mirroring `sample_from_products_with_awr`).
-    let yield_val = neutron_product
-        .product_yield
-        .as_ref()
-        .map(|y| y.evaluate(e_in))
-        .unwrap_or(1.0);
-    if yield_val.abs() < 1e-10 {
+    let (neutrons, weight) = multiplicity(neutron_product, e_in);
+    if neutrons == 0 {
         return Some(false);
     }
-    let is_integral = (yield_val - yield_val.floor()).abs() < 1e-10;
-    if is_integral {
-        let n_total = yield_val.round() as usize;
-        for _ in 1..n_total {
-            particle_bank.bank_secondary(particle.clone());
-        }
-    } else {
-        particle.weight *= yield_val;
+    particle.weight *= weight;
+    for _ in 1..neutrons {
+        particle_bank.bank_secondary(particle.clone());
     }
     let _ = particle_idx; // used only under `debug_collision`
     Some(true)
@@ -593,10 +540,9 @@ pub(super) fn scatter_inelastic_shared(
 /// outgoing energy is the closed-form Q value and the CM cosine is drawn from
 /// the same `elastic_mu_cm` sampler the GPU reuses for inelastic, so the level
 /// kinematics are bit-identical to the GPU twin. The lab azimuth uses
-/// `TAU * next_xi(pcg)` (matching `scatter_elastic`). Yield / multi-neutron
-/// handling preserves the existing convention (`sample_from_products_with_awr`):
-/// integral yield banks copies, fractional yield scales the weight; the common
-/// single-neutron levels are a no-op there.
+/// `TAU * next_xi(pcg)` (matching `scatter_elastic`). A whole yield banks copies,
+/// any other scales the weight ([`multiplicity`]); the common single-neutron
+/// levels need neither.
 ///
 /// Returns `false` only when the yield is zero (no neutron produced); `true`
 /// otherwise, including the rare `e_lab <= 0` case where the particle is left
@@ -663,23 +609,13 @@ pub(super) fn scatter_inelastic_level(
         );
     }
 
-    // Yield / multi-neutron handling, mirroring sample_from_products_with_awr.
-    let yield_val = neutron_product
-        .product_yield
-        .as_ref()
-        .map(|y| y.evaluate(e_in))
-        .unwrap_or(1.0);
-    if yield_val.abs() < 1e-10 {
+    let (neutrons, weight) = multiplicity(neutron_product, e_in);
+    if neutrons == 0 {
         return false;
     }
-    let is_integral = (yield_val - yield_val.floor()).abs() < 1e-10;
-    if is_integral {
-        let n_total = yield_val.round() as usize;
-        for _ in 1..n_total {
-            particle_bank.bank_secondary(particle.clone());
-        }
-    } else {
-        particle.weight *= yield_val;
+    particle.weight *= weight;
+    for _ in 1..neutrons {
+        particle_bank.bank_secondary(particle.clone());
     }
     let _ = particle_idx; // used only under `debug_collision`
     true
@@ -710,10 +646,6 @@ pub(super) fn scatter_inelastic_level(
 /// banks `yield - 1` extra neutrons at the walk's weight; a fractional yield
 /// multiplies the walk's weight instead. Each extra neutron is sampled
 /// INDEPENDENTLY from the reaction's distributions, as the GPU kernel does.
-/// (The legacy [`scatter_other`] path banks `yield - 1` CLONES of the one
-/// sampled outcome, which has the same mean and the same multiplicity but
-/// perfectly correlated secondaries; independent secondaries are what the GPU
-/// samples and what the estimator variance should see.)
 ///
 /// Returns `None` -- with no draw consumed and the particle untouched -- when
 /// the flat layer does not recognise the reaction's outgoing-energy law
@@ -761,28 +693,15 @@ pub(super) fn scatter_other_shared(
     // the pre-collision direction).
     let [dx, dy, dz] = particle.direction;
 
-    // Yield / multi-neutron handling, keeping this arm's existing convention
-    // (`sample_from_products_with_awr`): zero yield is absorption, an integral
-    // yield emits that many neutrons, a fractional yield scales the weight.
     // This coincides with the kernel's rule for every yield >= 1.
-    let yield_val = neutron_product
-        .product_yield
-        .as_ref()
-        .map(|y| y.evaluate(e_in))
-        .unwrap_or(1.0);
-    if yield_val.abs() < 1e-10 {
+    let (n_out, weight) = multiplicity(neutron_product, e_in);
+    if n_out == 0 {
         // No neutron produced: absorption, primary killed with its incident
         // energy / direction intact (the legacy path's empty-product outcome).
         particle.alive = false;
         return Some(());
     }
-    let is_integral = (yield_val - yield_val.floor()).abs() < 1e-10;
-    let n_out = if is_integral {
-        yield_val.round() as usize
-    } else {
-        particle.weight *= yield_val;
-        1
-    };
+    particle.weight *= weight;
 
     // Closed-form CM energy, computed exactly as the GPU twin does before its
     // `sample_inelastic_kinematics` call (only the `LevelInelastic` fallback
@@ -839,9 +758,9 @@ pub(super) fn scatter_other_shared(
 }
 
 /// General "other" scattering reactions -- (n,2n), (n,3n), (n,n'alpha),
-/// etc. -- via the scatter module, with CM→LAB conversion. Updates the
-/// primary and banks extra neutrons; an empty product set is treated as
-/// absorption (the primary is killed). Never terminates the history early.
+/// etc. Updates the primary and banks extra neutrons; a reaction that gives none
+/// is treated as absorption (the primary is killed). Never terminates the
+/// history early.
 ///
 /// Legacy `FastRng` path: reached from the analog single-nuclide arm only when
 /// [`scatter_other_shared`] does not recognise the reaction's outgoing-energy
@@ -850,7 +769,6 @@ pub(super) fn scatter_other_shared(
 pub(super) fn scatter_other(
     particle: &mut yamc_particle::particle::Particle,
     nuclide: &Nuclide,
-    nuclide_name: &str,
     constituent_reaction: &Reaction,
     particle_bank: &mut ParticleBank,
     rng: &mut FastRng,
@@ -859,41 +777,33 @@ pub(super) fn scatter_other(
     #[cfg(feature = "debug_runtime")]
     TOTAL_SCATTER_MT_OTHER.fetch_add(1, Ordering::Relaxed);
 
+    // Some reactions, such as MT 5 (n,misc), give no neutron at some energies.
+    if !take_emitted(particle, nuclide, constituent_reaction, particle_bank, rng) {
+        particle.alive = false;
+    }
+}
+
+/// Draw the neutrons `reaction` gives off `rng`: the particle becomes the first
+/// and the rest are banked. False, with nothing changed, if there are none.
+fn take_emitted(
+    particle: &mut yamc_particle::particle::Particle,
+    nuclide: &Nuclide,
+    reaction: &Reaction,
+    particle_bank: &mut ParticleBank,
+    rng: &mut FastRng,
+) -> bool {
     let awr = nuclide
         .atomic_weight_ratio
         .expect("No atomic weight ratio for nuclide");
-    let outgoing_particles = yamc_physics::neutron::scatter::scatter_with_awr(
-        particle,
-        constituent_reaction,
-        nuclide_name,
-        awr,
-        rng,
-    );
-
-    // Some reactions like MT 5 (n,misc) may produce no neutrons at certain energies
-    // (e.g., when only charged particles are emitted). Treat this as absorption.
-    if outgoing_particles.is_empty() {
-        particle.alive = false;
-    } else if outgoing_particles.len() == 1 {
-        // Single neutron - update current particle
-        let outgoing = &outgoing_particles[0];
-        particle.energy = outgoing.energy;
-        particle.direction = outgoing.direction;
-        particle.position = outgoing.position;
-        particle.weight = outgoing.weight;
-    } else {
-        // Multi-neutron reaction - bank secondary particles
-        for (i, outgoing_particle) in outgoing_particles.into_iter().enumerate() {
-            if i == 0 {
-                particle.energy = outgoing_particle.energy;
-                particle.direction = outgoing_particle.direction;
-                particle.position = outgoing_particle.position;
-                particle.weight = outgoing_particle.weight;
-            } else {
-                particle_bank.bank_secondary(outgoing_particle);
-            }
-        }
+    let mut neutrons = emitted_neutrons(particle, reaction, awr, rng).into_iter();
+    let Some(first) = neutrons.next() else {
+        return false;
+    };
+    *particle = first;
+    for neutron in neutrons {
+        particle_bank.bank_secondary(neutron);
     }
+    true
 }
 
 /// Weight-cutoff Russian-roulette decision. Given the pre-roulette weight,

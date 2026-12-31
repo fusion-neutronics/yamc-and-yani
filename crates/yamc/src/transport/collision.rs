@@ -509,14 +509,7 @@ impl<T: Tracker> Walk<'_, T> {
                     flat,
                 )
                 .unwrap_or_else(|| {
-                    scatter_other(
-                        self.particle,
-                        nuclide,
-                        struck.name,
-                        constituent,
-                        self.bank,
-                        self.rng,
-                    )
+                    scatter_other(self.particle, nuclide, constituent, self.bank, self.rng)
                 });
                 true
             }
@@ -552,7 +545,6 @@ impl<T: Tracker> Walk<'_, T> {
                 scatter_other(
                     self.particle,
                     struck.nuclide,
-                    struck.name,
                     constituent,
                     self.bank,
                     self.rng,

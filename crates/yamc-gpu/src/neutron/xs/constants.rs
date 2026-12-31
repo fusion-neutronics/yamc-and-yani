@@ -27,7 +27,7 @@ pub const MT_CAPTURE: i32 = 102;
 /// 28 (n,n'p), 32 (n,n'd), 33 (n,n't), 34 (n,n'³He). Each emits a single
 /// neutron (`MT_YIELDS[k] == 1`); the charged particle is dropped on the
 /// floor (yamc's CPU side does the same -- only the first neutron product
-/// is sampled in `scatter_with_awr`). CPU classifies these as scattering
+/// is sampled in `emitted_neutrons`). CPU classifies these as scattering
 /// MTs in `SCATTERING_MTS_NON_INELASTIC`; pulling them into the slot table
 /// removes them from the absorption derivation so they're sampled as
 /// inelastic-branch channels rather than silently dropped.
