@@ -899,15 +899,31 @@ impl Model {
     /// What a plot page samples source points from in the browser:
     /// `{"sources": [{strength, spatial, energy}, ...]}`. `None` without a
     /// source given as distributions.
+    ///
+    /// The page cannot sample the shape of a plasma, so a flux shell's
+    /// `spatial` is `{"Sampled": [[x, y, z], ...]}`, positions in cm drawn
+    /// here for the page to pick from: about 20,000 over the whole plasma.
     pub fn source_distributions(&self) -> Option<serde_json::Value> {
-        let sources: Vec<_> = self
-            .sources
-            .iter()
-            .filter_map(|s| s.source())
+        const POSITIONS: f64 = 20_000.0;
+        let sources: Vec<_> = self.sources.iter().filter_map(|s| s.source()).collect();
+        let total: f64 = sources.iter().map(|s| s.strength).sum();
+        let mut rng = FastRng::new(0x5EED_3637);
+        let sources: Vec<_> = sources
+            .into_iter()
             .map(|s| {
+                let spatial = match &s.space {
+                    SourceSpatialDistribution::FluxShell(shell) => {
+                        let count = (POSITIONS * s.strength / total).ceil().max(1.0) as usize;
+                        let positions: Vec<_> = (0..count)
+                            .map(|_| shell.sample(&mut rng).map(|x| (100.0 * x).round() / 100.0))
+                            .collect();
+                        serde_json::json!({ "Sampled": positions })
+                    }
+                    space => serde_json::json!(space),
+                };
                 serde_json::json!({
                     "strength": s.strength,
-                    "spatial": s.space,
+                    "spatial": spatial,
                     "energy": s.energy,
                 })
             })

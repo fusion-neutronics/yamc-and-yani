@@ -15,6 +15,8 @@
 mod browser_surface_eval;
 #[path = "mesh_engine.rs"]
 mod mesh_engine;
+#[path = "source_sampler.rs"]
+mod source_sampler;
 #[path = "support.rs"]
 mod support;
 #[path = "surface_table.rs"]
