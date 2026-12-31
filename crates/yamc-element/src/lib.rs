@@ -29,6 +29,7 @@ pub mod bremsstrahlung;
 pub mod displacement;
 pub mod element;
 pub mod fast_exp;
+pub mod pair_production;
 pub mod photon;
 pub mod photon_arrow;
 pub mod photon_log;

@@ -10,7 +10,7 @@ use super::{
     PHOTON_PARAM_AR_SHELL_STRIDE, PHOTON_PARAM_AR_TRANS_STRIDE, PHOTON_PARAM_CUTOFF, PLANCK_C_EVA,
 };
 use crate::common::launch::Paused;
-use crate::common::pcg32::{draw, pcg_next};
+use crate::common::pcg32::draw;
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
 use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::common::walk::{turn, Walk};
@@ -18,6 +18,7 @@ use crate::photon::sampling::atomic_relaxation::pick_transition;
 use crate::photon::sampling::compton_doppler::{compton_doppler_sample, recoil_electron};
 use crate::photon::sampling::compton_scatter::{klein_nishina, klein_nishina_try};
 use crate::photon::sampling::element_table::{value_at, PointTables};
+use crate::photon::sampling::pair_share::{pair_spectrum, pair_try};
 use crate::photon::sampling::pe_subshell::sample_pe_subshell;
 use crate::photon::sampling::photon_element_select::select_photon_element;
 use crate::photon::sampling::photon_select::select_photon_reaction;
@@ -616,118 +617,34 @@ fn photoelectric(
     }
 }
 
-/// The screening functions of pair production at `b`, less what does not depend
-/// on it.
-#[derive(CubeType)]
-struct Screening {
-    phi1: f64,
-    phi2: f64,
-}
-
+/// The electron's share of the energy of a pair (CPU: `PairSpectrum::sample`). It is
+/// one half if no try is accepted, which does not happen in practice.
 #[cube]
-fn screening(b: f64, offset: f64) -> Screening {
-    // atan(1 / b), 1 / b being at most 0.67: its Taylor series, whose error at 1
-    // would be 1e-6.
-    let x = 1.0 / b;
-    let x2 = x * x;
-    let h11 = 1.0_f64 / 23.0_f64;
-    let h10 = -1.0_f64 / 21.0_f64 + x2 * h11;
-    let h9 = 1.0_f64 / 19.0_f64 + x2 * h10;
-    let h8 = -1.0_f64 / 17.0_f64 + x2 * h9;
-    let h7 = 1.0_f64 / 15.0_f64 + x2 * h8;
-    let h6 = -1.0_f64 / 13.0_f64 + x2 * h7;
-    let h5 = 1.0_f64 / 11.0_f64 + x2 * h6;
-    let h4 = -1.0_f64 / 9.0_f64 + x2 * h5;
-    let h3 = 1.0_f64 / 7.0_f64 + x2 * h4;
-    let h2 = -1.0_f64 / 5.0_f64 + x2 * h3;
-    let h1 = 1.0_f64 / 3.0_f64 + x2 * h2;
-    let atan = x * (1.0_f64 - x2 * h1);
-    let b2 = b * b;
-    let t1 = 2.0_f64 * ln_f64(1.0_f64 + b2);
-    let t2 = b * atan;
-    let t3 = b2 * (4.0_f64 - 4.0_f64 * t2 - 3.0_f64 * ln_f64(1.0_f64 + 1.0_f64 / b2));
-    Screening {
-        phi1: 7.0_f64 / 3.0_f64 - t1 - 6.0_f64 * t2 - t3 + offset,
-        phi2: 11.0_f64 / 6.0_f64 - t1 - 3.0_f64 * t2 + 0.5_f64 * t3 + offset,
-    }
-}
-
-/// The electron's share of the energy of a pair made by a photon of `alpha`
-/// electron masses, by PENELOPE-2011's rejection (CPU:
-/// `PhotonInteraction::pair_production`). After 32 rejections it is one half.
-#[cube]
-fn pair_electron_share(photon: &Incoming, pair: &PairProduction, alpha_pp: f64) -> f64 {
-    let r_z = pair.r_z[photon.element as usize];
-    let c_coul = pair.c[photon.element as usize];
-    let a_born = pair.a[photon.element as usize];
-    // The low-energy correction.
-    let q_lo = (2.0_f64 / alpha_pp).sqrt();
-    let q2 = q_lo * q_lo;
-    let q3 = q2 * q_lo;
-    let q4 = q2 * q2;
-    let a2 = a_born * a_born;
-    let f_corr = q_lo * (-0.1774_f64 - 12.10_f64 * a_born + 11.18_f64 * a2)
-        + q2 * (8.523_f64 + 73.26_f64 * a_born - 44.41_f64 * a2)
-        + q3 * (-13.52_f64 - 121.1_f64 * a_born + 96.41_f64 * a2)
-        + q4 * (8.946_f64 + 62.05_f64 * a_born - 63.41_f64 * a2);
-
-    let offset = 4.0_f64 * ln_f64(r_z) - 4.0_f64 * c_coul + f_corr;
-    let most = screening(2.0_f64 * r_z / alpha_pp, offset);
-
-    let inv_alpha = 1.0_f64 / alpha_pp;
-    let half_width = 0.5_f64 - inv_alpha;
-    let u1 = 2.0_f64 / 3.0_f64 * half_width * half_width * most.phi1;
-    let u2 = most.phi2;
-    let mix = u1 / (u1 + u2);
-
+fn pair_electron_share(photon: &Incoming, pair: &PairProduction, alpha: f64) -> f64 {
+    let spectrum = pair_spectrum(&pair.factors, photon.element, alpha);
     let mut share = 0.5_f64;
-    let mut accepted = false;
+    let mut accepted = 0u32;
     let mut tries = 0u32;
-    while tries < 32u32 && !accepted {
+    while tries < 32u32 && accepted == 0u32 {
         tries += 1u32;
-        let xi = draw(&photon.rng);
-        let first = draw(&photon.rng) < mix;
-        let mut trial = inv_alpha + half_width * 2.0 * xi;
-        if first {
-            // One half, plus or minus half_width cbrt(|2 xi - 1|).
-            let above = xi >= 0.5;
-            let arg = if above {
-                2.0 * xi - 1.0
-            } else {
-                1.0 - 2.0 * xi
-            };
-            let mut away = 0.0_f64;
-            if arg > 0.0 {
-                away = half_width * exp_f64(ln_f64(arg) / 3.0);
-            }
-            trial = if above { 0.5 + away } else { 0.5 - away };
-        }
-        let product = trial * (1.0 - trial);
-        if product > 0.0 {
-            let here = screening(r_z / (2.0 * alpha_pp * product), offset);
-            let odds = if first {
-                here.phi1 / most.phi1
-            } else {
-                here.phi2 / most.phi2
-            };
-            if draw(&photon.rng) <= odds {
-                share = trial;
-                accepted = true;
-            }
+        let proposal = pair_try(photon.rng.read(), &spectrum);
+        photon.rng.store(proposal.state);
+        if proposal.accepted == 1u32 {
+            share = proposal.share;
+            accepted = 1u32;
         }
     }
     share
 }
 
-/// The cosine an electron or positron of a pair leaves at, of its `kinetic`
-/// energy.
+/// The cosine of the angle between the photon and an electron or positron of `kinetic`
+/// energy (CPU: `emission_cosine`).
 #[cube]
-fn pair_lepton_mu(photon: &Incoming, kinetic: f64) -> f64 {
-    let beta = (kinetic * (kinetic + 2.0 * MASS_ELECTRON_EV)).sqrt() / (kinetic + MASS_ELECTRON_EV);
-    let d = pcg_next(photon.rng.read());
-    photon.rng.store(d.state);
-    let xi = 2.0 * (d.rand as f64 * (1.0 / 4_294_967_295.0)) - 1.0;
-    (xi + beta) / (xi * beta + 1.0)
+fn emission_cosine(photon: &Incoming, kinetic: f64) -> f64 {
+    let t = kinetic / MASS_ELECTRON_EV;
+    let beta = (t * (t + 2.0)).sqrt() / (t + 1.0);
+    let even = 2.0 * draw(&photon.rng) - 1.0;
+    (even + beta) / (1.0 + even * beta)
 }
 
 /// Pair production: the electron and positron radiate, and the positron, at
@@ -740,12 +657,12 @@ fn pair_production(
     stack: &mut Secondaries,
 ) {
     let alpha = photon.energy / MASS_ELECTRON_EV;
-    if pair.has_data[photon.element as usize] == 1u32 && alpha > 2.0 {
+    if alpha > 2.0 {
         let share = pair_electron_share(photon, pair, alpha);
         let electron = (alpha * share - 1.0).max(0.0) * MASS_ELECTRON_EV;
         let positron = (alpha * (1.0 - share) - 1.0).max(0.0) * MASS_ELECTRON_EV;
-        let electron_mu = pair_lepton_mu(photon, electron);
-        let positron_mu = pair_lepton_mu(photon, positron);
+        let electron_mu = emission_cosine(photon, electron);
+        let positron_mu = emission_cosine(photon, positron);
 
         let phi = draw(&photon.rng) * std::f64::consts::TAU;
         if radiates(photon, ttb, electron) {

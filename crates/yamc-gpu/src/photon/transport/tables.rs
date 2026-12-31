@@ -76,10 +76,7 @@ kernel_tables! {
 kernel_tables! {
     /// Pair-production constants, per element ([`GpuPairProduction`]).
     pub struct PairProduction(pair: &GpuPairProduction) {
-        has_data: [u32] = pair.has_data,
-        r_z: [f64] = pair.r_z,
-        a: [f64] = pair.a,
-        c: [f64] = pair.c,
+        factors: [f64] = pair.factors,
     }
 }
 
