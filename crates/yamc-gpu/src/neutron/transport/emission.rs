@@ -8,12 +8,12 @@ use super::tables::*;
 use super::MAX_PHOTONS_PER_COLLISION;
 use crate::common::particle_bank::PTYPE_PHOTON;
 use crate::common::polyfills::{cos_f64, sin_f64};
+use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::common::walk::Walk;
 use crate::photon::production_kinematics::sample_photon_kinematics;
 use crate::photon::production_select::{
     band_channel_factor, photon_product_total, sample_photon_count, sample_photon_product,
 };
-use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 
 /// Append a particle made where `walk` is to the bank, or count it as overflow
 /// when the bank is full, which fails the run. `source_idx` is the source

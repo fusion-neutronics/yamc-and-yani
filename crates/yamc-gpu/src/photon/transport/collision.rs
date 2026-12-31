@@ -12,6 +12,7 @@ use super::{
 use crate::common::launch::Paused;
 use crate::common::pcg32::{draw, pcg_next};
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
+use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::common::walk::{turn, Walk};
 use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
 use crate::photon::sampling::compton_doppler::{compton_doppler_sample, recoil_electron};
@@ -21,7 +22,6 @@ use crate::photon::sampling::pe_subshell::sample_pe_subshell;
 use crate::photon::sampling::photon_element_select::select_photon_element;
 use crate::photon::sampling::photon_select::select_photon_reaction;
 use crate::photon::sampling::rayleigh_scatter::rayleigh_propose;
-use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::photon::sampling::sauter_direction::sample_sauter_direction;
 use crate::photon::ttb_energy::ttb_photon_energy;
 

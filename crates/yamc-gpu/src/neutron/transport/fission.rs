@@ -2,7 +2,6 @@
 
 use super::cross_sections::GridPoint;
 use super::emission::bank_particle;
-use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use super::tables::{Bank, FissionSpectra, Materials, Nuclides};
 use crate::common::particle_bank::PTYPE_NEUTRON;
 use crate::common::pcg32::{draw, secondary_seed};
@@ -10,6 +9,7 @@ use crate::common::sampling::fission_chi::{
     sample_fission_progeny_energy, select_fission_chi_rows,
 };
 use crate::common::sampling::marsaglia_phi::azimuth_cos_sin_phi;
+use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use crate::common::walk::Walk;
 use cubecl::prelude::*;
 

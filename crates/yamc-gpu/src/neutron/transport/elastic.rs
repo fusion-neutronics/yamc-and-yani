@@ -3,12 +3,12 @@
 
 use cubecl::prelude::*;
 
-use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use super::tables::*;
 use crate::common::pcg32::draw;
 use crate::common::polyfills::{cos_f64, ln_f64, sin_f64};
 use crate::common::sampling::angle_cdf_invert::invert_angle_cdf;
 use crate::common::sampling::energy_bracket::pick_energy_bracket;
+use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use crate::neutron::thermal_sab::sample_bound;
 
 /// Boltzmann's constant, eV/K.

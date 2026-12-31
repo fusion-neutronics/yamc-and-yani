@@ -5,7 +5,6 @@ use cubecl::prelude::*;
 
 use super::cross_sections::{on_fine_grid, struck_nuclide, GridPoint, StepXs};
 use super::elastic::scatter_elastically;
-use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use super::fission::{bank_progeny, fission_channel, progeny_energy, stochastic_round};
 use super::inelastic::{excited_level, outgoing_neutron};
 use super::pending::{queue_nxn, Pending};
@@ -13,6 +12,7 @@ use super::tables::*;
 use super::FISSION_WEIGHT_CAP;
 use crate::common::pcg32::draw;
 use crate::common::sampling::marsaglia_phi::azimuth_cos_sin_phi;
+use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use crate::common::walk::{turn, Walk};
 use crate::common::weight_windows::roulette;
 
