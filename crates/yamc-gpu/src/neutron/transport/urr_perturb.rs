@@ -219,8 +219,7 @@ pub(super) fn perturb_slab(
         elastic: m_e,
         absorption: m_g,
         fission: m_f,
-        // Smooth-inelastic exclusion: with `inelastic_flag <= 0`
-        // the CPU drops inelastic from the URR-window total.
+        // No inelastic scattering among the tables (CPU: `has_inelastic`).
         inelastic: if inel_flag == 0 { 0.0 } else { base.inelastic },
     })
 }

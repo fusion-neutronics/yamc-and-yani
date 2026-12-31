@@ -2,6 +2,7 @@
 //
 // Split out of `nuclide.rs` into a child module; behavior-preserving move.
 use super::*;
+use crate::urr::UrrPartials;
 
 /// URR-adjusted reaction cross-sections plus the random number used, as
 /// returned by `Nuclide::urr_adjusted_reaction_xs`. `urr_random` is
@@ -61,28 +62,19 @@ impl Nuclide {
         // make a capture tally read zero and an absorption tally (built as
         // `macro_capture + macro_fission`) report just the fission rate.
         let xs_capture = xs_absorption;
-        let xs_ngamma = if !urr.multiply_smooth && !fast_grid.xs_ngamma.is_empty() {
-            Some(fast_grid.lookup_ngamma(i_grid, f))
-        } else {
-            None
-        };
-
-        let smooth_absorption = xs_capture + xs_fission;
         // `urr_random` is the per-collision base seed shared across the
         // material's nuclides; derive this nuclide's independent probability
         // table band from it. Isotopes' resonance structures are
         // statistically independent, so each must draw its own band rather than
         // all sharing one random (which over-transmits multi-isotope materials).
         let r = crate::urr::urr_nuclide_random(urr_random, self.urr_stream_key());
-        let (total, elastic, capture, fission, _smooth) = urr.sample(
-            energy,
-            r,
-            xs_elastic,
-            smooth_absorption,
-            xs_fission,
-            xs_inelastic,
-            xs_ngamma,
-        );
+        let smooth = UrrPartials {
+            elastic: xs_elastic,
+            inelastic: xs_inelastic,
+            capture: xs_capture,
+            fission: xs_fission,
+        };
+        let band = urr.sample(energy, r, smooth);
 
         Some(crate::urr::UrrBand {
             smooth_total: xs_total,
@@ -90,11 +82,11 @@ impl Nuclide {
             smooth_inelastic: xs_inelastic,
             smooth_capture: xs_capture,
             smooth_fission: xs_fission,
-            inelastic_in_table: urr.inelastic_flag > 0,
-            total,
-            elastic,
-            capture,
-            fission,
+            inelastic_in_table: urr.has_inelastic(),
+            total: band.total(),
+            elastic: band.elastic,
+            capture: band.capture,
+            fission: band.fission,
         })
     }
 
@@ -159,28 +151,20 @@ impl Nuclide {
         let base = urr_random.unwrap_or_else(|| rng.random::<f64>());
         let r = crate::urr::urr_nuclide_random(base, self.urr_stream_key());
 
-        // Sample URR-modified cross-sections
-        // urr.sample() now computes total = elastic + inelastic + capture + fission
-        // where inelastic is zeroed when inelastic_flag <= 0 (per ENDF convention), else uses smooth value
-        let smooth_absorption = xs_capture + xs_fission;
-        let (urr_total, urr_elastic, urr_capture, urr_fission, _) = urr.sample(
-            energy,
-            r,
-            xs_elastic,
-            smooth_absorption,
-            xs_fission,
-            xs_inelastic,
-            None,
-        );
+        let smooth = UrrPartials {
+            elastic: xs_elastic,
+            inelastic: xs_inelastic,
+            capture: xs_capture,
+            fission: xs_fission,
+        };
+        let band = urr.sample(energy, r, smooth);
 
         Some(UrrReactionXs {
-            total: urr_total,
-            capture: urr_capture,
-            // Scattering = total - absorption = elastic + inelastic
-            // (urr_total already has correct inelastic baked in)
-            scatter: (urr_total - urr_capture - urr_fission).max(0.0),
-            elastic: urr_elastic,
-            fission: urr_fission,
+            total: band.total(),
+            capture: band.capture,
+            scatter: band.elastic + band.inelastic,
+            elastic: band.elastic,
+            fission: band.fission,
             #[cfg(feature = "debug_collision")]
             urr_random: r,
         })

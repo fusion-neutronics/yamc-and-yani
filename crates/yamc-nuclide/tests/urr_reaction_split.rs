@@ -124,8 +124,13 @@ fn partials_sum_to_the_urr_total() {
                     .unwrap_or(0.0);
                 let sinel = (xs_scat - sel).max(0.0);
                 let band = yamc_nuclide::urr::urr_nuclide_random(r, nuc.urr_stream_key());
-                let (total, _, _, _, _) =
-                    urr.sample(e, band, sel, xs_abs + xs_fis, xs_fis, sinel, None);
+                let smooth = yamc_nuclide::urr::UrrPartials {
+                    elastic: sel,
+                    inelastic: sinel,
+                    capture: xs_abs,
+                    fission: xs_fis,
+                };
+                let total = urr.sample(e, band, smooth).total();
                 assert!(
                     (sum - total).abs() <= 1e-9 * total.max(1.0),
                     "{name} at {e:.4e} eV band r={r}: partials sum to {sum:.10e} but the \

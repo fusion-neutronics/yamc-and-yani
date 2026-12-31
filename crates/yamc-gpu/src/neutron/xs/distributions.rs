@@ -495,10 +495,8 @@ pub(super) fn build_urr_buffers(
             yamc_nuclide::urr::UrrInterpolation::LinLin => 0,
             yamc_nuclide::urr::UrrInterpolation::LogLog => 1,
         };
-        // CPU `inelastic_flag > 0` means "include smooth inelastic in the URR
-        // sum"; on GPU we collapse to a 0/1 boolean since the exact MT number
-        // isn't needed (smooth inelastic comes from `nuc_partial_xs`).
-        row[URR_META_INELASTIC_FLAG] = if urr.inelastic_flag > 0 { 1 } else { 0 };
+        // Whether the smooth inelastic, from `nuc_partial_xs`, is in the sum.
+        row[URR_META_INELASTIC_FLAG] = u32::from(urr.has_inelastic());
         row[URR_META_ABSORPTION_FLAG] = urr.absorption_flag.max(0) as u32;
         row[URR_META_MULTIPLY_SMOOTH] = if urr.multiply_smooth { 1 } else { 0 };
         // Per-nuclide stream key: each isotope draws an
