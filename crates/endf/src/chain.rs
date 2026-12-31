@@ -1,20 +1,15 @@
-//! Depletion chains: which nuclides turn into which, and how fast.
+//! What each nuclide turns into, by decay, by neutrons and by fission.
 //!
-//! Built from three sub-libraries at once (decay, fission product yields and
-//! neutron reactions) because a chain is the join of all three: what a
-//! nuclide decays into, what a neutron turns it into, and what its fission
-//! leaves behind.
-//!
-//! The XML serialisation and the burnup matrix of the Python package are not
-//! here. Neither reads a nuclear data format: one needs an XML writer and the
-//! other sparse linear algebra, and both belong in a consumer.
+//! Three sublibraries say this: radioactive decay, neutron reactions and fission product
+//! yields. [`Chain::from_endf`] puts what they say of each nuclide in one place.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::data::{gnds_name, zam, ATOMIC_SYMBOL};
 use crate::decay::{Decay, FissionProductYields};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::material::Material;
+use crate::radionuclide_production::{isomer_table_from_materials, Isomer};
 use crate::reaction::FISSION_MTS;
 
 /// The particle that induces a reaction, as a reaction name spells it.
@@ -188,51 +183,32 @@ pub fn transmutation_reactions() -> &'static [ReactionInfo] {
     })
 }
 
-/// The reactions a chain includes unless told otherwise. Fission is always
-/// included where the evaluation has it.
-pub const DEFAULT_REACTIONS: [&str; 6] =
-    ["(n,2n)", "(n,3n)", "(n,4n)", "(n,gamma)", "(n,p)", "(n,a)"];
-
 /// Look a reaction up by name.
 pub fn reaction_info(name: &str) -> Option<&'static ReactionInfo> {
     transmutation_reactions().iter().find(|r| r.name == name)
 }
 
-/// Scale evaluated decay branching ratios so they sum to one.
+/// Makes the branching ratios of a nuclide's decay add up to one, which evaluated ones
+/// often miss by a little.
 ///
-/// Evaluated ratios often miss unity by a little. The residual goes into the
-/// *largest* branch, which it perturbs fractionally least; putting it in an
-/// arbitrary branch instead can move a 1e-9 branch by orders of magnitude.
-/// Ratios that already sum to one are left exactly as evaluated.
-pub fn normalise_branch_ratios(branch_ratios: &mut [f64]) {
-    if branch_ratios.is_empty() {
-        return;
+/// The difference goes to the largest ratio, which it changes least in proportion: on a
+/// ratio of 1e-9 it could be a change of orders of magnitude. Ratios that add up to one
+/// within 1e-9 are left as they are.
+fn complete_ratios(ratios: &mut [f64]) {
+    let missing = 1.0 - ratios.iter().sum::<f64>();
+    let largest = ratios.iter_mut().reduce(|a, b| if b > a { b } else { a });
+    if let Some(largest) = largest
+        && missing.abs() > 1e-9
+    {
+        *largest += missing;
     }
-    let total: f64 = branch_ratios.iter().sum();
-    // The same closeness test Python's `math.isclose` makes by default.
-    let close = (total - 1.0).abs() <= 1e-9 * total.abs().max(1.0);
-    if close {
-        return;
-    }
-    let (i, &max) =
-        branch_ratios
-            .iter()
-            .enumerate()
-            .fold((0, &branch_ratios[0]), |(bi, bv), (i, v)| {
-                if v > bv {
-                    (i, v)
-                } else {
-                    (bi, bv)
-                }
-            });
-    branch_ratios[i] = max - total + 1.0;
 }
 
 /// A parent's decay paths: each mode's target, its ratio normalised with
-/// [`normalise_branch_ratios`], and the tape's BR and dBR beside it untouched.
+/// `complete_ratios`, and the tape's BR and dBR beside it untouched.
 fn decay_paths(data: &Decay) -> Vec<DecayPath> {
     let mut ratios: Vec<f64> = data.modes.iter().map(|m| m.branching_ratio.0).collect();
-    normalise_branch_ratios(&mut ratios);
+    complete_ratios(&mut ratios);
     data.modes
         .iter()
         .zip(ratios)
@@ -268,13 +244,13 @@ pub struct DecayPath {
     /// the tape and not an interpretation of it; a consumer must read it as
     /// not stated, never as a ratio known to be exact.
     ///
-    /// It is the tape's dBR on the tape's BR. [`normalise_branch_ratios`]
+    /// It is the tape's dBR on the tape's BR. `complete_ratios`
     /// leaves it as evaluated, but where the parent's ratios do not sum to one
     /// it moves the residual into `branching_ratio` on the parent's largest
     /// mode, so on that one row the two no longer come from the same number.
     /// `evaluated_branching_ratio` is the number it does come from.
     pub branching_ratio_uncertainty: f64,
-    /// The tape's BR, before [`normalise_branch_ratios`].
+    /// The tape's BR, before `complete_ratios`.
     ///
     /// Equal to `branching_ratio` except on the largest mode of a parent whose
     /// evaluated ratios do not sum to one within 1e-9. JEFF-4.0's Ir169 gives
@@ -296,7 +272,7 @@ pub struct ReactionPath {
     pub branching_ratio: f64,
 }
 
-/// Fission yields at one incident energy, by product name.
+/// The yield of each product of a fission, by name.
 pub type FissionYields = BTreeMap<String, f64>;
 
 /// One nuclide's place in a chain.
@@ -349,15 +325,15 @@ pub struct Nuclide {
     pub decay_energy_source: Option<String>,
     pub decay_modes: Vec<DecayPath>,
     pub reactions: Vec<ReactionPath>,
-    /// Fission yields by incident energy in eV. Empty when the nuclide does
-    /// not fission, or when the library has no yields for it: they are never
-    /// another nuclide's.
-    pub yield_data: BTreeMap<String, FissionYields>,
-    /// The yield evaluation `yield_data` is derived from, exactly as the tape
+    /// The fission yields at each energy of the neutron in eV, in the order of the
+    /// evaluation. Empty when the nuclide does not fission, or when the library has no
+    /// yields for it: they are never another nuclide's.
+    pub yields: Vec<(f64, FissionYields)>,
+    /// The yield evaluation `yields` is derived from, exactly as the tape
     /// gives it: the independent (MT=454) and cumulative (MT=459) yields with
     /// their DY, every product under its own name and in tape order.
     ///
-    /// Kept beside `yield_data` rather than folded into it because the
+    /// Kept beside `yields` rather than folded into it because the
     /// derivation is not reversible: it sums the products the tape lists more
     /// than once under one name, and the DY of such a sum is not stated
     /// anywhere, since it would need the correlation between its parts, which
@@ -389,63 +365,114 @@ impl Nuclide {
         }
     }
 
-    /// Everything that does not add up, at the given tolerance.
-    ///
-    /// Decay branching ratios sum to one, the branches of each reaction sum to
-    /// one, and fission yields sum to two (two fragments per fission). An
-    /// empty result means the nuclide is consistent.
-    pub fn validate(&self, tolerance: f64) -> Vec<String> {
-        let mut problems = Vec::new();
-        let mut check = |property: &str, actual: f64, expected: f64| {
-            if !(expected - tolerance..=expected + tolerance).contains(&actual) {
-                problems.push(format!(
-                    "Nuclide {} has {property} that sum to {actual} instead of \
-                     {expected} +/- {tolerance:7.4e}",
-                    self.name
-                ));
+    /// Sets all that the decay evaluation of the nuclide says. `state` is what is known of
+    /// its isomeric state.
+    fn set_decay(&mut self, data: &Decay, state: Option<&Isomer>) {
+        self.decay_evaluated = true;
+        self.excitation_energy = state.and_then(|s| s.e_iso);
+        self.level_index = state.map(|s| s.lis);
+        // The uncertainties are kept as the evaluation writes them. Its zeros mean "not
+        // stated", which is for the reader of the chain to know.
+        let half_life = data.half_life.filter(|(t, _)| *t != 0.0);
+        let half_life = half_life.filter(|_| !data.nuclide.stable);
+        self.half_life = half_life.map(|(t, _)| t);
+        self.half_life_uncertainty = half_life.map(|(_, sigma)| sigma);
+        if half_life.is_none() {
+            return;
+        }
+        self.set_decay_energy(data);
+        self.decay_energy_source = Some(
+            if data.mean_energy_placeholder {
+                DECAY_ENERGY_PLACEHOLDER
+            } else {
+                DECAY_ENERGY_EVALUATED
             }
-        };
-
-        if !self.decay_modes.is_empty() {
-            let total: f64 = self.decay_modes.iter().map(|m| m.branching_ratio).sum();
-            check("decay mode branch ratios", total, 1.0);
-        }
-
-        // Each reaction's branches are their own sum, so a nuclide with two
-        // reactions is not expected to sum to two.
-        let mut kinds: Vec<&str> = self.reactions.iter().map(|r| r.kind.as_str()).collect();
-        kinds.sort_unstable();
-        kinds.dedup();
-        for kind in kinds {
-            let total: f64 = self
-                .reactions
-                .iter()
-                .filter(|r| r.kind == kind)
-                .map(|r| r.branching_ratio)
-                .sum();
-            check(&format!("{kind} reaction branch ratios"), total, 1.0);
-        }
-
-        for (energy, yields) in &self.yield_data {
-            let total: f64 = yields.values().sum();
-            check(&format!("fission yields (E = {energy} eV)"), total, 2.0);
-        }
-
-        problems
+            .to_string(),
+        );
+        self.decay_modes = decay_paths(data);
     }
 
-    /// The incident energies the fission yields are given at, in eV.
+    /// The mean energy of a decay, its three parts and its uncertainty.
+    fn set_decay_energy(&mut self, data: &Decay) {
+        let (energy, sigma) = data.decay_energy();
+        self.decay_energy = energy;
+        self.decay_energy_components = data.average_energies;
+        // With none of the parts there is nothing to have an uncertainty.
+        let any = data.average_energies.iter().any(Option::is_some);
+        self.decay_energy_uncertainty = any.then_some(sigma);
+    }
+
+    /// Sets the reactions that the neutron evaluation has, of those in `names`, and
+    /// fission. `available` is the Q value of each of its MTs.
     ///
-    /// The keys are the energies formatted as the Python package writes them,
-    /// so they order as text; this gives them back as numbers.
-    pub fn yield_energies(&self) -> Vec<f64> {
-        let mut out: Vec<f64> = self
-            .yield_data
-            .keys()
-            .filter_map(|k| k.parse().ok())
+    /// The product is the nuclide the reaction leaves, whether or not a decay library has
+    /// it: if one does not, that is for a run that uses both to report.
+    fn set_reactions(&mut self, available: &BTreeMap<i32, f64>, names: &[&str]) -> Result<()> {
+        let (z, a, _) = zam(&self.name)?;
+        let q_of = |mts: &[i32]| mts.iter().find_map(|mt| available.get(mt).copied());
+        self.reactions.clear();
+        for info in names.iter().filter_map(|name| reaction_info(name)) {
+            let Some(q_value) = q_of(&info.mts) else {
+                continue;
+            };
+            let (dz, da) = info.particles().delta();
+            let (z, a) = (i64::from(z) + dz, i64::from(a) + da);
+            let symbol = usize::try_from(z).ok().and_then(|z| ATOMIC_SYMBOL.get(z));
+            let exists = z > 0 && a >= z;
+            self.reactions.push(ReactionPath {
+                kind: info.name.to_string(),
+                target: symbol
+                    .filter(|_| exists)
+                    .map(|symbol| format!("{symbol}{a}")),
+                q_value,
+                branching_ratio: 1.0,
+            });
+        }
+        if q_of(&FISSION_MTS).is_some() {
+            self.reactions.push(ReactionPath {
+                kind: "fission".to_string(),
+                target: None,
+                q_value: q_of(&[18]).unwrap_or(0.0),
+                branching_ratio: 1.0,
+            });
+        }
+        Ok(())
+    }
+
+    /// Splits a reaction between products, given the fraction that makes each. Its rows go
+    /// after those of the other reactions.
+    pub fn split_reaction(&mut self, kind: &str, products: &BTreeMap<String, f64>) {
+        let whole = self.reactions.iter().find(|r| r.kind == kind);
+        let q_value = whole.map_or(0.0, |r| r.q_value);
+        self.reactions.retain(|r| r.kind != kind);
+        let parts = products.iter().map(|(product, &fraction)| ReactionPath {
+            kind: kind.to_string(),
+            target: Some(product.clone()),
+            q_value,
+            branching_ratio: fraction,
+        });
+        self.reactions.extend(parts);
+    }
+
+    /// Sets the yields of its fission. A product that the evaluation lists more than once
+    /// has the sum. Yields that are not at an energy, those of spontaneous fission, are at
+    /// zero.
+    fn set_yields(&mut self, evaluation: FissionProductYields) {
+        let energies = match &evaluation.energies[..] {
+            [] => &[0.0],
+            energies => energies,
+        };
+        self.yields = (energies.iter().copied())
+            .zip(&evaluation.independent)
+            .map(|(energy, products)| {
+                let mut yields = FissionYields::new();
+                for product in products {
+                    *yields.entry(product.name.clone()).or_default() += product.yield_.0;
+                }
+                (energy, yields)
+            })
             .collect();
-        out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        out
+        self.yield_evaluation = Some(evaluation);
     }
 }
 
@@ -532,6 +559,15 @@ pub fn q_values(neutron: &[Material]) -> QValues {
     out
 }
 
+/// The nuclides of a chain by Z, A and isomeric state.
+type Nuclides = BTreeMap<(u32, u32, u32), Nuclide>;
+
+/// The nuclide of that name, added if it is not there.
+fn named<'a>(nuclides: &'a mut Nuclides, name: &str) -> Result<&'a mut Nuclide> {
+    let entry = nuclides.entry(zam(name)?);
+    Ok(entry.or_insert_with(|| Nuclide::new(name)))
+}
+
 /// A depletion chain: every nuclide, and the paths between them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chain {
@@ -561,10 +597,6 @@ pub struct DecayEnergyFill {
 }
 
 impl Chain {
-    pub fn new() -> Chain {
-        Chain::default()
-    }
-
     /// Replace placeholder average decay energies with another library's
     /// evaluated ones.
     ///
@@ -612,286 +644,63 @@ impl Chain {
                 report.half_life_mismatch.push(nuclide.name.clone());
                 continue;
             }
-            let (energy, sigma) = candidate.decay_energy();
+            let before = nuclide.decay_energy;
+            nuclide.set_decay_energy(candidate);
             report
                 .replaced
-                .push((nuclide.name.clone(), nuclide.decay_energy, energy));
-            nuclide.decay_energy = energy;
-            nuclide.decay_energy_components = candidate.average_energies;
-            // The same rule as from_endf, so a fill can never write a sigma
-            // for a quadrature of nothing, whatever the candidate filter says.
-            nuclide.decay_energy_uncertainty = nuclide
-                .decay_energy_components
-                .iter()
-                .any(Option::is_some)
-                .then_some(sigma);
+                .push((nuclide.name.clone(), before, nuclide.decay_energy));
             nuclide.decay_energy_source = Some(format!("filled:{library}"));
         }
         Ok(report)
-    }
-
-    pub fn contains(&self, name: &str) -> bool {
-        self.nuclides.iter().any(|n| n.name == name)
     }
 
     pub fn get(&self, name: &str) -> Option<&Nuclide> {
         self.nuclides.iter().find(|n| n.name == name)
     }
 
-    pub fn len(&self) -> usize {
-        self.nuclides.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.nuclides.is_empty()
-    }
-
-    /// Build a chain from decay and fission product yield evaluations, and the
-    /// Q values of the neutron set.
+    /// Every nuclide that has an evaluation in any of the three sublibraries, in order of
+    /// Z, A and isomeric state, with what each of them says of it.
     ///
-    /// `reactions` names the transmutation reactions to follow; pass
-    /// [`DEFAULT_REACTIONS`] for the usual set. Fission is always followed
-    /// where an evaluation has it.
-    ///
-    /// The neutron half arrives as [`QValues`] rather than as [`Material`]s
-    /// because that is all of it this reads, and because a whole neutron
-    /// sublibrary held in memory does not fit on an ordinary machine. Build the
-    /// map with [`q_values`] from a slice, or with [`collect_q_values`] one
-    /// file at a time.
+    /// Of the neutron sublibrary only the Q values are needed: see [`QValues`]. `reactions`
+    /// are the names of the reactions to include, of [`transmutation_reactions`]. Fission
+    /// always is.
     pub fn from_endf(
         decay: &[Material],
         fpy: &[Material],
         q_values: &QValues,
         reactions: &[&str],
     ) -> Result<Chain> {
-        let mut decay_data: BTreeMap<String, Decay> = BTreeMap::new();
+        let mut nuclides = Nuclides::new();
+        let isomers = isomer_table_from_materials(decay);
         for material in decay {
             let data = Decay::from_material(material)?;
-            // The neutron's own decay data is not a chain nuclide.
-            if data.nuclide.atomic_number == 0 {
+            let (z, a) = (data.nuclide.atomic_number, data.nuclide.mass_number);
+            // The neutron has a decay evaluation too.
+            if z == 0 {
                 continue;
             }
-            decay_data.insert(data.nuclide.name.clone(), data);
+            let state = isomers.get(&(z, a));
+            let state = state.and_then(|states| states.get(&data.nuclide.isomeric_state));
+            let name = &data.nuclide.name;
+            let nuclide = named(&mut nuclides, name)?;
+            // A second evaluation of a nuclide replaces the first.
+            *nuclide = Nuclide::new(name);
+            nuclide.set_decay(&data, state);
         }
-        // Each state's excitation energy and level index, resolved as the
-        // branching converter resolves them.
-        let isomers = crate::radionuclide_production::isomer_table_from_materials(decay);
-
-        let mut fpy_data: BTreeMap<String, FissionProductYields> = BTreeMap::new();
-        for material in fpy {
-            let Some(meta) = material.header() else {
-                continue;
-            };
-            let (z, a) = (meta.za / 1000, meta.za % 1000);
-            let name = gnds_name(z as u32, a as u32, meta.liso as u32);
-            fpy_data.insert(name, FissionProductYields::from_material(material)?);
+        for material in fpy.iter().filter(|material| material.header().is_some()) {
+            let evaluation = FissionProductYields::from_material(material)?;
+            named(&mut nuclides, &evaluation.nuclide.name)?.set_yields(evaluation);
         }
-
-        // Every nuclide the evaluations describe: a decay record, a neutron
-        // evaluation, fission yields, or any of them together. Ordered by Z, then A, then metastable state,
-        // which is what `zam` gives. A neutron target needs no decay record
-        // to have reactions, and nothing here is filtered by another
-        // sublibrary: each part says what its own evaluations say.
-        let mut names: BTreeSet<&String> = decay_data.keys().collect();
-        names.extend(fpy_data.keys());
-        // An element evaluation (A = 0) has no single residual for a
-        // reaction to leave, so it is no reactions parent.
-        names.extend(
-            q_values
-                .keys()
-                .filter(|name| zam(name).is_ok_and(|(z, a, _)| z > 0 && a > 0)),
-        );
-        let mut parents: Vec<&String> = names.into_iter().collect();
-        parents.sort_by_key(|name| zam(name).unwrap_or((0, 0, 0)));
-
-        let mut chain = Chain::new();
-        for parent in parents {
-            let mut nuclide = Nuclide::new(parent);
-            let (z, a, _) = zam(parent)?;
-            let (z, a) = (z as i64, a as i64);
-
-            if let Some(data) = decay_data.get(parent) {
-                nuclide.decay_evaluated = true;
-                let state = zam(parent)
-                    .ok()
-                    .and_then(|(z, a, m)| isomers.get(&(z as i64, a as i64))?.get(&(m as i64)));
-                nuclide.excitation_energy = state.and_then(|s| s.e_iso);
-                nuclide.level_index = state.map(|s| s.lis);
-                let half_life = data.half_life.map(|(t, _)| t).unwrap_or(0.0);
-                if !data.nuclide.stable && half_life != 0.0 {
-                    nuclide.half_life = Some(half_life);
-                    // The sigmas are kept as the tape writes them, zeros
-                    // included. A zero is how MT=457 says "not stated", and it
-                    // is the readers' job to take it that way: turning it into
-                    // a null here made the published file say something the
-                    // tape does not.
-                    nuclide.half_life_uncertainty = data.half_life.map(|(_, s)| s);
-                    // One call, so the value and its sigma cannot come from two
-                    // different evaluations of the same quadrature.
-                    let (energy, energy_sigma) = data.decay_energy();
-                    nuclide.decay_energy = energy;
-                    nuclide.decay_energy_components = data.average_energies;
-                    // With no component on the tape the quadrature is of
-                    // nothing, and its 0.0 would be a number the evaluation
-                    // never wrote.
-                    nuclide.decay_energy_uncertainty = nuclide
-                        .decay_energy_components
-                        .iter()
-                        .any(Option::is_some)
-                        .then_some(energy_sigma);
-                    nuclide.decay_energy_source = Some(
-                        if data.mean_energy_placeholder {
-                            DECAY_ENERGY_PLACEHOLDER
-                        } else {
-                            DECAY_ENERGY_EVALUATED
-                        }
-                        .to_string(),
-                    );
-                    nuclide.decay_modes = decay_paths(data);
-                }
+        for (name, available) in q_values {
+            // The product of a reaction on an element, A = 0, is not one nuclide.
+            if zam(name).is_ok_and(|(z, a, _)| z > 0 && a > 0) {
+                named(&mut nuclides, name)?.set_reactions(available, reactions)?;
             }
-
-            if let Some(available) = q_values.get(parent) {
-                for name in reactions {
-                    let Some(info) = reaction_info(name) else {
-                        continue;
-                    };
-                    if !info.mts.iter().any(|mt| available.contains_key(mt)) {
-                        continue;
-                    }
-                    // The residual as the reaction leaves it, whether or not
-                    // any decay library has it: a product a decay library
-                    // lacks is that library's gap, reported where a run pairs
-                    // the two, never booked onto a neighbour.
-                    let (dz, da) = info.particles().delta();
-                    let (pz, pa) = (z + dz, a + da);
-                    let daughter = (pz > 0 && pa >= pz)
-                        .then(|| ATOMIC_SYMBOL.get(pz as usize))
-                        .flatten()
-                        .map(|symbol| format!("{symbol}{pa}"));
-
-                    // The first MT of the reaction that the evaluation has.
-                    let q_value = info
-                        .mts
-                        .iter()
-                        .find_map(|mt| available.get(mt).copied())
-                        .unwrap_or(0.0);
-
-                    nuclide.reactions.push(ReactionPath {
-                        kind: name.to_string(),
-                        target: daughter,
-                        q_value,
-                        branching_ratio: 1.0,
-                    });
-                }
-
-                if FISSION_MTS.iter().any(|mt| available.contains_key(mt)) {
-                    nuclide.reactions.push(ReactionPath {
-                        kind: "fission".to_string(),
-                        target: None,
-                        q_value: available.get(&18).copied().unwrap_or(0.0),
-                        branching_ratio: 1.0,
-                    });
-                }
-            }
-
-            // The library's own yields for this nuclide, products under the
-            // names the tape gives them, whether or not its neutron evaluation
-            // fissions. A fissionable nuclide the library has no yields for
-            // has none here: its fission products are unknown,
-            // which a run reports, and no other nuclide's yields stand in.
-            if let Some(fpy) = fpy_data.get(parent) {
-                let energies: Vec<f64> = if fpy.energies.is_empty() {
-                    vec![0.0]
-                } else {
-                    fpy.energies.clone()
-                };
-                for (energy, table) in energies.iter().zip(&fpy.independent) {
-                    let mut yields: FissionYields = BTreeMap::new();
-                    for product in table {
-                        *yields.entry(product.name.clone()).or_insert(0.0) += product.yield_.0;
-                    }
-                    nuclide.yield_data.insert(energy_key(*energy), yields);
-                }
-                nuclide.yield_evaluation = Some(fpy.clone());
-            }
-
-            chain.nuclides.push(nuclide);
         }
-
-        Ok(chain)
+        Ok(Chain {
+            nuclides: nuclides.into_values().collect(),
+        })
     }
-
-    /// The branching ratios of one reaction, by parent and target.
-    pub fn branch_ratios(&self, reaction: &str) -> BTreeMap<String, BTreeMap<String, f64>> {
-        let mut out = BTreeMap::new();
-        for nuclide in &self.nuclides {
-            let branches: BTreeMap<String, f64> = nuclide
-                .reactions
-                .iter()
-                .filter(|r| r.kind == reaction)
-                .filter_map(|r| r.target.clone().map(|t| (t, r.branching_ratio)))
-                .collect();
-            if !branches.is_empty() {
-                out.insert(nuclide.name.clone(), branches);
-            }
-        }
-        out
-    }
-
-    /// Set the branching ratios of one reaction.
-    ///
-    /// Every branch of that reaction on the named parents is replaced. A
-    /// parent not in the chain is an error rather than silently ignored: the
-    /// caller has the wrong chain or the wrong name.
-    pub fn set_branch_ratios(
-        &mut self,
-        branch_ratios: &BTreeMap<String, BTreeMap<String, f64>>,
-        reaction: &str,
-    ) -> Result<()> {
-        for (parent, branches) in branch_ratios {
-            let Some(nuclide) = self.nuclides.iter_mut().find(|n| &n.name == parent) else {
-                return Err(Error::BadNuclideName {
-                    name: parent.clone(),
-                });
-            };
-            let q_value = nuclide
-                .reactions
-                .iter()
-                .find(|r| r.kind == reaction)
-                .map(|r| r.q_value)
-                .unwrap_or(0.0);
-            nuclide.reactions.retain(|r| r.kind != reaction);
-            for (target, &ratio) in branches {
-                nuclide.reactions.push(ReactionPath {
-                    kind: reaction.to_string(),
-                    target: Some(target.clone()),
-                    q_value,
-                    branching_ratio: ratio,
-                });
-            }
-        }
-        Ok(())
-    }
-
-    /// Everything in the chain that does not add up, nuclide by nuclide.
-    ///
-    /// An empty result means every branching ratio and yield is consistent.
-    pub fn validate(&self, tolerance: f64) -> Vec<String> {
-        self.nuclides
-            .iter()
-            .flat_map(|n| n.validate(tolerance))
-            .collect()
-    }
-}
-
-/// The key a fission yield energy is stored under.
-///
-/// The Python package keys the yields by the float itself; this keys them by
-/// its shortest round-tripping decimal, so the map has a total order and the
-/// value survives the trip.
-fn energy_key(energy: f64) -> String {
-    format!("{energy}")
 }
 
 #[cfg(test)]
@@ -996,27 +805,119 @@ mod tests {
     }
 
     #[test]
-    fn branch_ratios_are_normalised_into_the_largest_branch() {
-        // The residual goes into the largest branch, which it moves least.
-        let mut br = vec![0.7, 0.2, 0.05];
-        normalise_branch_ratios(&mut br);
-        assert_eq!(br.iter().sum::<f64>(), 1.0);
-        assert_eq!(br[1..], [0.2, 0.05], "only the largest branch moves");
+    fn what_ratios_miss_of_one_goes_to_the_largest() {
+        let complete = |ratios: &[f64]| {
+            let mut ratios = ratios.to_vec();
+            complete_ratios(&mut ratios);
+            ratios
+        };
+        let [largest, a, b] = complete(&[0.7, 0.2, 0.05])[..] else {
+            panic!("three ratios stay three");
+        };
+        assert_eq!((a, b), (0.2, 0.05));
+        assert!((largest - 0.75).abs() < 1e-15, "{largest}");
+        assert_eq!(complete(&[1e-9, 1.25])[0], 1e-9);
+        assert_eq!(
+            complete(&[0.4, 0.4]),
+            [1.0 - 0.8 + 0.4, 0.4],
+            "the first of two"
+        );
+        for right in [&[0.25, 0.75][..], &[0.5, 0.5 + 1e-10], &[]] {
+            assert_eq!(complete(right), right);
+        }
+    }
 
-        // A tiny branch beside a large one keeps its order of magnitude.
-        let mut br = vec![0.99, 1.0e-9];
-        normalise_branch_ratios(&mut br);
-        assert_eq!(br[1], 1.0e-9);
-        assert_eq!(br.iter().sum::<f64>(), 1.0);
+    /// A nuclide with a capture and a fission, by its Q values.
+    fn uranium() -> Nuclide {
+        let mut nuclide = Nuclide::new("U235");
+        let q_values = BTreeMap::from([(18, 1.9e8), (102, 6.5e6), (875, -5.3e6)]);
+        let names = ["(n,2n)", "(n,gamma)", "(n,p)"];
+        nuclide.set_reactions(&q_values, &names).unwrap();
+        nuclide
+    }
 
-        // Ratios that already sum to one are left exactly as evaluated.
-        let mut br = vec![0.25, 0.75];
-        normalise_branch_ratios(&mut br);
-        assert_eq!(br, [0.25, 0.75]);
+    fn rows(nuclide: &Nuclide) -> Vec<(&str, Option<&str>, f64, f64)> {
+        (nuclide.reactions.iter())
+            .map(|r| {
+                let target = r.target.as_deref();
+                (r.kind.as_str(), target, r.q_value, r.branching_ratio)
+            })
+            .collect()
+    }
 
-        let mut br: Vec<f64> = Vec::new();
-        normalise_branch_ratios(&mut br);
-        assert!(br.is_empty());
+    #[test]
+    fn a_nuclide_has_the_reactions_its_evaluation_does() {
+        // (n,2n) is there by one of its levels, and (n,p) not at all.
+        let expected = [
+            ("(n,2n)", Some("U234"), -5.3e6, 1.0),
+            ("(n,gamma)", Some("U236"), 6.5e6, 1.0),
+            ("fission", None, 1.9e8, 1.0),
+        ];
+        assert_eq!(rows(&uranium()), expected);
+    }
+
+    #[test]
+    fn a_reaction_that_leaves_no_nuclide_has_no_target() {
+        let mut nuclide = Nuclide::new("H1");
+        let q_values = BTreeMap::from([(102, 2.2e6), (103, 0.0)]);
+        let names = ["(n,gamma)", "(n,p)"];
+        nuclide.set_reactions(&q_values, &names).unwrap();
+        let expected = [
+            ("(n,gamma)", Some("H2"), 2.2e6, 1.0),
+            ("(n,p)", None, 0.0, 1.0),
+        ];
+        assert_eq!(rows(&nuclide), expected);
+    }
+
+    #[test]
+    fn a_split_reaction_keeps_its_q_value() {
+        let mut nuclide = uranium();
+        let products = [("U236", 0.75), ("U236_m1", 0.25)];
+        let products = products.map(|(name, fraction)| (name.to_string(), fraction));
+        nuclide.split_reaction("(n,gamma)", &BTreeMap::from(products));
+        let expected = [
+            ("(n,2n)", Some("U234"), -5.3e6, 1.0),
+            ("fission", None, 1.9e8, 1.0),
+            ("(n,gamma)", Some("U236"), 6.5e6, 0.75),
+            ("(n,gamma)", Some("U236_m1"), 6.5e6, 0.25),
+        ];
+        assert_eq!(rows(&nuclide), expected);
+    }
+
+    #[test]
+    fn yields_are_in_order_of_energy_and_add_up_by_name() {
+        use crate::decay::ProductYield;
+        let product = |name: &str, yield_: f64| ProductYield {
+            name: name.to_string(),
+            yield_: (yield_, 0.0),
+        };
+        let mut nuclide = Nuclide::new("U235");
+        nuclide.set_yields(FissionProductYields {
+            energies: vec![0.0253, 5e5, 1.4e7],
+            independent: vec![
+                vec![
+                    product("Xe135", 0.5),
+                    product("I135", 0.125),
+                    product("Xe135", 0.25),
+                ],
+                vec![product("Xe135", 1.0)],
+                vec![],
+            ],
+            ..Default::default()
+        });
+        let energies: Vec<f64> = nuclide.yields.iter().map(|(energy, _)| *energy).collect();
+        assert_eq!(energies, [0.0253, 5e5, 1.4e7]);
+        let first = [("I135", 0.125), ("Xe135", 0.75)];
+        let first = first.map(|(name, fraction)| (name.to_string(), fraction));
+        assert_eq!(nuclide.yields[0].1, BTreeMap::from(first));
+
+        // Spontaneous fission, which has no energy.
+        nuclide.set_yields(FissionProductYields {
+            independent: vec![vec![product("Xe135", 0.5)]],
+            ..Default::default()
+        });
+        assert_eq!(nuclide.yields.len(), 1);
+        assert_eq!(nuclide.yields[0].0, 0.0);
     }
 
     #[test]

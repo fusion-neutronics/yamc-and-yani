@@ -45,13 +45,8 @@ fn merged_photon_lines(decay: &Decay) -> Vec<(f64, f64)> {
 /// conversion. `tag` keeps concurrent tests' directories apart.
 fn converted(compressed: &[u8], name: &str, tag: &str) -> (Decay, ChainNuclide) {
     let decay = [material(compressed)];
-    let chain = Chain::from_endf(
-        &decay,
-        &[],
-        &endf::chain::q_values(&[]),
-        &endf::chain::DEFAULT_REACTIONS,
-    )
-    .expect("chain builds");
+    let chain =
+        Chain::from_endf(&decay, &[], &endf::chain::q_values(&[]), &[]).expect("chain builds");
     let sources = yani_convert::decay_sources(&decay).expect("sources read");
     let dir = std::env::temp_dir().join(format!("yani-convert-lines-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -238,13 +233,8 @@ fn coincident_and_repeated_lines_merge_to_the_old_row_bit_for_bit() {
 #[test]
 fn a_stated_covariance_round_trips_through_the_file() {
     let decay = [material(fixture!("dec-098_Cf_252.jeff40.endf.xz"))];
-    let chain = Chain::from_endf(
-        &decay,
-        &[],
-        &endf::chain::q_values(&[]),
-        &endf::chain::DEFAULT_REACTIONS,
-    )
-    .expect("chain builds");
+    let chain =
+        Chain::from_endf(&decay, &[], &endf::chain::q_values(&[]), &[]).expect("chain builds");
     let mut sources = yani_convert::decay_sources(&decay).expect("sources read");
     let lines = endf::SpectrumCovariance {
         ls: Some(1),

@@ -216,11 +216,13 @@ fn a_chain_keeps_the_yield_evaluation_it_was_built_from() {
     let tape = FissionProductYields::from_material(&fpy[0]).unwrap();
     assert_eq!(u235.yield_evaluation.as_ref(), Some(&tape));
     assert!(!tape.cumulative.is_empty(), "the fixture has MT=459");
-    assert_eq!(u235.yield_energies(), tape.energies);
+    let energies: Vec<f64> = u235.yields.iter().map(|(energy, _)| *energy).collect();
+    assert_eq!(energies, tape.energies);
 
     // Every product keeps the tape's value under its own name, with or
     // without decay data.
-    let thermal = &u235.yield_data["0.0253"];
+    let (energy, thermal) = &u235.yields[0];
+    assert_eq!(*energy, 0.0253);
     for p in &tape.independent[0] {
         assert_eq!(thermal[&p.name], p.yield_.0, "{}", p.name);
     }

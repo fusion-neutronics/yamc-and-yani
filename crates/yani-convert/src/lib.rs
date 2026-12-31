@@ -501,9 +501,8 @@ pub fn write_fission_yields(chain: &Chain, dir: &Path) -> Result<(), Box<dyn Err
         // Python converter writes, and a difference here would be a difference
         // in published data for no reason.
         let union: std::collections::BTreeSet<&String> =
-            n.yield_data.values().flat_map(|m| m.keys()).collect();
-        for (e, by_product) in &n.yield_data {
-            let e = e.parse::<f64>().unwrap_or(0.0);
+            n.yields.iter().flat_map(|(_, m)| m.keys()).collect();
+        for &(e, ref by_product) in &n.yields {
             nuc.push(n.name.clone());
             energy.push(e);
             laws.push(nominal_yield_law(n, e)?);
@@ -611,7 +610,7 @@ fn evaluated_yields_columns(chain: &Chain) -> Result<Option<Vec<ArrayRef>>, Box<
         let Some(evaluation) = &n.yield_evaluation else {
             continue;
         };
-        let nominal = n.yield_energies();
+        let nominal: Vec<f64> = n.yields.iter().map(|(energy, _)| *energy).collect();
         for (label, sets, laws) in [
             (
                 "independent",
@@ -1004,21 +1003,15 @@ fn decay_inconsistency_record(decay: &[Material]) -> serde_json::Value {
 /// shape `{reaction: {parent: {target: fraction}}}`.
 fn apply_branch_ratios(chain: &mut Chain, path: &Path) -> Result<(), Box<dyn Error>> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let all: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> =
+    let table: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    for (reaction, ratios) in &all {
-        // Not strict: a table is written for a whole library and routinely
-        // names parents a given chain does not contain. The Python converter
-        // passes strict=False for the same reason.
-        let known: BTreeMap<String, BTreeMap<String, f64>> = ratios
-            .iter()
-            .filter(|(parent, _)| chain.nuclides.iter().any(|n| &n.name == *parent))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        if known.is_empty() {
-            continue;
+    // A table is for a whole library, so it may name parents that this chain does not have.
+    for nuclide in &mut chain.nuclides {
+        for (reaction, parents) in &table {
+            if let Some(products) = parents.get(&nuclide.name) {
+                nuclide.split_reaction(reaction, products);
+            }
         }
-        chain.set_branch_ratios(&known, reaction)?;
     }
     Ok(())
 }
@@ -1121,11 +1114,8 @@ pub fn convert_transmutation_files(
         }
     }
 
-    // Every reaction the chain builder knows, not endf::chain::DEFAULT_REACTIONS.
-    // That short list is six names, and defaulting to it silently drops 2554 of
-    // the 5175 reaction rows ENDF/B-VIII.1 produces: every (n,na), (n,np),
-    // (n,2na) and the rest simply would not be in the network. The Python
-    // converter passes the full set for the same reason.
+    // With no list, every reaction there is: a network that is short of some says so
+    // nowhere.
     let owned: Vec<String> = match reactions {
         Some(names) => names.to_vec(),
         None => endf::chain::transmutation_reactions()

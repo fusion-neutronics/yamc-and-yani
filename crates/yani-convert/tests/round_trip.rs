@@ -21,6 +21,9 @@ macro_rules! fixture {
     };
 }
 
+/// A few reactions, for a small network.
+const SIX_REACTIONS: [&str; 6] = ["(n,2n)", "(n,3n)", "(n,4n)", "(n,gamma)", "(n,p)", "(n,a)"];
+
 /// The Cs137 to Ba137m chain plus the In115 and Xe136 activation paths: small,
 /// committed, and between them they exercise a decay mode with a target, a
 /// metastable state, discrete photon sources and neutron reactions with Q.
@@ -74,7 +77,7 @@ fn convert(name: &str) -> Converted {
     let neutron = materials(NEUTRON);
 
     let q_values = endf::chain::q_values(&neutron);
-    let chain = Chain::from_endf(&decay, &fpy, &q_values, &endf::chain::DEFAULT_REACTIONS)
+    let chain = Chain::from_endf(&decay, &fpy, &q_values, &SIX_REACTIONS)
         .expect("chain builds from the fixtures");
     let sources = yani_convert::decay_sources(&decay).expect("decay sources read");
 
@@ -478,7 +481,7 @@ fn reaction_q_values_survive() {
 #[test]
 fn every_nuclide_with_yields_has_its_own() {
     let c = convert("own_yields");
-    for n in c.chain.nuclides.iter().filter(|n| !n.yield_data.is_empty()) {
+    for n in c.chain.nuclides.iter().filter(|n| !n.yields.is_empty()) {
         assert!(
             n.yield_evaluation.is_some(),
             "{} has yields it does not evaluate",
@@ -553,7 +556,7 @@ fn convert_transmutation_writes_a_complete_directory() {
             decay_fill_library: "",
             anything: &Default::default(),
         },
-        &endf::chain::DEFAULT_REACTIONS,
+        &SIX_REACTIONS,
         None,
         &["decay", "reactions", "fission_yields"],
         &dir,
@@ -640,7 +643,7 @@ fn convert_transmutation_writes_a_complete_directory() {
             decay_fill_library: "",
             anything: &Default::default(),
         },
-        &endf::chain::DEFAULT_REACTIONS,
+        &SIX_REACTIONS,
         None,
         &["decay", "reactions", "fission_yields"],
         &again,
@@ -816,10 +819,8 @@ fn branching_is_written_and_joins_the_manifest() {
 
 /// Passing no reaction list must follow every reaction, not the six-name set.
 ///
-/// `endf::chain::DEFAULT_REACTIONS` is six names. Defaulting to it drops 2554
-/// of the 5175 reaction rows ENDF/B-VIII.1 produces: every (n,na), (n,np),
-/// (n,2na) and the rest are simply absent from the network, and nothing says
-/// so.
+/// A list as short as [`SIX_REACTIONS`] leaves out half of what ENDF/B-VIII.1 has, every
+/// (n,na), (n,np) and (n,2na) among it, and nothing in the output says so.
 #[test]
 fn the_default_reaction_set_is_not_the_short_one() {
     let decay = materials(DECAY);
@@ -878,10 +879,7 @@ fn the_default_reaction_set_is_not_the_short_one() {
         n
     };
 
-    let short: Vec<String> = endf::chain::DEFAULT_REACTIONS
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let short: Vec<String> = SIX_REACTIONS.iter().map(|s| s.to_string()).collect();
     let with_short = count(Some(&short), "short");
     let with_default = count(None, "default");
     assert!(
@@ -994,10 +992,7 @@ fn streaming_the_neutron_files_writes_the_same_tree_as_holding_them() {
     // Named explicitly rather than left to default, because the two entry
     // points default differently: the files route takes every reaction the
     // chain builder knows, and the in-memory route takes what it is given.
-    let reactions: Vec<String> = endf::chain::DEFAULT_REACTIONS
-        .iter()
-        .map(|r| r.to_string())
-        .collect();
+    let reactions: Vec<String> = SIX_REACTIONS.iter().map(|r| r.to_string()).collect();
     let subsections: Vec<String> = ["decay", "reactions", "fission_yields"]
         .iter()
         .map(|s| s.to_string())
@@ -1032,7 +1027,7 @@ fn streaming_the_neutron_files_writes_the_same_tree_as_holding_them() {
             decay_fill_library: "",
             anything: &Default::default(),
         },
-        &endf::chain::DEFAULT_REACTIONS,
+        &SIX_REACTIONS,
         None,
         &["decay", "reactions", "fission_yields"],
         &held,
@@ -1149,8 +1144,8 @@ fn fission_yield_evaluations_are_written_verbatim() {
         .entry("U235".to_string())
         .or_default()
         .insert(18, 1.9e8);
-    let mut chain = Chain::from_endf(&decay, &fpy, &q_values, &endf::chain::DEFAULT_REACTIONS)
-        .expect("chain builds");
+    let mut chain =
+        Chain::from_endf(&decay, &fpy, &q_values, &SIX_REACTIONS).expect("chain builds");
     let mut tape = endf::FissionProductYields::from_material(&fpy[0]).expect("yields parse");
 
     // Real tapes state DY = 0.0 for many products (about one in eight on
@@ -1260,7 +1255,7 @@ fn fission_yield_evaluations_are_written_verbatim() {
         nuclear_data_schema::section("fission_yields/fission_yields.arrow").expect("declared");
     assert_eq!(nominal.schema().fields(), declared.fields());
     let u235 = chain.get("U235").unwrap();
-    assert_eq!(nominal.num_rows(), u235.yield_data.len());
+    assert_eq!(nominal.num_rows(), u235.yields.len());
     // Each row carries the law of the MT=454 LIST at its energy, null at the
     // lowest, which states LE there instead.
     let nominal_energy = nominal.column_by_name("energy").unwrap();
@@ -1304,8 +1299,9 @@ fn fission_yield_evaluations_are_written_verbatim() {
         .expect("U235 has yields");
     assert_eq!(set.yields.len(), tape.energies.len());
     for (i, y) in set.yields.iter().enumerate() {
+        let (energy, nominal) = &u235.yields[i];
+        assert_eq!(y.energy, *energy);
         assert_eq!(y.energy, tape.energies[i]);
-        let nominal = &u235.yield_data[&format!("{}", y.energy)];
         let products: Vec<(String, f64)> = nominal.iter().map(|(k, v)| (k.clone(), *v)).collect();
         // Every energy is written over the union of products, a product the
         // evaluation lists only at another energy padded with an exact 0.0.
@@ -1370,8 +1366,8 @@ fn cumulative_yields_without_independent_ones_are_refused() {
         .entry("U235".to_string())
         .or_default()
         .insert(18, 1.9e8);
-    let mut chain = Chain::from_endf(&decay, &fpy, &q_values, &endf::chain::DEFAULT_REACTIONS)
-        .expect("chain builds");
+    let mut chain =
+        Chain::from_endf(&decay, &fpy, &q_values, &SIX_REACTIONS).expect("chain builds");
 
     // What a tape with no MT=454 section gives: no nominal yields, and an
     // evaluation that holds only the cumulative ones.
@@ -1380,7 +1376,7 @@ fn cumulative_yields_without_independent_ones_are_refused() {
         .iter_mut()
         .find(|n| n.name == "U235")
         .expect("U235 is in the chain");
-    u235.yield_data.clear();
+    u235.yields.clear();
     let evaluation = u235.yield_evaluation.as_mut().expect("U235 has yields");
     evaluation.independent.clear();
     evaluation.independent_interpolation.clear();
