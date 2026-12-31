@@ -1,8 +1,6 @@
-//! Photoelectron emission direction on the GPU -- sample the non-relativistic
-//! Sauter polar cosine by rejection, then build a unit direction from it.
-//! Extracted from the photon kernel's photoelectric branch as the single
-//! source of truth so it can be unit-tested against the CPU reference
-//! `yamc_physics::photon::photoelectron::sample_photoelectron_direction`.
+//! Photoelectron emission direction on the GPU, tested against the CPU's
+//! `yamc_physics::photon::photoelectron::sample_photoelectron_direction`, which
+//! says how the distribution is drawn.
 //!
 //! `mu` is taken about the incident photon's direction, as on the CPU. Taken
 //! about a fixed lab axis, it would send the photoelectron's bremsstrahlung
@@ -39,13 +37,8 @@ pub struct SauterDirection {
 
 /// Sample a photoelectron direction for kinetic energy `electron_ke` (eV),
 /// about the incident photon's unit direction `(ux, uy, uz)`.
-/// THE single source of truth, called by the photon kernel's photoelectric
-/// branch and by the test launcher below.
-///
-/// The rejection loop is bounded at 32 trials for SPIR-V. Acceptance of
-/// `4 r (1 - r) >= r2` is 2/3 per trial, so exhausting the budget has
-/// probability 3^-32; `mu` then keeps its forward default rather than the
-/// kernel hanging.
+/// Called by the photon kernel's photoelectric branch and by the test launcher
+/// below.
 #[cube]
 pub fn sample_sauter_direction(
     state: u64,
@@ -54,24 +47,28 @@ pub fn sample_sauter_direction(
     uy: f64,
     uz: f64,
 ) -> SauterDirection {
-    let mut st = state;
-    let mut mu = 1.0_f64;
-    let mut iter = 0u32;
-    let mut done = 0u32;
-    while iter < 32u32 && done == 0u32 {
-        iter += 1u32;
-        let d_r1 = draw_uniform(st);
-        st = d_r1.state;
-        let r = d_r1.xi;
-        let d_r2 = draw_uniform(st);
-        st = d_r2.state;
-        if 4.0 * (1.0 - r) * r >= d_r2.xi {
-            let rel_vel = (electron_ke * (electron_ke + 2.0 * MASS_ELECTRON_EV)).sqrt()
-                / (electron_ke + MASS_ELECTRON_EV);
-            mu = (2.0 * r + rel_vel - 1.0) / (2.0 * rel_vel * r - rel_vel + 1.0);
-            done = 1u32;
-        }
+    let first = draw_uniform(state);
+    let second = draw_uniform(first.state);
+    let third = draw_uniform(second.state);
+    let mut st = third.state;
+    // The middle one of the three.
+    let mut low = first.xi;
+    let mut high = second.xi;
+    if low > high {
+        low = second.xi;
+        high = first.xi;
     }
+    let mut middle = third.xi;
+    if middle < low {
+        middle = low;
+    }
+    if middle > high {
+        middle = high;
+    }
+    let dipole = 2.0 * middle - 1.0;
+    let beta = (electron_ke * (electron_ke + 2.0 * MASS_ELECTRON_EV)).sqrt()
+        / (electron_ke + MASS_ELECTRON_EV);
+    let mu = (dipole + beta) / (1.0 + beta * dipole);
 
     let d_phi = draw_uniform(st);
     st = d_phi.state;
