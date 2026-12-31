@@ -3,17 +3,17 @@
 //! Implements the ENDF N-body phase-space distribution used
 //! for inelastic reactions that emit 3, 4, or 5 outgoing bodies (e.g.
 //! `(n, 2n)` with the residual nucleus counted as a third body).
-//! The energy distribution is `Maxwell(x) / (Maxwell(x) + Y_n(y))`
-//! scaled to the kinematically-available CM-frame energy band
+//! The energy is a share ([`nbody_energy_share`]) of the
+//! kinematically-available CM-frame energy
 //! `E_max = (A_p − 1)/A_p · (m_t/(m_t+1) · E_in + Q)`.
 //!
 //! `μ` is isotropic in the CM frame (NBPS does not provide an angular
 //! table); the caller is responsible for the CM→lab rotation.
 //!
 //! Bit-identical to the cubecl kernel's NBPS branch -- same RNG draw
-//! schedule, same `e_max` formula, same `Maxwell(x)` shape, same per-
-//! `n_bodies` `y` formula.
+//! schedule, same `e_max` formula, same shares.
 
+use yamc_nuclide::sampling::nbody_energy_share;
 use yamc_rng::next_xi;
 
 /// Sample an outgoing CM-frame energy and isotropic μ from the N-body
@@ -32,14 +32,12 @@ use yamc_rng::next_xi;
 /// # Returns
 /// `Some((e_cm, mu_cm))` on success; `None` when:
 /// - `n_bodies` is outside `[3, 5]`,
-/// - `total_mass ≤ 1`,
+/// - `total_mass ≤ 1`, or
 /// - the kinematic cap `e_max ≤ 0` (incident energy too low for the
-///   reaction Q-value), or
-/// - the sampled denominator `x + y` is non-positive.
+///   reaction Q-value).
 ///
 /// # RNG schedule
-/// - 3 draws for the Maxwell `x` sample (always)
-/// - 3 / 3 / 6 draws for the `y` sample (n=3 / 4 / 5)
+/// - 2 / 3 / 5 draws for the energy (n=3 / 4 / 5)
 /// - 1 draw for the isotropic μ
 pub fn sample_nbody_phase_space(
     e_in: f64,
@@ -61,46 +59,8 @@ pub fn sample_nbody_phase_space(
         return None;
     }
 
-    // Maxwell sample for x.
-    let xr1 = next_xi(state);
-    let xr2 = next_xi(state);
-    let xr3 = next_xi(state);
-    let cos_xr3 = (std::f64::consts::FRAC_PI_2 * xr3).cos();
-    let x_m = -xr1.ln() - xr2.ln() * cos_xr3 * cos_xr3;
-
-    let y_m = match n_bodies {
-        3 => {
-            let yr1 = next_xi(state);
-            let yr2 = next_xi(state);
-            let yr3 = next_xi(state);
-            let cos_yr3 = (std::f64::consts::FRAC_PI_2 * yr3).cos();
-            -yr1.ln() - yr2.ln() * cos_yr3 * cos_yr3
-        }
-        4 => {
-            let yr1 = next_xi(state);
-            let yr2 = next_xi(state);
-            let yr3 = next_xi(state);
-            -(yr1 * yr2 * yr3).ln()
-        }
-        _ => {
-            // n_bodies == 5
-            let yr1 = next_xi(state);
-            let yr2 = next_xi(state);
-            let yr3 = next_xi(state);
-            let yr4 = next_xi(state);
-            let yr5 = next_xi(state);
-            let yr6 = next_xi(state);
-            let cos_yr6 = (std::f64::consts::FRAC_PI_2 * yr6).cos();
-            -(yr1 * yr2 * yr3 * yr4).ln() - yr5.ln() * cos_yr6 * cos_yr6
-        }
-    };
-
-    let denom = x_m + y_m;
-    let e_out = if denom > 0.0 {
-        e_max * (x_m / denom)
-    } else {
-        return None;
-    };
+    let share = nbody_energy_share(n_bodies, || next_xi(state))?;
+    let e_out = e_max * share;
 
     let xi_mu = next_xi(state);
     let mu = 1.0 - 2.0 * xi_mu;
@@ -159,9 +119,6 @@ mod tests {
         for n in [3u32, 4, 5] {
             let mut state: u64 = 0xCAFE_F00D;
             let mut any_some = false;
-            // Average over a few draws -- sometimes denom can be near
-            // zero by chance; we just want to confirm valid samples
-            // come out on the happy path.
             for _ in 0..32 {
                 if let Some((e_out, mu)) =
                     sample_nbody_phase_space(14.06e6, 56.0, -5.0e6, n, 57.0, &mut state)

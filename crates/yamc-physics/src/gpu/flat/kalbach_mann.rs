@@ -3,9 +3,8 @@
 //! Implements the ENDF Kalbach-Mann angular-energy
 //! representation: a tabulated per-incident-energy distribution
 //! that couples outgoing energy and angle through the
-//! `r(E_out)`, `a(E_out)` parameters. The angle is sampled from
-//! either the compound-nucleus (arcsinh) or precompound
-//! (`a·exp(a·μ)`) branch, weighted by `r(E_out)`.
+//! `r(E_out)`, `a(E_out)` parameters. The angle is sampled by
+//! [`kalbach_mann_cosine`].
 //!
 //! Bit-identical to the cubecl kernel's KM branch. Four delicate code paths
 //! can make the CPU and GPU drift apart:
@@ -22,12 +21,11 @@
 //!    the sampled E_out from the chosen bracket's continuous-tail
 //!    endpoints to the interpolated endpoints at the actual
 //!    incident energy.
-//! 4. **Compound vs precompound μ branch** -- `xi_kmu > r(E_out)` →
-//!    compound (arcsinh-of-`sinh(a)`), else precompound (CDF
-//!    inversion of `a·exp(a·μ)`). Both consume the same `xi_ks`
-//!    draw, so the RNG schedule is identical regardless of branch.
+//! 4. **The angle** -- two draws, `xi_side` then `xi_mu`, also when the slope
+//!    is zero and the first makes no difference.
 
 use super::grid::locate_bracket;
+use yamc_nuclide::sampling::kalbach_mann_cosine;
 use yamc_rng::next_xi;
 
 /// Interpolation flag for the per-bracket `(x, p, c)` table -- `0`
@@ -59,7 +57,7 @@ pub const KM_INTERP_LINLIN: u32 = 1;
 ///   `n_e`.
 /// * `state` -- inline PCG RNG state, advanced 4× on the happy path:
 ///   `xi_keb` (bracket pick), `xi_kx` (E_out CDF inversion),
-///   `xi_kmu` (compound/precompound branch), `xi_ks` (μ sample).
+///   `xi_side` and `xi_mu` (the angle).
 ///
 /// # Returns
 /// `Some((e_cm, mu_cm))` on success with `e_cm ≥ 0` and `mu_cm`
@@ -205,32 +203,10 @@ pub fn sample_kalbach_mann(
         }
     }
 
-    // μ sample: compound (arcsinh) vs precompound (CDF inversion).
-    // Both consume `xi_ks`, so the RNG schedule is identical across
-    // branches -- the `if abs_a >= 1e-6` short-circuit keeps the
-    // isotropic-fallback path using the SAME `xi_ks` value, just
-    // unmapped through `1 - 2·ξ` instead of through the Kalbach
-    // angle distribution.
-    let xi_kmu = next_xi(state);
-    let xi_ks = next_xi(state);
-
-    let abs_a = km_a_sampled.abs();
-    let mut mu_km = 1.0 - 2.0 * xi_ks;
-    if abs_a >= 1e-6 {
-        if xi_kmu > km_r_sampled {
-            // Compound: arcsinh form. μ = asinh((2ξ−1)·sinh(a))/a.
-            let sinh_a = km_a_sampled.sinh();
-            let t = (2.0 * xi_ks - 1.0) * sinh_a;
-            mu_km = (t + (t * t + 1.0).sqrt()).ln() / km_a_sampled;
-        } else {
-            // Precompound: CDF inversion of (a · exp(a·μ))/(2·sinh(a)).
-            let arg = xi_ks * km_a_sampled.exp() + (1.0 - xi_ks) * (-km_a_sampled).exp();
-            if arg > 0.0 {
-                mu_km = arg.ln() / km_a_sampled;
-            }
-        }
-    }
-    Some((e_sampled.max(0.0), mu_km.clamp(-1.0, 1.0)))
+    let xi_side = next_xi(state);
+    let xi_mu = next_xi(state);
+    let mu_km = kalbach_mann_cosine(km_r_sampled, km_a_sampled, xi_side, xi_mu);
+    Some((e_sampled.max(0.0), mu_km))
 }
 
 // ----------------------------- Tests -----------------------------

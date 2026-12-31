@@ -1,9 +1,8 @@
 //! GPU N-body phase-space test.
 //!
 //! H2's (n,2n) reaction (MT 16) carries an `NBodyPhaseSpace` distribution with
-//! `n_bodies = 3`. The kernel samples E_out from the standard NBPS algorithm
-//! (`E_out = E_max · x/(x+y)` with x, y from Maxwellian-product distributions
-//! depending on n_bodies) and mu isotropic in CM.
+//! `n_bodies = 3`. The kernel samples E_out as a beta-distributed share of the
+//! greatest energy available, and mu isotropic in CM.
 //!
 //! The integrated flux ratio is dominated by the elastic / capture channels at
 //! deuterium densities, but with a 14 MeV source the (n,2n) channel does fire.

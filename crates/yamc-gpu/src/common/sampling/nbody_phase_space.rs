@@ -2,50 +2,39 @@
 //!
 //! For inelastic reactions that emit 3, 4, or 5 outgoing bodies (e.g. `(n, 2n)`
 //! with the residual nucleus as a third body), the outgoing CM-frame energy is
-//! drawn from the n-body phase-space distribution
-//! `E_out = E_max * x / (x + y)`, where `x` is a Maxwell sample, `y` is a
-//! per-`n_bodies` analytic draw, and `E_max` is the kinematically-available
-//! band `(A_p - 1)/A_p * (m_t/(m_t+1) * E_in + Q)`. `mu` is isotropic in the CM
-//! frame (NBPS provides no angular table), so it overrides any per-MT
-//! angular-table sample. This is the kernel's `eout_kind ==
+//! a random share, distributed as `Beta(3/2, 3n/2 - 3)`, of the
+//! kinematically-available `(A_p - 1)/A_p * (m_t/(m_t+1) * E_in + Q)`. `mu` is
+//! isotropic in the CM frame (NBPS provides no angular table), so it overrides
+//! any per-MT angular-table sample. This is the kernel's `eout_kind ==
 //! EOUT_KIND_NBODY_PHASE_SPACE (5)` branch, faithful to
-//! `yamc_physics::gpu::flat::nbody_phase_space`.
+//! `yamc_physics::gpu::flat::nbody_phase_space`, whose shares are
+//! `yamc_nuclide::sampling::nbody_energy_share`.
 //!
-//! RNG draw order (preserved exactly from the inline kernel):
-//!   1. Maxwell `x` sample: 3 uniforms (the third feeds `cos(pi/2 * xr3)`),
-//!   2. `y` sample: 3 uniforms (n=3, Maxwell-shaped), 3 (n=4), or 6 (n=5),
-//!   3. isotropic `mu`: 1 uniform.
+//! RNG draw order: the energy, 2, 3 or 5 uniforms for n = 3, 4 or 5, then `mu`,
+//! 1 uniform. The draws happen ONLY when `n_bodies in [3, 5]`, `total_mass > 1`,
+//! and the kinematic cap `e_max > 0`; otherwise no uniforms are consumed and the
+//! caller leaves its current `e_cm` / `mu_sampled` untouched (`e_valid == 0`,
+//! `mu_valid == 0`). The energy is applied only when it is `> 0`
+//! (`e_valid == 1`).
 //!
-//! The draws happen ONLY when `n_bodies in [3, 5]`, `total_mass > 1`, and the
-//! kinematic cap `e_max > 0`; otherwise no uniforms are consumed and the caller
-//! leaves its current `e_cm` / `mu_sampled` untouched (`e_valid == 0`,
-//! `mu_valid == 0`). The mu draw happens only when the energy denominator
-//! `x + y > 0` (`mu_valid == 1`), matching the flat twin
-//! `yamc_physics::gpu::flat::nbody_phase_space`, which returns `None` (no mu
-//! draw) for the degenerate `x + y <= 0` case. The energy is
-//! applied only when `x + y > 0` and the result is `> 0` (`e_valid == 1`).
-//! With the PCG's `(0, 1)` uniforms `x_m` is a strictly positive sum of
-//! `-ln(xi)` terms, so `x + y > 0` always holds in practice; the guard exists
-//! purely to keep the kernel and the flat twin bit-identical.
-//!
-//! `x_m` / `y_m` flow through the `ln`/`cos` polyfills, so the kernel is not
+//! The share flows through the `ln`/`exp`/`cos` polyfills, so the kernel is not
 //! bit-exact against the `flat` sampler for `e_out`; the parity test uses
-//! ~1e-9 relative for `e_out` and ~1e-9 absolute for `mu`, while the PCG `state` and the `e_valid` / `mu_valid` flags stay
-//! bit-for-bit (`gpu_nbody_phase_space_matches_flat`).
+//! ~1e-9 relative for `e_out` and ~1e-9 absolute for `mu`, while the PCG `state`
+//! and the `e_valid` / `mu_valid` flags stay bit-for-bit
+//! (`gpu_nbody_phase_space_matches_flat`).
 
 #[cfg(test)]
 use crate::common::launch::Buffer;
-use crate::common::polyfills::{cos_f64, ln_f64};
+use crate::common::polyfills::{cos_f64, exp_f64, ln_f64};
 use cubecl::prelude::*;
 
 /// Result of [`sample_nbody_phase_space()`]: the sampled outgoing energy (apply
 /// only when `e_valid == 1`), the isotropic scattering cosine `mu` (apply only
 /// when `mu_valid == 1`), and the advanced PCG-32 state.
 ///
-/// `mu_valid == 1` iff the three input guards passed, `e_max > 0`, and the
-/// energy denominator `x_m + y_m > 0` (the flat twin draws / overwrites
-/// `mu_sampled` only then). `e_valid == 1` iff additionally the scaled energy
-/// came out `> 0`.
+/// `mu_valid == 1` iff the three input guards passed and `e_max > 0` (the flat
+/// twin draws / overwrites `mu_sampled` only then). `e_valid == 1` iff
+/// additionally the energy came out `> 0`.
 #[derive(CubeType)]
 pub struct NbodyPhaseSpaceSample {
     pub e_out: f64,
@@ -82,95 +71,44 @@ pub fn sample_nbody_phase_space(
         let e_max =
             (total_mass - 1.0) / total_mass * (target_mass / (target_mass + 1.0) * energy + q);
         if e_max > 0.0 {
-            // Maxwell sample for x: 3 draws.
-            let d_x1 = crate::common::pcg32::draw_uniform(state);
-            state = d_x1.state;
-            let xr1 = d_x1.xi;
-            let d_x2 = crate::common::pcg32::draw_uniform(state);
-            state = d_x2.state;
-            let xr2 = d_x2.xi;
-            let d_x3 = crate::common::pcg32::draw_uniform(state);
-            state = d_x3.state;
-            let xr3 = d_x3.xi;
-            let cos_xr3 = cos_f64(std::f64::consts::FRAC_PI_2 * xr3);
-            let x_m = -ln_f64(xr1) - ln_f64(xr2) * cos_xr3 * cos_xr3;
-
+            // The share of `e_max` taken, by the number of bodies.
             #[allow(unused_assignments)]
-            let mut y_m = 0.0_f64;
-            if n_bodies == 3u32 {
-                // Maxwell sample again.
-                let d_y1 = crate::common::pcg32::draw_uniform(state);
-                state = d_y1.state;
-                let yr1 = d_y1.xi;
-                let d_y2 = crate::common::pcg32::draw_uniform(state);
-                state = d_y2.state;
-                let yr2 = d_y2.xi;
-                let d_y3 = crate::common::pcg32::draw_uniform(state);
-                state = d_y3.state;
-                let yr3 = d_y3.xi;
-                let cos_yr3 = cos_f64(std::f64::consts::FRAC_PI_2 * yr3);
-                y_m = -ln_f64(yr1) - ln_f64(yr2) * cos_yr3 * cos_yr3;
-            } else if n_bodies == 4u32 {
-                // y = -ln(r1*r2*r3)
-                let d_y1 = crate::common::pcg32::draw_uniform(state);
-                state = d_y1.state;
-                let yr1 = d_y1.xi;
-                let d_y2 = crate::common::pcg32::draw_uniform(state);
-                state = d_y2.state;
-                let yr2 = d_y2.xi;
-                let d_y3 = crate::common::pcg32::draw_uniform(state);
-                state = d_y3.state;
-                let yr3 = d_y3.xi;
-                y_m = -ln_f64(yr1 * yr2 * yr3);
+            let mut share = 1.0_f64;
+            if n_bodies == 4u32 {
+                // Beta(3/2, 3)
+                let d_1 = crate::common::pcg32::draw_uniform(state);
+                let d_2 = crate::common::pcg32::draw_uniform(d_1.state);
+                let d_3 = crate::common::pcg32::draw_uniform(d_2.state);
+                state = d_3.state;
+                share = exp_f64(ln_f64(d_1.xi) / 1.5 + ln_f64(d_2.xi) / 2.5 + ln_f64(d_3.xi) / 3.5);
             } else {
-                // n_bodies == 5
-                // y = -ln(r1*r2*r3*r4) - ln(r5)·cos(π/2·r6)²
-                let d_y1 = crate::common::pcg32::draw_uniform(state);
-                state = d_y1.state;
-                let yr1 = d_y1.xi;
-                let d_y2 = crate::common::pcg32::draw_uniform(state);
-                state = d_y2.state;
-                let yr2 = d_y2.xi;
-                let d_y3 = crate::common::pcg32::draw_uniform(state);
-                state = d_y3.state;
-                let yr3 = d_y3.xi;
-                let d_y4 = crate::common::pcg32::draw_uniform(state);
-                state = d_y4.state;
-                let yr4 = d_y4.xi;
-                let d_y5 = crate::common::pcg32::draw_uniform(state);
-                state = d_y5.state;
-                let yr5 = d_y5.xi;
-                let d_y6 = crate::common::pcg32::draw_uniform(state);
-                state = d_y6.state;
-                let yr6 = d_y6.xi;
-                let cos_yr6 = cos_f64(std::f64::consts::FRAC_PI_2 * yr6);
-                y_m = -ln_f64(yr1 * yr2 * yr3 * yr4) - ln_f64(yr5) * cos_yr6 * cos_yr6;
-            }
-
-            let denom_v = x_m + y_m;
-            if denom_v > 0.0 {
-                let v_frac = x_m / denom_v;
-                let e_sampled = e_max * v_frac;
-                if e_sampled > 0.0 {
-                    e_out = e_sampled;
-                    e_valid = 1u32;
+                // Beta(3/2, 3/2)
+                let d_1 = crate::common::pcg32::draw_uniform(state);
+                let d_2 = crate::common::pcg32::draw_uniform(d_1.state);
+                state = d_2.state;
+                share = 0.5 * (1.0 + d_1.xi.sqrt() * cos_f64(std::f64::consts::TAU * d_2.xi));
+                if n_bodies == 5u32 {
+                    // times Beta(3, 3) is Beta(3/2, 9/2)
+                    let d_3 = crate::common::pcg32::draw_uniform(state);
+                    let d_4 = crate::common::pcg32::draw_uniform(d_3.state);
+                    let d_5 = crate::common::pcg32::draw_uniform(d_4.state);
+                    state = d_5.state;
+                    share *=
+                        exp_f64(ln_f64(d_3.xi) / 3.0 + ln_f64(d_4.xi) / 4.0 + ln_f64(d_5.xi) / 5.0);
                 }
-
-                // Mu is isotropic for NBPS: override the per-MT
-                // angular-table sample. Drawn ONLY when the energy
-                // denominator `x + y > 0`, matching the flat twin
-                // `yamc_physics::gpu::flat::nbody_phase_space`, which
-                // returns `None` (no mu draw) for the degenerate `x + y <=
-                // 0` case. With the PCG's `(0, 1)` uniforms `x_m` is a
-                // strictly positive sum of `-ln(xi)` terms, so this branch
-                // is always taken in practice; the guard keeps the kernel
-                // and twin bit-identical regardless.
-                let d_mu = crate::common::pcg32::draw_uniform(state);
-                state = d_mu.state;
-                let xi_nb_mu = d_mu.xi;
-                mu = 1.0 - 2.0 * xi_nb_mu;
-                mu_valid = 1u32;
             }
+
+            let e_sampled = e_max * share;
+            if e_sampled > 0.0 {
+                e_out = e_sampled;
+                e_valid = 1u32;
+            }
+
+            // The angle is isotropic, in place of any from the reaction's table.
+            let d_mu = crate::common::pcg32::draw_uniform(state);
+            state = d_mu.state;
+            mu = 1.0 - 2.0 * d_mu.xi;
+            mu_valid = 1u32;
         }
     }
 
@@ -226,7 +164,7 @@ mod tests {
     use super::*;
     use crate::{GpuContext, GpuInitError};
 
-    // Rel tolerance for the energy: x_m / y_m flow through the ln/cos
+    // Rel tolerance for the energy: the share flows through the ln/exp/cos
     // polyfills (~16 ULP for ln, ~1e-13 abs for cos per `polyfills.rs`), so
     // 1e-9 relative is comfortably above the worst-case compounded drift while
     // still being thousands of times tighter than MC noise. `mu` is a pure

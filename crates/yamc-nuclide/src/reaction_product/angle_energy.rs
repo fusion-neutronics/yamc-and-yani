@@ -92,44 +92,23 @@ impl AngleEnergyDistribution {
                 awr,
                 q_value,
             } => {
-                // N-body phase space sampling
-                // Angle is isotropic for N-body phase space
+                // The angle is isotropic in N-body phase space.
                 let mu = 2.0 * rng.random::<f64>() - 1.0;
 
-                // Calculate maximum available energy for this particle
-                // E_max = (Ap - 1)/Ap * (A/(A+1) * E_in + Q)
+                // The most energy this particle can take:
+                // (Ap - 1)/Ap * (A/(A+1) * E_in + Q)
                 let ap = *total_mass;
                 let a = *awr;
                 let q = *q_value;
                 let e_max = (ap - 1.0) / ap * (a / (a + 1.0) * incoming_energy + q);
 
-                // Sample from N-body phase space distribution
-                // x and y are Maxwellian-like samples
-                let x = sample_maxwell(rng);
-                let y = match *n_bodies {
-                    3 => sample_maxwell(rng),
-                    4 => {
-                        let r1: f64 = rng.random();
-                        let r2: f64 = rng.random();
-                        let r3: f64 = rng.random();
-                        -(r1 * r2 * r3).ln()
-                    }
-                    5 => {
-                        let r1: f64 = rng.random();
-                        let r2: f64 = rng.random();
-                        let r3: f64 = rng.random();
-                        let r4: f64 = rng.random();
-                        let r5: f64 = rng.random();
-                        let r6: f64 = rng.random();
-                        -(r1 * r2 * r3 * r4).ln()
-                            - r5.ln() * (std::f64::consts::FRAC_PI_2 * r6).cos().powi(2)
-                    }
-                    _ => panic!("N-body phase space with >5 bodies."),
-                };
-
-                // Energy fraction
-                let v = x / (x + y);
-                let e_out = e_max * v;
+                let share = u32::try_from(*n_bodies)
+                    .ok()
+                    .and_then(|n| crate::sampling::nbody_energy_share(n, || rng.random()))
+                    .unwrap_or_else(|| {
+                        panic!("N-body phase space is for 3 to 5 bodies, not {n_bodies}")
+                    });
+                let e_out = e_max * share;
 
                 (e_out, mu)
             }
@@ -146,14 +125,4 @@ impl AngleEnergyDistribution {
             AngleEnergyDistribution::NBodyPhaseSpace { .. } => "NBodyPhaseSpace",
         }
     }
-}
-
-/// Sample from the unit-temperature Maxwell distribution (`p(x) ~ x·exp(-x)`).
-///
-/// Delegates to the shared [`crate::sampling::sample_maxwell_spectrum`] with
-/// `theta = 1`, which is bit-identical: `-1·(ln r1 + ln r2·cos²(π/2·r3))`
-/// equals `-ln r1 - ln r2·cos²(π/2·r3)` (IEEE negation is exact and rounding
-/// is symmetric; `powi(2)` is `c·c`).
-fn sample_maxwell<R: Rng>(rng: &mut R) -> f64 {
-    crate::sampling::sample_maxwell_spectrum(1.0, rng)
 }
