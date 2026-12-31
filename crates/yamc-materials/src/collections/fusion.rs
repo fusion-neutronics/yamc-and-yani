@@ -92,6 +92,25 @@ mod tests {
     }
 
     #[test]
+    fn lithium_ceramics_have_the_density_of_their_measured_cells() {
+        // Formula units in the unit cell, and its volume in cubic angstrom.
+        for (name, units, volume) in [("Li4SiO4", 14.0, 1164.31), ("Li2TiO3", 8.0, 427.01)] {
+            let e = FUSION.entry(name).unwrap();
+            let atoms = e
+                .to_material()
+                .unwrap()
+                .get_atoms_per_barn_cm()
+                .unwrap()
+                .values()
+                .sum::<f64>();
+            let per_formula = if name == "Li4SiO4" { 9.0 } else { 6.0 };
+            // One cubic angstrom is 1 barn cm.
+            let expected = units * per_formula / volume;
+            assert!((atoms / expected - 1.0).abs() < 1e-3, "{name}: {atoms}");
+        }
+    }
+
+    #[test]
     fn unknown_names_name_the_collection() {
         let err = FUSION.material("Eurofer").unwrap_err();
         assert!(err.contains("fusion") && err.contains("Eurofer97"), "{err}");

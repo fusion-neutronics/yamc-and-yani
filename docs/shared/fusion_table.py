@@ -24,8 +24,8 @@ LINKS = {
     "Tungsten": "[Plansee tungsten](https://www.plansee.com/en/materials/tungsten/alloys.html)",
     "Beryllium S-65C-with-impurities": "[ITER armour, uranium limit](https://www.ipp.mpg.de/1533163/Tutorial_Hirai.pdf)",
     "Pb-17Li": "[Mas de les Valls et al.](https://doi.org/10.1016/j.jnucmat.2008.02.016)",
-    "Li4SiO4": "[Roux et al.](https://doi.org/10.1016/S0022-3115(96)00136-5)",
-    "Li2TiO3": "[Roux et al.](https://doi.org/10.1016/S0022-3115(96)00136-5)",
+    "Li4SiO4": "[Deng et al.](https://doi.org/10.1021/jacs.5b04444)",
+    "Li2TiO3": "[Kataoka et al.](https://doi.org/10.1016/j.materresbull.2008.03.015)",
 }
 
 
