@@ -8,8 +8,8 @@
 //!     [`super::tabulated`].
 //!   - `6` Maxwell (ENDF File 5, Law 7): theta(E_in) interpolation + 3-uniform
 //!     rejection (`maxwell_rejection_draw`), mirroring `sample_maxwell`.
-//!   - `4` Evaporation (Law 9): theta(E_in) interpolation + 2-uniform rejection
-//!     (`evaporation_rejection_draw`), mirroring `sample_evaporation`.
+//!   - `4` Evaporation (Law 9): theta(E_in) interpolation + 1-uniform inversion
+//!     (`evaporation_energy`), mirroring `sample_evaporation`.
 //!   - else / fall-through: Watt (Law 11) rejection (`watt_fission_draw`),
 //!     mirroring `sample_watt_spectrum_params`.
 //!
@@ -217,7 +217,7 @@ pub fn sample_fission_chi(
                 }
             }
             let u_fis = fission_eout_cdf_per_material[x_base as usize];
-            let ev = crate::common::sampling::eout_rejection::evaporation_rejection(
+            let ev = crate::common::sampling::eout_rejection::evaporation_energy(
                 theta_val, energy, u_fis, state,
             );
             state = ev.state;

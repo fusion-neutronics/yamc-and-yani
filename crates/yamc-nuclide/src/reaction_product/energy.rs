@@ -49,7 +49,7 @@ pub enum EnergyDistribution {
         u: f64,
     },
     /// Evaporation spectrum
-    /// p(E) ~ exp(-(E-u)/theta) with 0 < E_out < E_in - u
+    /// p(E) ~ E exp(-E/theta) with 0 < E_out < E_in - u
     #[serde(rename = "Evaporation")]
     Evaporation {
         /// Nuclear temperature parameter theta(E) as function of incident energy
@@ -176,20 +176,8 @@ impl EnergyDistribution {
                 }
             }
             EnergyDistribution::Evaporation { theta, u } => {
-                // Get temperature corresponding to incoming energy
-                let theta_val = theta.evaluate(incoming_energy);
-
-                let y = (incoming_energy - *u) / theta_val;
-                let v = 1.0 - (-y).exp();
-
-                // Sample outgoing energy based on evaporation spectrum probability density function
-                loop {
-                    let x =
-                        -((1.0 - v * rng.random::<f64>()) * (1.0 - v * rng.random::<f64>())).ln();
-                    if x <= y {
-                        return x * theta_val;
-                    }
-                }
+                let theta = theta.evaluate(incoming_energy);
+                crate::sampling::evaporation_energy(theta, incoming_energy - u, rng.random())
             }
             EnergyDistribution::DiscretePhoton {
                 primary_flag,
@@ -298,7 +286,7 @@ pub enum FissionChiFlat {
         theta: Vec<f64>,
         u: f64,
     },
-    /// Evaporation: `p(E) ~ exp(-E/theta)`.
+    /// Evaporation: `p(E) ~ E exp(-E/theta)`.
     Evaporation {
         energy_grid: Vec<f64>,
         theta: Vec<f64>,

@@ -1,10 +1,8 @@
-//! Evaporation E_out sampler (fission spectrum form
-//! `p(E) ∝ E · exp(-E/θ(E_in))`, capped at `E_in - U`).
-//!
-//! Two RNG draws per rejection iteration, up to 32 iterations. Bit-
-//! identical to the cubecl kernel's Evaporation branch.
+//! Outgoing energies of the evaporation spectrum, `p(E) ~ E exp(-E/theta(E_in))`
+//! up to `E_in - U`, on the shared random stream.
 
 use super::interp::linear_interp_on_grid;
+use yamc_nuclide::sampling::evaporation_energy;
 use yamc_rng::next_xi;
 
 /// Sample an outgoing center-of-mass energy from an Evaporation
@@ -13,14 +11,13 @@ use yamc_rng::next_xi;
 /// # Arguments
 /// * `e_in` -- incident energy in the laboratory frame.
 /// * `energy_grid` -- sorted per-slot incident-energy grid of length `n`.
-/// * `theta_grid` -- temperature parameter θ at each incident-energy
+/// * `theta_grid` -- temperature parameter theta at each incident-energy
 ///   point, length `n`.
 /// * `u` -- restriction energy (subtracted from `e_in` to cap E_out).
-/// * `state` -- inline PCG RNG state, advanced 2× per iteration.
+/// * `state` -- inline PCG RNG state, advanced once.
 ///
-/// Returns `Some(e_out)` when the rejection loop accepts within 32
-/// iterations, `None` when the slot is empty (`n == 0`), parameters
-/// are degenerate (`θ ≤ 0`, `e_in ≤ U`), or rejection exhausts.
+/// Returns `None`, drawing nothing, when the slot is empty or the spectrum has
+/// no extent (`theta <= 0` or `e_in <= u`).
 pub fn sample_evaporation(
     e_in: f64,
     energy_grid: &[f64],
@@ -28,33 +25,14 @@ pub fn sample_evaporation(
     u: f64,
     state: &mut u64,
 ) -> Option<f64> {
-    let n = energy_grid.len();
-    if n == 0 {
+    if energy_grid.is_empty() {
         return None;
     }
-    let theta_val = linear_interp_on_grid(e_in, energy_grid, theta_grid);
-    if theta_val <= 0.0 || e_in <= u {
+    let theta = linear_interp_on_grid(e_in, energy_grid, theta_grid);
+    if theta <= 0.0 || e_in <= u {
         return None;
     }
-    let y = (e_in - u) / theta_val;
-    let v_e = 1.0 - (-y).exp();
-    for _ in 0..32 {
-        let xi1 = next_xi(state);
-        let xi2 = next_xi(state);
-        let arg_a = 1.0 - v_e * xi1;
-        let arg_b = 1.0 - v_e * xi2;
-        if arg_a > 0.0 && arg_b > 0.0 {
-            let x_e = -arg_a.ln() - arg_b.ln();
-            if x_e <= y {
-                let e_out = x_e * theta_val;
-                if e_out > 0.0 {
-                    return Some(e_out);
-                }
-                return None;
-            }
-        }
-    }
-    None
+    Some(evaporation_energy(theta, e_in - u, next_xi(state)))
 }
 
 // ----------------------------- Tests -----------------------------
@@ -63,7 +41,7 @@ pub fn sample_evaporation(
 mod tests {
     use super::*;
 
-    /// Evaporation rejection sampler smoke test.
+    /// The mean of the samples.
     /// θ = 1 MeV, u = 0 over a 2-point flat grid; with E_in = 14.06 MeV
     /// the analytic Evaporation mean is `<E> = 2·θ` (ignoring the cap
     /// since cap = E_in − u = 14 θ ≫ 2 θ).
@@ -77,19 +55,10 @@ mod tests {
         let mut state: u64 = 0xEEEEE;
         let n = 4_000usize;
         let mut sum = 0.0;
-        let mut ok = 0usize;
         for _ in 0..n {
-            if let Some(e_out) = sample_evaporation(e_in, &energy_grid, &theta_grid, u, &mut state)
-            {
-                sum += e_out;
-                ok += 1;
-            }
+            sum += sample_evaporation(e_in, &energy_grid, &theta_grid, u, &mut state).unwrap();
         }
-        assert!(
-            ok as f64 / n as f64 > 0.90,
-            "Evaporation rejection acceptance {ok} of {n} below 90% -- sampler may have a tightness bug"
-        );
-        let mean = sum / ok as f64;
+        let mean = sum / n as f64;
         let theory = 2.0 * theta_val;
         let rel_err = ((mean - theory) / theory).abs();
         assert!(

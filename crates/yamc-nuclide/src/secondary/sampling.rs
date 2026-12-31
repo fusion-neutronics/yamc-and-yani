@@ -56,6 +56,51 @@ pub fn sample_watt_spectrum_params(a: f64, b: f64, rng: &mut impl Rng) -> f64 {
     w + 0.25 * a2b + u * (a2b * w).sqrt()
 }
 
+/// `-ln(1 - q)`, by its series where `1 - q` would round `q` away.
+#[inline]
+fn neg_ln_one_minus(q: f64) -> f64 {
+    if q > 1e-3 {
+        -(1.0 - q).ln()
+    } else {
+        q * (1.0 + q * (0.5 + q * (1.0 / 3.0 + q * (0.25 + q * 0.2))))
+    }
+}
+
+/// An energy of the evaporation spectrum, `p(E) ~ E exp(-E / theta)` from 0 to
+/// `cap` (ENDF-6 Formats Manual, File 5, LF=9), from one uniform number. Zero
+/// where the spectrum has no extent.
+///
+/// With `x = E / theta` the cumulative distribution is `1 - (1 + x) exp(-x)` over
+/// its value at the cap. Setting that equal to `xi` leaves `x - ln(1 + x) = l`,
+/// which is solved by a series about `x = 0` in `s = sqrt(2 l)`, enough on its
+/// own for a small `s`, and then one step of a fourth-order Householder method.
+/// The relative error is about 1e-11 at most, and 1e-9 for the last 1e-11 of
+/// `xi`.
+#[inline]
+pub fn evaporation_energy(theta: f64, cap: f64, xi: f64) -> f64 {
+    if theta <= 0.0 || cap <= 0.0 {
+        return 0.0;
+    }
+    let y = cap / theta;
+    let to_cap = if y < 0.01 {
+        // The terms below cancel here, so sum the series of what is left.
+        y * y * (0.5 + y * (-1.0 / 3.0 + y * (0.125 + y * (-1.0 / 30.0 + y / 144.0))))
+    } else {
+        1.0 - (1.0 + y) * (-y).exp()
+    };
+    let l = neg_ln_one_minus(xi * to_cap);
+    let s = (2.0 * l).sqrt();
+    let mut x = s * (1.0 + s * (1.0 / 3.0 + s * (1.0 / 36.0 + s * (-1.0 / 270.0 + s / 4320.0))));
+    if s > 0.02 {
+        let p = 1.0 + x;
+        let miss = x - p.ln() - l;
+        let r = 1.0 / x;
+        let curve = miss * r * r;
+        x -= miss * p * r * (1.0 - 0.5 * curve) / (1.0 - curve * (1.0 + miss * r / 3.0));
+    }
+    (x * theta).min(cap)
+}
+
 /// Below this slope the Kalbach-Mann angle is isotropic to within rounding.
 const FLAT_SLOPE: f64 = 1e-6;
 
@@ -141,6 +186,48 @@ mod tests {
             })
             .fold(0.0, f64::max);
         worst * n.sqrt() / 1.95
+    }
+
+    /// Caps from far below the temperature, where the spectrum is a straight
+    /// line, to far above it.
+    #[test]
+    fn evaporation_energies_follow_the_distribution() {
+        let mut rng = StdRng::seed_from_u64(9);
+        let theta = 4.0e5;
+        for y in [0.003f64, 0.03, 0.5, 3.0, 40.0] {
+            let cap = y * theta;
+            let below = |x: f64| {
+                if y < 0.01 {
+                    x * x * (0.5 - x / 3.0 + x * x / 8.0)
+                } else {
+                    1.0 - (1.0 + x) * (-x).exp()
+                }
+            };
+            let samples = (0..SAMPLES)
+                .map(|_| evaporation_energy(theta, cap, rng.random()))
+                .collect();
+            let d = distance(samples, |e| below(e / theta) / below(y));
+            assert!(d < 1.0, "cap {y} temperatures: {d}");
+        }
+    }
+
+    /// The energy solves the equation it stands for, the ends included.
+    #[test]
+    fn evaporation_energies_invert_the_distribution() {
+        for xi in [1e-12, 1e-6, 1e-4, 2e-4, 0.01, 0.3, 0.7, 0.99, 1.0 - 1e-9] {
+            let x = evaporation_energy(1.0, 1e3, xi);
+            let l = -(-xi).ln_1p();
+            assert!(
+                (x - x.ln_1p() - l).abs() < 1e-10 * l + 1e-15 * x,
+                "{xi}: {x}"
+            );
+        }
+        assert_eq!(evaporation_energy(2.0, 1e3, 0.0), 0.0);
+        let top = evaporation_energy(2.0, 3.0, 1.0);
+        assert!(top <= 3.0 && top > 3.0 - 1e-9, "{top}");
+        for (theta, cap) in [(0.0, 1.0), (1.0, 0.0), (1.0, -2.0)] {
+            assert_eq!(evaporation_energy(theta, cap, 0.5), 0.0);
+        }
     }
 
     /// Compound only, precompound only, mixed, and slopes on both sides of the

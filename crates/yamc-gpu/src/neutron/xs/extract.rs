@@ -2004,7 +2004,7 @@ impl FissionEoutSlot {
     /// ContinuousTabular `fission_eout_*` buffers. The ContinuousTabular /
     /// Correlated cases route through the kernel's interp-aware fission E_out
     /// sampler; Maxwell / Evaporation route to the kernel's shared
-    /// `maxwell_rejection_draw` / `evaporation_rejection_draw` helpers (the same
+    /// `maxwell_rejection_draw` / `evaporation_energy` helpers (the same
     /// code the inelastic path uses) with the tabulated theta(E_in) and
     /// restriction energy `u` packed into the otherwise-unused `fission_eout_x`
     /// (theta, column 0) and `fission_eout_cdf` (u, column 0) buffers, so no new
