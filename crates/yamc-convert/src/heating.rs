@@ -14,7 +14,6 @@
 //! on `E p(E)`, 2.1 MeV per W184 thermal capture where the photon data gives
 //! 5.4.
 
-use std::collections::BTreeMap;
 use std::error::Error;
 
 use endf::{FissionEnergyRelease, IncidentNeutron, Material};
@@ -124,8 +123,13 @@ pub fn fission_energy_release(
     ))
 }
 
-/// Replace the fission term of MT 301, NJOY's fragment energy, by the
-/// evaluation's fragment and beta energies, from the HEATR tape.
+/// Correct the energy that fission leaves in place in the heating number, MT 301.
+///
+/// A fission leaves the kinetic energy of its fragments (EFR) and the energy of
+/// their beta particles (EB) where it happens. The evaluation gives both, per
+/// fission, in MF=1 MT=458. NJOY puts in its own estimate instead, and writes it
+/// to its tape as MT 318. So each heating number gets the difference: the
+/// evaluation's energy times the fission cross section, less MT 318.
 ///
 /// `heatr` is the tape NJOY wrote, one material per temperature in the same
 /// order as [`IncidentNeutron::temperatures`]. Does nothing for an evaluation
@@ -154,40 +158,86 @@ pub fn correct_fission_heating(
         .into());
     }
 
-    let mut corrected_301: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    for (temperature, m) in temperatures.iter().zip(&tapes) {
-        let (Some(kerma), Some(fission)) = (
-            data.reactions
-                .get(&301)
-                .and_then(|rx| rx.xs.get(temperature)),
-            data.reactions
-                .get(&18)
-                .and_then(|rx| rx.xs.get(temperature)),
-        ) else {
+    let Some(fission) = data.reactions.get(&18).map(|rx| rx.xs.clone()) else {
+        return Ok(());
+    };
+    let Some(heating) = data.reactions.get_mut(&301) else {
+        return Ok(());
+    };
+    let left_in_place = |e: f64| release.fragments.eval(e) + release.betas.eval(e);
+    for (temperature, tape) in temperatures.iter().zip(&tapes) {
+        let (Some(heating), Some(fission)) =
+            (heating.xs.get_mut(temperature), fission.get(temperature))
+        else {
             continue;
         };
-        let energies = &kerma.x;
-        let mt318 = file3_xs(m, 318, energies);
-        let corrected: Vec<f64> = kerma
-            .y
-            .iter()
-            .zip(&mt318)
-            .zip(energies)
-            .map(|((y, sub), &e)| {
-                y - sub + (release.fragments.eval(e) + release.betas.eval(e)) * fission.eval(e)
-            })
-            .collect();
-        corrected_301.insert(temperature.clone(), corrected);
-    }
-
-    for (temperature, y) in corrected_301 {
-        if let Some(xs) = data
-            .reactions
-            .get_mut(&301)
-            .and_then(|rx| rx.xs.get_mut(&temperature))
-        {
-            xs.y = y;
+        let estimate = file3_xs(tape, 318, &heating.x);
+        for ((y, &e), njoy) in heating.y.iter_mut().zip(&heating.x).zip(estimate) {
+            *y = *y - njoy + left_in_place(e) * fission.eval(e);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Am-244: small, fissile, and with a fission energy release.
+    const AM244: &[u8] = include_bytes!("../../endf/fixtures/n-095_Am_244.endf.xz");
+
+    /// After the correction, a fission adds the evaluation's EFR + EB to the
+    /// heating number in place of what NJOY had put in for it, at every energy
+    /// and temperature, and nothing else moves.
+    #[test]
+    fn a_fission_heats_by_its_fragments_and_betas() {
+        let text = yamc_test_cache::unxz_text(AM244);
+        let evaluation = Material::from_str(&text).unwrap();
+        let tape = endf::njoy::tape_from_str(&text);
+        let tapes = endf::njoy::neutron_ace(&tape, &evaluation, &[293.6, 900.0], 1).unwrap();
+        let mut before: Option<IncidentNeutron> = None;
+        for ace in &tapes.ace {
+            for table in endf::ace::tables_from_str(&endf::njoy::tape_text(ace)).unwrap() {
+                match &mut before {
+                    None => before = Some(IncidentNeutron::from_ace(&table).unwrap()),
+                    Some(data) => data.add_temperature_from_ace(&table).unwrap(),
+                }
+            }
+        }
+        let before = before.unwrap();
+        let mut after = before.clone();
+        correct_fission_heating(&mut after, &evaluation, &tapes.heatr).unwrap();
+
+        let release = fission_energy_release(&evaluation).unwrap().unwrap();
+        let njoy = endf::materials_from_str(&endf::njoy::tape_text(&tapes.heatr)).unwrap();
+        assert_eq!(after.temperatures().len(), 2);
+        for (temperature, njoy) in after.temperatures().iter().zip(&njoy) {
+            let of = |data: &IncidentNeutron, mt: i32| data.reactions[&mt].xs[temperature].clone();
+            let (old, new, fission) = (of(&before, 301), of(&after, 301), of(&before, 18));
+            assert_eq!(old.x, new.x);
+            let mt318 = file3_xs(njoy, 318, &new.x);
+            for (i, &e) in new.x.iter().enumerate() {
+                let left = release.fragments.eval(e) + release.betas.eval(e);
+                let expected = left * fission.eval(e);
+                let got = new.y[i] - (old.y[i] - mt318[i]);
+                assert!((got - expected).abs() < 1e-9 * new.y[i].abs(), "{e} eV");
+            }
+            // MT 458 gives EFR = 1.805606e8 eV and EB = 5.250745e6 eV, the
+            // second with a small slope in energy.
+            let thermal = release.fragments.eval(0.0253) + release.betas.eval(0.0253);
+            assert!(
+                (thermal - (1.805606e8 + 5.250745e6)).abs() < 1.0,
+                "{thermal}"
+            );
+            assert_ne!(old.y, new.y);
+        }
+        for (mt, reaction) in &before.reactions {
+            if *mt != 301 {
+                assert_eq!(reaction.xs.len(), after.reactions[mt].xs.len());
+                for (temperature, xs) in &reaction.xs {
+                    assert_eq!(xs.y, after.reactions[mt].xs[temperature].y, "MT {mt}");
+                }
+            }
+        }
+    }
 }
