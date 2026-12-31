@@ -189,11 +189,85 @@ fn incoherent_mu(w: f64, e: f64, state: u64) -> BoundSample {
     }
 }
 
+/// Where an outgoing distribution has a given share of its probability below.
+#[derive(CubeType)]
+struct SharePoint {
+    /// The outgoing energy.
+    e: f64,
+    /// Where the cosines of the row it is above start in `sab_mu`.
+    row: u32,
+    /// The fraction of the way to the next row.
+    x: f64,
+}
+
+/// `thermal_sab::Outgoing::at_share`, of the distribution whose row descriptor
+/// is at `r`.
+// `clamp` is not a cube op; the bounds are compared by hand.
+#[allow(clippy::manual_clamp)]
+#[cube]
+fn at_share(u: &[u32], f: &[f64], r: usize, n_mu: u32, share_below: f64) -> SharePoint {
+    let m = u[r];
+    // Each row has an energy, its pdf and its cdf. The row looked for is the last
+    // but one at most, so the search leaves out the first cdf and the last.
+    let rows = u[r + 1];
+    let mut j = 0u32;
+    let mut end = m - 2u32;
+    while j < end {
+        let mid = (j + end) / 2u32;
+        if f[(rows + 3u32 * mid + 5u32) as usize] <= share_below {
+            j = mid + 1u32;
+        } else {
+            end = mid;
+        }
+    }
+    let row = (rows + 3u32 * j) as usize;
+    let c0 = f[row + 2];
+    let c1 = f[row + 5];
+    let mut share = c0 * 0.0f64 + 1.0f64;
+    if c1 > c0 {
+        share = (share_below - c0) / (c1 - c0);
+        if share < 0.0f64 {
+            share = 0.0f64;
+        }
+        if share > 1.0f64 {
+            share = 1.0f64;
+        }
+    }
+    let p0 = f[row + 1];
+    let p1 = f[row + 4];
+    let mut square = p0 * p0 + share * (p1 * p1 - p0 * p0);
+    if square < 0.0f64 {
+        square = 0.0f64;
+    }
+    let root = square.sqrt();
+    let mut x = share + 0.0f64;
+    if p0 + root > 0.0f64 {
+        x = share * (p0 + p1) / (p0 + root);
+        if x > 1.0f64 {
+            x = 1.0f64;
+        }
+    }
+    let e0 = f[row];
+    let e1 = f[row + 3];
+    SharePoint {
+        e: e0 + x * (e1 - e0),
+        row: u[r + 2] + j * n_mu,
+        x,
+    }
+}
+
+/// Cosine `k` at fraction `x` of the way from the row at `row` to the next.
+#[cube]
+fn cosine(mu_tab: &[f32], n_mu: u32, row: u32, x: f64, k: u32) -> f64 {
+    let below = mu_tab[(row + k) as usize] as f64;
+    let above = mu_tab[(row + n_mu + k) as usize] as f64;
+    below + x * (above - below)
+}
+
 /// Incoherent inelastic scattering from table `t` (four draws), as
-/// `thermal_sab::incoherent_inelastic`.
-// Cube-friendly forms: hand clamps, the bounds check kept apart from the
-// buffer read it guards, and `x != x` for NaN.
-#[allow(clippy::manual_clamp, clippy::collapsible_if, clippy::eq_op)]
+/// `thermal_sab::incoherent_inelastic`, which explains the method.
+// `clamp` is not a cube op; the bounds are compared by hand.
+#[allow(clippy::manual_clamp)]
 #[cube]
 fn inelastic_scatter(
     u: &[u32],
@@ -208,166 +282,87 @@ fn inelastic_scatter(
     let off = u[(t + 1u32) as usize];
     let n_mu = u[(t + 2u32) as usize];
     let row_first = u[(t + 3u32) as usize];
-    let mut st = state;
 
-    // Grid point below e_in, clamped, and the fraction of the way to the next.
-    let mut n2 = n;
-    if n2 < 2u32 {
-        n2 = 2u32;
+    // The grid points around e_in, and the fraction of the way between them.
+    let last = n - 1u32;
+    let mut above = count_le(f, off, n, e_in);
+    if above > last {
+        above = last;
     }
-    let mut i = count_le(f, off, n, e_in);
-    if i < 1u32 {
-        i = 1u32;
+    if above < 1u32 {
+        above = 1u32;
     }
-    if i > n2 - 1u32 {
-        i = n2 - 1u32;
+    let below = above - 1u32;
+    if above > last {
+        above = last;
     }
-    i -= 1u32;
-    let mut f0 = e_in * 0.0f64;
-    if n >= 2u32 {
-        let ei = f[(off + i) as usize];
-        let ei1 = f[(off + i + 1u32) as usize];
-        f0 = (e_in - ei) / (ei1 - ei);
-        if f0 < 0.0f64 {
-            f0 = 0.0f64;
+    let mut between = e_in * 0.0f64;
+    if above > below {
+        let e0 = f[(off + below) as usize];
+        let e1 = f[(off + above) as usize];
+        between = (e_in - e0) / (e1 - e0);
+        if between < 0.0f64 {
+            between = 0.0f64;
         }
-        if f0 > 1.0f64 {
-            f0 = 1.0f64;
+        if between > 1.0f64 {
+            between = 1.0f64;
         }
-    }
-    let mut l = i;
-    if n >= 2u32 {
-        let d = crate::common::pcg32::draw_uniform(st);
-        st = d.state;
-        if d.xi < f0 {
-            l = i + 1u32;
-        }
-    }
-    let r = row_base + 3u32 * (row_first + l);
-    let m = u[r as usize];
-    let o = u[(r + 1u32) as usize];
-    let mo = u[(r + 2u32) as usize];
-    let eo = o;
-    let pdf = o + m;
-    let cdf = o + 2u32 * m;
-
-    let d1 = crate::common::pcg32::draw_uniform(st);
-    st = d1.state;
-    let r1 = d1.xi;
-    // First cdf bin holding r1: partition_point over cdf[1..m] of `c <= r1`.
-    let mut j = count_le(f, cdf + 1u32, m - 1u32, r1);
-    if j > m - 2u32 {
-        j = m - 2u32;
-    }
-    // A flat bin cannot hold the draw; take the first that can. The reads
-    // stay out of the loop condition: cubecl-spirv's lowering of a `while`
-    // whose `&&` condition indexes a buffer crashes the RADV compiler.
-    let mut scanning = 1u32;
-    while scanning == 1u32 {
-        scanning = 0u32;
-        if j + 2u32 < m {
-            if f[(cdf + j + 1u32) as usize] <= f[(cdf + j) as usize] {
-                j += 1u32;
-                scanning = 1u32;
-            }
-        }
-    }
-    let e0 = f[(eo + j) as usize];
-    let e1 = f[(eo + j + 1u32) as usize];
-    let p0 = f[(pdf + j) as usize];
-    let p1 = f[(pdf + j + 1u32) as usize];
-    let c0 = f[(cdf + j) as usize];
-    let c1 = f[(cdf + j + 1u32) as usize];
-    let slope = (p1 - p0) / (e1 - e0);
-    let mut slope_abs = slope;
-    if slope < 0.0f64 {
-        slope_abs = -slope;
-    }
-    #[allow(unused_assignments)]
-    let mut e_out = e0;
-    // `slope == 0 || !slope.is_finite()`: infinite above the largest finite
-    // f64, NaN the only value unequal to itself.
-    if slope == 0.0f64 || slope_abs > 1.797_693_134_862_315_7e308f64 || slope != slope {
-        if p0 > 0.0f64 {
-            e_out = e0 + (r1 - c0) / p0;
-        } else {
-            let mut q = (r1 - c0) / (c1 - c0);
-            if q < 0.0f64 {
-                q = 0.0f64;
-            }
-            if q > 1.0f64 {
-                q = 1.0f64;
-            }
-            e_out = e0 + (e1 - e0) * q;
-        }
-    } else {
-        let mut disc = p0 * p0 + 2.0f64 * slope * (r1 - c0);
-        if disc < 0.0f64 {
-            disc = 0.0f64;
-        }
-        e_out = e0 + (disc.sqrt() - p0) / slope;
-    }
-    let e_l = f[(off + l) as usize];
-    if e_out < 0.5f64 * e_l {
-        e_out *= 2.0f64 * e_in / e_l - 1.0f64;
-    } else {
-        e_out += e_in - e_l;
     }
 
-    let mut fr = e_in * 0.0f64;
-    if c1 > c0 {
-        fr = (r1 - c0) / (c1 - c0);
-        if fr < 0.0f64 {
-            fr = 0.0f64;
-        }
-        if fr > 1.0f64 {
-            fr = 1.0f64;
-        }
+    let d0 = crate::common::pcg32::draw_uniform(state);
+    let r_low = (row_base + 3u32 * (row_first + below)) as usize;
+    let r_high = (row_base + 3u32 * (row_first + above)) as usize;
+    let low = at_share(u, f, r_low, n_mu, d0.xi);
+    let high = at_share(u, f, r_high, n_mu, d0.xi);
+
+    let d1 = crate::common::pcg32::draw_uniform(d0.state);
+    let mut row = low.row;
+    let mut x = low.x + 0.0f64;
+    if d1.xi < between {
+        row = high.row;
+        x = high.x + 0.0f64;
     }
-    let d2 = crate::common::pcg32::draw_uniform(st);
-    st = d2.state;
+    let d2 = crate::common::pcg32::draw_uniform(d1.state);
     let mut k = (d2.xi * n_mu as f64) as u32;
     if k > n_mu - 1u32 {
         k = n_mu - 1u32;
     }
-    let lo_row = mo + j * n_mu;
-    let hi_row = mo + (j + 1u32) * n_mu;
-    let mu_k_lo = mu_tab[(lo_row + k) as usize] as f64;
-    let mu_k_hi = mu_tab[(hi_row + k) as usize] as f64;
-    let mu = mu_k_lo + fr * (mu_k_hi - mu_k_lo);
-    let mut left = -1.0f64 - (mu + 1.0f64);
+    let centre = cosine(mu_tab, n_mu, row, x, k);
+
+    // `thermal_sab::spread`.
+    let mut down = 1.0f64 + centre;
+    let mut up = 1.0f64 - centre;
     if k > 0u32 {
-        let a = mu_tab[(lo_row + k - 1u32) as usize] as f64;
-        let b = mu_tab[(hi_row + k - 1u32) as usize] as f64;
-        left = a + fr * (b - a);
+        down = 0.5f64 * (centre - cosine(mu_tab, n_mu, row, x, k - 1u32));
+        if down < up {
+            up = down;
+        }
     }
-    let mut right = 1.0f64 + (1.0f64 - mu);
-    if k < n_mu - 1u32 {
-        let a = mu_tab[(lo_row + k + 1u32) as usize] as f64;
-        let b = mu_tab[(hi_row + k + 1u32) as usize] as f64;
-        right = a + fr * (b - a);
+    if k + 1u32 < n_mu {
+        up = 0.5f64 * (cosine(mu_tab, n_mu, row, x, k + 1u32) - centre);
+        if k == 0u32 && up < down {
+            down = up;
+        }
     }
-    let mut half = mu - left;
-    if right - mu < half {
-        half = right - mu;
+    let d3 = crate::common::pcg32::draw_uniform(d2.state);
+    let place = d3.xi * (down + up);
+    let mut mu = centre + 0.0f64;
+    if place < up {
+        mu = centre - down * (place / up);
+    } else if down > 0.0f64 {
+        mu = centre + up * ((place - up) / down);
     }
-    let d3 = crate::common::pcg32::draw_uniform(st);
-    st = d3.state;
-    let mut mu_out = mu + half * (d3.xi - 0.5f64);
-    if mu_out < -1.0f64 {
-        mu_out = -1.0f64;
+    if mu < -1.0f64 {
+        mu = -1.0f64;
     }
-    if mu_out > 1.0f64 {
-        mu_out = 1.0f64;
-    }
-    if e_out < 0.0f64 {
-        e_out = 0.0f64;
+    if mu > 1.0f64 {
+        mu = 1.0f64;
     }
     BoundSample {
         bound: 1u32,
-        e_out,
-        mu: mu_out,
-        state: st,
+        e_out: low.e + between * (high.e - low.e),
+        mu,
+        state: d3.state,
     }
 }
 
@@ -550,12 +545,16 @@ mod tests {
         let distributions = energy
             .iter()
             .map(|&e| {
-                let energy_out: Vec<f64> = vec![0.0, 0.25 * e, 0.5 * e, e, 2.0 * e + 0.01];
-                let pdf: Vec<f64> = vec![0.0, 2.0, 2.0, 1.0, 0.0];
-                let mut cdf = vec![0.0; 5];
+                let mut rows = vec![
+                    [0.0, 0.0, 0.0],
+                    [0.25 * e, 2.0, 0.0],
+                    [0.5 * e, 2.0, 0.0],
+                    [e, 1.0, 0.0],
+                    [2.0 * e + 0.01, 0.0, 0.0],
+                ];
                 for j in 1..5 {
-                    cdf[j] = cdf[j - 1]
-                        + 0.5 * (pdf[j] + pdf[j - 1]) * (energy_out[j] - energy_out[j - 1]);
+                    let ([e0, p0, c0], [e1, p1, _]) = (rows[j - 1], rows[j]);
+                    rows[j][2] = c0 + 0.5 * (p1 + p0) * (e1 - e0);
                 }
                 let mu: Vec<f32> = (0..5)
                     .flat_map(|j| {
@@ -563,12 +562,7 @@ mod tests {
                         [-0.8 + s, -0.2 + s, 0.3 + s * 0.5, 0.8 + s * 0.2]
                     })
                     .collect();
-                OutgoingDistribution {
-                    energy_out,
-                    pdf,
-                    cdf,
-                    mu,
-                }
+                OutgoingDistribution::new(rows, mu)
             })
             .collect();
         ThermalTemperature {

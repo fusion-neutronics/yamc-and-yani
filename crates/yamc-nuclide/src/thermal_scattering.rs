@@ -24,14 +24,33 @@ use crate::arrow_helpers::{
 /// The outgoing distribution for one incident energy.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutgoingDistribution {
-    /// Outgoing energies in eV, starting at 0.
-    pub energy_out: Vec<f64>,
-    /// pdf in 1/eV and cdf, as NJOY wrote them (not normalised).
-    pub pdf: Vec<f64>,
-    pub cdf: Vec<f64>,
+    /// An outgoing energy in eV, its pdf in 1/eV and its cdf, as NJOY wrote them
+    /// (not normalised). The first energy is 0. A sample needs all three of the row
+    /// it finds, so they are kept together.
+    pub rows: Vec<[f64; 3]>,
+    /// Where to start looking for a share of the probability: entry `i` of `n` is
+    /// the last row whose cdf is not above `i / n` (Chen and Asau, 1974, "On
+    /// generating random variates from an empirical distribution").
+    pub guide: Vec<u16>,
     /// `n_mu` equiprobable cosines per outgoing energy, sorted:
     /// `mu[j * n_mu + k]`.
     pub mu: Vec<f32>,
+}
+
+/// How many entries a guide has. A row is then found in two or three steps.
+const GUIDE: usize = 64;
+
+impl OutgoingDistribution {
+    /// A distribution of at least two rows.
+    pub fn new(rows: Vec<[f64; 3]>, mu: Vec<f32>) -> OutgoingDistribution {
+        let start = |i: usize| {
+            let share = i as f64 / GUIDE as f64;
+            let below = rows[1..].partition_point(|row| row[2] <= share);
+            below.min(rows.len() - 2) as u16
+        };
+        let guide = (0..GUIDE).map(start).collect();
+        OutgoingDistribution { rows, guide, mu }
+    }
 }
 
 /// The incoherent inelastic part at one temperature.
@@ -273,7 +292,9 @@ pub fn read_thermal_from_arrow(
             .zip(cdf)
             .zip(mu)
             .map(|(((energy_out, pdf), cdf), mu)| {
-                if pdf.len() != energy_out.len()
+                if energy_out.len() < 2
+                    || energy_out.len() > usize::from(u16::MAX)
+                    || pdf.len() != energy_out.len()
                     || cdf.len() != energy_out.len()
                     || mu.len() != energy_out.len() * n_mu
                 {
@@ -282,12 +303,9 @@ pub fn read_thermal_from_arrow(
                     )
                     .into()));
                 }
-                Ok(OutgoingDistribution {
-                    energy_out,
-                    pdf,
-                    cdf,
-                    mu,
-                })
+                let columns = energy_out.into_iter().zip(pdf).zip(cdf);
+                let rows = columns.map(|((e, p), c)| [e, p, c]).collect();
+                Ok(OutgoingDistribution::new(rows, mu))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let elastic = match (&elastic, &elastic_kind) {
@@ -443,6 +461,24 @@ pub fn thermal_temperatures(dir: &Path) -> Result<Vec<(String, f64)>, Box<dyn Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// From an entry of the guide on, the row of any share up to the next entry is
+    /// found, and it is not before the entry's row. A row without probability and a
+    /// cdf that ends short of 1 are in it.
+    #[test]
+    fn the_guide_never_starts_past_the_row_of_a_share() {
+        let cdf = [0.0, 0.0, 0.1, 0.1, 0.1, 0.4, 0.9, 0.99];
+        let rows: Vec<[f64; 3]> = (0..8).map(|j| [j as f64, 1.0, cdf[j]]).collect();
+        let d = OutgoingDistribution::new(rows, Vec::new());
+        for i in 0..10_000 {
+            let share = i as f64 / 10_000.0;
+            let row = cdf[1..].iter().filter(|&&c| c <= share).count().min(6);
+            let start = usize::from(d.guide[(share * d.guide.len() as f64) as usize]);
+            assert!(start <= row, "{share}: starts at {start}, is in {row}");
+        }
+        assert_eq!(d.guide[0], 1);
+        assert_eq!(d.guide[63], 6);
+    }
 
     fn ladder() -> Vec<(String, f64)> {
         vec![
