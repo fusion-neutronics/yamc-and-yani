@@ -151,7 +151,7 @@ fn read(source: &Source) -> Result<Read, Box<dyn Error>> {
 
             // The isomeric state, which ACER does not record: every table reads
             // as the ground state, and MF=1/MT=451 has the answer.
-            if let Some(meta) = material.mf1_mt451() {
+            if let Some(meta) = material.header() {
                 let liso = meta.liso.max(0) as u32;
                 if data.metastable != liso {
                     data.metastable = liso;
@@ -466,7 +466,7 @@ pub fn convert_photon(
     };
     let relaxation_by_z: std::collections::HashMap<i64, &Material> = relaxation_materials
         .iter()
-        .filter_map(|m| m.mf1_mt451().map(|meta| (meta.za / 1000, m)))
+        .filter_map(|m| m.header().map(|meta| (meta.za / 1000, m)))
         .collect();
 
     let given = match tabulations {
@@ -483,7 +483,7 @@ pub fn convert_photon(
 
     let mut written = Vec::new();
     for material in &materials {
-        let z = material.mf1_mt451().map(|meta| meta.za / 1000);
+        let z = material.header().map(|meta| meta.za / 1000);
         let mut data =
             IncidentPhoton::from_endf(material, z.and_then(|z| relaxation_by_z.get(&z)).copied())?;
         if let Some(auxiliary) = &auxiliary {

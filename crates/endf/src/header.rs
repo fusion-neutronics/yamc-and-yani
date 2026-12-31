@@ -24,9 +24,8 @@ use crate::records::Reader;
 
 /// The four records that open one material's MF=1 MT=451.
 ///
-/// The fields have [`Mf1Mt451`](crate::mf::mf1::Mf1Mt451)'s names and hold
-/// the values it holds. NWD and NXC are left out, because they only give the
-/// length of the rest of the section, which is not read.
+/// The names are the manual's. NWD and NXC are left out, because they only give the
+/// length of the rest of the section.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Header {
     /// ENDF material number.
@@ -61,6 +60,37 @@ pub struct Header {
 }
 
 impl Header {
+    /// Reads the four records that open MF=1 MT=451 of material `mat`, and how many
+    /// records of text follow them.
+    pub(crate) fn read(reader: &mut Reader, mat: i32) -> Result<(Header, i64)> {
+        let head = reader.head_record()?;
+        let target = reader.cont_record()?;
+        let projectile = reader.cont_record()?;
+        let last = reader.cont_record()?;
+        let header = Header {
+            mat,
+            za: head.za,
+            awr: head.awr,
+            lrp: head.l1,
+            lfi: head.l2,
+            nlib: head.n1,
+            nmod: head.n2,
+            elis: target.c1,
+            sta: target.c2,
+            lis: target.l1,
+            liso: target.l2,
+            nfor: target.n2,
+            awi: projectile.c1,
+            emax: projectile.c2,
+            lrel: projectile.l1,
+            nsub: projectile.n1,
+            nver: projectile.n2,
+            temp: last.c1,
+            ldrv: last.l1,
+        };
+        Ok((header, last.n1))
+    }
+
     /// The name the converters give this material's data: the GNDS name of
     /// the target, `"Am242_m1"`, or for the sublibraries that are per element
     /// (NSUB 3, 6 and 113) the element's symbol, `"Fe"`.
@@ -268,7 +298,7 @@ fn read(mut input: impl BufRead) -> Result<Vec<Header>> {
             opening.push('\n');
             pending -= 1;
             if pending == 0 {
-                headers.push(parse(mat, &opening)?);
+                headers.push(Header::read(&mut Reader::new(&opening), mat)?.0);
             }
         }
     }
@@ -282,37 +312,6 @@ fn read(mut input: impl BufRead) -> Result<Vec<Header>> {
         return Err(not_endf("it holds no material".to_string()));
     }
     Ok(headers)
-}
-
-/// Read the four records that open MF=1 MT=451, as
-/// [`parse_mf1_mt451`](crate::mf::mf1::parse_mf1_mt451) reads them.
-fn parse(mat: i32, opening: &str) -> Result<Header> {
-    let mut reader = Reader::new(opening);
-    let head = reader.head_record()?;
-    let c1 = reader.cont_record()?;
-    let c2 = reader.cont_record()?;
-    let c3 = reader.cont_record()?;
-    Ok(Header {
-        mat,
-        za: head.za,
-        awr: head.awr,
-        lrp: head.l1,
-        lfi: head.l2,
-        nlib: head.n1,
-        nmod: head.n2,
-        elis: c1.c1,
-        sta: c1.c2,
-        lis: c1.l1,
-        liso: c1.l2,
-        nfor: c1.n2,
-        awi: c2.c1,
-        emax: c2.c2,
-        lrel: c2.l1,
-        nsub: c2.n1,
-        nver: c2.n2,
-        temp: c3.c1,
-        ldrv: c3.l1,
-    })
 }
 
 #[cfg(test)]
@@ -362,30 +361,7 @@ mod tests {
         materials_from_str(file)
             .unwrap()
             .iter()
-            .map(|m| {
-                let d = m.mf1_mt451().expect("MF=1 MT=451");
-                Header {
-                    mat: m.mat,
-                    za: d.za,
-                    awr: d.awr,
-                    lrp: d.lrp,
-                    lfi: d.lfi,
-                    nlib: d.nlib,
-                    nmod: d.nmod,
-                    elis: d.elis,
-                    sta: d.sta,
-                    lis: d.lis,
-                    liso: d.liso,
-                    nfor: d.nfor,
-                    awi: d.awi,
-                    emax: d.emax,
-                    lrel: d.lrel,
-                    nsub: d.nsub,
-                    nver: d.nver,
-                    temp: d.temp,
-                    ldrv: d.ldrv,
-                }
-            })
+            .map(|m| *m.header().expect("MF=1 MT=451"))
             .collect()
     }
 
@@ -636,7 +612,7 @@ mod tests {
         ]
         .concat();
         assert_eq!(
-            parse(2631, &opening).unwrap(),
+            Header::read(&mut Reader::new(&opening), 2631).unwrap().0,
             Header {
                 mat: 2631,
                 za: 26046,

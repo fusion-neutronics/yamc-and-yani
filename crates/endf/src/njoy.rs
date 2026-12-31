@@ -269,7 +269,7 @@ mod run {
     /// the evaluation has MF=7 MT=2). Errors are those of [`neutron_ace`].
     pub fn thermal_ace(run: &ThermalRun) -> Result<ThermalTapes> {
         let title = title(run.thermal)?;
-        if run.thermal.mf1_mt451().is_none_or(|m| m.nsub != 12) {
+        if run.thermal.header().is_none_or(|m| m.nsub != 12) {
             return Err(Error::Unsupported {
                 what: "a thermal scattering law whose NSUB is not 12",
             });
@@ -371,15 +371,16 @@ mod run {
     /// The library and target an evaluation names, which labels its tapes:
     /// `ENDF/B-8.1: 95-Am-244`.
     fn title(material: &Material) -> Result<String> {
-        let metadata = material.mf1_mt451().ok_or(Error::Unsupported {
+        let info = material.mf1_mt451().ok_or(Error::Unsupported {
             what: "an evaluation with no MF=1 MT=451 to process",
         })?;
+        let header = &info.header;
         Ok(format!(
             "{}-{}.{}: {}",
-            library_name(metadata.nlib),
-            metadata.nver,
-            metadata.lrel,
-            metadata.zsymam.as_deref().unwrap_or_default().trim()
+            library_name(header.nlib),
+            header.nver,
+            header.lrel,
+            info.zsymam.as_deref().unwrap_or_default().trim()
         ))
     }
 

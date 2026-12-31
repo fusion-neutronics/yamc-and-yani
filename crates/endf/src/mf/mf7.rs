@@ -1,257 +1,276 @@
-//! MF=7, thermal neutron scattering law data.
+//! File 7: the scattering of thermal neutrons by atoms that are bound.
+//!
+//! ENDF-102 (2023), chapter 7. The names of the fields are the manual's.
 
+use super::rows;
 use crate::error::{Error, Result};
 use crate::function::{Tabulated1D, Tabulated2D};
 use crate::records::Reader;
 
-/// Coherent elastic scattering: the structure factor against energy.
+/// A function at one temperature or more: a table at the first, and for each of the
+/// others its values at the same points.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct CoherentElastic {
+pub struct AtTemperatures {
     pub t: f64,
-    /// Number of temperatures beyond the first.
-    pub lt: i64,
     pub s: Tabulated1D,
-    /// The structure factor at each subsequent temperature. These are LIST
-    /// records sharing the first temperature's energy grid.
-    pub others: Vec<CoherentElasticTemperature>,
+    pub others: Vec<OtherTemperature>,
 }
 
-/// The structure factor at one of the subsequent temperatures.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct CoherentElasticTemperature {
+pub struct OtherTemperature {
     pub t: f64,
-    /// Interpolation between this temperature and the previous one.
+    /// The interpolation law between the temperature before and this one.
     pub li: i64,
     pub s: Vec<f64>,
 }
 
-/// Incoherent elastic scattering.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct IncoherentElastic {
-    /// Bound cross section.
-    pub sb: f64,
-    /// Debye-Waller integral against temperature.
-    pub w: Tabulated1D,
+impl AtTemperatures {
+    /// Reads one, and the second number of its first record: beta in a scattering law.
+    fn read(reader: &mut Reader) -> Result<(f64, AtTemperatures)> {
+        let first = reader.tab1_record()?;
+        let other = |_| {
+            let list = reader.list_record()?;
+            Ok(OtherTemperature {
+                t: list.cont.c1,
+                li: list.cont.l1,
+                s: list.values,
+            })
+        };
+        let others = (0..first.l1).map(other).collect::<Result<_>>()?;
+        let function = AtTemperatures {
+            t: first.c1,
+            s: first.table,
+            others,
+        };
+        Ok((first.c2, function))
+    }
+
+    /// Every temperature, in the order of the file.
+    pub fn temperatures(&self) -> Vec<f64> {
+        let others = self.others.iter().map(|other| other.t);
+        std::iter::once(self.t).chain(others).collect()
+    }
 }
 
-/// MF=7 MT=2: elastic thermal scattering.
+/// MT=2: elastic scattering (sections 7.2 to 7.4).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf7Mt2 {
     pub za: i64,
     pub awr: f64,
-    /// 1 coherent, 2 incoherent, 3 both.
+    /// 1 for coherent, 2 for incoherent, 3 for both.
     pub lthr: i64,
-    pub coherent: Option<CoherentElastic>,
+    /// The sum S(E, T) of the structure factors up to energy E, in eV barn.
+    pub coherent: Option<AtTemperatures>,
     pub incoherent: Option<IncoherentElastic>,
 }
 
-/// S(alpha, beta) at one beta, over temperature.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ScatteringLaw {
-    pub t: f64,
-    pub beta: f64,
-    pub lt: i64,
-    pub s: Tabulated1D,
-    pub others: Vec<ScatteringLawTemperature>,
+pub struct IncoherentElastic {
+    /// The bound cross section in barns.
+    pub sb: f64,
+    /// The Debye-Waller integral over the mass, in 1/eV against temperature.
+    pub w: Tabulated1D,
 }
 
-/// S(alpha, beta) at one further temperature.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ScatteringLawTemperature {
-    pub t: f64,
-    pub beta: f64,
-    /// Interpolation between this temperature and the previous one (the
-    /// record's own LI), the flag the format gives each further temperature.
-    pub li: i64,
-    pub s: Vec<f64>,
-}
-
-/// MF=7 MT=4: incoherent inelastic thermal scattering.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Mf7Mt4 {
-    pub za: i64,
-    pub awr: f64,
-    /// 1 when alpha and beta are given in units of kT at 0.0253 eV.
-    pub lat: i64,
-    /// 1 when S is asymmetric in beta.
-    pub lasym: i64,
-    /// 1 when S is stored as its natural logarithm.
-    pub lln: i64,
-    pub ni: i64,
-    pub ns: i64,
-    /// The B parameters describing the principal and secondary atoms.
-    pub b: Vec<f64>,
-    pub beta_int: Option<Tabulated2D>,
-    pub nb: i64,
-    pub beta_data: Vec<ScatteringLaw>,
-    /// Effective temperature for the principal atom and any secondary atom
-    /// whose analytic-model flag is zero.
-    pub teff: Vec<Tabulated1D>,
-}
-
-/// One element of a thermal scattering material.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ThermalElement {
-    pub nas: i64,
-    pub ni: i64,
-    pub zai: Vec<f64>,
-    pub lisi: Vec<f64>,
-    pub afi: Vec<f64>,
-    pub awri: Vec<f64>,
-    pub sfi: Vec<f64>,
-}
-
-/// MF=7 MT=451: the generalised information file for thermal scattering.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Mf7Mt451 {
-    pub za: i64,
-    pub awr: f64,
-    pub na: i64,
-    pub elements: Vec<ThermalElement>,
-}
-
-fn column(values: &[f64], offset: usize, stride: usize) -> Vec<f64> {
-    values
-        .iter()
-        .skip(offset)
-        .step_by(stride)
-        .copied()
-        .collect()
-}
-
-fn parse_coherent(reader: &mut Reader) -> Result<CoherentElastic> {
-    let tab = reader.tab1_record()?;
-    let lt = tab.l1;
-    let mut data = CoherentElastic {
-        t: tab.c1,
-        lt,
-        s: tab.table,
-        others: Vec::new(),
+pub fn parse_mf7_mt2(reader: &mut Reader) -> Result<Mf7Mt2> {
+    let head = reader.head_record()?;
+    let mut data = Mf7Mt2 {
+        za: head.za,
+        awr: head.awr,
+        lthr: head.l1,
+        ..Default::default()
     };
-    for _ in 0..lt.max(0) {
-        let list = reader.list_record()?;
-        data.others.push(CoherentElasticTemperature {
-            t: list.cont.c1,
-            li: list.cont.l1,
-            s: list.values,
+    if matches!(data.lthr, 1 | 3) {
+        data.coherent = Some(AtTemperatures::read(reader)?.1);
+    }
+    if matches!(data.lthr, 2 | 3) {
+        let tab = reader.tab1_record()?;
+        data.incoherent = Some(IncoherentElastic {
+            sb: tab.c1,
+            w: tab.table,
         });
     }
     Ok(data)
 }
 
-fn parse_incoherent(reader: &mut Reader) -> Result<IncoherentElastic> {
-    let tab = reader.tab1_record()?;
-    Ok(IncoherentElastic {
-        sb: tab.c1,
-        w: tab.table,
-    })
+/// MT=4: inelastic scattering, by the law S(alpha, beta, T) (section 7.5).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Mf7Mt4 {
+    pub za: i64,
+    pub awr: f64,
+    /// 1 if alpha and beta are in units of 0.0253 eV instead of kT.
+    pub lat: i64,
+    /// 1 if S has to be given for negative beta too.
+    pub lasym: i64,
+    /// 1 if the values are ln(S).
+    pub lln: i64,
+    /// Six numbers for each kind of atom, the principal one first.
+    pub b: Vec<[f64; 6]>,
+    /// How to interpolate between the values of beta.
+    pub beta_int: Tabulated2D,
+    /// S against alpha for each beta. None if the principal atom, like the others, has
+    /// an analytic law.
+    pub betas: Vec<(f64, AtTemperatures)>,
+    /// The effective temperature against the temperature: of the principal atom, then of
+    /// each other one that is treated in the short-collision-time approximation.
+    pub teff: Vec<Tabulated1D>,
 }
 
-/// Parse MF=7 MT=2.
-pub fn parse_mf7_mt2(reader: &mut Reader) -> Result<Mf7Mt2> {
-    let head = reader.head_record()?;
-    let lthr = head.l1;
-    let mut data = Mf7Mt2 {
-        za: head.za,
-        awr: head.awr,
-        lthr,
-        ..Default::default()
-    };
-    match lthr {
-        1 => data.coherent = Some(parse_coherent(reader)?),
-        2 => data.incoherent = Some(parse_incoherent(reader)?),
-        3 => {
-            data.coherent = Some(parse_coherent(reader)?);
-            data.incoherent = Some(parse_incoherent(reader)?);
-        }
-        _ => {}
-    }
-    Ok(data)
-}
-
-/// Parse MF=7 MT=4.
 pub fn parse_mf7_mt4(reader: &mut Reader) -> Result<Mf7Mt4> {
     let head = reader.head_record()?;
+    let list = reader.list_record()?;
     let mut data = Mf7Mt4 {
         za: head.za,
         awr: head.awr,
         lat: head.l2,
         lasym: head.n1,
+        lln: list.cont.l1,
+        b: rows(&list.values),
         ..Default::default()
     };
-
-    let list = reader.list_record()?;
-    data.lln = list.cont.l1;
-    data.ni = list.cont.n1;
-    data.ns = list.cont.n2;
-    data.b = list.values;
-
-    // B(1) is zero when the principal atom uses an analytic law, in which case
-    // no tabulated S(alpha, beta) follows.
-    if data.b.first().copied().unwrap_or(0.0) > 0.0 {
-        let tab2 = reader.tab2_record()?;
-        data.nb = tab2.cont.n2;
-        data.beta_int = Some(tab2.table);
-        for _ in 0..data.nb.max(0) {
-            let tab = reader.tab1_record()?;
-            let lt = tab.l1;
-            let mut law = ScatteringLaw {
-                t: tab.c1,
-                beta: tab.c2,
-                lt,
-                s: tab.table,
-                others: Vec::new(),
-            };
-            for _ in 0..lt.max(0) {
-                let list = reader.list_record()?;
-                law.others.push(ScatteringLawTemperature {
-                    t: list.cont.c1,
-                    beta: list.cont.c2,
-                    li: list.cont.l1,
-                    s: list.values,
-                });
-            }
-            data.beta_data.push(law);
-        }
+    let ns = list.cont.n2;
+    let Some((principal, others)) = data.b.split_first().filter(|b| b.1.len() as i64 == ns) else {
+        return Err(Error::MalformedEndf {
+            what: format!(
+                "MF=7 MT=4 has {} constants for its principal atom and {ns} others",
+                list.values.len()
+            ),
+        });
+    };
+    if principal[0] > 0.0 {
+        let betas = reader.tab2_record()?;
+        data.beta_int = betas.table;
+        data.betas = (0..betas.cont.n2)
+            .map(|_| AtTemperatures::read(reader))
+            .collect::<Result<_>>()?;
     }
-
-    // The principal atom always has an effective temperature; a secondary atom
-    // has one when its analytic-model flag B(6*i+1) is zero.
-    data.teff.push(reader.tab1_record()?.table);
-    for i in 0..data.ns.max(0) as usize {
-        let idx = 6 * (i + 1);
-        let flag = data.b.get(idx).ok_or(Error::Unsupported {
-            what: "an MF=7 MT=4 section whose B list is shorter than NS implies",
-        })?;
-        if *flag == 0.0 {
-            data.teff.push(reader.tab1_record()?.table);
-        }
-    }
-
+    let in_approximation = others.iter().filter(|atom| atom[0] == 0.0).count();
+    data.teff = (0..=in_approximation)
+        .map(|_| Ok(reader.tab1_record()?.table))
+        .collect::<Result<_>>()?;
     Ok(data)
 }
 
-/// Parse MF=7 MT=451.
+/// MT=451: the atoms the file is about (section 7.6).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Mf7Mt451 {
+    pub za: i64,
+    pub awr: f64,
+    pub elements: Vec<ThermalElement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ThermalElement {
+    /// The atoms of the element in the molecule or unit cell.
+    pub nas: i64,
+    pub isotopes: Vec<ThermalIsotope>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ThermalIsotope {
+    pub zai: f64,
+    /// Which of its states it is in.
+    pub lisi: f64,
+    /// Its share of the atoms of the element.
+    pub afi: f64,
+    pub awri: f64,
+    /// The free-atom scattering cross section in barns.
+    pub sfi: f64,
+}
+
 pub fn parse_mf7_mt451(reader: &mut Reader) -> Result<Mf7Mt451> {
     let head = reader.head_record()?;
-    let mut data = Mf7Mt451 {
+    let isotope = |[zai, lisi, afi, awri, sfi, _]: [f64; 6]| ThermalIsotope {
+        zai,
+        lisi,
+        afi,
+        awri,
+        sfi,
+    };
+    let element = |_| {
+        let list = reader.list_record()?;
+        Ok(ThermalElement {
+            nas: list.cont.l1,
+            isotopes: rows(&list.values).into_iter().map(isotope).collect(),
+        })
+    };
+    Ok(Mf7Mt451 {
         za: head.za,
         awr: head.awr,
-        na: head.l1,
-        elements: Vec::new(),
-    };
-    for _ in 0..data.na.max(0) {
-        let list = reader.list_record()?;
-        let v = &list.values;
-        data.elements.push(ThermalElement {
-            nas: list.cont.l1,
-            ni: list.cont.n2,
-            zai: column(v, 0, 6),
-            lisi: column(v, 1, 6),
-            afi: column(v, 2, 6),
-            awri: column(v, 3, 6),
-            sfi: column(v, 4, 6),
-        });
+        elements: (0..head.l1).map(element).collect::<Result<_>>()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(values: &[f64], integers: [i64; 4]) -> String {
+        let [l1, l2, n1, n2] = integers;
+        let head = format!("{:>11}{:>11}", values[0], values[1]);
+        format!("{head}{l1:>11}{l2:>11}{n1:>11}{n2:>11}\n")
     }
-    Ok(data)
+
+    fn numbers(values: &[f64]) -> String {
+        let line = |line: &[f64]| line.iter().map(|v| format!("{v:>11}")).collect::<String>();
+        values.chunks(6).map(|six| line(six) + "\n").collect()
+    }
+
+    fn table(cont: [f64; 2], l1: i64, x: &[f64], y: &[f64]) -> String {
+        let pairs: Vec<f64> = x.iter().zip(y).flat_map(|(&x, &y)| [x, y]).collect();
+        let ranges = format!("{:>11}{:>11}\n", x.len(), 2);
+        record(&cont, [l1, 0, 1, x.len() as i64]) + &ranges + &numbers(&pairs)
+    }
+
+    fn list(cont: [f64; 2], l1: i64, n2: i64, values: &[f64]) -> String {
+        record(&cont, [l1, 0, values.len() as i64, n2]) + &numbers(values)
+    }
+
+    /// Water at two temperatures, with one beta: the oxygen has no law of its own, and an
+    /// effective temperature only in the short-collision-time approximation (flag 0).
+    fn water(oxygen: &[f64]) -> Result<Mf7Mt4> {
+        let constants = [&[40.8, 197.6, 0.9992, 5.0, 0.0, 2.0], oxygen].concat();
+        let text = [
+            record(&[101.0, 0.9992], [0, 1, 0, 0]),
+            list([0.0, 0.0], 0, 1, &constants),
+            record(&[0.0, 0.0], [0, 0, 1, 1]),
+            numbers(&[1.0, 4.0]),
+            table([300.0, 0.5], 1, &[0.1, 0.2], &[3.0, 4.0]),
+            list([350.0, 0.5], 4, 0, &[5.0, 6.0]),
+            table([0.0, 0.0], 0, &[300.0, 350.0], &[1200.0, 1250.0]),
+            table([0.0, 0.0], 0, &[300.0, 350.0], &[600.0, 650.0]),
+        ];
+        parse_mf7_mt4(&mut Reader::new(&text.concat()))
+    }
+
+    #[test]
+    fn a_law_is_given_for_every_beta_and_temperature() {
+        let law = water(&[0.0, 3.76, 15.86, 0.0, 0.0, 1.0]).unwrap();
+        assert_eq!((law.lat, law.lasym, law.lln), (1, 0, 0));
+        assert_eq!(law.b.len(), 2);
+        assert_eq!(law.b[1], [0.0, 3.76, 15.86, 0.0, 0.0, 1.0]);
+        assert_eq!(law.beta_int.interpolation, [4]);
+        let [(beta, s)] = &law.betas[..] else {
+            panic!("one beta, not {}", law.betas.len());
+        };
+        assert_eq!((*beta, s.temperatures()), (0.5, vec![300.0, 350.0]));
+        assert_eq!((&s.s.x[..], &s.s.y[..]), (&[0.1, 0.2][..], &[3.0, 4.0][..]));
+        assert_eq!((s.others[0].li, &s.others[0].s[..]), (4, &[5.0, 6.0][..]));
+        let effective: Vec<f64> = law.teff.iter().map(|table| table.y[0]).collect();
+        assert_eq!(effective, [1200.0, 600.0]);
+    }
+
+    #[test]
+    fn only_the_approximation_has_an_effective_temperature() {
+        for flag in [1.0, 2.0] {
+            let law = water(&[flag, 3.76, 15.86, 0.0, 0.0, 1.0]).unwrap();
+            assert_eq!(law.teff.len(), 1);
+        }
+    }
+
+    #[test]
+    fn every_atom_has_six_constants() {
+        let error = water(&[]).unwrap_err().to_string();
+        assert!(error.contains("6 constants"), "{error}");
+    }
 }

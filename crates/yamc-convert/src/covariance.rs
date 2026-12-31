@@ -492,7 +492,7 @@ fn push_resonance_blocks(
     let (Some(mf2), Some(mf32)) = (material.mf2(), material.mf32()) else {
         return Ok(());
     };
-    let lrp = material.mf1_mt451().map_or(1, |h| h.lrp);
+    let lrp = material.header().map_or(1, |h| h.lrp);
     let mut next_block: BTreeMap<i32, usize> = BTreeMap::new();
     for cov in range_covariances(mf2, mf32)? {
         if cov.is_empty() {

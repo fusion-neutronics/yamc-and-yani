@@ -735,7 +735,7 @@ fn partial_sum(
         } else {
             return None;
         };
-    let resonance_top = match material.mf1_mt451().map(|h| h.lrp) {
+    let resonance_top = match material.header().map(|h| h.lrp) {
         Some(1) => material.mf2().map_or(0.0, |mf2| {
             mf2.isotopes
                 .iter()
@@ -874,7 +874,7 @@ impl BranchingExtractor {
         // The evaluation names itself in MF=1/451, which is the same route
         // Chain::from_endf takes, so parent names match the reactions
         // subsection rather than a filename convention.
-        let Some(meta) = material.mf1_mt451() else {
+        let Some(meta) = material.header() else {
             return BranchingPartial::default();
         };
         let mut evaluation = Evaluation {

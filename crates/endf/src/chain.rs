@@ -474,7 +474,7 @@ pub type QValues = BTreeMap<String, BTreeMap<i32, f64>>;
 /// section of its own is recorded under the MT its flag names, with the QM of
 /// its lowest level, which is the Q of the break-up (QI is the level's).
 pub fn collect_q_values(material: &Material, into: &mut QValues) {
-    let Some(meta) = material.mf1_mt451() else {
+    let Some(meta) = material.header() else {
         return;
     };
     let (z, a) = (meta.za / 1000, meta.za % 1000);
@@ -679,7 +679,7 @@ impl Chain {
 
         let mut fpy_data: BTreeMap<String, FissionProductYields> = BTreeMap::new();
         for material in fpy {
-            let Some(meta) = material.mf1_mt451() else {
+            let Some(meta) = material.header() else {
                 continue;
             };
             let (z, a) = (meta.za / 1000, meta.za % 1000);

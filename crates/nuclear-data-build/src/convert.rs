@@ -563,9 +563,9 @@ fn mt451_elements(path: &Path) -> Result<Option<BTreeSet<String>>, String> {
         mt451
             .elements
             .iter()
-            .flat_map(|e| e.zai.iter())
-            .filter_map(|&za| {
-                usize::try_from(za as i64 / 1000)
+            .flat_map(|element| &element.isotopes)
+            .filter_map(|isotope| {
+                usize::try_from(isotope.zai as i64 / 1000)
                     .ok()
                     .and_then(|z| endf::data::ATOMIC_SYMBOL.get(z))
                     .map(|s| s.to_string())

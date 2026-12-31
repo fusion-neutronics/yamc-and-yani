@@ -75,7 +75,7 @@ impl IncidentPhoton {
         photoatomic: &Material,
         relaxation: Option<&Material>,
     ) -> Result<IncidentPhoton> {
-        let header = photoatomic.mf1_mt451();
+        let header = photoatomic.header();
         let Some(header) = header.filter(|header| [3, 113].contains(&header.nsub)) else {
             return Err(Error::Unsupported {
                 what: "photon data from an evaluation that is not of the photoatomic \
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn reads_electroatomic_cross_sections() {
         let evaluation = material(include_bytes!("../fixtures/e-001_H_000.endf.xz"));
-        assert_eq!(evaluation.mf1_mt451().unwrap().nsub, 113);
+        assert_eq!(evaluation.header().unwrap().nsub, 113);
         let data = IncidentPhoton::from_endf(&evaluation, None).unwrap();
         assert_eq!(
             data.cross_sections.keys().copied().collect::<Vec<_>>(),

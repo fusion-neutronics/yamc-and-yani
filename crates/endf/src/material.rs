@@ -19,7 +19,7 @@ pub enum Section {
     /// MF=1 MT=452 or MT=456, total or prompt neutrons per fission.
     Mf1Mt452(mf::mf1::Mf1Mt452),
     /// MF=1 MT=458, components of the fission energy release.
-    Mf1Mt458(mf::mf1::Mf1Mt458),
+    Mf1Mt458(Box<mf::mf1::Mf1Mt458>),
     /// MF=2 MT=151, resonance parameters.
     Mf2(Box<mf::mf2::Mf2>),
     /// MF=3, reaction cross sections.
@@ -211,7 +211,7 @@ impl Material {
     fn new(mat: i32, section_text: BTreeMap<(i32, i32), String>) -> Result<Material> {
         let section_data = section_text
             .iter()
-            .map(|(&(mf, mt), text)| Ok(((mf, mt), parse_section(mf, mt, text)?)))
+            .map(|(&(mf, mt), text)| Ok(((mf, mt), parse_section(mat, mf, mt, text)?)))
             .collect::<Result<_>>()?;
         Ok(Material {
             mat,
@@ -412,6 +412,11 @@ impl Material {
         }
     }
 
+    /// The records that say what the evaluation is.
+    pub fn header(&self) -> Option<&crate::Header> {
+        Some(&self.mf1_mt451()?.header)
+    }
+
     /// A neutron yield: MT=452 total, MT=456 prompt.
     pub fn mf1_mt452(&self, mt: i32) -> Option<&mf::mf1::Mf1Mt452> {
         match self.section_data.get(&(1, mt))? {
@@ -431,19 +436,19 @@ impl Material {
     /// The sublibrary number (NSUB) from MT=451, which says what kind of
     /// evaluation this is: 10 incident-neutron, 4 radioactive decay, and so on.
     pub fn nsub(&self) -> Option<i64> {
-        Some(self.mf1_mt451()?.nsub)
+        Some(self.header()?.nsub)
     }
 }
 
 /// Dispatch a section to its file's parser.
 ///
 /// A file nothing uses stays [`Section::Unparsed`], with its text preserved.
-fn parse_section(mf: i32, mt: i32, text: &str) -> Result<Section> {
+fn parse_section(mat: i32, mf: i32, mt: i32, text: &str) -> Result<Section> {
     let mut r = Reader::new(text);
     Ok(match (mf, mt) {
-        (1, 451) => Section::Mf1Mt451(Box::new(mf::mf1::parse_mf1_mt451(&mut r)?)),
+        (1, 451) => Section::Mf1Mt451(Box::new(mf::mf1::parse_mf1_mt451(&mut r, mat)?)),
         (1, 452) | (1, 456) => Section::Mf1Mt452(mf::mf1::parse_mf1_mt452(&mut r)?),
-        (1, 458) => Section::Mf1Mt458(mf::mf1::parse_mf1_mt458(&mut r)?),
+        (1, 458) => Section::Mf1Mt458(Box::new(mf::mf1::parse_mf1_mt458(&mut r)?)),
         (2, 151) => Section::Mf2(Box::new(mf::mf2::parse_mf2(&mut r)?)),
         (3, _) => Section::Mf3(mf::mf3::parse_mf3(&mut r)?),
         (6, _) => Section::Mf6(Box::new(mf::mf6::parse_mf6(&mut r)?)),

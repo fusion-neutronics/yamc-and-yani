@@ -35,6 +35,7 @@ use endf::mf::mf32::{
     CompactCorrelation, Covariance as Mf32Covariance, Mf32, PackedCovariance,
     ScatteringRadiusUncertainty,
 };
+use endf::mf::mf7::{AtTemperatures, ThermalIsotope};
 use endf::univariate::Univariate;
 use endf::AngleEnergy;
 use endf::{materials_from_str, Material, Section, Tabulated1D, Tabulated2D};
@@ -194,7 +195,6 @@ fn dump_nu(d: &mut Dump, path: &str, nu: &Nu) {
     match nu {
         Nu::Polynomial(c) => d.floats(format!("{path}/poly"), c.clone()),
         Nu::Tabulated(t) => d.tab1(&format!("{path}/tab"), t),
-        Nu::Absent => {}
     }
 }
 
@@ -1023,6 +1023,18 @@ fn dump_incident_photon(d: &mut Dump, path: &str, material: &Material) {
     }
 }
 
+fn dump_at_temperatures(d: &mut Dump, path: &str, function: &AtTemperatures) {
+    d.float(format!("{path}/0/T"), function.t);
+    d.int(format!("{path}/0/LT"), function.others.len() as i64);
+    d.tab1(&format!("{path}/0/S"), &function.s);
+    for (i, other) in function.others.iter().enumerate() {
+        let tp = format!("{path}/{}", i + 1);
+        d.float(format!("{tp}/T"), other.t);
+        d.int(format!("{tp}/LI"), other.li);
+        d.floats(format!("{tp}/S"), other.s.clone());
+    }
+}
+
 fn dump_decay(d: &mut Dump, path: &str, material: &Material) {
     if material.mf8_mt457().is_some() {
         dump_decay_section(d, path, &endf::Decay::from_material(material).unwrap());
@@ -1325,74 +1337,52 @@ fn dump_ace_table(d: &mut Dump, path: &str, t: &ace::Table) {
 fn dump_section(d: &mut Dump, path: &str, section: &Section) {
     match section {
         Section::Mf1Mt451(s) => {
+            let h = &s.header;
             for (key, value) in [
-                ("ZA", s.za),
-                ("LRP", s.lrp),
-                ("LFI", s.lfi),
-                ("NLIB", s.nlib),
-                ("NMOD", s.nmod),
-                ("LIS", s.lis),
-                ("LISO", s.liso),
-                ("NFOR", s.nfor),
-                ("LREL", s.lrel),
-                ("NSUB", s.nsub),
-                ("NVER", s.nver),
-                ("LDRV", s.ldrv),
-                ("NWD", s.nwd),
-                ("NXC", s.nxc),
+                ("ZA", h.za),
+                ("LRP", h.lrp),
+                ("LFI", h.lfi),
+                ("NLIB", h.nlib),
+                ("NMOD", h.nmod),
+                ("LIS", h.lis),
+                ("LISO", h.liso),
+                ("NFOR", h.nfor),
+                ("LREL", h.lrel),
+                ("NSUB", h.nsub),
+                ("NVER", h.nver),
+                ("LDRV", h.ldrv),
             ] {
                 d.int(format!("{path}/{key}"), value);
             }
             for (key, value) in [
-                ("AWR", s.awr),
-                ("ELIS", s.elis),
-                ("STA", s.sta),
-                ("AWI", s.awi),
-                ("EMAX", s.emax),
-                ("TEMP", s.temp),
+                ("AWR", h.awr),
+                ("ELIS", h.elis),
+                ("STA", h.sta),
+                ("AWI", h.awi),
+                ("EMAX", h.emax),
+                ("TEMP", h.temp),
             ] {
                 d.float(format!("{path}/{key}"), value);
             }
             if let Some(zsymam) = &s.zsymam {
                 d.text(format!("{path}/ZSYMAM"), zsymam);
-                for (key, value) in [
-                    ("ALAB", &s.alab),
-                    ("EDATE", &s.edate),
-                    ("AUTH", &s.auth),
-                    ("REF", &s.reference),
-                    ("DDATE", &s.ddate),
-                    ("RDATE", &s.rdate),
-                    ("ENDATE", &s.endate),
-                ] {
-                    d.text(format!("{path}/{key}"), value.as_deref().unwrap_or(""));
-                }
-                for (i, line) in s.hsub.iter().enumerate() {
-                    d.text(format!("{path}/HSUB/{i}"), line);
-                }
-                for (i, line) in s.description.iter().enumerate() {
-                    d.text(format!("{path}/description/{i}"), line);
-                }
             }
-            for (i, &(mf, mt, nc, md)) in s.section_list.iter().enumerate() {
-                d.ints(format!("{path}/section_list/{i}"), vec![mf, mt, nc, md]);
+            for (i, line) in s.description.iter().enumerate() {
+                d.text(format!("{path}/description/{i}"), line);
             }
         }
 
         Section::Mf1Mt452(s) => {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/LNU"), s.lnu);
             dump_nu(d, path, &s.nu);
         }
 
         Section::Mf1Mt458(s) => {
-            d.float(format!("{path}/ZA"), s.za);
+            d.float(format!("{path}/ZA"), s.za as f64);
             d.float(format!("{path}/AWR"), s.awr);
             d.int(format!("{path}/LFC"), s.lfc);
             d.int(format!("{path}/NPLY"), s.nply);
-            if s.lfc == 1 {
-                d.int(format!("{path}/NFC"), s.nfc);
-            }
             for (name, component) in FISSION_ENERGY_COMPONENTS.iter().zip(&s.components) {
                 match component {
                     FissionEnergyRelease::Polynomial(pairs) => {
@@ -1464,15 +1454,7 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             d.float(format!("{path}/AWR"), s.awr);
             d.int(format!("{path}/LTHR"), s.lthr);
             if let Some(c) = &s.coherent {
-                d.float(format!("{path}/coherent/0/T"), c.t);
-                d.int(format!("{path}/coherent/0/LT"), c.lt);
-                d.tab1(&format!("{path}/coherent/0/S"), &c.s);
-                for (i, o) in c.others.iter().enumerate() {
-                    let tp = format!("{path}/coherent/{}", i + 1);
-                    d.float(format!("{tp}/T"), o.t);
-                    d.int(format!("{tp}/LI"), o.li);
-                    d.floats(format!("{tp}/S"), o.s.clone());
-                }
+                dump_at_temperatures(d, &format!("{path}/coherent"), c);
             }
             if let Some(i) = &s.incoherent {
                 d.float(format!("{path}/incoherent/SB"), i.sb);
@@ -1487,29 +1469,20 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
                 ("LAT", s.lat),
                 ("LASYM", s.lasym),
                 ("LLN", s.lln),
-                ("NI", s.ni),
-                ("NS", s.ns),
+                ("NI", 6 * s.b.len() as i64),
+                ("NS", s.b.len() as i64 - 1),
             ] {
                 d.int(format!("{path}/{key}"), value);
             }
-            d.floats(format!("{path}/B"), s.b.clone());
-            if let Some(bi) = &s.beta_int {
-                d.tab2(&format!("{path}/beta_int"), bi);
-                d.int(format!("{path}/NB"), s.nb);
+            d.floats(format!("{path}/B"), s.b.concat());
+            if !s.betas.is_empty() {
+                d.tab2(&format!("{path}/beta_int"), &s.beta_int);
+                d.int(format!("{path}/NB"), s.betas.len() as i64);
             }
-            for (i, law) in s.beta_data.iter().enumerate() {
-                let tp = format!("{path}/beta_data/{i}/0");
-                d.float(format!("{tp}/T"), law.t);
-                d.float(format!("{tp}/beta"), law.beta);
-                d.int(format!("{tp}/LT"), law.lt);
-                d.tab1(&format!("{tp}/S"), &law.s);
-                for (j, o) in law.others.iter().enumerate() {
-                    let tp = format!("{path}/beta_data/{i}/{}", j + 1);
-                    d.float(format!("{tp}/T"), o.t);
-                    d.float(format!("{tp}/beta"), o.beta);
-                    d.int(format!("{tp}/LI"), o.li);
-                    d.floats(format!("{tp}/S"), o.s.clone());
-                }
+            for (i, (beta, law)) in s.betas.iter().enumerate() {
+                let bp = format!("{path}/beta_data/{i}");
+                d.float(format!("{bp}/0/beta"), *beta);
+                dump_at_temperatures(d, &bp, law);
             }
             for (i, t) in s.teff.iter().enumerate() {
                 d.tab1(&format!("{path}/Teff/{i}"), t);
@@ -1519,20 +1492,20 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
         Section::Mf7Mt451(s) => {
             d.int(format!("{path}/ZA"), s.za);
             d.float(format!("{path}/AWR"), s.awr);
-            d.int(format!("{path}/NA"), s.na);
+            d.int(format!("{path}/NA"), s.elements.len() as i64);
             for (i, e) in s.elements.iter().enumerate() {
                 let ep = format!("{path}/elements/{i}");
                 d.int(format!("{ep}/NAS"), e.nas);
-                d.int(format!("{ep}/NI"), e.ni);
-                for (key, values) in [
-                    ("ZAI", &e.zai),
-                    ("LISI", &e.lisi),
-                    ("AFI", &e.afi),
-                    ("AWRI", &e.awri),
-                    ("SFI", &e.sfi),
-                ] {
-                    d.floats(format!("{ep}/{key}"), values.clone());
-                }
+                d.int(format!("{ep}/NI"), e.isotopes.len() as i64);
+                let mut column = |key: &str, of: &dyn Fn(&ThermalIsotope) -> f64| {
+                    let values = e.isotopes.iter().map(of).collect();
+                    d.floats(format!("{ep}/{key}"), values);
+                };
+                column("ZAI", &|isotope| isotope.zai);
+                column("LISI", &|isotope| isotope.lisi);
+                column("AFI", &|isotope| isotope.afi);
+                column("AWRI", &|isotope| isotope.awri);
+                column("SFI", &|isotope| isotope.sfi);
             }
         }
 

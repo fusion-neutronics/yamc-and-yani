@@ -93,7 +93,7 @@ impl ProductionChannel {
 /// The second is a statement and appears here with a single state; the first
 /// is a silence and does not appear.
 pub fn extract_production(material: &Material) -> Vec<ProductionChannel> {
-    let Some(meta) = material.mf1_mt451() else {
+    let Some(meta) = material.header() else {
         return Vec::new();
     };
     let parent = endf::gnds_name(

@@ -253,7 +253,7 @@ pub fn isomer_table_from_materials(materials: &[Material]) -> IsomerTable {
         // second would describe the same level.
         let it = section.modes.iter().find(|m| m.rtyp == 3.0);
         let elis = material
-            .mf1_mt451()
+            .header()
             .map(|header| header.elis)
             .filter(|&e| e > 0.0);
 
