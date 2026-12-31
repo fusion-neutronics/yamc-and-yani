@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ace::{self, MetastableScheme, Table};
+use crate::ace_reaction::photon_products_ace;
 use crate::data::{
     gnds_name, sum_components, sum_rule, temperature_str, ATOMIC_SYMBOL, EV_PER_MEV, K_BOLTZMANN,
 };
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::material::Material;
-use crate::reaction::{photon_products_ace, Reaction};
+use crate::reaction::Reaction;
 use crate::urr::ProbabilityTables;
 
 /// Reactions whose cross sections are sums of others even where the sum rules

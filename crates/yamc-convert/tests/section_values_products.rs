@@ -48,6 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use arrow_array::RecordBatch;
+use endf::ace_blocks::Law;
 use endf::angle_energy::{
     AngleEnergy, CorrelatedAngleEnergy, KalbachMann, UncorrelatedAngleEnergy,
 };
@@ -455,7 +456,7 @@ fn law_q(law: i64) -> f64 {
 /// The table is a DLW block and nothing else: JXS(1) ESZ, JXS(3) MTR, JXS(6)
 /// LSIG and JXS(7) SIG are all zero, so `IncidentNeutron::from_ace` fails and
 /// no writer can be handed this fixture the ordinary way. Each law is decoded
-/// straight out of the vendored bytes by `endf::AngleEnergy::from_ace`; only
+/// straight out of the vendored bytes by `endf::ace_blocks::Law::from_ace`; only
 /// the `Reaction` and `Product` around it are built here. MTs are `1000 + law`
 /// so a failure names the law, and they ascend in law order, which is the order
 /// the `BTreeMap` walk then writes them in.
@@ -467,10 +468,11 @@ fn laws_nuclide() -> (endf::Table, IncidentNeutron, Vec<i64>) {
     for i_reaction in 1..=(table.nxs[5] as usize) {
         for lnw in dlw_chain(&table, i_reaction) {
             // The law number sits one word past the locator, which is where
-            // `AngleEnergy::from_ace` reads it from too.
+            // `Law::from_ace` reads it from too.
             let law = table.xss[(dlw + lnw) as usize] as i64;
-            let dist = AngleEnergy::from_ace(&table, dlw, lnw, Some(law_q(law)))
-                .expect("every law in this table is one the reader knows");
+            let dist = Law::from_ace(&table, dlw, lnw, Some(law_q(law)))
+                .expect("every law in this table is one the reader knows")
+                .distribution;
             let mt = 1000 + law as i32;
             let mut reaction = endf::Reaction::new(mt);
             reaction.products.push(Product {
@@ -625,7 +627,7 @@ fn constructed_correlated_regions() -> IncidentNeutron {
 /// `n_discrete.push(0)` in `write_kalbach_mann` writes the same file. One
 /// mixture is enough to tell those apart. The precompound and slope
 /// tabulations are as long as their flattened tables, matching what
-/// `KalbachMann::from_ace` produces, so the writer's zero-padding branch stays
+/// `Law::from_ace` produces, so the writer's zero-padding branch stays
 /// out of this.
 fn constructed_kalbach_mann_with_lines() -> IncidentNeutron {
     let k = KalbachMann {
@@ -967,7 +969,7 @@ fn product_yield_columns_round_trip_both_yield_forms() {
                     );
                     assert!(
                         !breakpoints.is_empty(),
-                        "{what}: Tabulated1D::from_ace falls back to vec![n_pairs], so a \
+                        "{what}: a function without regions is given one, so a \
                          tabulated yield always has a region"
                     );
                     assert_eq!(
@@ -1412,7 +1414,7 @@ fn check_continuous_row(
 ) -> (Vec<i32>, Vec<i32>) {
     assert_not_null(batch, &CONTINUOUS_COLUMNS, row, what);
 
-    // Already eV: ace_incident_grid converted them at mf5.rs:315-318.
+    // Already eV: `Law::from_ace` converted them.
     assert_f64_slice_eq(
         &format!("{what} energy_dist_energies"),
         &f64_list(batch, "energy_dist_energies", row),
@@ -1684,7 +1686,7 @@ fn a_kalbach_mann_distribution_carries_its_precompound_and_slope_rows() {
         );
         assert!(
             !breakpoints.is_empty(),
-            "{what}: ace_incident_grid falls back to vec![n_energy_in], so this is never empty"
+            "{what}: a list without regions is given one, so this is never empty"
         );
         assert_eq!(
             breakpoints.len(),
@@ -1727,7 +1729,7 @@ fn a_kalbach_mann_distribution_carries_its_precompound_and_slope_rows() {
 
         // r and a are tabulated against the same outgoing energies. The
         // writer's zero-padding branch at distributions.rs:411-418 cannot fire
-        // on ACE data, because KalbachMann::from_ace builds both from
+        // on ACE data, because Law::from_ace builds both from
         // out.data[3] and out.data[4], which are as long as the table itself.
         let mut precompound = Vec::new();
         let mut slope = Vec::new();
@@ -1847,7 +1849,7 @@ fn a_kalbach_mann_distribution_carries_its_precompound_and_slope_rows() {
 /// JXS(1) ESZ, JXS(3) MTR, JXS(6) LSIG and JXS(7) SIG are all zero, so
 /// `IncidentNeutron::from_ace` fails), so the scaffold around the distributions
 /// is SYNTHETIC while the distributions themselves come out of
-/// `endf::AngleEnergy::from_ace` reading the vendored bytes. The comparison is
+/// `endf::ace_blocks::Law::from_ace` reading the vendored bytes. The comparison is
 /// still file against parser; only the enclosing `Reaction` and `Product` are
 /// built by hand.
 ///
@@ -2096,7 +2098,7 @@ fn the_laws_only_an_assembled_table_can_reach_are_written_from_the_parsed_blocks
         // One cosine table per outgoing POINT, in row-major (incident,
         // outgoing) order. The writer's missing-mu fallback at
         // distributions.rs:317-324 cannot fire, because
-        // CorrelatedAngleEnergy::from_ace fills mu[i] to the point count.
+        // Law::from_ace fills mu[i] to the point count.
         let (mut mx, mut mp, mut mc, mut mu_lengths, mut mu_interp) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (i, &n) in lengths.iter().enumerate() {

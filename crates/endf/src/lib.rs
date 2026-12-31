@@ -21,6 +21,8 @@
 //! BROADR's free-gas kernel and its adjoint.
 
 pub mod ace;
+pub mod ace_blocks;
+mod ace_reaction;
 pub mod angle_energy;
 pub mod chain;
 mod coulomb;

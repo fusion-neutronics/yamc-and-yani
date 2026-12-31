@@ -1,7 +1,5 @@
 //! Tabulated functions: the TAB1 and TAB2 types of the ENDF-6 format.
 
-use crate::data::EV_PER_MEV;
-
 /// A one-dimensional tabulated function, mirroring the format's TAB1 type.
 ///
 /// The `(x, y)` pairs are interpolated according to `interpolation`, one scheme
@@ -162,51 +160,6 @@ impl Tabulated1D {
         }
         out
     }
-
-    /// Read a tabulated function from an ACE table's XSS array.
-    ///
-    /// `idx` is the zero-based offset of the record within `xss`, which begins
-    /// with the number of interpolation regions. `convert_units` multiplies the
-    /// abscissa by [`EV_PER_MEV`], which is wanted whenever it is an energy.
-    ///
-    /// The record is `2 + 2 * n_regions + 2 * n_pairs` values long.
-    pub fn from_ace(xss: &[f64], idx: usize, convert_units: bool) -> Tabulated1D {
-        let at = |i: usize| xss.get(i).copied().unwrap_or(0.0);
-
-        let n_regions = at(idx) as usize;
-        let n_pairs = at(idx + 1 + 2 * n_regions) as usize;
-
-        let mut idx = idx + 1;
-        let (breakpoints, interpolation) = if n_regions > 0 {
-            (
-                (0..n_regions).map(|i| at(idx + i) as i32).collect(),
-                (0..n_regions)
-                    .map(|i| at(idx + n_regions + i) as i32)
-                    .collect(),
-            )
-        } else {
-            // Zero regions means one linear-linear region over the whole table.
-            (vec![n_pairs as i32], vec![2])
-        };
-
-        idx += 2 * n_regions + 1;
-        let mut x: Vec<f64> = (0..n_pairs).map(|i| at(idx + i)).collect();
-        let y: Vec<f64> = (0..n_pairs).map(|i| at(idx + n_pairs + i)).collect();
-
-        if convert_units {
-            for v in &mut x {
-                *v *= EV_PER_MEV;
-            }
-        }
-
-        Tabulated1D {
-            x,
-            y,
-            breakpoints,
-            interpolation,
-            threshold_idx: None,
-        }
-    }
 }
 
 /// A Legendre series, `sum_l c_l P_l(x)`.
@@ -360,37 +313,6 @@ mod tests {
         // per coefficient, so the length is part of the answer.
         let l = Legendre::new(vec![1.0, 0.0, 0.0]);
         assert_eq!(l.coefficients.len(), 3);
-    }
-
-    #[test]
-    fn reads_a_tabulated_function_from_an_ace_array() {
-        // One region, three pairs, energies in MeV.
-        let xss = vec![
-            1.0, // n_regions
-            3.0, // breakpoint
-            5.0, // log-log
-            3.0, // n_pairs
-            1.0, 2.0, 3.0, // x, in MeV
-            10.0, 20.0, 30.0, // y
-        ];
-        let f = Tabulated1D::from_ace(&xss, 0, true);
-        assert_eq!(f.breakpoints, vec![3]);
-        assert_eq!(f.interpolation, vec![5]);
-        assert_eq!(f.x, vec![1.0e6, 2.0e6, 3.0e6]);
-        assert_eq!(f.y, vec![10.0, 20.0, 30.0]);
-
-        // Left in MeV when the abscissa is not an energy.
-        assert_eq!(Tabulated1D::from_ace(&xss, 0, false).x, vec![1.0, 2.0, 3.0]);
-    }
-
-    #[test]
-    fn zero_regions_in_an_ace_array_means_one_linear_region() {
-        let xss = vec![0.0, 2.0, 1.0, 2.0, 7.0, 8.0];
-        let f = Tabulated1D::from_ace(&xss, 0, false);
-        assert_eq!(f.breakpoints, vec![2]);
-        assert_eq!(f.interpolation, vec![2]);
-        assert_eq!(f.x, vec![1.0, 2.0]);
-        assert_eq!(f.y, vec![7.0, 8.0]);
     }
 
     #[test]
