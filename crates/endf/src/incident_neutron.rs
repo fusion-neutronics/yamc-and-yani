@@ -179,6 +179,8 @@ impl IncidentNeutron {
             data.reactions.insert(rx.mt, rx);
         }
 
+        data.complete_inelastic();
+
         // Some photon production is assigned to an MT with no cross section of
         // its own, usually MT=4. A redundant reaction is built from the
         // components so the photons have somewhere to live.
@@ -234,6 +236,30 @@ impl IncidentNeutron {
         }
 
         Ok(data)
+    }
+
+    /// Take MT=4 from its levels where it starts later than they do.
+    ///
+    /// An isomer can give its energy to the neutron, so its inelastic levels
+    /// have no threshold, and BROADR can then lose the start of their sum: MT=4
+    /// of Ag118m1 in ENDF/B-VIII.1 starts at 9.4 eV, and its levels at 1e-5 eV,
+    /// with 542 barns at 0.0253 eV. The levels and the total are whole.
+    fn complete_inelastic(&mut self) {
+        let levels = self.reaction_components(4);
+        if !self.contains(4) || levels == [4] {
+            return;
+        }
+        let sum = self.redundant_reaction(4, &levels);
+        let Some(inelastic) = self.reactions.get_mut(&4) else {
+            return;
+        };
+        for (t, xs) in sum.xs {
+            if let Some(found) = inelastic.xs.get_mut(&t)
+                && found.threshold_idx > xs.threshold_idx
+            {
+                *found = xs;
+            }
+        }
     }
 
     /// Sum the inelastic levels that break up into the reactions their `LR`
@@ -501,6 +527,55 @@ mod tests {
 
         // A reaction the nuclide does not have has no components.
         assert!(n.reaction_components(18).is_empty());
+    }
+
+    /// Two levels, the first with no threshold, and an MT=4 that starts at
+    /// the grid point `start` as their sum from there on.
+    fn isomer(start: usize) -> IncidentNeutron {
+        let grid = [1e-5, 1.0, 10.0, 100.0, 1000.0];
+        let mut n = IncidentNeutron::new(47, 118, 1);
+        n.k_ts = vec![0.0253];
+        let t = n.temperatures().remove(0);
+        n.energy.insert(t.clone(), grid.to_vec());
+        for (mt, from, y) in [
+            (51, 0, vec![50.0, 5.0, 2.0, 1.0, 0.5]),
+            (52, 3, vec![0.0, 0.25]),
+            (4, start, [50.0, 5.0, 2.0, 1.0, 0.75][start..].to_vec()),
+        ] {
+            let mut xs = Tabulated1D::new(grid[from..].to_vec(), y);
+            xs.threshold_idx = Some(from);
+            let mut rx = Reaction::new(mt);
+            rx.xs.insert(t.clone(), xs);
+            n.reactions.insert(mt, rx);
+        }
+        n
+    }
+
+    /// Ag118m1's MT=4 from BROADR, which starts above its first level.
+    #[test]
+    fn inelastic_scattering_starts_where_its_levels_do() {
+        let mut n = isomer(2);
+        let t = n.temperatures().remove(0);
+        n.complete_inelastic();
+        let xs = &n.reactions[&4].xs[&t];
+        assert_eq!(xs.threshold_idx, Some(0));
+        assert_eq!(xs.x, n.energy[&t]);
+        assert_eq!(xs.y, [50.0, 5.0, 2.0, 1.0, 0.75]);
+    }
+
+    #[test]
+    fn inelastic_scattering_that_is_whole_stays_as_it_is() {
+        let mut n = isomer(0);
+        let t = n.temperatures().remove(0);
+        // Not the sum to the last digit, as a table's rounding leaves it.
+        n.reactions.get_mut(&4).unwrap().xs.get_mut(&t).unwrap().y[1] = 5.000001;
+        let before = n.reactions[&4].xs[&t].clone();
+        n.complete_inelastic();
+        assert_eq!(n.reactions[&4].xs[&t], before);
+        // Nor is there anything to take it from without the levels.
+        n.reactions.retain(|&mt, _| mt == 4);
+        n.complete_inelastic();
+        assert_eq!(n.reactions[&4].xs[&t], before);
     }
 
     #[test]
