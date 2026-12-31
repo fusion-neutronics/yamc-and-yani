@@ -7498,3 +7498,668 @@ mod transport_field_tests {
         assert_eq!(t.reads[&51], Read::Parent(4));
     }
 }
+
+/// [`nuclide_field`] called on its own: which blocks make its cells, what each
+/// spectrum reads off them, and that contracting the two gives the fold's own
+/// covariance.
+#[cfg(test)]
+mod nuclide_field_tests {
+    use super::*;
+    use endf::mf::covariance::{NcSubsection, NiSubsection};
+    use std::collections::HashMap;
+    use yani::ChainReaction;
+
+    const NAME: &str = "W186";
+    const CAPTURE: (&str, i32) = ("(n,gamma)", 102);
+    const N2N: (&str, i32) = ("(n,2n)", 16);
+    const LO: f64 = 1.0e-5;
+    const HI: f64 = 2.0e7;
+
+    /// Group boundaries that share only the ends with the covariance grids.
+    const BOUNDARIES: [f64; 6] = [LO, 0.625, 1.0e3, 1.0e5, 1.4e7, HI];
+    const FLUX: [f64; 5] = [3.0, 7.0, 2.0, 11.0, 5.0];
+
+    fn density() -> FluxDensity<'static> {
+        FluxDensity {
+            boundaries: &BOUNDARIES,
+            flux: &FLUX,
+            shape: None,
+        }
+    }
+
+    /// A cross section of its own size and slope per MT, so a partial taken
+    /// with the wrong reaction's shows.
+    fn reaction(mt: i32) -> Reaction {
+        let k = f64::from(mt);
+        Reaction {
+            cross_section: vec![k, 3.0, 0.01 * k].into(),
+            threshold_idx: 0,
+            energy: vec![LO, 1.0e4, HI].into(),
+            mt_number: mt,
+            q_value: 0.0,
+            products: vec![].into(),
+            scatter_in_cm: false,
+            redundant: false,
+        }
+    }
+
+    fn with(mt: i32, mt1: i32, data: CovarianceData) -> CovarianceBlock {
+        CovarianceBlock {
+            mt,
+            subsection_idx: 0,
+            block_idx: 0,
+            mat1: 0,
+            mt1,
+            xmf1: 0.0,
+            xlfs1: 0.0,
+            mtl: 0,
+            mat: 7443,
+            data,
+        }
+    }
+
+    /// A relative covariance (`lb = 5`) of `mt` with itself on `grid`, given
+    /// as its upper triangle row by row.
+    fn own(mt: i32, grid: &[f64], upper: &[f64]) -> CovarianceBlock {
+        let ni = NiSubsection {
+            lb: 5,
+            ls: 1,
+            ne: grid.len() as i64,
+            ek: grid.to_vec(),
+            fkk: upper.to_vec(),
+            ..Default::default()
+        };
+        with(mt, mt, CovarianceData::Ni(ni))
+    }
+
+    /// A relative covariance (`lb = 5`) of `mt` with `mt1` on `grid`, the
+    /// whole matrix row by row.
+    fn cross(mt: i32, mt1: i32, grid: &[f64], full: &[f64]) -> CovarianceBlock {
+        let ni = NiSubsection {
+            lb: 5,
+            ls: 0,
+            ne: grid.len() as i64,
+            ek: grid.to_vec(),
+            fkk: full.to_vec(),
+            ..Default::default()
+        };
+        with(mt, mt1, CovarianceData::Ni(ni))
+    }
+
+    /// One variance per interval of `grid`: absolute for `lb = 0`, relative
+    /// for `lb = 1` and short-range for `lb = 8`.
+    fn diagonal(mt: i32, mt1: i32, lb: i64, grid: &[f64], variances: &[f64]) -> CovarianceBlock {
+        assert_eq!(variances.len() + 1, grid.len());
+        let ni = NiSubsection {
+            lb,
+            np: grid.len() as i64,
+            ek: grid.to_vec(),
+            fk: variances.iter().copied().chain([0.0]).collect(),
+            ..Default::default()
+        };
+        with(mt, mt1, CovarianceData::Ni(ni))
+    }
+
+    /// `block` with a layout number no expansion reads.
+    fn unreadable(mut block: CovarianceBlock) -> CovarianceBlock {
+        if let CovarianceData::Ni(ni) = &mut block.data {
+            ni.lb = 99;
+        }
+        block
+    }
+
+    fn named(channels: &[(&str, i32)]) -> Vec<(String, i32)> {
+        channels
+            .iter()
+            .map(|(k, mt)| (k.to_string(), *mt))
+            .collect()
+    }
+
+    /// A chain whose one nuclide has a reaction per channel of `channels`.
+    fn chain(channels: &[(&str, i32)]) -> HashMap<String, ChainNuclide> {
+        let reactions: Vec<ChainReaction> = channels
+            .iter()
+            .map(|(kind, _)| ChainReaction {
+                kind: kind.to_string(),
+                target: None,
+                branching: 1.0,
+                branching_uncertainty: None,
+                evaluated_branching: None,
+                multiplicity: None,
+                q_value: None,
+            })
+            .collect();
+        let nuclide = ChainNuclide {
+            name: NAME.to_string(),
+            half_life: None,
+            decay_energy: 0.0,
+            reactions: reactions.into(),
+            decays: vec![],
+            fission_yields: None,
+            sources: Default::default(),
+            half_life_uncertainty: None,
+            decay_energy_uncertainty: None,
+            decay_evaluated: true,
+            excitation_energy: None,
+            level_index: None,
+            decay_energy_components: Default::default(),
+        };
+        HashMap::from([(NAME.to_string(), nuclide)])
+    }
+
+    /// The collapse's rate of `mt` over `[a, b]`, in 1/s.
+    fn rate(mt: i32, a: f64, b: f64) -> f64 {
+        BARN_TO_CM2 * density().integrate_xs(&reaction(mt), a, b)
+    }
+
+    fn whole_rates() -> ReactionRates {
+        let of = |(kind, mt): (&str, i32)| (kind.to_string(), rate(mt, LO, HI));
+        HashMap::from([(NAME.to_string(), HashMap::from([of(CAPTURE), of(N2N)]))])
+    }
+
+    fn close(got: f64, want: f64) {
+        assert!((got - want).abs() <= 1e-12 * want.abs(), "{got} vs {want}");
+    }
+
+    /// The field of `blocks`, its cells fixed by both channels, as one
+    /// spectrum with both channels reads it.
+    fn field(blocks: &[CovarianceBlock]) -> Option<CellField> {
+        let chain = chain(&[CAPTURE, N2N]);
+        let rates = whole_rates();
+        let spectrum = FoldSpectrum {
+            chain: &chain,
+            rates: &rates,
+            multigroup_flux: &FLUX,
+            group_boundaries: &BOUNDARIES,
+            composition: None,
+        };
+        field_read_by(blocks, &[CAPTURE, N2N], &[spectrum], None)
+    }
+
+    fn field_read_by(
+        blocks: &[CovarianceBlock],
+        reach: &[(&str, i32)],
+        spectra: &[FoldSpectrum],
+        deposits: Option<&BTreeMap<i32, Vec<f64>>>,
+    ) -> Option<CellField> {
+        let (capture, n2n) = (reaction(CAPTURE.1), reaction(N2N.1));
+        let reactions = BTreeMap::from([(CAPTURE.1, &capture), (N2N.1, &n2n)]);
+        let shapes: Vec<Option<CollapseShapes>> = spectra.iter().map(|_| None).collect();
+        nuclide_field(
+            NAME,
+            &named(reach),
+            blocks,
+            &reactions,
+            spectra,
+            &shapes,
+            deposits,
+        )
+    }
+
+    fn cells(cells: &[Cell]) -> Vec<(i32, f64, f64)> {
+        cells.iter().map(|c| (c.mt, c.lo, c.hi)).collect()
+    }
+
+    /// Blocks on different grids are refined onto the union of them, cell by
+    /// cell in (MT, energy) order, and a block between two reactions fills
+    /// both of its orientations.
+    #[test]
+    fn blocks_on_different_grids_are_refined_onto_their_union() {
+        let f = field(&[
+            own(102, &[LO, 1.0e4, HI], &[0.04, 0.01, 0.09]),
+            cross(16, 102, &[LO, 1.0e6, HI], &[0.001, 0.002, 0.003, 0.004]),
+            own(16, &[LO, 1.0e6, HI], &[0.25, 0.0, 0.36]),
+        ])
+        .expect("a field");
+        assert_eq!(
+            cells(&f.relative_cells),
+            [
+                (16, LO, 1.0e6),
+                (16, 1.0e6, HI),
+                (102, LO, 1.0e4),
+                (102, 1.0e4, 1.0e6),
+                (102, 1.0e6, HI),
+            ]
+        );
+        #[rustfmt::skip]
+        let want = [
+            0.25,  0.0,   0.001, 0.001, 0.002,
+            0.0,   0.36,  0.003, 0.003, 0.004,
+            0.001, 0.003, 0.04,  0.01,  0.01,
+            0.001, 0.003, 0.01,  0.09,  0.09,
+            0.002, 0.004, 0.01,  0.09,  0.09,
+        ];
+        assert_eq!(f.relative, want);
+        assert!(f.absolute_cells.is_empty() && f.absolute.is_empty());
+        assert!(f.short.is_empty() && f.damage.is_empty());
+    }
+
+    /// A channel's partial is its rate over a relative cell and its flux over
+    /// an absolute one, zero on another reaction's cells.
+    #[test]
+    fn a_projection_is_the_rate_on_relative_cells_and_the_flux_on_absolute() {
+        let grid = [LO, 1.0e4, HI];
+        let f = field(&[
+            diagonal(102, 102, 1, &grid, &[0.04, 0.09]),
+            diagonal(16, 16, 0, &grid, &[0.5, 0.7]),
+        ])
+        .expect("a field");
+        assert_eq!(
+            cells(&f.relative_cells),
+            [(102, LO, 1.0e4), (102, 1.0e4, HI)]
+        );
+        assert_eq!(cells(&f.absolute_cells), [(16, LO, 1.0e4), (16, 1.0e4, HI)]);
+        assert_eq!(f.relative, [0.04, 0.0, 0.0, 0.09]);
+        assert_eq!(f.absolute, [0.5, 0.0, 0.0, 0.7]);
+
+        let p = f.projections[0].as_ref().expect("the spectrum reads it");
+        assert_eq!(p.kinds, [N2N.0, CAPTURE.0], "in the fold's order");
+        close(p.rates[0], rate(16, LO, HI));
+        close(p.rates[1], rate(102, LO, HI));
+        assert_eq!(p.relative[..2], [0.0; 2], "(n,2n) on capture's cells");
+        close(p.relative[2], rate(102, LO, 1.0e4));
+        close(p.relative[3], rate(102, 1.0e4, HI));
+        close(
+            p.absolute[0],
+            BARN_TO_CM2 * density().integrate_flux(LO, 1.0e4),
+        );
+        close(
+            p.absolute[1],
+            BARN_TO_CM2 * density().integrate_flux(1.0e4, HI),
+        );
+        assert_eq!(p.absolute[2..], [0.0; 2], "capture on (n,2n)'s cells");
+        assert_eq!(p.short, [vec![], vec![]]);
+    }
+
+    /// A short-range block is kept as it is, and a channel reads each of its
+    /// intervals cut at the group boundaries, inside the flux range, with the
+    /// flux density of each piece. An interval with no variance is not read.
+    #[test]
+    fn a_short_range_interval_is_cut_at_the_group_boundaries() {
+        let edges = [1.0e-6, 10.0, 1.0e4, 2.0e5, 3.0e7];
+        let variances = [0.1, 0.0, 0.3, 0.4];
+        let mut block = diagonal(102, 102, 8, &edges, &variances);
+        (block.subsection_idx, block.block_idx) = (2, 3);
+        let f = field(&[block]).expect("a field");
+        assert!(f.relative_cells.is_empty() && f.absolute_cells.is_empty());
+        assert_eq!(f.short.len(), 1);
+        assert_eq!((f.short[0].key, f.short[0].mt), ((102, 2, 3), 102));
+        assert_eq!(f.short[0].edges, edges);
+        assert_eq!(f.short[0].variance, variances);
+
+        let p = f.projections[0].as_ref().expect("the spectrum reads it");
+        assert!(p.short[0].is_empty(), "(n,2n) reads none of it");
+        let read: Vec<(usize, usize, &[f64])> = p.short[1]
+            .iter()
+            .map(|t| (t.block, t.interval, &t.cuts[..]))
+            .collect();
+        let want: [(usize, usize, &[f64]); 3] = [
+            (0, 0, &[LO, 0.625, 10.0]),
+            (0, 2, &[1.0e4, 1.0e5, 2.0e5]),
+            (0, 3, &[2.0e5, 1.4e7, HI]),
+        ];
+        assert_eq!(read, want);
+        let psi = |g: usize| BARN_TO_CM2 * FLUX[g] / (BOUNDARIES[g + 1] - BOUNDARIES[g]);
+        for (term, groups) in p.short[1].iter().zip([[0, 1], [2, 3], [3, 4]]) {
+            assert_eq!(term.weight.len(), 2);
+            close(term.weight[0], psi(groups[0]));
+            close(term.weight[1], psi(groups[1]));
+        }
+    }
+
+    /// The covariance of the rates a draw of the field gives, contracted here
+    /// from the field alone, is the fold's: over relative, absolute and
+    /// short-range blocks, one between two reactions, and two ranges NC blocks
+    /// derive one channel from the other over.
+    #[test]
+    fn the_field_contracts_to_the_folds_covariance() {
+        let derived = |coefficient: f64, e1: f64, e2: f64| {
+            let nc = NcSubsection {
+                lty: 0,
+                e1,
+                e2,
+                nci: 1,
+                ci: vec![coefficient],
+                xmti: vec![102.0],
+                ..Default::default()
+            };
+            with(16, 16, CovarianceData::Nc(nc))
+        };
+        let blocks = [
+            own(102, &[LO, 1.0e4, HI], &[0.04, 0.01, 0.09]),
+            cross(16, 102, &[LO, 1.0e6, HI], &[0.001, 0.002, 0.003, 0.004]),
+            own(16, &[LO, 1.0e6, HI], &[0.25, 0.0, 0.36]),
+            diagonal(102, 102, 0, &[LO, 2.0e5, HI], &[0.5, 0.7]),
+            diagonal(16, 16, 8, &[LO, 3.0e2, 1.0e6, HI], &[0.2, 0.3, 0.4]),
+            diagonal(102, 102, 8, &[LO, 2.0e3, HI], &[0.6, 0.5]),
+            derived(0.5, 5.0, 5.0e3),
+            derived(2.0, 5.0e3, 5.0e5),
+        ];
+        let f = field(&blocks).expect("a field");
+        let p = f.projections[0].as_ref().expect("the spectrum reads it");
+        let n = p.kinds.len();
+        let quadratic = |rows: &[f64], c: &[f64], i: usize, j: usize| -> f64 {
+            let m = rows.len() / n;
+            (0..m)
+                .flat_map(|a| (0..m).map(move |b| (a, b)))
+                .map(|(a, b)| rows[i * m + a] * c[a * m + b] * rows[j * m + b])
+                .sum()
+        };
+        // `ΔB` over a piece of width `w` of an interval of width `W` has
+        // variance `F W w`, and two pieces share nothing.
+        let noise = |i: usize, j: usize| -> f64 {
+            let mut sum = 0.0;
+            for a in &p.short[i] {
+                for b in &p.short[j] {
+                    if (a.block, a.interval) != (b.block, b.interval) {
+                        continue;
+                    }
+                    let short = &f.short[a.block];
+                    let k = a.interval;
+                    let f_w = short.variance[k] * (short.edges[k + 1] - short.edges[k]);
+                    for (ca, wa) in a.cuts.windows(2).zip(&a.weight) {
+                        for (cb, wb) in b.cuts.windows(2).zip(&b.weight) {
+                            let shared = (ca[1].min(cb[1]) - ca[0].max(cb[0])).max(0.0);
+                            sum += wa * wb * f_w * shared;
+                        }
+                    }
+                }
+            }
+            sum
+        };
+
+        let (capture, n2n) = (reaction(102), reaction(16));
+        let rates = &whole_rates()[NAME];
+        let fold = fold_nuclide(
+            &density(),
+            &blocks,
+            &BTreeMap::from([(102, &capture), (16, &n2n)]),
+            &named(&[N2N, CAPTURE]),
+            &rates.iter().map(|(k, r)| (k.clone(), *r)).collect(),
+            NAME,
+            None,
+            &mut Coverage::default(),
+        )
+        .expect("the fold uses them");
+        assert_eq!(fold.kinds, p.kinds);
+        for i in 0..n {
+            for j in 0..n {
+                let absolute = quadratic(&p.relative, &f.relative, i, j)
+                    + quadratic(&p.absolute, &f.absolute, i, j)
+                    + noise(i, j);
+                close(
+                    absolute / (p.rates[i] * p.rates[j]),
+                    fold.relative[i * n + j],
+                );
+            }
+        }
+        assert!(fold.relative.iter().all(|v| *v != 0.0), "each is tested");
+    }
+
+    /// Blocks that state nothing usable about the channels leave no field:
+    /// another reaction's, another evaluation's, another quantity's, one that
+    /// does not expand, one with no intervals, and a short-range one between
+    /// two reactions. Beside a usable block they change nothing.
+    #[test]
+    fn blocks_the_fold_does_not_consume_are_passed_over() {
+        let grid = [LO, 1.0e4, HI];
+        let usable = own(102, &grid, &[0.04, 0.01, 0.09]);
+        let (mut other_material, mut other_file, mut other_state) =
+            (usable.clone(), usable.clone(), usable.clone());
+        other_material.mat1 = 7437;
+        other_file.xmf1 = 10.0;
+        other_state.xlfs1 = 1.0;
+        let alone = field(std::slice::from_ref(&usable));
+        assert!(alone.is_some());
+        for (what, block) in [
+            ("another reaction", own(103, &grid, &[0.04, 0.01, 0.09])),
+            ("a reaction with another", cross(102, 103, &grid, &[0.1; 4])),
+            ("another with a reaction", cross(103, 102, &grid, &[0.1; 4])),
+            ("another evaluation", other_material),
+            ("another file", other_file),
+            ("a final state", other_state),
+            ("an unknown layout", unreadable(usable.clone())),
+            ("no intervals", own(102, &[], &[])),
+            (
+                "short range between two",
+                diagonal(102, 16, 8, &grid, &[0.1, 0.2]),
+            ),
+        ] {
+            assert_eq!(field(std::slice::from_ref(&block)), None, "{what}");
+            assert_eq!(field(&[block, usable.clone()]), alone, "{what}");
+        }
+        assert_eq!(field(&[]), None);
+
+        // A block naming the evaluation's own material is its own.
+        let mut same = usable;
+        same.mat1 = same.mat;
+        assert_eq!(field(&[same]), alone);
+    }
+
+    /// The channels fix what is reached: a channel with no cross section here
+    /// reaches nothing.
+    #[test]
+    fn a_channel_with_no_cross_section_reaches_nothing() {
+        let blocks = [own(102, &[LO, HI], &[0.04])];
+        let reached = |reach: &[(&str, i32)]| field_read_by(&blocks, reach, &[], None).is_some();
+        assert!(reached(&[CAPTURE]));
+        assert!(!reached(&[N2N]));
+        assert!(!reached(&[("(n,p)", 103)]));
+        assert!(!reached(&[]));
+    }
+
+    /// A covariance the tape gives both ways round is one covariance: the copy
+    /// from the lower MT is used, or the other where that one does not expand.
+    /// A block the converter derived is not a copy of either, and is added.
+    #[test]
+    fn a_covariance_stated_both_ways_round_is_used_once() {
+        let grid = [LO, HI];
+        let (diag_a, diag_b) = (own(16, &grid, &[0.25]), own(102, &grid, &[0.04]));
+        let low = cross(16, 102, &grid, &[0.01]);
+        let high = cross(102, 16, &grid, &[0.02]);
+        let between = |copies: &[CovarianceBlock]| {
+            let mut blocks = vec![diag_a.clone(), diag_b.clone()];
+            blocks.extend_from_slice(copies);
+            let f = field(&blocks).expect("a field");
+            assert_eq!(cells(&f.relative_cells), [(16, LO, HI), (102, LO, HI)]);
+            assert_eq!(f.relative[1], f.relative[2]);
+            f.relative[1]
+        };
+        assert_eq!(between(std::slice::from_ref(&low)), 0.01);
+        assert_eq!(between(std::slice::from_ref(&high)), 0.02);
+        assert_eq!(between(&[low.clone(), high.clone()]), 0.01);
+        assert_eq!(between(&[high.clone(), low.clone()]), 0.01);
+        assert_eq!(between(&[unreadable(low.clone()), high.clone()]), 0.02);
+        assert_eq!(between(&[low.clone(), unreadable(high.clone())]), 0.01);
+
+        let on_tape_too = high.clone();
+        let mut derived = high;
+        derived.subsection_idx = -1;
+        assert_eq!(between(&[low.clone(), derived.clone()]), 0.01 + 0.02);
+        assert_eq!(between(&[low, on_tape_too, derived]), 0.01 + 0.02);
+    }
+
+    /// A lumped reaction (MT 852) of one component is that component. One of
+    /// several has cells of its own: each component reads them with its own
+    /// rate, and a reaction derived from the lump with the components' sum.
+    #[test]
+    fn a_lumped_reactions_cells_are_read_by_its_components() {
+        let grid = [LO, 1.0e4, HI];
+        let upper = [0.04, 0.01, 0.09];
+        let component = |mt: i32| {
+            let mut block = with(mt, 0, CovarianceData::Lumped);
+            block.mtl = 852;
+            block
+        };
+        let single = field(&[component(16), own(852, &grid, &upper)]);
+        assert!(single.is_some());
+        assert_eq!(single, field(&[own(16, &grid, &upper)]));
+
+        let (n2n, n2np, capture) = (reaction(16), reaction(41), reaction(102));
+        let reactions = BTreeMap::from([(16, &n2n), (41, &n2np), (102, &capture)]);
+        let rates = whole_rates();
+        let of = |channel: (&str, i32), blocks: &[CovarianceBlock]| {
+            let chain = chain(&[channel]);
+            let spectrum = FoldSpectrum {
+                chain: &chain,
+                rates: &rates,
+                multigroup_flux: &FLUX,
+                group_boundaries: &BOUNDARIES,
+                composition: None,
+            };
+            nuclide_field(
+                NAME,
+                &named(&[channel]),
+                blocks,
+                &reactions,
+                &[spectrum],
+                &[None],
+                None,
+            )
+            .expect("a field")
+        };
+        let f = of(
+            N2N,
+            &[component(16), component(41), own(852, &grid, &upper)],
+        );
+        assert_eq!(
+            cells(&f.relative_cells),
+            [(852, LO, 1.0e4), (852, 1.0e4, HI)]
+        );
+        let p = f.projections[0].as_ref().expect("the spectrum reads it");
+        close(p.relative[0], rate(16, LO, 1.0e4));
+        close(p.relative[1], rate(16, 1.0e4, HI));
+
+        // `(n,gamma)` stated as the lump: of no physical meaning, but it is
+        // the one channel here with no part in it.
+        let equal = NcSubsection {
+            lty: 0,
+            e1: LO,
+            e2: HI,
+            nci: 1,
+            ci: vec![1.0],
+            xmti: vec![852.0],
+            ..Default::default()
+        };
+        let f = of(
+            CAPTURE,
+            &[
+                component(16),
+                component(41),
+                own(852, &grid, &upper),
+                with(102, 102, CovarianceData::Nc(equal)),
+            ],
+        );
+        assert_eq!(cells(&f.relative_cells).len(), 2);
+        let p = f.projections[0].as_ref().expect("the spectrum reads it");
+        close(p.relative[0], rate(16, LO, 1.0e4) + rate(41, LO, 1.0e4));
+        close(p.relative[1], rate(16, 1.0e4, HI) + rate(41, 1.0e4, HI));
+    }
+
+    /// Each spectrum reads the field through its own chain and rates, or not
+    /// at all where it has none for the nuclide or a flux that does not fit
+    /// its groups. What it reads does not move the field.
+    #[test]
+    fn a_spectrum_that_cannot_read_the_field_leaves_it_as_it_is() {
+        let blocks = [own(102, &[LO, HI], &[0.04]), own(16, &[LO, HI], &[0.25])];
+        let (both, pruned, none) = (chain(&[CAPTURE, N2N]), chain(&[CAPTURE]), chain(&[]));
+        let (no_chain, no_rates) = (HashMap::new(), ReactionRates::new());
+        let rates = whole_rates();
+        let mut only_capture = whole_rates();
+        only_capture.get_mut(NAME).unwrap().remove(N2N.0);
+        let on = |chain, rates, flux, boundaries| FoldSpectrum {
+            chain,
+            rates,
+            multigroup_flux: flux,
+            group_boundaries: boundaries,
+            composition: None,
+        };
+        let spectrum = |chain, rates, flux| on(chain, rates, flux, &BOUNDARIES);
+        let spectra = [
+            spectrum(&both, &rates, &FLUX),
+            spectrum(&pruned, &rates, &FLUX),
+            spectrum(&both, &only_capture, &FLUX),
+            spectrum(&no_chain, &rates, &FLUX),
+            spectrum(&both, &no_rates, &FLUX),
+            spectrum(&none, &rates, &FLUX),
+            on(&both, &rates, &[], &[LO]),
+            spectrum(&both, &rates, &FLUX[..4]),
+        ];
+        let f = field_read_by(&blocks, &[CAPTURE, N2N], &spectra, None).expect("a field");
+        let read: Vec<bool> = f.projections.iter().map(Option::is_some).collect();
+        assert_eq!(read, [true, true, true, false, false, false, false, false]);
+        assert_eq!(cells(&f.relative_cells), [(16, LO, HI), (102, LO, HI)]);
+        assert_eq!(f.relative, [0.25, 0.0, 0.0, 0.04]);
+
+        let whole = f.projections[0].as_ref().unwrap();
+        let one = f.projections[1].as_ref().unwrap();
+        assert_eq!(one.kinds, [CAPTURE.0], "its own channels alone");
+        assert_eq!(one.relative, whole.relative[2..], "on the same cells");
+        let missing = f.projections[2].as_ref().unwrap();
+        assert_eq!(missing.rates[0], 0.0, "no (n,2n) rate");
+        assert_eq!(missing.rates[1], whole.rates[1]);
+    }
+
+    /// A block that is zero everywhere still covers its channel: the field has
+    /// no cells to draw and the spectrum reads its rates off nothing.
+    #[test]
+    fn a_block_of_zeros_leaves_a_field_with_no_cells() {
+        let f = field(&[own(102, &[LO, 1.0e4, HI], &[0.0; 3])]).expect("covered");
+        assert!(f.relative_cells.is_empty() && f.relative.is_empty());
+        let p = f.projections[0].as_ref().expect("the spectrum reads it");
+        assert!(p.relative.is_empty());
+        close(p.rates[1], rate(102, LO, HI));
+    }
+
+    /// Damage energy widens the cells to the reactions it comes from, and is
+    /// read once per spectrum. Without deposits there is none to read.
+    #[test]
+    fn deposits_widen_the_field_to_the_reactions_they_come_from() {
+        let grid = [LO, HI];
+        let blocks = [own(102, &grid, &[0.04]), own(16, &grid, &[0.25])];
+        let (capture, n2n) = (reaction(102), reaction(16));
+        let mut stored = reaction(444);
+        stored.cross_section = n2n.cross_section.iter().map(|x| 2.0 * x).collect();
+        let reactions = BTreeMap::from([(102, &capture), (16, &n2n), (444, &stored)]);
+        let chain = chain(&[CAPTURE]);
+        let rates = whole_rates();
+        let spectrum = || FoldSpectrum {
+            chain: &chain,
+            rates: &rates,
+            multigroup_flux: &FLUX,
+            group_boundaries: &BOUNDARIES,
+            composition: None,
+        };
+        let deposits = BTreeMap::from([(16, vec![2.0; 3])]);
+        let of = |deposits| {
+            nuclide_field(
+                NAME,
+                &named(&[CAPTURE]),
+                &blocks,
+                &reactions,
+                &[spectrum(), spectrum()],
+                &[None, None],
+                deposits,
+            )
+            .expect("a field")
+        };
+        let narrow = of(None);
+        assert_eq!(cells(&narrow.relative_cells), [(102, LO, HI)]);
+        assert!(narrow.damage.is_empty());
+
+        let wide = of(Some(&deposits));
+        assert_eq!(cells(&wide.relative_cells), [(16, LO, HI), (102, LO, HI)]);
+        assert_eq!(wide.damage.len(), 2);
+        for d in &wide.damage {
+            let d = d.as_ref().expect("a stored row");
+            close(d.stored, 2.0 * rate(16, LO, HI));
+            close(d.explained, d.stored);
+            close(d.projection.relative[0], d.stored);
+            assert_eq!(d.projection.relative[1], 0.0);
+        }
+        let p = wide.projections[0].as_ref().expect("the spectrum reads it");
+        assert_eq!(p.kinds, [CAPTURE.0], "damage is not a channel's rate");
+        assert_eq!(p.relative[0], 0.0);
+        close(p.relative[1], rate(102, LO, HI));
+    }
+}
