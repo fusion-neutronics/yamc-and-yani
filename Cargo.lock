@@ -3109,7 +3109,8 @@ dependencies = [
 [[package]]
 name = "neutronics-material-maker"
 version = "2.0.0"
-source = "git+https://github.com/fusion-energy/neutronics_material_maker?rev=39553c809142041f94cc0d863ff74443a1d1098c#39553c809142041f94cc0d863ff74443a1d1098c"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1949853bd79272f53340e87837e418877a5585fe0c373e92cccce7ccdd6df14"
 dependencies = [
  "serde",
  "serde_json",

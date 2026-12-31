@@ -14,7 +14,7 @@ path = "src/lib.rs"
 
 [dependencies]
 # The bundled materials: their compositions, densities and sources.
-neutronics-material-maker = { git = "https://github.com/fusion-energy/neutronics_material_maker", rev = "39553c809142041f94cc0d863ff74443a1d1098c" }
+neutronics-material-maker = "2.0.0"
 rand.workspace = true
 serde.workspace = true
 smallvec.workspace = true
