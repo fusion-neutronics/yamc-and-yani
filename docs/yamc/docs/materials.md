@@ -450,6 +450,8 @@ yamc.materials.pnnl.entry("Water, Heavy")["composition"]          # {'H2': 0.666
 !!! note "Two entries are corrected"
     The report has the wrong composition for two of its 411 entries, so yamc takes them from the JSON file that PNNL made for the same compendium. Entry 173 "Iron Boride (Fe2B)" has the composition of FeB₂ in the report. Entry 332 "Steel, Stainless 304L" repeats entry 331, Stainless 304, with 0.08 wt% carbon where 304L has at most 0.03.
 
+    One name is corrected too: entry 321 is "Sodium Iodide with 0.8 wt% Lithium - 0.10 wt% Thalium doped", as its composition says, where the report has 8 wt%.
+
 The compositions are reproduced from a US Department of Energy technical report (R.J. McConn Jr et al., Pacific Northwest National Laboratory, 2021). yamc bundles them for lookup convenience and claims no authorship of them.
 
 ### Loading nuclear data
