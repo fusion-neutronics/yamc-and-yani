@@ -56,13 +56,6 @@ use crate::nuclide::{FastXSGrid, Nuclide};
 use crate::reaction::Reaction;
 use crate::temperature::{self, TemperatureSource};
 
-/// Bins in the logarithmic lookup index.
-///
-/// Fixed rather than scaled to the grid (the published data used 8000 for a
-/// 631-point H1 grid and an 80,222-point U235 one alike), so every
-/// temperature's accelerator has the same shape, synthesised or built.
-const LOG_BINS: usize = 8000;
-
 /// Relative spacing below which two grid energies are the same point.
 ///
 /// Applied against the last point KEPT, not the last point seen, so a run of
@@ -72,40 +65,12 @@ const LOG_BINS: usize = 8000;
 /// difference between two temperatures' copies of the same nominal energy.
 const GRID_EPSILON: f64 = 1e-9;
 
-/// The logarithmic lookup index for a grid, in the form the reader expects.
-///
-/// Deliberately the same recipe as the converter's, including the last-entry
-/// override: `exp(ln(e_max))` need not return `e_max`, and the reader uses this
-/// entry as the upper bracket of a search, so one short can exclude the topmost
-/// energy while the last index never can.
-pub fn build_log_grid_index(energy: &[f64]) -> (f64, f64, Vec<u32>) {
-    let log_e_min = energy[0].ln();
-    let log_e_max = energy[energy.len() - 1].ln();
-    let delta = (log_e_max - log_e_min) / LOG_BINS as f64;
-    let inv_log_delta = 1.0 / delta;
-
-    let mut index = Vec::with_capacity(LOG_BINS + 1);
-    let mut at = 0usize;
-    for bin in 0..=LOG_BINS {
-        let e = (log_e_min + bin as f64 * delta).exp();
-        while at + 1 < energy.len() && energy[at + 1] <= e {
-            at += 1;
-        }
-        index.push(at as u32);
-    }
-    if let Some(last) = index.last_mut() {
-        *last = (energy.len() - 1) as u32;
-    }
-    (log_e_min, inv_log_delta, index)
-}
-
 /// The sorted union of two sorted grids, deduplicated.
 ///
 /// A union rather than a zip because the two temperatures' grids are different
 /// lengths: NJOY thins each one to its own tolerance, so neither is a subset of
 /// the other and the blend has to be defined at every point either carries.
-/// The endpoints are taken from the merged extremes exactly, so `log_e_min` and
-/// the top of the index are derived from real grid values.
+/// The endpoints are the merged extremes exactly.
 pub fn union_grid(a: &[f64], b: &[f64]) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::with_capacity(a.len() + b.len());
     let (mut i, mut j) = (0usize, 0usize);

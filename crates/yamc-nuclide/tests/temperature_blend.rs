@@ -190,17 +190,7 @@ fn same_arcs(a: &[Arc<Reaction>], b: &[Arc<Reaction>]) -> bool {
 /// Every field of two lookups, bit for bit, reaction pointers by identity.
 fn assert_same_lookup(got: &FastXSGrid, want: &FastXSGrid) {
     assert_eq!(got.energy.as_slice(), want.energy.as_slice(), "energy");
-    assert_eq!(got.log_grid_index, want.log_grid_index, "log_grid_index");
-    assert_eq!(
-        got.log_e_min.to_bits(),
-        want.log_e_min.to_bits(),
-        "log_e_min"
-    );
-    assert_eq!(
-        got.inv_log_delta.to_bits(),
-        want.inv_log_delta.to_bits(),
-        "inv_log_delta"
-    );
+    assert_eq!(got.log_grid, want.log_grid, "log_grid");
     assert_eq!(got.xs, want.xs, "summed columns");
     assert_eq!(got.scatter_mt_numbers, want.scatter_mt_numbers);
     for j in 0..got.scatter_mt_numbers.len() {
@@ -264,8 +254,7 @@ fn the_union_grid_keeps_every_point_and_both_endpoints_exactly() {
         vec![1.0, 10.0, 20.0, 100.0, 500.0, 1000.0]
     );
 
-    // Endpoints bit-identical to the merged extremes, because log_e_min and the
-    // top of the lookup index are derived from them.
+    // Endpoints bit-identical to the merged extremes.
     let u = union_grid(&a, &b);
     assert_eq!(u[0], 1.0);
     assert_eq!(u[u.len() - 1], 1000.0);
@@ -411,41 +400,15 @@ fn a_blend_at_weight_zero_or_one_reproduces_its_own_source() {
     }
 }
 
-/// A failure means the lookup index built for the union grid does not satisfy
-/// what `FastXSGrid::lookup` assumes of it, so a search would start past the
-/// answer and silently return the wrong cross section.
+/// A failure means the blended temperature kept a neighbour's lookup table, so a
+/// search would start past the answer or stop short of it.
 #[test]
-fn the_rebuilt_lookup_index_brackets_every_energy_it_indexes() {
+fn the_lookup_finds_every_energy_of_the_union_grid() {
     let mut n = two_temperature_nuclide();
     yamc_nuclide::blend::synthesise_temperature(&mut n, "450").expect("450 is bracketed");
     let blended = &n.fast_xs[n.get_temp_idx("450").unwrap()];
-
-    let index = &blended.log_grid_index;
-    let n = blended.energy.len();
-    assert!(index.len() >= 2);
-    assert!(
-        index.windows(2).all(|w| w[0] <= w[1]),
-        "index must not go backwards"
-    );
-    assert!(
-        index.iter().all(|&i| (i as usize) < n),
-        "index must stay in the grid"
-    );
-    // The top entry is the top of the grid, set rather than derived, because
-    // exp(ln(e_max)) need not return e_max and the reader uses this entry as
-    // the upper bracket of a search.
-    assert_eq!(*index.last().unwrap() as usize, n - 1);
-
-    // The property a uniformly-too-high table violates: for every real grid
-    // point, the bin the index sends a search to must not already be past it.
     for (k, &e) in blended.energy.as_slice().iter().enumerate() {
-        let bin =
-            (((e.ln() - blended.log_e_min) * blended.inv_log_delta) as usize).min(index.len() - 1);
-        assert!(
-            (index[bin] as usize) <= k,
-            "grid point {k} at E={e} falls in bin {bin}, whose start index {} is already past it",
-            index[bin]
-        );
+        assert_eq!(blended.lookup_grid_index(e), (k, 0.0), "at E={e}");
     }
 }
 

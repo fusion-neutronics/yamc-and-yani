@@ -6,6 +6,7 @@ use yamc_element::bremsstrahlung::Bremsstrahlung;
 use yamc_element::photon::PhotonInteraction;
 use yamc_nuclide::config::CONFIG;
 use yamc_nuclide::load_scope::LoadScope;
+use yamc_nuclide::log_grid::LogGrid;
 use yamc_nuclide::nuclide::{get_or_load_nuclide, Nuclide};
 use yamc_nuclide::nuclide_registry::NuclideId;
 
@@ -56,106 +57,38 @@ mod photon;
 pub use photon::PhotonXsCache;
 pub mod thermal;
 
-/// Fast O(1) energy grid lookup using logarithmic binning.
-/// Instead of O(log n) binary search, this uses a pre-computed grid that maps
-/// log(E) bins to starting indices in the energy grid.
+/// A material's total cross section on its unified energy grid, for lookups that
+/// do not search the whole grid.
 #[derive(Debug, Clone, Default)]
 pub struct MaterialFastXS {
-    /// Maps a log(E) bin index to a starting index in the energy grid. 32-bit
-    /// for the same reason as `FastXSGrid::log_grid_index`: the
-    /// values are grid indices, and a grid long enough to overflow `u32` would
-    /// be 34 GB of `f64`. Built monotone here, so nothing to validate.
-    log_grid_index: Vec<u32>,
-    /// Log of minimum energy
-    log_e_min: f64,
-    /// Inverse of log bin width for fast bin calculation
-    inv_log_delta: f64,
-    /// Number of log bins
-    n_log_bins: usize,
+    log_grid: LogGrid,
     /// Pre-computed total macroscopic XS at each energy point
     total_xs: Vec<f64>,
-    /// Number of energy points
-    n_energy: usize,
 }
 
 impl MaterialFastXS {
-    /// Number of logarithmic bins
-    const N_LOG_BINS: usize = 8192;
-
     /// Build the fast lookup structure from energy grid and total XS
-    #[allow(clippy::needless_range_loop)]
     pub fn new(energy_grid: &[f64], total_xs: &[f64]) -> Option<Self> {
-        let n = energy_grid.len();
-        if n < 2 || total_xs.len() != n {
+        if energy_grid.len() < 2 || total_xs.len() != energy_grid.len() {
             return None;
         }
-
-        let e_min = energy_grid[0].max(1e-11); // Avoid log(0)
-        let e_max = energy_grid[n - 1];
-        let log_e_min = e_min.ln();
-        let log_e_max = e_max.ln();
-        let log_delta = (log_e_max - log_e_min) / Self::N_LOG_BINS as f64;
-        let inv_log_delta = 1.0 / log_delta;
-
-        // Build logarithmic grid index
-        let mut log_grid_index = vec![0u32; Self::N_LOG_BINS + 1];
-        let mut i_grid = 0;
-        for i_bin in 0..=Self::N_LOG_BINS {
-            let log_e = log_e_min + (i_bin as f64) * log_delta;
-            let e = log_e.exp();
-            // Find first energy grid point >= e
-            while i_grid < n - 1 && energy_grid[i_grid] < e {
-                i_grid += 1;
-            }
-            log_grid_index[i_bin] = i_grid.saturating_sub(1) as u32;
-        }
-
         Some(Self {
-            log_grid_index,
-            log_e_min,
-            inv_log_delta,
-            n_log_bins: Self::N_LOG_BINS,
+            log_grid: LogGrid::new(energy_grid),
             total_xs: total_xs.to_vec(),
-            n_energy: n,
         })
     }
 
-    /// Fast O(1) lookup of total macroscopic cross-section at given energy.
-    /// Returns (sigma_t, grid_index, interpolation_factor) for reuse.
+    /// The total macroscopic cross section at an energy, with the grid interval
+    /// and how far along it ([`LogGrid::locate`]) for reuse.
     #[inline]
     pub fn lookup_total(&self, energy: f64, energy_grid: &[f64]) -> (f64, usize, f64) {
-        // Handle boundary cases
-        if energy <= energy_grid[0] {
-            return (self.total_xs[0], 0, 0.0);
-        }
-        if energy >= energy_grid[self.n_energy - 1] {
-            return (self.total_xs[self.n_energy - 1], self.n_energy - 1, 0.0);
-        }
-
-        // Use logarithmic grid for O(1) bin lookup
-        let log_e = energy.ln();
-        let bin = ((log_e - self.log_e_min) * self.inv_log_delta) as usize;
-        let bin = bin.min(self.n_log_bins - 1);
-
-        // Get narrow search range from log grid
-        let i_low = self.log_grid_index[bin] as usize;
-        let i_high = (self.log_grid_index[bin + 1] as usize + 1).min(self.n_energy);
-
-        // Short linear search in narrow range (typically 1-3 elements)
-        let mut i_grid = i_low;
-        while i_grid < i_high - 1 && energy_grid[i_grid + 1] <= energy {
-            i_grid += 1;
-        }
-        let i_grid = i_grid.min(self.n_energy - 2);
-
-        // Linear interpolation
-        let e0 = energy_grid[i_grid];
-        let e1 = energy_grid[i_grid + 1];
-        let f = (energy - e0) / (e1 - e0);
-        let sigma_t =
-            self.total_xs[i_grid] + f * (self.total_xs[i_grid + 1] - self.total_xs[i_grid]);
-
-        (sigma_t, i_grid, f)
+        let (i, f) = self.log_grid.locate(energy_grid, energy);
+        let low = self.total_xs[i];
+        let sigma_t = match self.total_xs.get(i + 1) {
+            Some(high) => low + f * (high - low),
+            None => low,
+        };
+        (sigma_t, i, f)
     }
 }
 
