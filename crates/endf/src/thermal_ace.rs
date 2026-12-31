@@ -1,299 +1,149 @@
-//! A processed thermal scattering table (ACE, `iopt=2`), one temperature.
+//! The scattering of thermal neutrons by bound atoms, from an ACE table.
 //!
-//! The layout is the thermal ACE format NJOY's ACER writes (NJOY2016 manual,
-//! LA-UR-17-20093, ACER section): ITIE holds the incoherent inelastic cross
-//! section, ITXE its outgoing energies and equiprobable cosines, ITCE the
-//! elastic cross section, ITCA the incoherent elastic cosines, and for mixed
-//! elastic ITCEI and ITCAI the incoherent part after the coherent one.
-//!
-//! Two things are done to what ACER wrote, both lossless: the equiprobable
-//! cosines of each outgoing energy are sorted (ACER does not always write them
-//! in order, and being equiprobable their order carries no information), and
-//! where an outgoing-energy cdf does not start at zero a point at E' = 0 with
-//! pdf 0 and cdf 0, and isotropic cosines, is put in front (the scattering law
-//! goes to zero at E' = 0, ENDF-6 manual eq. 7.6). The pdf and cdf are kept
-//! exactly as written: they are not normalised and are not renormalised here.
+//! Written from chapter 6 of the format's specification, which
+//! [`crate::ace_blocks`] cites. A table is for one temperature. Of its elastic part
+//! only the cross sections are read: the angles follow from the evaluation in closed
+//! form.
 
 use crate::ace::{Table, TableType};
+use crate::ace_blocks::{bad, in_ev, Cursor};
+use crate::ace_reaction::{entry, length};
 use crate::data::EV_PER_MEV;
-use crate::error::{Error, Result};
+use crate::error::Result;
 
-/// The outgoing energies and cosines for one incident energy, in the
-/// continuous form ACER writes with `iwt=2`.
-#[derive(Debug, Clone, PartialEq)]
+// Where JXS has the start of each block.
+const ITIE: usize = 1;
+const ITXE: usize = 3;
+const ITCE: usize = 4;
+const ITCEI: usize = 7;
+
+/// What comes out of inelastic scattering at one incident energy.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct OutgoingDistribution {
-    /// Outgoing energies, in eV.
+    /// The outgoing energies in eV.
     pub energy_out: Vec<f64>,
-    /// pdf at each outgoing energy, in 1/eV.
+    /// The probability density at each, in 1/eV, and the cumulative probability. Both are
+    /// as in the table, which may not be normalised to the last digit.
     pub pdf: Vec<f64>,
     pub cdf: Vec<f64>,
-    /// The equiprobable cosines, `mu[j * n_mu + k]` for outgoing energy `j`,
-    /// sorted within each `j`.
+    /// The cosines at each, [`ThermalAce::cosines`] of them, equally likely and in
+    /// ascending order.
     pub mu: Vec<f64>,
-    pub n_mu: usize,
 }
 
-/// The incoherent inelastic angle-energy distribution.
-#[derive(Debug, Clone, PartialEq)]
-pub enum InelasticDistribution {
-    /// Continuous outgoing energies (NXS(7) = 2), one per incident energy.
-    Continuous(Vec<OutgoingDistribution>),
-    /// Equally probable outgoing energies (NXS(7) = 0, or 1 when skewed),
-    /// each with `n_mu` cosines.
-    Discrete {
-        /// `energy_out[i][j]`, in eV.
-        energy_out: Vec<Vec<f64>>,
-        /// `mu[i][j * n_mu + k]`.
-        mu: Vec<Vec<f64>>,
-        n_mu: usize,
-        skewed: bool,
-    },
-}
+/// A function at the energies in eV that come first.
+pub type AtEnergies = (Vec<f64>, Vec<f64>);
 
-/// The elastic part of a thermal ACE table.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AceElastic {
-    /// Bragg edges in eV and the cumulative factor at each, in eV-barns.
-    Coherent {
-        bragg_edges: Vec<f64>,
-        factors: Vec<f64>,
-    },
-    /// The cross section on its own grid, and `n_mu` equiprobable cosines per
-    /// energy.
-    Incoherent {
-        energy: Vec<f64>,
-        xs: Vec<f64>,
-        mu: Vec<f64>,
-        n_mu: usize,
-    },
-    Mixed {
-        bragg_edges: Vec<f64>,
-        factors: Vec<f64>,
-        energy: Vec<f64>,
-        xs: Vec<f64>,
-        mu: Vec<f64>,
-        n_mu: usize,
-    },
-}
-
-/// One thermal scattering ACE table.
-#[derive(Debug, Clone, PartialEq)]
+/// A table for thermal neutrons.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ThermalAce {
-    /// The table's full name, such as `"lwtr.10t"`.
-    pub name: String,
-    pub atomic_weight_ratio: f64,
-    /// Temperature in Kelvin.
+    /// The temperature in kelvin, and kT in eV.
     pub temperature: f64,
-    /// kT in eV.
     pub kt: f64,
-    /// The ZA values the table applies to.
+    /// The nuclides it is for, as 1000 Z + A.
     pub zaids: Vec<i64>,
-    /// Incident energies of the inelastic cross section, in eV.
-    pub inelastic_energy: Vec<f64>,
     /// The inelastic cross section in barns.
+    pub inelastic_energy: Vec<f64>,
     pub inelastic_xs: Vec<f64>,
-    pub inelastic: InelasticDistribution,
-    pub elastic: Option<AceElastic>,
+    /// What comes out at each of those energies, and how many cosines each outgoing energy
+    /// has.
+    pub outgoing: Vec<OutgoingDistribution>,
+    pub cosines: usize,
+    /// Coherent elastic scattering: at each Bragg edge the cross section times the energy,
+    /// in eV barn, which stays the same up to the next edge.
+    pub coherent: Option<AtEnergies>,
+    /// The incoherent elastic cross section in barns.
+    pub incoherent: Option<AtEnergies>,
 }
 
-/// An incoherent elastic block as read: energies, cross sections, cosines
-/// and the cosine count.
-type IncoherentBlocks = (Vec<f64>, Vec<f64>, Vec<f64>, usize);
-
-fn bad(what: String) -> Error {
-    Error::BadAceTable { what }
+/// A cross section: `N`, then as many energies, then as many values.
+fn cross_section(block: &mut Cursor) -> Result<AtEnergies> {
+    let n = block.count()?;
+    Ok((in_ev(block.values(n)?), block.values(n)?.to_vec()))
 }
 
-/// A slice of XSS, one-based like the format, or an error naming the block.
-fn span<'a>(xss: &'a [f64], start: i64, len: usize, block: &str) -> Result<&'a [f64]> {
-    let s = usize::try_from(start).map_err(|_| bad(format!("{block} starts at {start}")))?;
-    xss.get(s..s + len)
-        .ok_or_else(|| bad(format!("{block} runs past the end of XSS ({s} + {len})")))
-}
-
-fn count(value: f64, block: &str) -> Result<usize> {
-    if value >= 0.0 && value.fract() == 0.0 {
-        Ok(value as usize)
-    } else {
-        Err(bad(format!("{block} has a count of {value}")))
+/// The distribution of `n` outgoing energies, each with its density, its cumulative
+/// probability and its cosines.
+///
+/// Scattering to zero energy has no probability (ENDF-102 eq. 7.6), but a table can start
+/// above that with some probability used up. Zero is then put in front, with cosines spread
+/// evenly.
+fn outgoing(at: &mut Cursor, n: usize, cosines: usize) -> Result<OutgoingDistribution> {
+    let mut out = OutgoingDistribution::default();
+    let mut push = |energy, density, cumulative, mut mu: Vec<f64>| {
+        mu.sort_by(f64::total_cmp);
+        out.energy_out.push(energy);
+        out.pdf.push(density);
+        out.cdf.push(cumulative);
+        out.mu.extend(mu);
+    };
+    for j in 0..n {
+        let [energy, density, cumulative] = [at.value()?, at.value()?, at.value()?];
+        let mu = at.values(cosines)?;
+        if let Some(mu) = mu.iter().find(|mu| mu.abs() > 1.0) {
+            return Err(bad(format!("a scattering cosine of {mu}")));
+        }
+        if j == 0 && cumulative > 0.0 {
+            let middle = |k| (2 * k + 1) as f64 / cosines as f64 - 1.0;
+            push(0.0, 0.0, 0.0, (0..cosines).map(middle).collect());
+        }
+        let (energy, density) = (energy * EV_PER_MEV, density / EV_PER_MEV);
+        push(energy, density, cumulative, mu.to_vec());
     }
+    Ok(out)
 }
 
 impl ThermalAce {
-    /// Read a thermal table. Refuses any other kind of ACE table.
-    pub fn from_ace(table: &Table) -> Result<Self> {
+    /// Read a table. One that gives equally likely outgoing energies in place of a
+    /// distribution is refused: NJOY is never asked for those here.
+    pub fn from_ace(table: &Table) -> Result<ThermalAce> {
         if table.data_type()? != TableType::ThermalScattering {
+            return Err(bad(format!("{} is not for thermal neutrons", table.name)));
+        }
+        let (mode, energies) = (length(table, 5)?, length(table, 7)?);
+        if energies != 2 {
             return Err(bad(format!(
-                "{:?} is not a thermal scattering table",
+                "{} has equally probable outgoing energies, not a distribution of them",
                 table.name
             )));
         }
-        let (nxs, jxs, xss) = (&table.nxs, &table.jxs, &table.xss);
-        let nx = |i: usize| nxs.get(i).copied().unwrap_or(0);
-        let jx = |i: usize| jxs.get(i).copied().unwrap_or(0);
-
-        // ITIE: the inelastic cross section.
-        let n_energy = count(*span(xss, jx(1), 1, "ITIE")?.first().unwrap(), "ITIE")?;
-        let inelastic_energy: Vec<f64> = span(xss, jx(1) + 1, n_energy, "ITIE")?
-            .iter()
-            .map(|e| e * EV_PER_MEV)
-            .collect();
-        let inelastic_xs = span(xss, jx(1) + 1 + n_energy as i64, n_energy, "ITIE")?.to_vec();
-
-        // ITXE: the inelastic distribution.
-        let inelastic = if nx(7) == 2 {
-            let n_mu =
-                usize::try_from(nx(3) - 1).map_err(|_| bad(format!("NXS(3) = {}", nx(3))))?;
-            if n_mu == 0 {
-                return Err(bad("a continuous table with no cosines".into()));
-            }
-            let locc = span(xss, jx(3), n_energy, "ITXE locators")?.to_vec();
-            let n_out = span(xss, jx(3) + n_energy as i64, n_energy, "ITXE counts")?.to_vec();
-            let stride = n_mu + 3;
-            let mut out = Vec::with_capacity(n_energy);
-            for i in 0..n_energy {
-                let loc = locc[i] as i64;
-                let n = count(n_out[i], "ITXE")?;
-                let block = span(xss, loc + 1, n * stride, "ITXE")?;
-                let mut energy_out = Vec::with_capacity(n + 1);
-                let mut pdf = Vec::with_capacity(n + 1);
-                let mut cdf = Vec::with_capacity(n + 1);
-                let mut mu = Vec::with_capacity((n + 1) * n_mu);
-                for j in 0..n {
-                    let row = &block[j * stride..(j + 1) * stride];
-                    energy_out.push(row[0] * EV_PER_MEV);
-                    pdf.push(row[1] / EV_PER_MEV);
-                    cdf.push(row[2]);
-                    let mut cosines = row[3..].to_vec();
-                    cosines.sort_by(f64::total_cmp);
-                    if cosines[0] < -1.0 || cosines[n_mu - 1] > 1.0 {
-                        return Err(bad(format!(
-                            "{}: a cosine outside [-1, 1] at incident energy {i}, outgoing energy {j}",
-                            table.name
-                        )));
-                    }
-                    mu.extend(cosines);
-                }
-                if cdf.first().is_some_and(|&c| c > 0.0) {
-                    energy_out.insert(0, 0.0);
-                    pdf.insert(0, 0.0);
-                    cdf.insert(0, 0.0);
-                    let d = 2.0 / n_mu as f64;
-                    let isotropic: Vec<f64> =
-                        (0..n_mu).map(|k| -1.0 + d * (k as f64 + 0.5)).collect();
-                    mu.splice(0..0, isotropic);
-                }
-                out.push(OutgoingDistribution {
-                    energy_out,
-                    pdf,
-                    cdf,
-                    mu,
-                    n_mu,
-                });
-            }
-            InelasticDistribution::Continuous(out)
-        } else {
-            let n_mu = usize::try_from(nx(3)).map_err(|_| bad(format!("NXS(3) = {}", nx(3))))?;
-            let n_out = usize::try_from(nx(4)).map_err(|_| bad(format!("NXS(4) = {}", nx(4))))?;
-            let stride = n_mu + 2;
-            let block = span(xss, jx(3), n_energy * n_out * stride, "ITXE")?;
-            let mut energy_out = Vec::with_capacity(n_energy);
-            let mut mu = Vec::with_capacity(n_energy);
-            for i in 0..n_energy {
-                let mut e = Vec::with_capacity(n_out);
-                let mut m = Vec::with_capacity(n_out * (n_mu + 1));
-                for j in 0..n_out {
-                    let row = &block[(i * n_out + j) * stride..(i * n_out + j + 1) * stride];
-                    e.push(row[0] * EV_PER_MEV);
-                    m.extend_from_slice(&row[1..]);
-                }
-                energy_out.push(e);
-                mu.push(m);
-            }
-            InelasticDistribution::Discrete {
-                energy_out,
-                mu,
-                n_mu: n_mu + 1,
-                skewed: nx(7) == 1,
-            }
+        let cosines = match length(table, 3)? {
+            0 | 1 => return Err(bad(format!("{} has no scattering cosines", table.name))),
+            n => n - 1,
         };
 
-        // ITCE: the elastic part.
-        let elastic = if jx(4) == 0 {
-            None
-        } else {
-            let read_xs = |at: i64, block: &str| -> Result<(Vec<f64>, Vec<f64>)> {
-                let n = count(*span(xss, at, 1, block)?.first().unwrap(), block)?;
-                let e = span(xss, at + 1, n, block)?
-                    .iter()
-                    .map(|e| e * EV_PER_MEV)
-                    .collect();
-                let v = span(xss, at + 1 + n as i64, n, block)?.to_vec();
-                Ok((e, v))
-            };
-            let incoherent = |xs_at: i64, mu_at: i64, nmu_field: i64| -> Result<IncoherentBlocks> {
-                let (energy, xs) = read_xs(xs_at, "ITCE (incoherent)")?;
-                let n_mu = usize::try_from(nmu_field + 1)
-                    .map_err(|_| bad(format!("incoherent elastic NXS = {nmu_field}")))?;
-                if n_mu == 0 {
-                    return Err(bad("incoherent elastic with no cosines".into()));
-                }
-                let mu = span(xss, mu_at, energy.len() * n_mu, "ITCA")?.to_vec();
-                Ok((energy, xs, mu, n_mu))
-            };
-            match nx(5) {
-                4 => {
-                    let (bragg_edges, p) = read_xs(jx(4), "ITCE (coherent)")?;
-                    Some(AceElastic::Coherent {
-                        bragg_edges,
-                        factors: p.iter().map(|v| v * EV_PER_MEV).collect(),
-                    })
-                }
-                3 => {
-                    let (energy, xs, mu, n_mu) = incoherent(jx(4), jx(6), nx(6))?;
-                    Some(AceElastic::Incoherent {
-                        energy,
-                        xs,
-                        mu,
-                        n_mu,
-                    })
-                }
-                5 => {
-                    let (bragg_edges, p) = read_xs(jx(4), "ITCE (coherent)")?;
-                    let (energy, xs, mu, n_mu) = incoherent(jx(7), jx(9), nx(8))?;
-                    Some(AceElastic::Mixed {
-                        bragg_edges,
-                        factors: p.iter().map(|v| v * EV_PER_MEV).collect(),
-                        energy,
-                        xs,
-                        mu,
-                        n_mu,
-                    })
-                }
-                other => {
-                    return Err(bad(format!(
-                        "{}: elastic mode NXS(5) = {other}, not 3, 4 or 5",
-                        table.name
-                    )))
-                }
-            }
+        let (inelastic_energy, inelastic_xs) = cross_section(&mut entry(table, ITIE, 1)?)?;
+        let n = inelastic_energy.len();
+        let mut lists = entry(table, ITXE, 1)?;
+        let (starts, lengths) = (lists.integers(n)?, lists.integers(n)?);
+        let distribution = |(start, n): (i64, i64)| {
+            let n = usize::try_from(n).map_err(|_| bad(format!("{n} outgoing energies")))?;
+            // The start is one before the first value, and counts from the front of XSS.
+            outgoing(&mut Cursor::new(table, 1, start + 1)?, n, cosines)
         };
+        let outgoing = starts.into_iter().zip(lengths).map(distribution);
+        let outgoing = outgoing.collect::<Result<_>>()?;
+
+        let read = |block| cross_section(&mut entry(table, block, 1)?);
+        let (coherent, incoherent) = match mode {
+            0 => (None, None),
+            3 => (None, Some(read(ITCE)?)),
+            4 => (Some(read(ITCE)?), None),
+            5 => (Some(read(ITCE)?), Some(read(ITCEI)?)),
+            _ => return Err(bad(format!("{} has elastic mode {mode}", table.name))),
+        };
+        let nuclides = table.pairs.iter().map(|&(za, _)| za).filter(|&za| za > 0);
 
         Ok(ThermalAce {
-            name: table.name.clone(),
-            atomic_weight_ratio: table.atomic_weight_ratio,
             temperature: table.temperature(),
             kt: table.kt * EV_PER_MEV,
-            zaids: table
-                .pairs
-                .iter()
-                .filter(|(z, _)| *z > 0)
-                .map(|(z, _)| *z)
-                .collect(),
+            zaids: nuclides.collect(),
             inelastic_energy,
             inelastic_xs,
-            inelastic,
-            elastic,
+            outgoing,
+            cosines,
+            coherent: coherent.map(|(edges, factors)| (edges, in_ev(&factors))),
+            incoherent,
         })
     }
 }
@@ -302,110 +152,79 @@ impl ThermalAce {
 mod tests {
     use super::*;
 
-    const SYNTHETIC: &[u8] = include_bytes!("../fixtures/synthetic-thermal.ace.xz");
+    /// Three tables: continuous with incoherent elastic scattering, discrete, and continuous
+    /// with both kinds of elastic scattering.
+    fn tables() -> Vec<Table> {
+        crate::testdata::ace_tables(include_bytes!("../fixtures/synthetic-thermal.ace.xz"))
+    }
 
     fn close(a: &[f64], b: &[f64]) -> bool {
-        a.len() == b.len()
-            && a.iter()
-                .zip(b)
-                .all(|(x, y)| (x - y).abs() <= 1e-12 * y.abs().max(1e-300))
-    }
-
-    fn tables() -> Vec<ThermalAce> {
-        crate::testdata::ace_tables(SYNTHETIC)
-            .iter()
-            .map(|t| ThermalAce::from_ace(t).unwrap())
-            .collect()
+        let near = |(a, b): (&f64, &f64)| (a - b).abs() <= 1e-12 * b.abs();
+        a.len() == b.len() && a.iter().zip(b).all(near)
     }
 
     #[test]
-    fn continuous_inelastic_and_incoherent_elastic() {
-        let t = &tables()[0];
-        assert_eq!(t.zaids, vec![1001, 8016]);
+    fn reads_the_inelastic_part() {
+        let t = ThermalAce::from_ace(&tables()[0]).unwrap();
+        assert_eq!(t.zaids, [1001, 8016]);
         assert!(close(&t.inelastic_energy, &[1.0e-5, 1.0e-3, 4.0]));
-        assert_eq!(t.inelastic_xs, vec![2.0, 3.0, 4.0]);
-        let InelasticDistribution::Continuous(d) = &t.inelastic else {
-            panic!("continuous")
-        };
-        // The first incident energy's cdf started above zero: E' = 0 with
-        // pdf 0, cdf 0 and isotropic cosines is put in front.
-        assert_eq!(d[0].energy_out.len(), 3);
-        assert_eq!(
-            (d[0].energy_out[0], d[0].pdf[0], d[0].cdf[0]),
-            (0.0, 0.0, 0.0)
-        );
-        assert_eq!(&d[0].mu[..4], &[-0.75, -0.25, 0.25, 0.75]);
-        // pdf in 1/eV, energies in eV, and the cdf as written.
-        assert!(close(
-            &[d[0].energy_out[1], d[0].pdf[1], d[0].cdf[1]],
-            &[1.0e-3, 0.1, 0.5]
-        ));
-        // The others start at zero and are left alone.
-        assert_eq!(d[1].energy_out.len(), 3);
-        // Cosines written out of order come back sorted.
-        let row = &d[1].mu[4..8];
-        assert!(row.windows(2).all(|w| w[0] <= w[1]), "{row:?}");
-        let Some(AceElastic::Incoherent {
-            energy,
-            xs,
-            mu,
-            n_mu,
-        }) = &t.elastic
-        else {
-            panic!("incoherent")
-        };
-        assert_eq!((energy.len(), xs.len(), *n_mu, mu.len()), (3, 3, 4, 12));
+        assert_eq!(t.inelastic_xs, [2.0, 3.0, 4.0]);
+        assert_eq!((t.outgoing.len(), t.cosines), (3, 4));
+        for out in &t.outgoing {
+            assert_eq!(out.mu.len(), 4 * out.energy_out.len());
+            assert!(out.mu.chunks(4).all(<[f64]>::is_sorted), "{:?}", out.mu);
+        }
     }
 
     #[test]
-    fn discrete_skewed_inelastic_and_coherent_elastic() {
-        let t = &tables()[1];
-        let InelasticDistribution::Discrete {
-            energy_out,
-            mu,
-            n_mu,
-            skewed,
-        } = &t.inelastic
-        else {
-            panic!("discrete")
-        };
-        assert!(*skewed);
-        assert_eq!(*n_mu, 3);
-        assert!(close(&energy_out[0], &[2.0e-3, 4.0e-3, 6.0e-3]));
-        assert_eq!(mu[0].len(), 9);
-        let Some(AceElastic::Coherent {
-            bragg_edges,
-            factors,
-        }) = &t.elastic
-        else {
-            panic!("coherent")
-        };
-        assert!(close(bragg_edges, &[1.0e-3, 5.0e-3, 2.0e-2]));
-        // P is in MeV-barns on the tape and eV-barns here.
-        assert!(close(factors, &[1.0, 2.0, 3.0]));
+    fn a_distribution_starts_at_zero() {
+        let t = ThermalAce::from_ace(&tables()[0]).unwrap();
+        // The first starts at a cumulative probability of 0.5, at 1 meV.
+        let out = &t.outgoing[0];
+        assert_eq!((out.energy_out[0], out.pdf[0], out.cdf[0]), (0.0, 0.0, 0.0));
+        assert_eq!(out.mu[..4], [-0.75, -0.25, 0.25, 0.75]);
+        let second = [out.energy_out[1], out.pdf[1], out.cdf[1]];
+        assert!(close(&second, &[1.0e-3, 0.1, 0.5]));
+        // The next starts at zero as it is.
+        assert_eq!(t.outgoing[1].cdf[0], 0.0);
+        assert!(t.outgoing[1].cdf[1] > 0.0);
     }
 
     #[test]
-    fn mixed_elastic_reads_its_incoherent_part_after_the_coherent() {
-        let t = &tables()[2];
-        let Some(AceElastic::Mixed {
-            bragg_edges,
-            xs,
-            n_mu,
-            ..
-        }) = &t.elastic
-        else {
-            panic!("mixed")
-        };
-        assert_eq!(bragg_edges.len(), 3);
-        assert_eq!(xs, &vec![4.0, 3.0, 2.0]);
-        assert_eq!(*n_mu, 4);
+    fn reads_either_kind_of_elastic_scattering() {
+        let tables = tables();
+        let t = ThermalAce::from_ace(&tables[0]).unwrap();
+        assert!(t.coherent.is_none());
+        assert_eq!(t.incoherent.unwrap().0.len(), 3);
+
+        let mut both = tables[2].clone();
+        let t = ThermalAce::from_ace(&both).unwrap();
+        let (edges, factors) = t.coherent.clone().unwrap();
+        assert!(close(&edges, &[1.0e-3, 5.0e-3, 2.0e-2]));
+        // In MeV barn in the table.
+        assert!(close(&factors, &[1.0, 2.0, 3.0]));
+        assert_eq!(t.incoherent.unwrap().1, [4.0, 3.0, 2.0]);
+
+        // The first block alone.
+        both.nxs[5] = 4;
+        let alone = ThermalAce::from_ace(&both).unwrap();
+        assert_eq!((alone.coherent, alone.incoherent), (t.coherent, None));
+        both.nxs[5] = 0;
+        let none = ThermalAce::from_ace(&both).unwrap();
+        assert_eq!((none.coherent, none.incoherent), (None, None));
+        both.nxs[5] = 6;
+        assert!(ThermalAce::from_ace(&both).is_err());
     }
 
     #[test]
-    fn refuses_a_table_that_is_not_thermal() {
-        const LI6: &[u8] = include_bytes!("../fixtures/Li6.ace.xz");
-        let li6 = &crate::testdata::ace_tables(LI6)[0];
-        assert!(ThermalAce::from_ace(li6).is_err());
+    fn refuses_what_it_does_not_read() {
+        let discrete = ThermalAce::from_ace(&tables()[1]).unwrap_err().to_string();
+        assert!(discrete.contains("equally probable"), "{discrete}");
+        let li6 = crate::testdata::ace_tables(crate::testdata::LI6_ACE).remove(0);
+        assert!(ThermalAce::from_ace(&li6).is_err());
+        // A table that ends early.
+        let mut short = tables().remove(0);
+        short.xss.truncate(20);
+        assert!(ThermalAce::from_ace(&short).is_err());
     }
 }
