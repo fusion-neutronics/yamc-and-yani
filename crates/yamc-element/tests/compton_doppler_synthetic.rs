@@ -80,7 +80,6 @@ fn synthetic_element() -> PhotonInteraction {
         compton_relax_map: Vec::new(),
         has_atomic_relaxation: false,
         dcs: Vec::new(),
-        stopping_power_radiative: Vec::new(),
         ionization_energy: Vec::new(),
         n_electrons: Vec::new(),
         mean_excitation_energy: 0.0,

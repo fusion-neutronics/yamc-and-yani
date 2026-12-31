@@ -24,11 +24,6 @@ pub mod transport;
 #[cfg(not(target_os = "macos"))]
 pub mod from_bank;
 
-/// Shared thick-target-bremsstrahlung per-photon energy sampler (used by
-/// the transport kernel's TTB loops; tested against the CPU reference).
-#[cfg(not(target_os = "macos"))]
-pub mod ttb_energy;
-
 /// On-device coupled neutron->photon production sampling: the per-(reaction,
 /// product) selection walk and the photon-count (yield floor + Bernoulli)
 /// draw, with CPU twins and bit-for-bit GPU parity tests.

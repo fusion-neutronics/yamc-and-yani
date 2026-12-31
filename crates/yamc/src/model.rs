@@ -85,10 +85,9 @@ pub use yamc_physics::photon_diag;
 
 /// Mutex serialising photon / TTB global-state setup.
 ///
-/// The global TTB energy grids go through a LINEAR → LOG conversion during
-/// `model.simulate_transport()`. When cargo test runs multiple model tests in parallel they
-/// would race on that shared state.  Holding this lock for the entire
-/// material-prep + grid-conversion section prevents the race.
+/// The TTB energy grids are shared by the whole process. When cargo test runs
+/// multiple model tests in parallel they would race on them. Holding this lock for
+/// the entire material-prep section prevents the race.
 static PHOTON_INIT_LOCK: std::sync::LazyLock<Mutex<()>> =
     std::sync::LazyLock::new(|| Mutex::new(()));
 
@@ -1287,11 +1286,8 @@ impl Model {
         Ok(())
     }
 
-    /// Populate the global LINEAR-space TTB energy grids from element 0's raw
-    /// data, if a cached element exposes them. The grids are set once and
-    /// never mutated in place: `init_bremsstrahlung` reads the linear grid and
-    /// the separate log grid is built afterwards, so a concurrent photon
-    /// simulation's transport can't read a grid that's mid-reset here.
+    /// Populate the global TTB energy grids from element 0's raw data, if a
+    /// cached element exposes them. They are set once and never changed.
     ///
     /// Callers guard this with their own "TTB enabled" / "photon transport"
     /// condition; this helper performs the population unconditionally.
@@ -1382,11 +1378,7 @@ impl Model {
         let neutrons = self.has_neutrons();
 
         // Ensure the global TTB grids are populated from element 0's raw
-        // (LINEAR-space) data if some earlier load hasn't already set
-        // them. The grids are set once and never mutated in place;
-        // `init_bremsstrahlung` reads the linear grid and the separate
-        // log grid is built below, so concurrent simulations don't race
-        // on a grid being re-cleared / re-converted under them.
+        // data if some earlier load hasn't already set them.
         if ttb_enabled {
             Self::ensure_global_ttb_grids();
         }
@@ -1400,10 +1392,6 @@ impl Model {
             }
             Self::prepare_material_photon_data(&mut material, i, ttb_enabled, true)?;
             *material_arc = Arc::new(material);
-        }
-
-        if ttb_enabled {
-            yamc_element::photon::ensure_ttb_e_grid_log();
         }
 
         Ok(())
@@ -1544,9 +1532,9 @@ impl Model {
 
     /// Load and prepare per-material transport data before the transport
     /// loop: validate photon-data presence, acquire the photon-init lock,
-    /// set up the LINEAR-space TTB grids, compute macroscopic / per-nuclide
-    /// / photon / bremsstrahlung XS per material, build the LOG-space TTB
-    /// grid, release the lock, and return the data-load wall time.
+    /// set up the TTB grids, compute macroscopic / per-nuclide / photon /
+    /// bremsstrahlung XS per material, release the lock, and return the
+    /// data-load wall time.
     fn prepare_transport_data(
         &mut self,
         mt_filter: &[i32],
@@ -1575,8 +1563,7 @@ impl Model {
         // the global mutex and contaminate subsequent simulations in the same
         // process. See `init_photon_data` for the per-element check.
         // Acquire the photon-init lock when photon transport is enabled.
-        // The global TTB grids go through a LINEAR → LOG conversion and
-        // concurrent tests would race on that shared state without this.
+        // Concurrent tests would race on the shared TTB grids without this.
         let _photon_guard = if self.transport_secondary_photons {
             Some(
                 PHOTON_INIT_LOCK
@@ -1587,11 +1574,8 @@ impl Model {
             None
         };
 
-        // Ensure global TTB grids are populated (LINEAR space) from any
-        // cached element's raw data. Set once and never mutated in place:
-        // init_bremsstrahlung reads the linear grid and the separate log
-        // grid is built after the material loop, so a concurrent photon
-        // simulation's transport can't read a grid that's mid-reset here.
+        // Ensure global TTB grids are populated from any cached element's
+        // raw data.
         if self.transport_secondary_photons {
             Self::ensure_global_ttb_grids();
         }
@@ -1642,13 +1626,6 @@ impl Model {
                 Self::prepare_material_photon_data(&mut material, i, ttb, !neutrons)?;
             }
             *material_arc = Arc::new(material);
-        }
-
-        // After all materials are initialized, build the log-space TTB
-        // energy grid for transport-time interpolation (idempotent;
-        // leaves the linear grid intact).
-        if self.transport_secondary_photons {
-            yamc_element::photon::ensure_ttb_e_grid_log();
         }
 
         // Release the photon-init lock (guard dropped here)

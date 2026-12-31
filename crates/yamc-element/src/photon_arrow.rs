@@ -173,13 +173,12 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
     // 4. Read bremsstrahlung.arrow
     let (
         dcs,
-        stopping_power_radiative,
         ionization_energy,
         n_electrons,
         mean_excitation_energy,
         ttb_electron_energy,
         ttb_photon_energy,
-    ) = read_bremsstrahlung(dir, z)?;
+    ) = read_bremsstrahlung(dir)?;
 
     // One line per element, with the "nuclear_data" verbosity, as the neutron
     // files are logged.
@@ -223,7 +222,6 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         compton_relax_map,
         has_atomic_relaxation,
         dcs,
-        stopping_power_radiative,
         ionization_energy,
         n_electrons,
         mean_excitation_energy,
@@ -478,23 +476,10 @@ fn read_compton(
 #[allow(clippy::type_complexity)]
 fn read_bremsstrahlung(
     dir: &Path,
-    z: u32,
-) -> Result<
-    (
-        Vec<Vec<f64>>,
-        Vec<f64>,
-        Vec<f64>,
-        Vec<f64>,
-        f64,
-        Vec<f64>,
-        Vec<f64>,
-    ),
-    Box<dyn Error>,
-> {
+) -> Result<(Vec<Vec<f64>>, Vec<f64>, Vec<f64>, f64, Vec<f64>, Vec<f64>), Box<dyn Error>> {
     let path = dir.join("bremsstrahlung.arrow");
     if !path.exists() {
         return Ok((
-            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -537,28 +522,8 @@ fn read_bremsstrahlung(
         dcs.push(dcs_data[start..end].to_vec());
     }
 
-    // Compute radiative stopping power from DCS
-    // S_rad(E) = Z^2 / beta^2 * E * integral(DCS(E,k) dk)
-    let mass_electron_ev = 0.51099895000e6; // eV
-    let mut stopping_power_radiative = Vec::with_capacity(n_e);
-    for i in 0..n_e {
-        let e = electron_energy[i];
-
-        // Trapezoidal integration of DCS over reduced photon energy k
-        let mut c = 0.0;
-        for j in 1..n_k {
-            c += 0.5 * (dcs[i][j] + dcs[i][j - 1]) * (photon_energy[j] - photon_energy[j - 1]);
-        }
-
-        let beta_sq =
-            e * (e + 2.0 * mass_electron_ev) / ((e + mass_electron_ev) * (e + mass_electron_ev));
-        let s_rad = (z as f64) * (z as f64) / beta_sq * e * c;
-        stopping_power_radiative.push(s_rad);
-    }
-
     Ok((
         dcs,
-        stopping_power_radiative,
         ionization_energy,
         n_electrons,
         mean_excitation_energy,

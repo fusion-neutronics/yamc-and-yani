@@ -83,14 +83,12 @@ kernel_tables! {
 kernel_tables! {
     /// Thick-target bremsstrahlung, per material ([`GpuBremsstrahlung`]).
     pub struct ThickTarget(ttb: &GpuBremsstrahlung) {
-        e_grid_log: [f64] = ttb.e_grid_log,
-        electron_pdf: [f64] = ttb.electron_pdf,
-        electron_cdf: [f64] = ttb.electron_cdf,
-        electron_yield: [f64] = ttb.electron_yield,
-        has_data: [u32] = ttb.has_data,
-        positron_pdf: [f64] = ttb.positron_pdf,
-        positron_cdf: [f64] = ttb.positron_cdf,
-        positron_yield: [f64] = ttb.positron_yield,
+        energy: [f64] = ttb.energy,
+        share: [f64] = ttb.share,
+        spectrum: [f64] = ttb.spectrum,
+        peak: [f64] = ttb.peak,
+        rate: [f64] = ttb.rate,
+        emitted: [f64] = ttb.emitted,
     }
 }
 

@@ -14,9 +14,7 @@ use yamc_gpu::photon::transport_inputs::{PhotonSource, PhotonTransportInputs};
 use yamc_gpu::photon::xs::atomic_relaxation_xs::{
     extract_atomic_relaxation_for_gpu, GpuAtomicRelaxation,
 };
-use yamc_gpu::photon::xs::bremsstrahlung_xs::{
-    extract_bremsstrahlung_for_gpu, GpuBremsstrahlung, MaterialTtb,
-};
+use yamc_gpu::photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
 use yamc_gpu::photon::xs::compton_doppler_xs::{
     extract_compton_doppler_for_gpu, GpuComptonDoppler,
 };
@@ -205,45 +203,16 @@ fn build_doppler(materials: &[Arc<Material>], n_void: usize, n_slab: usize) -> G
     extract_compton_doppler_for_gpu(&per_mat, &pz_grid)
 }
 
-/// Pack the per-material bremsstrahlung tables (`material.ttb`) into
-/// the flat-buffer `GpuBremsstrahlung` shape the photon kernel reads.
-///
-/// Empty pack returned when `model.electron_treatment` is `Local`,
-/// or no material has been through `init_bremsstrahlung` yet (the GPU
-/// dispatch normally does this via
-/// `Model::ensure_photon_data_for_gpu` before reaching this point).
+/// The bremsstrahlung tables of every material (`Model::ensure_photon_data_for_gpu`
+/// has made them), or none with `electron_treatment="local"`. The void slots at the
+/// end have none either.
 fn build_ttb(model: &Model, materials: &[Arc<Material>], n_void: usize) -> GpuBremsstrahlung {
     if !model.electron_treatment.ttb() {
-        return GpuBremsstrahlung::empty_for_materials(materials.len() + n_void);
+        return GpuBremsstrahlung::none();
     }
-
-    // Global TTB log-energy grid (populated by `Model::ensure_photon_data_for_gpu`
-    // → `ensure_ttb_e_grid_log`). Empty when no material has
-    // initialised photon data yet; in that case fall back to a
-    // degenerate empty pack.
-    let e_grid_log = yamc_element::photon::ttb_e_grid_log();
-    if e_grid_log.is_empty() {
-        return GpuBremsstrahlung::empty_for_materials(materials.len() + n_void);
-    }
-
-    let mut mat_views: Vec<Option<MaterialTtb<'_>>> = materials
-        .iter()
-        .map(|m| {
-            m.ttb.as_ref().map(|t| MaterialTtb {
-                electron_pdf: t.electron.pdf.as_slice(),
-                electron_cdf: t.electron.cdf.as_slice(),
-                electron_yield: t.electron.yield_.as_slice(),
-                positron_pdf: t.positron.pdf.as_slice(),
-                positron_cdf: t.positron.cdf.as_slice(),
-                positron_yield: t.positron.yield_.as_slice(),
-            })
-        })
-        .collect();
-    // Void slots have no TTB tables: `None` -> zero / `has_data = 0` row.
-    for _ in 0..n_void {
-        mat_views.push(None);
-    }
-    extract_bremsstrahlung_for_gpu(&mat_views, &e_grid_log)
+    let mut tables: Vec<_> = materials.iter().map(|m| m.ttb.as_ref()).collect();
+    tables.resize(materials.len() + n_void, None);
+    GpuBremsstrahlung::new(&tables)
 }
 
 fn build_photon_xs(materials: &[Arc<Material>], n_void: usize) -> GpuPhotonXs {
