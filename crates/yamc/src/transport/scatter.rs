@@ -103,20 +103,17 @@ pub(super) fn scatter_elastic(
         pcg,
     );
 
-    // (2) Free-gas elastic kinematics (epithermal / thermal regime). Returns
-    // `did_run = false` for the cold-target high-energy regime, handled below.
-    let (new_dx, new_dy, new_dz, new_e, did_run) =
-        yamc_physics::gpu::flat::free_gas_elastic::sample_free_gas_elastic(
-            e_in,
-            dx,
-            dy,
-            dz,
-            awr,
-            temperature_k,
-            free_gas_threshold,
-            mu_cm,
-            pcg,
-        );
+    // (2) Free-gas elastic kinematics (epithermal / thermal regime). `None` in the
+    // cold-target high-energy regime, handled below.
+    let off_moving = yamc_physics::gpu::flat::free_gas_elastic::sample_free_gas_elastic(
+        e_in,
+        [dx, dy, dz],
+        awr,
+        temperature_k,
+        free_gas_threshold,
+        mu_cm,
+        pcg,
+    );
 
     // (3) Lab azimuth, drawn UNCONDITIONALLY here. The GPU
     // kernel and its CPU twin make this draw in the common tail after the
@@ -127,11 +124,11 @@ pub(super) fn scatter_elastic(
     // history from the GPU stream.
     let phi = std::f64::consts::TAU * next_xi(pcg);
 
-    let (e_out, out_dir) = if did_run {
-        // Free-gas wrote the direction with its vector CM transform, which is
+    let (e_out, out_dir) = if let Some(out) = off_moving {
+        // Free-gas gave the direction with its vector CM transform, which is
         // not reducible to a (mu_lab, phi) rotation about the incident
         // direction: the draw above is consumed, the rotation is skipped.
-        (new_e, [new_dx, new_dy, new_dz])
+        out
     } else {
         // Cold-target asymptotic two-body kinematics (= the full CM transform
         // with the target at rest); the lab azimuth is uniform.
@@ -144,7 +141,7 @@ pub(super) fn scatter_elastic(
     };
 
     if is_debug_elastic() {
-        log_elastic_scatter(e_in, mu_cm, e_out, did_run);
+        log_elastic_scatter(e_in, mu_cm, e_out, off_moving.is_some());
     }
 
     if e_out > 1e-20 {

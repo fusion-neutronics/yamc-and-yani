@@ -62,21 +62,18 @@ pub(super) fn scatter_elastically(
         &angle.mu_offset[rows],
         &mut walk.state,
     );
-    let [u, v, w] = walk.direction;
     let a = struck.mass;
-    let (new_u, new_v, new_w, energy, moving) = sample_free_gas_elastic(
+    let off_moving = sample_free_gas_elastic(
         walk.energy,
-        u,
-        v,
-        w,
+        walk.direction,
         a,
         inputs.temperature_k_per_material[material],
         inputs.free_gas_threshold,
         mu_cm,
         &mut walk.state,
     );
-    if moving {
-        walk.direction = [new_u, new_v, new_w];
+    if let Some((energy, direction)) = off_moving {
+        walk.direction = direction;
         walk.energy = energy;
         return None;
     }
