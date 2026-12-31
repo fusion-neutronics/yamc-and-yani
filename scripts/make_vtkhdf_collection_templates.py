@@ -2,7 +2,7 @@
 
 A VTK-HDF ``PartitionedDataSetCollection`` needs an ``Assembly`` group of soft
 links to its blocks, and the pure-Rust ``hdf5-pure`` crate cannot yet create a
-soft link (https://github.com/CramBL/hdf5-pure/issues/1541). It can copy a
+soft link (https://github.com/hdf5-pure/hdf5-pure/issues/1541). It can copy a
 group that holds them from another file, so ``crates/yamc-vtkhdf`` embeds one
 tiny skeleton per block order and copies its ``/VTKHDF/Assembly`` into each
 collection it writes (see ``write_blocks`` in
