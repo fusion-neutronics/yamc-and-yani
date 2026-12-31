@@ -907,51 +907,27 @@ impl PhotonInteraction {
         }
     }
 
-    /// Rayleigh (coherent) scattering -- sample scattering cosine mu.
+    /// The cosine of a Rayleigh (coherent) scatter of a photon with `alpha` =
+    /// E / m_e c^2, which keeps its energy.
     ///
-    /// Rejection sampling with the integrated coherent form factor F²(x, Z).
-    /// The momentum transfer parameter x = (E / hc) * sqrt((1 - mu) / 2).
-    /// No energy change (elastic).
-    ///
-    /// # Arguments
-    /// * `alpha` - Ratio of photon energy to electron rest mass: E / m_e c^2
-    /// * `rng` - Random number generator
-    ///
-    /// # Returns
-    /// Cosine of the scattering angle, mu in [-1, 1].
+    /// Its density in the squared momentum transfer `t = x^2`, with
+    /// `x = E / (h c) sqrt((1 - mu) / 2)`, is the squared form factor times
+    /// `1 + mu^2`. The table holds the integral of the first, so an even part of it
+    /// up to the largest `t` gives a `t`, which is kept with `(1 + mu^2) / 2`.
     pub fn rayleigh_scatter<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> f64 {
-        let Tabulated1D::Tabulated1D { x, y, .. } = &self.coherent_int_form_factor;
-
+        let Tabulated1D::Tabulated1D { x: t, y: f, .. } = &self.coherent_int_form_factor;
+        let t_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
+        let f_max = self.coherent_int_form_factor.evaluate(t_max);
         loop {
-            // Maximum value of x^2
-            let x2_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
-
-            // F(x^2_max, Z) -- evaluate the integrated form factor at x^2_max
-            let f_max = self.coherent_int_form_factor.evaluate(x2_max);
-
-            // Sample cumulative distribution
-            let f_sample = rng.random::<f64>() * f_max;
-
-            // Determine x^2 corresponding to F by inverse CDF lookup on y->x
-            // y values are the CDF (integrated form factor), x values are x^2
-            let i = match y.partition_point(|&val| val < f_sample) {
-                0 => 0,
-                i => (i - 1).min(y.len() - 2),
-            };
-
-            let denom = y[i + 1] - y[i];
-            let r = if denom.abs() > 1e-30 {
-                (f_sample - y[i]) / denom
-            } else {
-                0.0
-            };
-            let x2 = x[i] + r * (x[i + 1] - x[i]);
-
-            // Calculate mu from x^2
-            let mu = 1.0 - 2.0 * x2 / x2_max;
-
-            // Rejection: accept with probability 0.5 * (1 + mu^2)
-            if rng.random::<f64>() < 0.5 * (1.0 + mu * mu) {
+            let drawn = rng.random::<f64>() * f_max;
+            let high = f.partition_point(|&f| f <= drawn).clamp(1, f.len() - 1);
+            let low = high - 1;
+            let mut drawn_t = t[low];
+            if f[high] > f[low] {
+                drawn_t += (drawn - f[low]) / (f[high] - f[low]) * (t[high] - t[low]);
+            }
+            let mu = (1.0 - 2.0 * drawn_t / t_max).max(-1.0);
+            if 2.0 * rng.random::<f64>() < 1.0 + mu * mu {
                 return mu;
             }
         }
@@ -1067,27 +1043,19 @@ impl PhotonInteraction {
         rng: &mut R,
     ) -> (f64, f64, u32) {
         let free = KleinNishina::new(alpha);
-        let mut form_factor_xmax = 0.0_f64;
+        // The most momentum a scatter can transfer, and the form factor there: zero
+        // for an element without a table, whose electrons scatter as free ones.
+        let x_max = MASS_ELECTRON_EV / PLANCK_C * alpha;
+        let s_max = self.incoherent_form_factor.evaluate(x_max);
         let mut trials = 0u32;
-
         loop {
             trials = trials.saturating_add(1);
-            // Sample Klein-Nishina for trial energy and angle
             let (alpha_out, mu) = free.sample(rng);
-
-            // Momentum transfer parameter (Hubbell definition)
-            let x = MASS_ELECTRON_EV / PLANCK_C * alpha * (0.5 * (1.0 - mu)).sqrt();
-
-            // Calculate S(x, Z) and S(x_max, Z)
-            let form_factor_x = self.incoherent_form_factor.evaluate(x);
-            if form_factor_xmax == 0.0 {
-                form_factor_xmax = self
-                    .incoherent_form_factor
-                    .evaluate(MASS_ELECTRON_EV / PLANCK_C * alpha);
+            if s_max <= 0.0 {
+                return (alpha_out, mu, trials);
             }
-
-            // Rejection on form factor
-            if form_factor_xmax > 0.0 && rng.random::<f64>() < form_factor_x / form_factor_xmax {
+            let x = x_max * (0.5 * (1.0 - mu)).sqrt();
+            if rng.random::<f64>() * s_max < self.incoherent_form_factor.evaluate(x) {
                 return (alpha_out, mu, trials);
             }
         }
@@ -1098,13 +1066,13 @@ impl PhotonInteraction {
     /// kept: the cosine's density times the loop's acceptance probability.
     pub fn compton_trial_density(&self, alpha: f64, mu: f64) -> f64 {
         let x_max = MASS_ELECTRON_EV / PLANCK_C * alpha;
-        let form_factor_xmax = self.incoherent_form_factor.evaluate(x_max);
-        if form_factor_xmax <= 0.0 {
-            return 0.0;
+        let s_max = self.incoherent_form_factor.evaluate(x_max);
+        let free = klein_nishina_density(alpha, mu);
+        if s_max <= 0.0 {
+            return free;
         }
         let x = x_max * (0.5 * (1.0 - mu)).sqrt();
-        klein_nishina_density(alpha, mu) * self.incoherent_form_factor.evaluate(x)
-            / form_factor_xmax
+        free * self.incoherent_form_factor.evaluate(x) / s_max
     }
 
     /// Compton Doppler broadening: sample the outgoing photon energy from the
@@ -2641,49 +2609,50 @@ mod tests {
         }
     }
 
+    /// Samples against the exact cumulative distribution, by the largest distance
+    /// between the two.
     #[test]
-    fn test_rayleigh_scatter_fe() {
-        use rand::rngs::StdRng;
+    fn rayleigh_samples_follow_the_form_factor() {
         use rand::SeedableRng;
-        let mut rng = StdRng::seed_from_u64(42);
-
-        let fe = get_or_load_element("Fe", &yamc_test_path("Fe.arrow")).unwrap();
-
-        // At 100 keV: alpha = 100000 / 511000 ≈ 0.196
-        let alpha = 100_000.0 / MASS_ELECTRON_EV;
-        let n = 2000;
-        let mut sum_mu = 0.0;
-        for _ in 0..n {
-            let mu = fe.rayleigh_scatter(alpha, &mut rng);
-            assert!(
-                (-1.0..=1.0).contains(&mu),
-                "Rayleigh mu ({mu}) must be in [-1, 1]"
-            );
-            sum_mu += mu;
-        }
-        // Rayleigh is forward-peaked (especially at higher energies)
-        let mean_mu = sum_mu / n as f64;
-        assert!(
-            mean_mu > 0.0,
-            "Rayleigh at 100 keV should be forward-peaked, mean mu = {mean_mu}"
-        );
-
-        // At very low energy (1 keV), scattering approaches isotropic
-        let alpha_low = 1_000.0 / MASS_ELECTRON_EV;
-        let mut count_backward = 0;
-        for _ in 0..n {
-            let mu = fe.rayleigh_scatter(alpha_low, &mut rng);
-            assert!((-1.0..=1.0).contains(&mu));
-            if mu < 0.0 {
-                count_backward += 1;
+        const N: usize = 200_000;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        for name in ["Li", "Fe"] {
+            let element =
+                get_or_load_element(name, &yamc_test_path(&format!("{name}.arrow"))).unwrap();
+            let Tabulated1D::Tabulated1D { x: t, y: f, .. } = &element.coherent_int_form_factor;
+            for energy in [1.0e3, 2.0e4, 1.0e5, 1.0e6, 1.4e7] {
+                let alpha = energy / MASS_ELECTRON_EV;
+                let t_max = (MASS_ELECTRON_EV / PLANCK_C * alpha).powi(2);
+                let mut drawn: Vec<f64> = (0..N)
+                    .map(|_| 0.5 * (1.0 - element.rayleigh_scatter(alpha, &mut rng)) * t_max)
+                    .collect();
+                drawn.sort_by(f64::total_cmp);
+                // The integral of (1 + mu^2) / 2 over the form factor, bin by bin: the
+                // form factor is even in a bin, so its weight there is a cubic.
+                let weight = |t: f64| t - t * t / t_max + 2.0 / 3.0 * t * t * t / (t_max * t_max);
+                let mut before = vec![0.0; t.len()];
+                for k in 1..t.len() {
+                    let slope = (f[k] - f[k - 1]) / (t[k] - t[k - 1]);
+                    before[k] = before[k - 1] + slope * (weight(t[k]) - weight(t[k - 1]));
+                }
+                let integral = |x: f64| {
+                    let k = t.partition_point(|&t| t <= x).clamp(1, t.len() - 1);
+                    let slope = (f[k] - f[k - 1]) / (t[k] - t[k - 1]);
+                    before[k - 1] + slope * (weight(x) - weight(t[k - 1]))
+                };
+                let whole = integral(t_max);
+                let distance = drawn
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &t)| (integral(t) / whole - (i as f64 + 0.5) / N as f64).abs());
+                let distance = distance.fold(0.0, f64::max);
+                // The chance of more than this is 1e-6.
+                assert!(
+                    distance < 2.7 / (N as f64).sqrt(),
+                    "{name} at {energy} eV: {distance}"
+                );
             }
         }
-        // At low energy, significant backward scattering should occur
-        let backward_frac = count_backward as f64 / n as f64;
-        assert!(
-            backward_frac > 0.1,
-            "Rayleigh at 1 keV should have some backward scattering, got {backward_frac}"
-        );
     }
 
     #[test]

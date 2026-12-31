@@ -6,7 +6,7 @@ use cubecl::prelude::*;
 use super::cross_sections::{GridPoint, StepXs};
 use super::tables::*;
 use super::{
-    DOP_MAX_RELAX, DOP_MAX_SHELLS, IFF_MAX_POINTS, MASS_ELECTRON_EV, PHOTON_CASCADE_STACK_CAP,
+    DOP_MAX_RELAX, DOP_MAX_SHELLS, MASS_ELECTRON_EV, PHOTON_CASCADE_STACK_CAP,
     PHOTON_PARAM_AR_SHELL_STRIDE, PHOTON_PARAM_AR_TRANS_STRIDE, PHOTON_PARAM_CUTOFF, PLANCK_C_EVA,
 };
 use crate::common::launch::Paused;
@@ -17,11 +17,11 @@ use crate::common::walk::{turn, Walk};
 use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
 use crate::photon::sampling::compton_doppler::{compton_doppler_sample, recoil_electron};
 use crate::photon::sampling::compton_scatter::{klein_nishina, klein_nishina_try};
-use crate::photon::sampling::incoherent_sf::incoherent_s_at;
+use crate::photon::sampling::element_table::{value_at, PointTables};
 use crate::photon::sampling::pe_subshell::sample_pe_subshell;
 use crate::photon::sampling::photon_element_select::select_photon_element;
 use crate::photon::sampling::photon_select::select_photon_reaction;
-use crate::photon::sampling::rayleigh_scatter::rayleigh_propose;
+use crate::photon::sampling::rayleigh_scatter::{rayleigh_reach, rayleigh_try};
 use crate::photon::sampling::sauter_direction::sample_sauter_direction;
 use crate::photon::ttb_energy::ttb_photon_energy;
 
@@ -142,8 +142,8 @@ pub(super) fn collide(
     at: &GridPoint,
     xs: &StepXs,
     materials: &PhotonMaterials,
-    rayleigh: &Rayleigh,
-    iff: &IncoherentFormFactors,
+    coherent: &PointTables,
+    incoherent: &PointTables,
     dop: &DopplerProfiles,
     ar: &AtomicRelaxation,
     ttb: &ThickTarget,
@@ -198,12 +198,12 @@ pub(super) fn collide(
         pair_production(&photon, pair, ttb, stack);
         walk.alive.store(0u32);
     } else if interaction == 1u32 {
-        let out = compton(&photon, iff, dop, ar, ttb, run_params, stack);
+        let out = compton(&photon, incoherent, dop, ar, ttb, run_params, stack);
         walk.energy.store(out.energy);
         turn(walk, out.dx, out.dy, out.dz);
         walk.alive.store(out.alive);
     } else {
-        let out = rayleigh_scattering(&photon, rayleigh);
+        let out = rayleigh_scattering(&photon, coherent);
         turn(walk, out.dx, out.dy, out.dz);
     }
     walk.rng.store(photon.rng.read());
@@ -795,7 +795,7 @@ fn pair_production(
 #[allow(clippy::too_many_arguments, clippy::manual_clamp)]
 fn compton(
     photon: &Incoming,
-    iff: &IncoherentFormFactors,
+    incoherent: &PointTables,
     dop: &DopplerProfiles,
     ar: &AtomicRelaxation,
     ttb: &ThickTarget,
@@ -803,14 +803,13 @@ fn compton(
     stack: &mut Secondaries,
 ) -> Scattered {
     let alpha = photon.energy / MASS_ELECTRON_EV;
-    // The form factor there and at the most momentum a scatter can transfer.
-    let n_points = iff.n_points[photon.element as usize];
-    let points = photon.element * IFF_MAX_POINTS;
-    let has_iff = iff.has_data[photon.element as usize] == 1u32 && n_points >= 2u32;
+    // The most momentum a scatter can transfer, and the form factor there: zero
+    // for an element without a table, whose electrons scatter as free ones.
+    let element = photon.element;
+    let x_max = photon.energy / PLANCK_C_EVA;
     let mut s_max = 0.0_f64;
-    if has_iff {
-        let x_max = MASS_ELECTRON_EV / PLANCK_C_EVA * alpha;
-        s_max = incoherent_s_at(x_max, points, n_points, &iff.x, &iff.s);
+    if incoherent.first[(element + 1u32) as usize] > incoherent.first[element as usize] {
+        s_max = value_at(incoherent, element, x_max);
     }
 
     let free = klein_nishina(alpha);
@@ -826,11 +825,9 @@ fn compton(
             alpha_out = proposal.alpha_out;
             mu = proposal.mu;
             accepted = true;
-            if has_iff && s_max > 0.0 {
-                let x =
-                    MASS_ELECTRON_EV / PLANCK_C_EVA * alpha * (0.5 * (1.0 - mu).max(0.0)).sqrt();
-                let s = incoherent_s_at(x, points, n_points, &iff.x, &iff.s);
-                accepted = draw(&photon.rng) < s / s_max;
+            if s_max > 0.0 {
+                let x = x_max * (0.5 * (1.0 - mu)).sqrt();
+                accepted = draw(&photon.rng) * s_max < value_at(incoherent, element, x);
             }
         }
     }
@@ -911,27 +908,21 @@ fn compton(
 /// Rayleigh scattering (CPU: `rayleigh_scatter`). A photon for which 32 tries
 /// find no angle goes straight on.
 #[cube]
-fn rayleigh_scattering(photon: &Incoming, rayleigh: &Rayleigh) -> Scattered {
-    let n_points = rayleigh.n_points[photon.element as usize];
-    let stride = 64u32;
+fn rayleigh_scattering(photon: &Incoming, coherent: &PointTables) -> Scattered {
+    let element = photon.element;
     let mut accepted = false;
     let mut mu = 1.0_f64;
-    let mut tries = 0u32;
-    while tries < 32u32 && !accepted && n_points >= 2u32 {
-        tries += 1u32;
-        let proposal = rayleigh_propose(
-            photon.rng.read(),
-            photon.energy,
-            photon.element * stride,
-            n_points,
-            stride,
-            &rayleigh.x2,
-            &rayleigh.cdf,
-        );
-        photon.rng.store(proposal.state);
-        if proposal.accepted == 1u32 {
-            mu = proposal.mu;
-            accepted = true;
+    if coherent.first[(element + 1u32) as usize] > coherent.first[element as usize] {
+        let reach = rayleigh_reach(coherent, element, photon.energy);
+        let mut tries = 0u32;
+        while tries < 32u32 && !accepted {
+            tries += 1u32;
+            let proposal = rayleigh_try(photon.rng.read(), coherent, &reach);
+            photon.rng.store(proposal.state);
+            if proposal.accepted == 1u32 {
+                mu = proposal.mu;
+                accepted = true;
+            }
         }
     }
     let mut dx = photon.dx;

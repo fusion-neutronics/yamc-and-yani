@@ -12,8 +12,8 @@ use crate::common::launch::{
 };
 use crate::common::tallies::{TalliesPack, TallyVarianceMode};
 use crate::neutron::variance_reduction::{VarianceReductionInputs, VR_WW_ON};
+use crate::photon::sampling::element_table::PointTables;
 use crate::photon::transport_inputs::{PhotonSource, PhotonTransportInputs};
-use crate::photon::xs::photon_xs::MAX_RAYLEIGH_FF;
 use crate::GpuContext;
 
 /// Keeps `groups = n / 128` under Vulkan's per-dimension limit (65535) up to
@@ -24,8 +24,7 @@ const WORKGROUP_SIZE: u32 = 128;
 const BINDINGS: u32 = PhotonSourceTables::BINDINGS
     + Geometry::BINDINGS
     + PhotonMaterials::BINDINGS
-    + Rayleigh::BINDINGS
-    + IncoherentFormFactors::BINDINGS
+    + 2 * PointTables::BINDINGS
     + DopplerProfiles::BINDINGS
     + AtomicRelaxation::BINDINGS
     + PairProduction::BINDINGS
@@ -59,12 +58,12 @@ pub fn run_multi_cell_photon_transport(
     let source_tables = PhotonSourceTables::upload(client, source);
     let geometry = upload_geometry(client, &inputs.geometry);
     let materials = PhotonMaterials::upload(client, inputs);
-    let rayleigh = Rayleigh::upload(client, inputs);
+    let coherent = PointTables::upload(client, &inputs.coherent_form_factors);
     let tally_tables = Tallies::upload(client, tallies);
     let parents = ParentBins::upload(client, tallies);
     let ttb = ThickTarget::upload(client, &inputs.ttb);
     let dop = DopplerProfiles::upload(client, &inputs.doppler);
-    let iff = IncoherentFormFactors::upload(client, &inputs.iff);
+    let incoherent = PointTables::upload(client, &inputs.incoherent_form_factors);
     let ar = AtomicRelaxation::upload(client, &inputs.atomic_relaxation);
     let pair = PairProduction::upload(client, &inputs.pair);
     let run_params = Buffer::of(client, &run_params(inputs, windows_at_birth));
@@ -82,12 +81,12 @@ pub fn run_multi_cell_photon_transport(
             dispatch.range.arg(),
             geometry.args(),
             materials.args(),
-            rayleigh.args(),
+            coherent.args(),
             tally_tables.args(),
             parents.args(),
             ttb.args(),
             dop.args(),
-            iff.args(),
+            incoherent.args(),
             ar.args(),
             pair.args(),
             run_params.arg(),
@@ -156,17 +155,12 @@ fn check(source: &PhotonSource, inputs: &PhotonTransportInputs) {
     same("xs_heating", inputs.xs_heating.len(), n_materials * n_grid);
 
     // The per-element tables have a row for each element of each material.
-    let n_slab = inputs.rayleigh_n_points.len();
+    let n_slab = inputs.coherent_form_factors.n_elements();
     let elements = &inputs.element_select;
     same(
-        "rayleigh_x2",
-        inputs.rayleigh_x2.len(),
-        n_slab * MAX_RAYLEIGH_FF,
-    );
-    same(
-        "rayleigh_cdf",
-        inputs.rayleigh_cdf.len(),
-        n_slab * MAX_RAYLEIGH_FF,
+        "incoherent_form_factors",
+        inputs.incoherent_form_factors.n_elements(),
+        n_slab,
     );
     same(
         "mat_elem_meta",

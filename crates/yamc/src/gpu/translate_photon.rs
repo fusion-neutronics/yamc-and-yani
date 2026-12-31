@@ -3,8 +3,8 @@
 //! Mirrors `translate.rs` for photon transport: same geometry /
 //! surface / initial-particle translation, but the XS slate is
 //! photon-specific (per-material macro photoatomic XS partitioned
-//! into coherent / incoherent / photoelectric / pair, plus a
-//! dominant-element Rayleigh form-factor table).
+//! into coherent / incoherent / photoelectric / pair, plus the
+//! per-element tables the interactions are sampled from).
 
 use std::sync::Arc;
 
@@ -20,9 +20,7 @@ use yamc_gpu::photon::xs::bremsstrahlung_xs::{
 use yamc_gpu::photon::xs::compton_doppler_xs::{
     extract_compton_doppler_for_gpu, GpuComptonDoppler,
 };
-use yamc_gpu::photon::xs::incoherent_form_factor_xs::{
-    extract_incoherent_form_factor_for_gpu, GpuIncoherentFormFactor,
-};
+use yamc_gpu::photon::xs::form_factors::{coherent_form_factors, incoherent_form_factors};
 use yamc_gpu::photon::xs::pair_production_xs::{
     extract_pair_production_for_gpu, GpuPairProduction,
 };
@@ -57,15 +55,15 @@ pub fn translate_photon_for_gpu(model: &Model) -> Result<PhotonTransportInputs, 
     // so the void row is never sampled.)
     let n_void = usize::from(has_void);
     let photon_xs = build_photon_xs(&geometry.materials, n_void);
-    // Total element-slab count: every per-element pack (rayleigh,
-    // Doppler, IFF, AR, pair) is keyed by this slab count, and the TTB-off
+    // Total element-slab count: every per-element pack (form factors,
+    // Doppler, AR, pair) is keyed by this slab count, and the TTB-off
     // empty packs must match so the kernel's `elem_slab` indexing is in bounds.
     // Void slots contribute zero elements, so this equals the sum of real
     // per-material element counts.
     let n_slab: usize = photon_xs.elem_counts.iter().map(|&c| c as usize).sum();
     let ttb = build_ttb(model, &geometry.materials, n_void);
     let doppler = build_doppler(&geometry.materials, n_void, n_slab);
-    let iff = build_iff(&geometry.materials, n_void);
+    let elements = material_element_triples(&geometry.materials, n_void);
     let atomic_relaxation =
         build_atomic_relaxation(&geometry.materials, &photon_xs.log_energy_grid, n_void);
     let pair = build_pair_production(&geometry.materials, n_void);
@@ -95,13 +93,11 @@ pub fn translate_photon_for_gpu(model: &Model) -> Result<PhotonTransportInputs, 
         xs_photoelectric: photon_xs.xs_photoelectric,
         xs_pair: photon_xs.xs_pair,
         xs_heating: photon_xs.xs_heating,
-        rayleigh_x2: photon_xs.rayleigh_x2,
-        rayleigh_cdf: photon_xs.rayleigh_cdf,
-        rayleigh_n_points: photon_xs.rayleigh_n_points,
+        coherent_form_factors: coherent_form_factors(&elements),
         element_select,
         ttb,
         doppler,
-        iff,
+        incoherent_form_factors: incoherent_form_factors(&elements),
         atomic_relaxation,
         pair,
     })
@@ -179,7 +175,7 @@ fn build_pair_production(materials: &[Arc<Material>], n_void: usize) -> GpuPairP
 }
 
 /// Pack per-material atomic-relaxation (fluorescence) tables for the kernel.
-/// Mirrors `build_doppler` / `build_iff`'s dominant-element pattern. Atomic
+/// Mirrors `build_doppler`'s dominant-element pattern. Atomic
 /// relaxation is emitted regardless of the electron treatment: LED vs TTB
 /// governs only how the electron's energy is handled (local deposition vs
 /// bremsstrahlung), not whether characteristic X-rays are produced. So the pack
@@ -194,15 +190,6 @@ fn build_atomic_relaxation(
 ) -> GpuAtomicRelaxation {
     let per_mat = material_element_triples(materials, n_void);
     extract_atomic_relaxation_for_gpu(&per_mat, log_energy_grid)
-}
-
-/// Pack per-material incoherent form-factor tables. Reads
-/// `cached_elements` + atom densities to build the
-/// `(name, element_arc, density)` triples
-/// `extract_incoherent_form_factor_for_gpu` consumes.
-fn build_iff(materials: &[Arc<Material>], n_void: usize) -> GpuIncoherentFormFactor {
-    let per_mat = material_element_triples(materials, n_void);
-    extract_incoherent_form_factor_for_gpu(&per_mat)
 }
 
 /// Pack per-material Compton Doppler tables for the kernel. Returns a degenerate

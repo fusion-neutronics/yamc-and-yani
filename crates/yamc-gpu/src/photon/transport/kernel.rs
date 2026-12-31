@@ -24,6 +24,7 @@ use crate::common::weight_windows::{
     apply_window, next_copy, no_splits, window_stop, Splits, WW_DUE_COLLISION,
 };
 use crate::neutron::variance_reduction::WW_STACK;
+use crate::photon::sampling::element_table::PointTables;
 use cubecl::prelude::*;
 
 /// `m_e · c²` in eV (CODATA 510 998.95 eV) -- used to convert photon energy
@@ -33,8 +34,8 @@ use cubecl::prelude::*;
 /// lands in the same tally bin on both backends.
 pub const MASS_ELECTRON_EV: f64 = 0.510_998_950_00e6;
 
-/// `h · c` in eV·angstrom -- used in the Rayleigh momentum-transfer
-/// parameter `x = (m_e/hc) · α · sin(θ/2)`.
+/// `h · c` in eV·angstrom -- the momentum transfer of a scatter is
+/// `x = E / (h · c) · sin(θ/2)`.
 pub const PLANCK_C_EVA: f64 = 12_398.419_843_320_026;
 
 /// `run_params` slot holding the model's `photon_cutoff_energy` in eV.
@@ -64,10 +65,6 @@ pub const PHOTON_RUN_PARAMS_LEN: usize = 4;
 /// 16 covers this comfortably without the 60-byte-per-slot stack
 /// blowing register pressure at workgroup size 128.
 pub const PHOTON_CASCADE_STACK_CAP: u32 = 16;
-
-/// Per-material stride for the incoherent-form-factor `(x, S)`
-/// table. Must match `yamc_gpu::incoherent_form_factor_xs::MAX_INCOHERENT_FF`.
-pub const IFF_MAX_POINTS: u32 = 64;
 
 /// Inverse fine-structure constant. Used by the Compton Doppler
 /// sampler (same convention as CPU `yamc-element::photon`).
@@ -112,12 +109,12 @@ pub(super) fn multi_cell_photon_transport_kernel(
     launch_range: &mut [u32],
     geometry: Geometry,
     materials: PhotonMaterials,
-    rayleigh: Rayleigh,
+    coherent: PointTables,
     tallies: Tallies,
     parents: ParentBins,
     ttb: ThickTarget,
     dop: DopplerProfiles,
-    iff: IncoherentFormFactors,
+    incoherent: PointTables,
     ar: AtomicRelaxation,
     pair: PairProduction,
     // Per-run scalars the kernel needs at runtime, packed into one binding so
@@ -335,8 +332,8 @@ pub(super) fn multi_cell_photon_transport_kernel(
                         &at,
                         &xs,
                         &materials,
-                        &rayleigh,
-                        &iff,
+                        &coherent,
+                        &incoherent,
                         &dop,
                         &ar,
                         &ttb,

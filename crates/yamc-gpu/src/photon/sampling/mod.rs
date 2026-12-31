@@ -5,7 +5,7 @@
 pub mod atomic_relaxation;
 pub mod compton_doppler;
 pub mod compton_scatter;
-pub mod incoherent_sf;
+pub mod element_table;
 pub mod pe_subshell;
 pub mod photon_element_select;
 pub mod photon_select;

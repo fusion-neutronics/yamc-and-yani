@@ -9,7 +9,6 @@ use crate::photon::transport_inputs::{PhotonSource, PhotonTransportInputs};
 use crate::photon::xs::atomic_relaxation_xs::GpuAtomicRelaxation;
 use crate::photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
 use crate::photon::xs::compton_doppler_xs::GpuComptonDoppler;
-use crate::photon::xs::incoherent_form_factor_xs::GpuIncoherentFormFactor;
 use crate::photon::xs::pair_production_xs::GpuPairProduction;
 
 kernel_tables! {
@@ -36,25 +35,6 @@ kernel_tables! {
         heating: [f64] = inputs.xs_heating,
         elem_total: [f64] = inputs.element_select.elem_macro_total,
         elem_meta: [u32] = inputs.element_select.mat_elem_meta,
-    }
-}
-
-kernel_tables! {
-    /// Integrated coherent form factors, per element.
-    pub struct Rayleigh(inputs: &PhotonTransportInputs) {
-        x2: [f64] = inputs.rayleigh_x2,
-        cdf: [f64] = inputs.rayleigh_cdf,
-        n_points: [u32] = inputs.rayleigh_n_points,
-    }
-}
-
-kernel_tables! {
-    /// Incoherent form factors `S(x)`, per element ([`GpuIncoherentFormFactor`]).
-    pub struct IncoherentFormFactors(iff: &GpuIncoherentFormFactor) {
-        x: [f64] = iff.x,
-        s: [f64] = iff.s,
-        n_points: [u32] = iff.n_points,
-        has_data: [u32] = iff.has_data,
     }
 }
 

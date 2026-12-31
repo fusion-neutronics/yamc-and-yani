@@ -24,14 +24,6 @@
 use std::sync::Arc;
 
 use yamc_element::photon::PhotonInteraction;
-use yamc_nuclide::reaction_product::Tabulated1D;
-
-/// Maximum incident-energy points stored on the GPU per-material
-/// Rayleigh form-factor table. Coherent form factors are typically
-/// tabulated on ~50 momentum-transfer points; 64 is generous with
-/// uniform-in-index subsampling if a particular element's table
-/// exceeds this.
-pub const MAX_RAYLEIGH_FF: usize = 64;
 
 /// Per-material photon cross-section data ready for upload to the
 /// GPU photon transport kernel.
@@ -60,25 +52,9 @@ pub struct GpuPhotonXs {
     /// the kernel interpolates it linearly just like the other
     /// components.
     pub xs_heating: Vec<f64>,
-    /// Per-ELEMENT Rayleigh coherent integrated form-factor table -- the
-    /// `x²` axis. Layout: `[n_slab × MAX_RAYLEIGH_FF]` where
-    /// `n_slab = sum_mat n_elements(mat)`, element-major within a material
-    /// and concatenated material-major (the order
-    /// `PhotonElementSelectInputs::mat_elem_meta` indexes). Each element gets
-    /// its own slab from its `coherent_int_form_factor` (Tabulated1D), so the
-    /// kernel reads the per-collision-SELECTED element's form factor,
-    /// not a single dominant element's. Zero-padded past
-    /// `rayleigh_n_points[slab]`.
-    pub rayleigh_x2: Vec<f64>,
-    /// Per-element integrated form-factor CDF values -- the `y` axis of
-    /// `coherent_int_form_factor`. Same shape as `rayleigh_x2`.
-    pub rayleigh_cdf: Vec<f64>,
-    /// Number of valid points in each element's Rayleigh table
-    /// (0 when no element-data is available), length `n_slab`.
-    pub rayleigh_n_points: Vec<u32>,
     /// Per-(element, energy) macroscopic total photon xs on the master grid,
-    /// flat `[n_slab × n_grid]`, in the SAME element-slab order as
-    /// `rayleigh_*`. This is the per-collision element-selection weight table
+    /// flat `[n_slab × n_grid]`, in the SAME element order as
+    /// [`super::form_factors::ElementTables`]. This is the per-collision element-selection weight table
     /// (`atom_density × micro.total`), consumed by
     /// `PhotonElementSelectInputs::from_materials`.
     pub elem_macro_total: Vec<f64>,
@@ -167,9 +143,6 @@ pub fn extract_photon_material_xs(
             xs_photoelectric: Vec::new(),
             xs_pair: Vec::new(),
             xs_heating: Vec::new(),
-            rayleigh_x2: Vec::new(),
-            rayleigh_cdf: Vec::new(),
-            rayleigh_n_points: Vec::new(),
             elem_macro_total: Vec::new(),
             elem_counts: Vec::new(),
         };
@@ -193,12 +166,8 @@ pub fn extract_photon_material_xs(
     let mut xs_photoelectric = vec![0.0_f64; n_mat * n_grid];
     let mut xs_pair = vec![0.0_f64; n_mat * n_grid];
     let mut xs_heating = vec![0.0_f64; n_mat * n_grid];
-    // Rayleigh form factor and the selection-weight macro-total are keyed by
-    // ELEMENT slab (one slab per element, concatenated material-major), so
-    // the kernel can read the per-collision-selected element.
-    let mut rayleigh_x2 = vec![0.0_f64; n_slab * MAX_RAYLEIGH_FF];
-    let mut rayleigh_cdf = vec![0.0_f64; n_slab * MAX_RAYLEIGH_FF];
-    let mut rayleigh_n_points = vec![0u32; n_slab];
+    // The selection weights are keyed by ELEMENT slab (one slab per element,
+    // concatenated material-major), so the kernel can read the element it picks.
     let mut elem_macro_total = vec![0.0_f64; n_slab * n_grid];
     let mut elem_counts = vec![0u32; n_mat];
     let mut slab_base: usize = 0;
@@ -254,33 +223,6 @@ pub fn extract_photon_material_xs(
             xs_heating[mat_off + i] = heat;
         }
 
-        // Rayleigh form factor: dump EACH element's integrated form factor
-        // `F(x², Z)` onto its own slab (the kernel reads the
-        // per-collision-selected element's slab, not a single dominant
-        // element's). The kernel samples `x²` by inverse-CDF on (x², F(x²)),
-        // so it needs both axes side by side.
-        for (e, (_, el, _)) in mat_elements.iter().enumerate() {
-            let slab = slab_base + e;
-            let Tabulated1D::Tabulated1D { x, y, .. } = &el.coherent_int_form_factor;
-            let n_src = x.len().min(y.len());
-            let n = n_src.min(MAX_RAYLEIGH_FF);
-            let stride = if n_src > MAX_RAYLEIGH_FF {
-                (n_src - 1) as f64 / (MAX_RAYLEIGH_FF - 1) as f64
-            } else {
-                1.0
-            };
-            let off = slab * MAX_RAYLEIGH_FF;
-            for j in 0..n {
-                let src_j = if n_src > MAX_RAYLEIGH_FF {
-                    (j as f64 * stride).round() as usize
-                } else {
-                    j
-                };
-                rayleigh_x2[off + j] = x[src_j.min(n_src - 1)];
-                rayleigh_cdf[off + j] = y[src_j.min(n_src - 1)];
-            }
-            rayleigh_n_points[slab] = n as u32;
-        }
         slab_base += mat_elements.len();
     }
 
@@ -292,9 +234,6 @@ pub fn extract_photon_material_xs(
         xs_photoelectric,
         xs_pair,
         xs_heating,
-        rayleigh_x2,
-        rayleigh_cdf,
-        rayleigh_n_points,
         elem_macro_total,
         elem_counts,
     }
@@ -311,6 +250,5 @@ mod tests {
         let xs = extract_photon_material_xs(&[]);
         assert!(xs.log_energy_grid.is_empty());
         assert!(xs.xs_total.is_empty());
-        assert_eq!(xs.rayleigh_n_points.len(), 0);
     }
 }

@@ -42,11 +42,9 @@ pub use photon::xs::bremsstrahlung_xs::{
 pub use photon::xs::compton_doppler_xs::{
     extract_compton_doppler_for_gpu, GpuComptonDoppler, MAX_COMPTON_PZ, MAX_COMPTON_SHELLS,
 };
-pub use photon::xs::incoherent_form_factor_xs::{
-    extract_incoherent_form_factor_for_gpu, GpuIncoherentFormFactor, MAX_INCOHERENT_FF,
-};
+pub use photon::xs::form_factors::{coherent_form_factors, incoherent_form_factors, ElementTables};
 pub use photon::xs::pair_production_xs::{extract_pair_production_for_gpu, GpuPairProduction};
-pub use photon::xs::photon_xs::{extract_photon_material_xs, GpuPhotonXs, MAX_RAYLEIGH_FF};
+pub use photon::xs::photon_xs::{extract_photon_material_xs, GpuPhotonXs};
 
 #[cfg(not(target_os = "macos"))]
 use cubecl::client::Client;

@@ -6,7 +6,7 @@ use crate::photon::element_select_inputs::PhotonElementSelectInputs;
 use crate::photon::xs::atomic_relaxation_xs::GpuAtomicRelaxation;
 use crate::photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
 use crate::photon::xs::compton_doppler_xs::GpuComptonDoppler;
-use crate::photon::xs::incoherent_form_factor_xs::GpuIncoherentFormFactor;
+use crate::photon::xs::form_factors::ElementTables;
 use crate::photon::xs::pair_production_xs::GpuPairProduction;
 
 /// The photon kernel's structure-of-arrays source: sampled, or unpacked from a
@@ -64,18 +64,16 @@ pub struct PhotonTransportInputs {
     /// it for `Score::Heating` / `Score::HeatingLocal` (MT 301 / 901)
     /// photon tallies, mirroring the CPU track-length estimate.
     pub xs_heating: Vec<f64>,
-    /// Per element, `[n_slab × MAX_RAYLEIGH_FF]`: the integrated coherent form
-    /// factor `rayleigh_cdf` against the squared momentum transfer.
-    pub rayleigh_x2: Vec<f64>,
-    pub rayleigh_cdf: Vec<f64>,
-    pub rayleigh_n_points: Vec<u32>,
+    /// Per element, the coherent form factor integrated over the squared momentum
+    /// transfer.
+    pub coherent_form_factors: ElementTables,
     /// Per-collision element-selection inputs: the per-(element,
     /// energy) macroscopic-total weight table and the per-material element-slab
     /// `[offset, count]` meta. The kernel samples the interacting element by
     /// macro-XS contribution (mirroring CPU `Material::sample_element`), then
     /// indexes that element's form-factor / relaxation / pair slab in
-    /// `rayleigh_*`, `doppler`, `iff`, `atomic_relaxation`, and `pair` -- all
-    /// now keyed by element slab rather than material.
+    /// the form factors, `doppler`, `atomic_relaxation`, and `pair` -- all keyed
+    /// by element slab rather than material.
     pub element_select: PhotonElementSelectInputs,
     /// Thick-target bremsstrahlung: the secondary photons of electrons freed in
     /// Compton, photoelectric and pair events. `has_data = 0` where the
@@ -89,13 +87,10 @@ pub struct PhotonTransportInputs {
     /// when `electron_treatment` is `Local` or no element has
     /// Compton profile data loaded.
     pub doppler: GpuComptonDoppler,
-    /// Incoherent (bound-electron Compton) form-factor table. Used
-    /// by the kernel's rejection loop to filter free-electron
-    /// Klein-Nishina samples against `S(x)/S(x_max)` -- matches CPU's
-    /// `compton_scatter` form-factor rejection step. Empty pack
-    /// (has_data = 0) when no element data is available; the kernel
-    /// then falls back to pure free-electron Klein-Nishina.
-    pub iff: GpuIncoherentFormFactor,
+    /// Per element, the incoherent form factor `S(x)`. A Klein-Nishina try is kept
+    /// with `S(x) / S(x_max)`, as on the CPU. The electrons of an element without
+    /// a table scatter as free ones.
+    pub incoherent_form_factors: ElementTables,
     /// Atomic-relaxation pack (per-subshell PE cross sections +
     /// fluorescence / Auger transition tables). Used by the kernel's
     /// photoelectric branch to sample which subshell absorbs the
