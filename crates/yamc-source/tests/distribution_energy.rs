@@ -320,143 +320,92 @@ mod tests {
         }
     }
 
-    // --- fusion_neutron_spectrum() tests ---
+    // --- fusion_neutron_spectrum() -------------------------------------------
 
-    #[test]
-    fn test_fusion_spectrum_dt() {
-        let dist = fusion_neutron_spectrum(10_000.0, FusionReactants::DT).unwrap();
+    /// The reactions, with the neutron energy for reactants at rest (eV) and the
+    /// mass of the other product (amu). The energy is from relativistic two-body
+    /// kinematics with the nuclear masses of AME2020.
+    const FUSION: [(FusionReactants, f64, f64); 2] = [
+        (FusionReactants::DD, 2.44872e6, 3.014_932),
+        (FusionReactants::DT, 14.0284e6, 4.001_506),
+    ];
 
-        // E_0 for T(d,n)alpha is ~14.05 MeV; with thermal shift mean should be above E_0
-        assert!(dist.mean_val() > 14.02e6);
-        assert!(dist.mean_val() < 14.2e6);
-
-        // Standard deviation should be on order of ~200-400 keV at 10 keV
-        assert!(dist.standard_deviation() > 100e3);
-        assert!(dist.standard_deviation() < 500e3);
+    /// The peak (mean, standard deviation) at an ion temperature in eV.
+    fn peak(ion_temp: f64, reactants: FusionReactants) -> (f64, f64) {
+        let peak = fusion_neutron_spectrum(ion_temp, reactants).unwrap();
+        (peak.mean_val(), peak.standard_deviation())
     }
 
+    /// In a cold plasma the neutron has its energy for reactants at rest, spread by
+    /// the motion of the centre of mass alone. That is a Gaussian with a variance of
+    /// `2 m_n E T / (m_n + m)` (H. Brysk, Plasma Phys. 15 (1973) 611), which leaves
+    /// out relativity, worth 0.16 % for DT.
     #[test]
-    fn test_fusion_spectrum_dd() {
-        let dist = fusion_neutron_spectrum(10_000.0, FusionReactants::DD).unwrap();
-
-        // E_0 for D(d,n)3He is ~2.45 MeV; with thermal shift
-        assert!(dist.mean_val() > 2.45e6);
-        assert!(dist.mean_val() < 2.6e6);
-
-        // Standard deviation should be ~50-100 keV
-        assert!(dist.standard_deviation() > 30e3);
-        assert!(dist.standard_deviation() < 200e3);
-    }
-
-    #[test]
-    fn test_fusion_spectrum_temp_continuity() {
-        // Verify the low-T and high-T formulas produce nearly identical results
-        // at the 40 keV switchover point
-        let d_lo = fusion_neutron_spectrum(39_990.0, FusionReactants::DT).unwrap();
-        let d_hi = fusion_neutron_spectrum(40_010.0, FusionReactants::DT).unwrap();
-
-        let mean_rel = (d_lo.mean_val() - d_hi.mean_val()).abs() / d_lo.mean_val();
-        let std_rel = (d_lo.standard_deviation() - d_hi.standard_deviation()).abs()
-            / d_lo.standard_deviation();
-        assert!(
-            mean_rel < 1e-3,
-            "Mean discontinuity at 40 keV: {}",
-            mean_rel
-        );
-        assert!(
-            std_rel < 1e-3,
-            "Std dev discontinuity at 40 keV: {}",
-            std_rel
-        );
-
-        // Same check for DD
-        let d_lo = fusion_neutron_spectrum(39_990.0, FusionReactants::DD).unwrap();
-        let d_hi = fusion_neutron_spectrum(40_010.0, FusionReactants::DD).unwrap();
-
-        let mean_rel = (d_lo.mean_val() - d_hi.mean_val()).abs() / d_lo.mean_val();
-        let std_rel = (d_lo.standard_deviation() - d_hi.standard_deviation()).abs()
-            / d_lo.standard_deviation();
-        assert!(
-            mean_rel < 1e-3,
-            "DD mean discontinuity at 40 keV: {}",
-            mean_rel
-        );
-        assert!(
-            std_rel < 1e-3,
-            "DD std dev discontinuity at 40 keV: {}",
-            std_rel
-        );
-    }
-
-    #[test]
-    fn test_fusion_spectrum_high_temp() {
-        // At T_i = 80 keV (high-T regime), ensure reasonable results
-        let d_dt = fusion_neutron_spectrum(80_000.0, FusionReactants::DT).unwrap();
-        assert!(d_dt.mean_val() > 0.0);
-        assert!(d_dt.standard_deviation() > 0.0);
-
-        let d_dd = fusion_neutron_spectrum(80_000.0, FusionReactants::DD).unwrap();
-        assert!(d_dd.mean_val() > 0.0);
-        assert!(d_dd.standard_deviation() > 0.0);
-
-        // DT mean at 80 keV should be higher than at 10 keV
-        let d_10 = fusion_neutron_spectrum(10_000.0, FusionReactants::DT).unwrap();
-        assert!(d_dt.mean_val() > d_10.mean_val());
-        assert!(d_dt.standard_deviation() > d_10.standard_deviation());
-    }
-
-    #[test]
-    fn test_fusion_spectrum_low_temp() {
-        // At very low temperature the mean approaches the zero-temperature
-        // energy: relativistic two-body kinematics with nuclear masses (AME2020),
-        // 14.0284 MeV for T(d,n)alpha and 2.4487 MeV for D(d,n)3He. The thermal
-        // shift at 1 eV is below 0.1 keV.
-        for (reactants, e0) in [
-            (FusionReactants::DT, 14.0284e6),
-            (FusionReactants::DD, 2.44872e6),
-        ] {
-            let dist = fusion_neutron_spectrum(1.0, reactants).unwrap();
+    fn a_cold_plasma_has_the_peak_of_classical_kinematics() {
+        const NEUTRON: f64 = 1.008_665;
+        for (reactants, at_rest, other) in FUSION {
+            let (mean, width) = peak(1.0, reactants);
             assert!(
-                (dist.mean_val() - e0).abs() < 0.2e3,
-                "{reactants:?}: expected {e0} eV, got {}",
-                dist.mean_val()
+                (mean - at_rest).abs() < 200.0,
+                "{reactants:?}: {mean} eV, not {at_rest}"
             );
-            // Width approaches zero at low temperature
-            assert!(dist.standard_deviation() < 5e3);
+            let classical = (2.0 * NEUTRON * at_rest / (NEUTRON + other)).sqrt();
+            assert!(
+                (width / classical - 1.0).abs() < 2e-3,
+                "{reactants:?}: {width} eV wide, not {classical}"
+            );
+        }
+    }
+
+    /// The shifts at 10 keV, from table III of Ballabio et al.
+    #[test]
+    fn the_peak_is_shifted_as_published() {
+        for ((reactants, at_rest, _), shift) in FUSION.into_iter().zip([32.95e3, 34.84e3]) {
+            let (mean, _) = peak(10.0e3, reactants);
+            assert!(
+                (mean - at_rest - shift).abs() < 1.0e3,
+                "{reactants:?}: shifted by {} eV, not {shift}",
+                mean - at_rest
+            );
+        }
+    }
+
+    /// Heating the plasma moves the peak up and widens it, all the way to 100 keV.
+    /// The fits of the two tables meet at 40 keV, where they differ by less than
+    /// 0.3 keV in the mean and 0.02 % in the width.
+    #[test]
+    fn a_hotter_plasma_has_a_higher_and_wider_peak() {
+        for (reactants, _, _) in FUSION {
+            let peaks: Vec<_> = (1..=200)
+                .map(|i| peak(500.0 * i as f64, reactants))
+                .collect();
+            for (i, pair) in peaks.windows(2).enumerate() {
+                assert!(
+                    pair[1].0 > pair[0].0 && pair[1].1 > pair[0].1,
+                    "{reactants:?} above {} eV: {pair:?}",
+                    500 * (i + 1)
+                );
+            }
+
+            let (below, above) = (peak(40.0e3, reactants), peak(40.0e3 + 1e-3, reactants));
+            assert!(
+                (above.0 - below.0).abs() < 300.0,
+                "{reactants:?}: {below:?} {above:?}"
+            );
+            assert!(
+                (above.1 / below.1 - 1.0).abs() < 2e-4,
+                "{reactants:?}: {below:?} {above:?}"
+            );
         }
     }
 
     #[test]
-    fn test_fusion_spectrum_mean_at_10_kev() {
-        // Ballabio's peak shift at 10 keV is 34.84 keV for DT and 32.95 keV for
-        // DD, added to the zero-temperature energy.
-        let dt = fusion_neutron_spectrum(10_000.0, FusionReactants::DT).unwrap();
-        assert!(
-            (dt.mean_val() - (14.0284e6 + 34.84e3)).abs() < 1.0e3,
-            "DT at 10 keV: {}",
-            dt.mean_val()
-        );
-        let dd = fusion_neutron_spectrum(10_000.0, FusionReactants::DD).unwrap();
-        assert!(
-            (dd.mean_val() - (2.44872e6 + 32.95e3)).abs() < 1.0e3,
-            "DD at 10 keV: {}",
-            dd.mean_val()
-        );
-    }
-
-    #[test]
-    fn test_fusion_spectrum_invalid_temp() {
-        // Negative temperature
-        let result = fusion_neutron_spectrum(-10_000.0, FusionReactants::DT);
-        assert!(result.is_err());
-
-        // Temperature above 100 keV
-        let result = fusion_neutron_spectrum(101_000.0, FusionReactants::DT);
-        assert!(result.is_err());
-
-        // Zero temperature
-        let result = fusion_neutron_spectrum(0.0, FusionReactants::DT);
-        assert!(result.is_err());
+    fn an_ion_temperature_outside_the_fits_is_refused() {
+        for ion_temp in [-10.0e3, 0.0, 100.1e3, f64::NAN] {
+            let refused = fusion_neutron_spectrum(ion_temp, FusionReactants::DT);
+            assert!(refused.is_err(), "{ion_temp} eV");
+        }
+        assert!(fusion_neutron_spectrum(100.0e3, FusionReactants::DT).is_ok());
     }
 
     // --- Histogram -----------------------------------------------------------

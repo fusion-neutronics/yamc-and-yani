@@ -450,17 +450,93 @@ pub enum FusionReactants {
     DT,
 }
 
-/// Return a Gaussian energy distribution for fusion neutron emission.
+impl FusionReactants {
+    /// The neutron energy (eV) when the reactants meet at rest: two-body
+    /// kinematics, relativistic and with nuclear masses,
+    /// `E_n = (M² + m_n² - m_3²) / 2M - m_n` with `M = m_1 + m_2`. The
+    /// non-relativistic `m_3 / (m_3 + m_n) Q` is 20.5 keV high for DT, as large
+    /// as the thermal shift Ballabio's fit then adds at 5 keV.
+    fn energy_at_rest(self) -> f64 {
+        // Atomic masses in amu (AME2020), less the electrons (CODATA 2018).
+        const ELECTRON: f64 = 5.485_799_090_65e-4;
+        const NEUTRON: f64 = 1.008_664_915_95;
+        const DEUTERON: f64 = 2.014_101_778_12 - ELECTRON;
+        const TRITON: f64 = 3.016_049_281_99 - ELECTRON;
+        const HELION: f64 = 3.016_029_322_65 - 2.0 * ELECTRON;
+        const ALPHA: f64 = 4.002_603_254_13 - 2.0 * ELECTRON;
+        const EV_PER_AMU: f64 = 931_494_103.72;
+
+        let (partner, product) = match self {
+            Self::DD => (DEUTERON, HELION),
+            Self::DT => (TRITON, ALPHA),
+        };
+        let [m, neutron, product] =
+            [DEUTERON + partner, NEUTRON, product].map(|mass| mass * EV_PER_AMU);
+        (m * m + neutron * neutron - product * product) / (2.0 * m) - neutron
+    }
+
+    /// Ballabio's `ω₀` (keV^½), and the fits for the shift of the peak (keV)
+    /// and for the relative correction to the width.
+    fn thermal_fits(self) -> (f64, ThermalFit, ThermalFit) {
+        match self {
+            Self::DD => (
+                82.542,
+                ThermalFit {
+                    cool: [4.69515, -0.040729, 0.47, 0.81844],
+                    hot: [18.225, 2.1525],
+                },
+                ThermalFit {
+                    cool: [1.7013e-3, 0.16888, 0.49, 7.9460e-4],
+                    hot: [8.4619e-3, 8.3241e-4],
+                },
+            ),
+            Self::DT => (
+                177.259,
+                ThermalFit {
+                    cool: [5.30509, 2.4736e-3, 1.84, 1.3818],
+                    hot: [37.771, 0.92181],
+                },
+                ThermalFit {
+                    cool: [5.1068e-4, 7.6223e-3, 1.78, 8.7691e-5],
+                    hot: [2.0199e-3, 5.9501e-5],
+                },
+            ),
+        }
+    }
+}
+
+/// How a property of the neutron peak grows with the ion temperature, in the
+/// one form Ballabio et al. fit to both of them.
+struct ThermalFit {
+    /// `α₁` to `α₄` of table III, up to 40 keV.
+    cool: [f64; 4],
+    /// The straight line of table IV, from there to 100 keV.
+    hot: [f64; 2],
+}
+
+impl ThermalFit {
+    /// The fit at an ion temperature of `t` keV.
+    fn at(&self, t: f64) -> f64 {
+        if t > 40.0 {
+            let [offset, slope] = self.hot;
+            return offset + slope * t;
+        }
+        let [rise, bend, power, slope] = self.cool;
+        let root = t.cbrt();
+        slope * t + rise * root * root / (1.0 + bend * t.powf(power))
+    }
+}
+
+/// The energy distribution of the neutrons from a fusion plasma whose ions
+/// have a Maxwellian velocity distribution, as a Gaussian.
 ///
-/// Computes the mean energy and spectral width of the neutron energy spectrum
-/// from thermonuclear fusion reactions in a plasma with Maxwellian ion velocity
-/// distributions, using relativistic interpolation formulas from Ballabio et al.
-///
-/// Reference: L. Ballabio et al., Nucl. Fusion 38 (1998) 1723
-///            doi:10.1088/0029-5515/38/11/310
+/// Its mean is the neutron energy for reactants at rest plus a thermal shift,
+/// and its full width at half maximum is `ω₀ (1 + δ) √T`. The shift and `δ`
+/// are the relativistic fits of L. Ballabio, J. Källne and G. Gorini,
+/// Nucl. Fusion 38 (1998) 1723, doi:10.1088/0029-5515/38/11/310.
 ///
 /// # Arguments
-/// * `ion_temp` - Ion temperature in eV (must be between 0 and 100 keV)
+/// * `ion_temp` - Ion temperature in eV (above 0, up to 100 keV)
 /// * `reactants` - Fusion reactant type (DD or DT)
 pub fn fusion_neutron_spectrum(
     ion_temp: f64,
@@ -468,138 +544,20 @@ pub fn fusion_neutron_spectrum(
 ) -> Result<Normal, String> {
     if !(0.0..=100.0e3).contains(&ion_temp) {
         return Err(format!(
-            "Ion temperature must be between 0 and 100 keV (got {} eV)",
-            ion_temp
+            "Ion temperature must be between 0 and 100 keV (got {ion_temp} eV)"
         ));
     }
-
-    // Atomic masses in amu (AME2020)
-    const M_NEUTRON: f64 = 1.008_664_915_95;
-    const M_DEUTERON: f64 = 2.014_101_778_12;
-    const M_TRITON: f64 = 3.016_049_281_99;
-    const M_HE3: f64 = 3.016_029_322_65;
-    const M_ALPHA: f64 = 4.002_603_254_13;
-    // Electron mass in amu (CODATA 2018), to take the atomic masses to
-    // nuclear ones.
-    const M_ELECTRON: f64 = 5.485_799_090_65e-4;
-    // 1 amu in eV/c²
-    const EV_PER_AMU: f64 = 931_494_103.72;
-
-    // The neutron energy at zero ion temperature: two-body kinematics with
-    // both reactants at rest, relativistic and with nuclear masses,
-    // `E_n = (M² + m_n² - m_3²) / 2M - m_n` with `M = m_1 + m_2`. The
-    // non-relativistic `m_3 / (m_3 + m_n) Q` is 20.5 keV high for DT, as large
-    // as the thermal shift Ballabio's fit then adds at 5 keV.
-    let zero_temperature = |m1: f64, m2: f64, m3: f64| {
-        let (m1, m2, m3, mn) = (
-            m1 * EV_PER_AMU,
-            m2 * EV_PER_AMU,
-            m3 * EV_PER_AMU,
-            M_NEUTRON * EV_PER_AMU,
-        );
-        let m = m1 + m2;
-        (m * m + mn * mn - m3 * m3) / (2.0 * m) - mn
-    };
-    let (deuteron, triton, helion, alpha) = (
-        M_DEUTERON - M_ELECTRON,
-        M_TRITON - M_ELECTRON,
-        M_HE3 - 2.0 * M_ELECTRON,
-        M_ALPHA - 2.0 * M_ELECTRON,
-    );
-
-    // Ballabio Table III/IV coefficients and Q-value derived quantities
-    struct BallabioCoeffs {
-        e_n: f64, // Neutron energy at zero ion temperature (eV)
-        w0: f64,  // FWHM coefficient (keV^{1/2})
-        // Low-T (Table III) peak shift coefficients
-        a1: f64,
-        a2: f64,
-        a3: f64,
-        a4: f64,
-        // Low-T (Table III) width correction coefficients
-        b1: f64,
-        b2: f64,
-        b3: f64,
-        b4: f64,
-        // High-T (Table IV) peak shift coefficients
-        a5: f64,
-        a6: f64,
-        // High-T (Table IV) width correction coefficients
-        b5: f64,
-        b6: f64,
-    }
-
-    let coeffs = match reactants {
-        FusionReactants::DD => {
-            let e_n = zero_temperature(deuteron, deuteron, helion);
-            BallabioCoeffs {
-                e_n,
-                w0: 82.542,
-                a1: 4.69515,
-                a2: -0.040729,
-                a3: 0.47,
-                a4: 0.81844,
-                b1: 1.7013e-3,
-                b2: 0.16888,
-                b3: 0.49,
-                b4: 7.9460e-4,
-                a5: 18.225,
-                a6: 2.1525,
-                b5: 8.4619e-3,
-                b6: 8.3241e-4,
-            }
-        }
-        FusionReactants::DT => {
-            let e_n = zero_temperature(deuteron, triton, alpha);
-            BallabioCoeffs {
-                e_n,
-                w0: 177.259,
-                a1: 5.30509,
-                a2: 2.4736e-3,
-                a3: 1.84,
-                a4: 1.3818,
-                b1: 5.1068e-4,
-                b2: 7.6223e-3,
-                b3: 1.78,
-                b4: 8.7691e-5,
-                a5: 37.771,
-                a6: 0.92181,
-                b5: 2.0199e-3,
-                b6: 5.9501e-5,
-            }
-        }
-    };
-
-    // Ion temperature in keV
-    let t = ion_temp * 1.0e-3;
-
-    // Handle zero temperature case
-    if t <= 0.0 {
+    if ion_temp == 0.0 {
         return Err("Ion temperature must be positive".to_string());
     }
 
-    let (delta_e, delta_w) = if t <= 40.0 {
-        // Low-temperature interpolation (Table III, 0 < T_i <= 40 keV)
-        let de =
-            coeffs.a1 / (1.0 + coeffs.a2 * t.powf(coeffs.a3)) * t.powf(2.0 / 3.0) + coeffs.a4 * t;
-        let dw =
-            coeffs.b1 / (1.0 + coeffs.b2 * t.powf(coeffs.b3)) * t.powf(2.0 / 3.0) + coeffs.b4 * t;
-        (de, dw)
-    } else {
-        // High-temperature interpolation (Table IV, 40 < T_i < 100 keV)
-        let de = coeffs.a5 + coeffs.a6 * t;
-        let dw = coeffs.b5 + coeffs.b6 * t;
-        (de, dw)
-    };
-
-    // FWHM in eV (w0 and delta_e are in keV units, convert to eV)
-    let fwhm = coeffs.w0 * (1.0 + delta_w) * t.sqrt() * 1.0e3;
-
-    // Convert FWHM to standard deviation: σ = FWHM / (2√(2 ln 2))
-    let sigma = fwhm / (2.0 * (2.0_f64.ln() * 2.0).sqrt());
-
-    // Mean energy: E_0 + thermal peak shift (convert delta_e from keV to eV)
-    let mean = coeffs.e_n + delta_e * 1.0e3;
-
-    Normal::new(mean, sigma)
+    let t = ion_temp / 1.0e3;
+    let (width_at_1_kev, shift, widening) = reactants.thermal_fits();
+    let full_width = width_at_1_kev * t.sqrt() * (1.0 + widening.at(t));
+    // A Gaussian falls to half its height at √(2 ln 2) standard deviations.
+    let half_height = (2.0 * std::f64::consts::LN_2).sqrt();
+    Normal::new(
+        reactants.energy_at_rest() + 1.0e3 * shift.at(t),
+        1.0e3 * full_width / (2.0 * half_height),
+    )
 }
