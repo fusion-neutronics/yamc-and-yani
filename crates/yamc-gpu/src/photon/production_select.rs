@@ -23,11 +23,10 @@
 //! pin that on real hardware.
 //!
 //! Faithful to `yamc_physics::photon::photon_production`:
-//! [`sample_photon_product`] mirrors the two-pass `sample_photon_product`
-//! (Pass-1 total, Pass-2 `cutoff = xi * total`, strict `prob > cutoff`,
-//! fall-back to the last positive-weight product), and [`sample_photon_count`]
-//! mirrors `sample_secondary_photons`'s `y_t` floor + Bernoulli draw
-//! (lines 46-52). Both draw with the kernel's 32-bit PCG (one draw each);
+//! [`sample_photon_product`] picks a product by its share as `PhotonProducts::pick`
+//! does (the first whose running sum passes `xi * total`, or else the last with a
+//! positive weight), and [`sample_photon_count`] has the whole number of photons
+//! `sample_secondary_photons` draws. Both draw with the kernel's 32-bit PCG (one draw each);
 //! the parity reference is the 32-bit twin, not the 64-bit `rand`-crate
 //! production sampler.
 //!
@@ -65,7 +64,7 @@ use crate::common::pcg32::{draw_uniform_cpu, expand_seed};
 /// in the collision bracket**:
 /// `lerp(rxn_xs[row_lo], rxn_xs[row_hi]) * lerp(prod_yield_grid[lo], prod_yield_grid[hi])`
 /// (`prod_scaling` is folded to `1.0`). This mirrors the CPU
-/// `sample_photon_product`, which evaluates each per-(reaction, product) term
+/// `PhotonProducts`, which evaluates each per-(reaction, product) term
 /// from `photon_rxn_xs_interp(i_grid, f, j)` and `product_yield.evaluate(E)` at
 /// the *exact* collision energy -- both linearly interpolated, not floored at
 /// `idx_lo`. Pass-1 sums the interpolated weights into `total`; Pass-2 takes
@@ -222,7 +221,7 @@ pub fn band_channel_factor(
 /// weight is the rxn-xs * yield product linearly interpolated in the
 /// collision bracket `[idx_lo, idx_hi]` (factor `frac`), times, when a band
 /// fired (`band == 1`), the band factor of the product's nuclide and channel
-/// ([`band_channel_factor()`]), as the CPU `sample_photon_product` weights a
+/// ([`band_channel_factor()`]), as the CPU `PhotonProducts` weights a
 /// product by `CollisionChannels::factor`. Factors are recomputed once per
 /// nuclide: a material's products are nuclide-major.
 #[cube]

@@ -6,7 +6,10 @@ use crate::neutron::interaction::rotate_direction_fast;
 /// those photons.
 use crate::util::bank::ParticleBank;
 use rand::RngExt;
+use smallvec::SmallVec;
 use yamc_nuclide::nuclide::{FastXSGrid, Nuclide};
+use yamc_nuclide::reaction::Reaction;
+use yamc_nuclide::reaction_product::{AngleEnergyDistribution, ReactionProduct};
 use yamc_particle::particle::{Particle, ParticleType};
 
 /// How a collision's channels stand against the smooth cross sections the
@@ -148,97 +151,41 @@ pub fn sample_secondary_photons<R: rand::Rng>(
     mut on_photon: impl FnMut(&mut Particle, i32),
     mut redirect: Option<PhotonRedirect<'_, R>>,
 ) {
-    let factor = |mt: i32| channels.map_or(1.0, |c| c.factor(mt));
-    let (photon_prod_xs, micro_xs_total) = match channels {
-        None => (photon_prod_xs, micro_xs_total),
-        // The smooth production, each reaction's share moved by its
-        // channel's factor, over the total the collision was sampled from.
-        Some(c) => {
-            let (scaled, smooth) = photon_production_weights(
-                fast_grid,
-                i_grid,
-                interp_factor,
-                incoming_energy,
-                &factor,
-            );
-            let moved = if smooth > 0.0 { scaled / smooth } else { 1.0 };
-            (photon_prod_xs * moved, c.total)
-        }
-    };
     if photon_prod_xs <= 0.0 || micro_xs_total <= 0.0 {
         return;
     }
+    let find_products = || {
+        let factor = |mt: i32| channels.map_or(1.0, |c| c.factor(mt));
+        PhotonProducts::new(fast_grid, i_grid, interp_factor, incoming_energy, factor)
+    };
+    // How many photons to expect. In a collision with channels, the production
+    // moves as the shares of its products do, and is over the total the collision
+    // was sampled from.
+    let mut products = None;
+    let expected = match channels {
+        None => photon_prod_xs / micro_xs_total,
+        Some(c) if c.total > 0.0 => {
+            let found = products.insert(find_products());
+            photon_prod_xs * found.moved() / c.total
+        }
+        Some(_) => return,
+    };
 
-    // Average number of photons per collision (using grid-interpolated photon_prod,
-    // using grid-interpolated photon_prod)
-    let y_t = photon_prod_xs / micro_xs_total;
-
-    // Sample integer number of photons from the fractional yield
-    let mut n_photons = y_t as usize; // floor
-    if rng.random::<f64>() < (y_t - n_photons as f64) {
-        n_photons += 1;
-    }
-
+    // A whole number of photons, right on average.
+    let n_photons = (expected - rng.random::<f64>()).ceil() as usize;
     if n_photons == 0 {
         return;
     }
-
-    let energy_in = incoming_energy;
+    let products = products.unwrap_or_else(find_products);
 
     for _ in 0..n_photons {
-        // Sample which reaction and product this photon comes from
-        let (reaction, product_idx) = match sample_photon_product(
-            fast_grid,
-            i_grid,
-            interp_factor,
-            energy_in,
-            &factor,
-            rng,
-        ) {
-            Some(result) => result,
-            None => continue,
+        let Some((reaction, product)) = products.pick(rng) else {
+            return;
         };
-
-        // Get the photon product at the sampled index
-        let mut photon_product_idx = 0;
-        let mut product = None;
-        for p in reaction.products.iter() {
-            if p.is_particle_type(&ParticleType::Photon) {
-                if photon_product_idx == product_idx {
-                    product = Some(p);
-                    break;
-                }
-                photon_product_idx += 1;
-            }
-        }
-
-        let product = match product {
-            Some(p) => p,
-            None => continue,
-        };
-
-        // Check if the product has a valid distribution for sampling.
-        // Some photon products may have UncorrelatedAngleEnergy with energy=None
-        // (from unrecognized distribution types during HDF5 loading). Skip those.
-        let has_valid_distribution = if product.distribution.is_empty() {
-            false
-        } else {
-            product.distribution.iter().all(|d| {
-                use yamc_nuclide::reaction_product::AngleEnergyDistribution;
-                !matches!(
-                    d,
-                    AngleEnergyDistribution::UncorrelatedAngleEnergy { energy: None, .. }
-                )
-            })
-        };
-
-        if !has_valid_distribution {
+        if !has_energies(product) {
             continue;
         }
-
-        // Sample outgoing energy and cosine of scattering angle
-        let (e_out, mu) = product.sample(energy_in, rng);
-
+        let (e_out, mu) = product.sample(incoming_energy, rng);
         if e_out <= 0.0 {
             continue;
         }
@@ -293,109 +240,79 @@ fn delayed_scaling(fast_grid: &FastXSGrid, i_grid: usize, interp_factor: f64, mt
     }
 }
 
-/// `(Σ factor_mt w_mt, Σ w_mt)` over the photon products of the collision's
-/// reactions, `w_mt` a product's grid-consistent `σ_mt y` (fission's scaled
-/// for its delayed photons): the weights [`sample_photon_product`] draws from,
-/// with and without the channel factors.
-fn photon_production_weights(
-    fast_grid: &FastXSGrid,
-    i_grid: usize,
-    interp_factor: f64,
-    energy: f64,
-    factor: &impl Fn(i32) -> f64,
-) -> (f64, f64) {
-    let mut scaled = 0.0;
-    let mut smooth = 0.0;
-    for (j, &mt) in fast_grid.photon_rxn_mt_numbers.iter().enumerate() {
-        let reaction = &fast_grid.photon_rxn_reactions[j];
-        let rxn_xs = fast_grid.photon_rxn_xs_interp(i_grid, interp_factor, j);
-        if rxn_xs <= 0.0 {
-            continue;
-        }
-        let d = delayed_scaling(fast_grid, i_grid, interp_factor, mt);
-        let f = d * factor(mt);
-        for product in reaction.products.iter() {
-            if product.is_particle_type(&ParticleType::Photon) {
-                let y = product
-                    .product_yield
-                    .as_ref()
-                    .map(|yld| yld.evaluate(energy))
-                    .unwrap_or(1.0);
-                scaled += f * rxn_xs * y;
-                smooth += d * rxn_xs * y;
-            }
-        }
-    }
-    (scaled, smooth)
+/// The photon products a collision can emit from, each with its share of the photon
+/// production.
+struct PhotonProducts<'a> {
+    /// Each product and the reaction it belongs to, with the sum of the shares as far
+    /// as its own. Inline for as many as most nuclides have, so that a collision does
+    /// not allocate.
+    running: SmallVec<[(f64, &'a Reaction, &'a ReactionProduct); 64]>,
+    /// The sum of the shares without the channel factors.
+    smooth: f64,
 }
 
-/// Sample which reaction and product to emit the photon from.
-///
-/// Uses grid-consistent XS values: per-reaction XS is interpolated on the same
-/// unified energy grid as photon_prod, ensuring consistent relative weights
-/// between reactions.
-///
-/// Uses a two-pass approach for internally consistent normalization:
-/// first computes total_prob from grid-consistent XS * yield, then samples
-/// using that same total as the cutoff normalization.
-///
-/// Returns `Some((&Reaction, photon_product_index))` or `None`.
-///
-/// `factor` scales each reaction's share by its channel's factor in this
-/// collision ([`CollisionChannels::factor`]); 1 for a smooth collision.
-fn sample_photon_product<'a, R: rand::Rng>(
-    fast_grid: &'a FastXSGrid,
-    i_grid: usize,
-    interp_factor: f64,
-    energy: f64,
-    factor: &impl Fn(i32) -> f64,
-    rng: &mut R,
-) -> Option<(&'a yamc_nuclide::reaction::Reaction, usize)> {
-    let scaling_factor =
-        |mt: i32| delayed_scaling(fast_grid, i_grid, interp_factor, mt) * factor(mt);
-
-    // First pass: compute total photon production probability using grid-consistent XS.
-    let (total_prob, _) =
-        photon_production_weights(fast_grid, i_grid, interp_factor, energy, factor);
-    if total_prob <= 0.0 {
-        return None;
-    }
-
-    // Second pass: sample using the consistently-computed total
-    let cutoff = rng.random::<f64>() * total_prob;
-    let mut prob = 0.0;
-    let mut last_product: Option<(&yamc_nuclide::reaction::Reaction, usize)> = None;
-
-    for (j, &mt) in fast_grid.photon_rxn_mt_numbers.iter().enumerate() {
-        let reaction = &fast_grid.photon_rxn_reactions[j];
-        let rxn_xs = fast_grid.photon_rxn_xs_interp(i_grid, interp_factor, j);
-        if rxn_xs <= 0.0 {
-            continue;
-        }
-
-        let f = scaling_factor(mt);
-        let mut photon_product_idx = 0;
-        for product in reaction.products.iter() {
-            if product.is_particle_type(&ParticleType::Photon) {
-                let y = product
-                    .product_yield
-                    .as_ref()
-                    .map(|yld| yld.evaluate(energy))
-                    .unwrap_or(1.0);
-                prob += f * rxn_xs * y;
-
-                // Set last_product BEFORE cutoff check
-                last_product = Some((reaction.as_ref(), photon_product_idx));
-                if prob > cutoff {
-                    return last_product;
+impl<'a> PhotonProducts<'a> {
+    /// Those of the reactions open at a point of `grid`. A share is the cross section
+    /// of the reaction times the yield of the product at `energy`, times the `factor`
+    /// of the reaction's MT number.
+    fn new(
+        grid: &'a FastXSGrid,
+        i_grid: usize,
+        interp_factor: f64,
+        energy: f64,
+        factor: impl Fn(i32) -> f64,
+    ) -> Self {
+        let mut running = SmallVec::new();
+        let (mut sum, mut smooth) = (0.0, 0.0);
+        let reactions = grid.photon_rxn_mt_numbers.iter();
+        for (j, (&mt, reaction)) in reactions.zip(&grid.photon_rxn_reactions).enumerate() {
+            let xs = grid.photon_rxn_xs_interp(i_grid, interp_factor, j);
+            if xs <= 0.0 {
+                continue;
+            }
+            let delayed = delayed_scaling(grid, i_grid, interp_factor, mt);
+            let scaled = delayed * factor(mt);
+            for product in reaction.products.iter() {
+                if product.is_particle_type(&ParticleType::Photon) {
+                    let photons = product.product_yield.as_ref();
+                    let photons = photons.map_or(1.0, |y| y.evaluate(energy));
+                    sum += scaled * xs * photons;
+                    smooth += delayed * xs * photons;
+                    running.push((sum, reaction.as_ref(), product));
                 }
-                photon_product_idx += 1;
             }
         }
+        PhotonProducts { running, smooth }
     }
 
-    // Fallback: return last photon product (handles floating-point edge cases)
-    last_product
+    /// What the channel factors multiply the photon production by.
+    fn moved(&self) -> f64 {
+        match self.running.last() {
+            Some((sum, ..)) if self.smooth > 0.0 => sum / self.smooth,
+            _ => 1.0,
+        }
+    }
+
+    /// A product, by its share, and its reaction. `None` if none has a share.
+    fn pick<R: rand::Rng>(&self, rng: &mut R) -> Option<(&'a Reaction, &'a ReactionProduct)> {
+        let &(sum, ..) = self.running.last().filter(|(sum, ..)| *sum > 0.0)?;
+        let at = rng.random::<f64>() * sum;
+        let i = self.running.partition_point(|&(sum, ..)| sum <= at);
+        let (_, reaction, product) = self.running[i.min(self.running.len() - 1)];
+        Some((reaction, product))
+    }
+}
+
+/// Whether the photons of `product` can be given an energy: not when the data has a
+/// distribution for it that the loader does not know.
+fn has_energies(product: &ReactionProduct) -> bool {
+    let unknown = |distribution: &AngleEnergyDistribution| {
+        matches!(
+            distribution,
+            AngleEnergyDistribution::UncorrelatedAngleEnergy { energy: None, .. }
+        )
+    };
+    !product.distribution.is_empty() && !product.distribution.iter().any(unknown)
 }
 
 // ----------------------------- Tests -----------------------------
@@ -490,6 +407,64 @@ mod tests {
             "{mean} photons per collision, expected {expected} (free total gives {})",
             photon_prod_xs / total
         );
+    }
+
+    /// Each product is picked by its share, and the shares move with the channel
+    /// factors.
+    #[test]
+    fn products_are_picked_by_their_share() {
+        if !td("Fe56.arrow").exists() {
+            eprintln!("Skipping: Fe56.arrow not found");
+            return;
+        }
+        let nuclide = load_fe56();
+        let grid = &nuclide.fast_xs[0];
+        let energy = 3.0e6;
+        let (i, f) = grid.lookup_grid_index(energy);
+        let plain = PhotonProducts::new(grid, i, f, energy, |_| 1.0);
+        assert_eq!(plain.moved(), 1.0);
+        let production = grid.lookup_photon_prod(i, f);
+        assert!((plain.smooth / production - 1.0).abs() < 1e-3);
+
+        let halved = PhotonProducts::new(grid, i, f, energy, |mt| if mt == 51 { 0.5 } else { 1.0 });
+        assert_eq!(halved.smooth, plain.smooth);
+        let shares = |products: &PhotonProducts| -> Vec<f64> {
+            let ends = products.running.iter().map(|&(sum, ..)| sum);
+            let starts = std::iter::once(0.0).chain(ends.clone());
+            ends.zip(starts).map(|(end, start)| end - start).collect()
+        };
+        let (shares, before) = (shares(&halved), shares(&plain));
+        let total: f64 = shares.iter().sum();
+        for (k, (_, reaction, _)) in halved.running.iter().enumerate() {
+            let factor = if reaction.mt_number == 51 { 0.5 } else { 1.0 };
+            assert!((shares[k] - factor * before[k]).abs() < 1e-12 * total);
+        }
+
+        let mut counts = vec![0u32; shares.len()];
+        let mut rng = StdRng::seed_from_u64(11);
+        let n = 400_000;
+        for _ in 0..n {
+            let (_, picked) = halved.pick(&mut rng).unwrap();
+            let mut products = halved.running.iter().map(|&(.., product)| product);
+            counts[products.position(|p| std::ptr::eq(p, picked)).unwrap()] += 1;
+        }
+        for (k, &count) in counts.iter().enumerate() {
+            let expected = f64::from(n) * shares[k] / total;
+            // Five standard deviations, and five more counts for the rare products.
+            let allowed = 5.0 * expected.sqrt() + 5.0;
+            let off = (f64::from(count) - expected).abs();
+            assert!(off <= allowed, "product {k}: {count}, expected {expected}");
+        }
+    }
+
+    #[test]
+    fn no_product_is_picked_when_none_has_a_share() {
+        let none = PhotonProducts {
+            running: SmallVec::new(),
+            smooth: 0.0,
+        };
+        assert_eq!(none.moved(), 1.0);
+        assert!(none.pick(&mut StdRng::seed_from_u64(1)).is_none());
     }
 
     /// Helper: load Fe56 nuclide from test data
