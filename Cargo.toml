@@ -126,4 +126,4 @@ opt-level = 2
 # transport-mesher-cad comes from git, and would bring that repository's copy of transport-mesher
 # with it, beside the one from crates.io. Remove once transport-mesher-cad is on crates.io.
 [patch."https://github.com/fusion-energy/transport-mesher"]
-transport-mesher = "0.8.1"
+transport-mesher = "0.8.2"
