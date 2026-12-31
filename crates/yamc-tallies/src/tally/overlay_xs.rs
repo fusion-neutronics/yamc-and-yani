@@ -2,7 +2,7 @@ use super::*;
 
 impl OverlayXsData {
     /// Look up microscopic neutron cross section for a nuclide/MT at given energy.
-    /// Uses O(1) log-grid lookup with linear interpolation. Returns barns.
+    /// Interpolates linearly. Returns barns.
     pub fn lookup_neutron(&self, nuclide: &str, mt: i32, energy: f64) -> f64 {
         let xs_vec = match self.micro_xs.get(nuclide).and_then(|m| m.get(&mt)) {
             Some(v) => v,
@@ -11,36 +11,11 @@ impl OverlayXsData {
         if self.energy_grid.len() < 2 || xs_vec.len() != self.energy_grid.len() {
             return 0.0;
         }
-        let n = self.energy_grid.len();
-
-        // Boundary cases
-        if energy <= self.energy_grid[0] {
-            return xs_vec[0];
+        let (i, f) = self.log_grid.locate(&self.energy_grid, energy);
+        match xs_vec.get(i + 1) {
+            Some(high) => xs_vec[i] + f * (high - xs_vec[i]),
+            None => xs_vec[i],
         }
-        if energy >= self.energy_grid[n - 1] {
-            return xs_vec[n - 1];
-        }
-
-        // O(1) log-grid lookup
-        let log_e = energy.ln();
-        let bin = ((log_e - self.log_e_min) * self.inv_log_delta) as usize;
-        let bin = bin.min(OVERLAY_N_LOG_BINS - 1);
-
-        let i_low = self.log_grid_index[bin] as usize;
-        let i_high = (self.log_grid_index[bin + 1] as usize + 1).min(n);
-
-        // Short linear search in narrow range
-        let mut i_grid = i_low;
-        while i_grid < i_high - 1 && self.energy_grid[i_grid + 1] <= energy {
-            i_grid += 1;
-        }
-        let i_grid = i_grid.min(n - 2);
-
-        // Linear interpolation
-        let e0 = self.energy_grid[i_grid];
-        let e1 = self.energy_grid[i_grid + 1];
-        let f = (energy - e0) / (e1 - e0);
-        xs_vec[i_grid] + f * (xs_vec[i_grid + 1] - xs_vec[i_grid])
     }
 
     /// Look up microscopic photon cross sections for a nuclide at given energy.

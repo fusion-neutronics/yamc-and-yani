@@ -33,7 +33,6 @@ mod arrow_tests {
 
         let grid = &h1.fast_xs[0];
         assert!(!grid.energy.is_empty());
-        assert_eq!(grid.log_grid_index.len(), 8001);
         assert!(!grid.scatter_mt_xs.is_empty());
 
         // H1 should have elastic scattering (MT 2)
@@ -118,8 +117,8 @@ mod arrow_tests {
 
     /// The log-grid accelerator must agree with the search it replaces.
     ///
-    /// `lookup_grid_index` brackets the energy with two entries of
-    /// `log_grid_index` and searches only between them, so a table that is
+    /// `lookup_grid_index` brackets the energy with two entries of the grid's
+    /// `LogGrid` and searches only between them, so a table that is
     /// narrowed or out of order can return an index a full search
     /// would not, and the interpolation then runs between the wrong pair of grid
     /// points without panicking. This walks the committed fixtures' own grids
@@ -147,10 +146,6 @@ mod arrow_tests {
                 if energies.len() < 3 {
                     continue;
                 }
-                assert!(
-                    grid.log_grid_index.len() >= 2,
-                    "{name}: log-grid table too short to bracket anything"
-                );
 
                 // Every grid point, each midpoint, and both ends, so the sweep
                 // covers exact hits, interior gaps and the clamped boundaries.

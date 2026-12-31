@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use yamc_nuclide::log_grid::LogGrid;
 
 // Re-export score types so `use yamc::tallies::tally::*` still works
 pub use crate::mt::Mt;
@@ -37,16 +38,8 @@ pub struct OverlayXsData {
     energy_grid: Vec<f64>,
     /// Microscopic cross sections: nuclide -> MT -> xs(E) in barns
     micro_xs: HashMap<String, HashMap<i32, Vec<f64>>>,
-    /// O(1) log-grid lookup table (maps a log(E) bin to a starting index in
-    /// `energy_grid`). 32-bit for the same reason as
-    /// `FastXSGrid::log_grid_index`: the values are grid indices,
-    /// and a grid long enough to overflow `u32` would be 34 GB of `f64`. Built
-    /// monotone below, so nothing to validate.
-    log_grid_index: Vec<u32>,
-    /// Log of minimum energy
-    log_e_min: f64,
-    /// Inverse of log bin width
-    inv_log_delta: f64,
+    /// Finds an energy on `energy_grid`.
+    log_grid: LogGrid,
 
     // --- Photon data ---
     /// Photon interaction data per overlay nuclide's element: nuclide -> element
@@ -66,38 +59,6 @@ pub struct OverlayXsData {
     /// `Σ_i N_i·σ_i` (material response). When false, one bin per nuclide at
     /// unit density (the microscopic overlay).
     combine: bool,
-}
-
-/// Number of logarithmic bins for overlay XS lookup (same as MaterialFastXS)
-const OVERLAY_N_LOG_BINS: usize = 8192;
-
-impl OverlayXsData {
-    /// Build log-grid lookup table from an energy grid.
-    fn build_log_grid(energy_grid: &[f64]) -> (Vec<u32>, f64, f64) {
-        let n = energy_grid.len();
-        if n < 2 {
-            return (vec![0u32; OVERLAY_N_LOG_BINS + 1], 0.0, 1.0);
-        }
-        let e_min = energy_grid[0].max(1e-11);
-        let e_max = energy_grid[n - 1];
-        let log_e_min = e_min.ln();
-        let log_e_max = e_max.ln();
-        let log_delta = (log_e_max - log_e_min) / OVERLAY_N_LOG_BINS as f64;
-        let inv_log_delta = 1.0 / log_delta;
-
-        let mut log_grid_index = vec![0u32; OVERLAY_N_LOG_BINS + 1];
-        let mut i_grid = 0;
-        for (i_bin, slot) in log_grid_index.iter_mut().enumerate() {
-            let log_e = log_e_min + (i_bin as f64) * log_delta;
-            let e = log_e.exp();
-            while i_grid < n - 1 && energy_grid[i_grid] < e {
-                i_grid += 1;
-            }
-            *slot = i_grid.saturating_sub(1) as u32;
-        }
-
-        (log_grid_index, log_e_min, inv_log_delta)
-    }
 }
 
 /// A nuclide bin for per-nuclide tally breakdown.
@@ -1280,9 +1241,7 @@ impl Tally {
                 (HashMap::new(), Vec::new())
             };
 
-            // Build log-grid lookup
-            let (log_grid_index, log_e_min, inv_log_delta) =
-                OverlayXsData::build_log_grid(&energy_grid);
+            let log_grid = LogGrid::new(&energy_grid);
 
             // --- Photon overlay ---
             let mut photon_elements: HashMap<String, Arc<yamc_element::photon::PhotonInteraction>> =
@@ -1344,9 +1303,7 @@ impl Tally {
             Some(OverlayXsData {
                 energy_grid,
                 micro_xs,
-                log_grid_index,
-                log_e_min,
-                inv_log_delta,
+                log_grid,
                 photon_elements,
                 nuclide_names: overlay_nuclides,
                 densities,

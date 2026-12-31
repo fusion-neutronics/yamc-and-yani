@@ -20,6 +20,7 @@ pub mod group_structures;
 pub mod heating_local;
 pub mod interpolation;
 pub mod load_scope;
+pub mod log_grid;
 pub mod nuclide;
 pub mod nuclide_registry;
 pub mod output;

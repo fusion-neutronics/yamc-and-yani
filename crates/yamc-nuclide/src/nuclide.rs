@@ -1,6 +1,7 @@
 // Struct representing a nuclide - reads from Arrow files
 use crate::buffer::F64Buffer;
 use crate::load_scope::LoadScope;
+use crate::log_grid::LogGrid;
 use crate::reaction::Reaction;
 use once_cell::sync::Lazy;
 use rand::RngExt;
@@ -198,20 +199,12 @@ pub struct ReactionPartials {
 
 /// Pre-computed cross-section data for fast lookup
 ///
-/// Instead of doing binary search on the full energy grid for each cross-section lookup,
-/// we pre-compute a logarithmic grid index that maps log(E) to a narrow range in the
-/// energy grid, reducing binary search from O(log N) to O(1-2) iterations.
+/// The columns are indexed by the points of `energy`, which `log_grid` finds an
+/// energy on.
 #[derive(Debug, Clone, Default)]
 pub struct FastXSGrid {
-    /// Logarithmic grid index: maps a log(E) bin to a starting index in
-    /// `energy`. 32-bit because the column is `int32` on disk and the loader has
-    /// range-checked it against the grid; the largest index in any
-    /// published library is 163,746.
-    pub log_grid_index: Vec<u32>,
-    /// Log of minimum energy in grid
-    pub log_e_min: f64,
-    /// Inverse of log bin width for fast bin calculation
-    pub inv_log_delta: f64,
+    /// Finds an energy on `energy`.
+    pub log_grid: LogGrid,
     /// Pre-computed cross-sections at each energy point: [total, absorption, scattering, fission]
     pub xs: Vec<[f64; 4]>,
     /// Energy grid for this temperature: a shared view of the nuclide's union
@@ -431,161 +424,46 @@ impl FastXSGrid {
         }
     }
 
-    /// Look up cross-sections at given energy, returning (total, absorption, scattering, fission, grid_idx, interp_factor)
+    /// The (total, absorption, scattering, fission) cross sections at an energy.
     #[inline]
     pub fn lookup(&self, energy: f64) -> (f64, f64, f64, f64) {
-        let n = self.energy.len();
-        if n == 0 {
-            return (0.0, 0.0, 0.0, 0.0);
-        }
-
-        // Handle boundary cases
-        if energy <= self.energy[0] {
-            let xs = &self.xs[0];
-            return (
-                xs[XS_TOTAL],
-                xs[XS_ABSORPTION],
-                xs[XS_SCATTERING],
-                xs[XS_FISSION],
-            );
-        }
-        if energy >= self.energy[n - 1] {
-            let xs = &self.xs[n - 1];
-            return (
-                xs[XS_TOTAL],
-                xs[XS_ABSORPTION],
-                xs[XS_SCATTERING],
-                xs[XS_FISSION],
-            );
-        }
-
-        // Use logarithmic grid to find narrow search range
-        let log_e = energy.ln();
-        let bin = ((log_e - self.log_e_min) * self.inv_log_delta) as usize;
-        let bin = bin.min(self.log_grid_index.len() - 2);
-
-        let i_low = self.log_grid_index[bin] as usize;
-        let i_high = self.log_grid_index[bin + 1] as usize + 1;
-
-        // Binary search in narrow range
-        let i_grid = i_low
-            + self.energy[i_low..i_high]
-                .partition_point(|&e| e <= energy)
-                .saturating_sub(1);
-        let i_grid = i_grid.min(n - 2);
-
-        // Check for rare case where two energy points are the same
-        let i_grid =
-            if i_grid + 1 < self.energy.len() && self.energy[i_grid] == self.energy[i_grid + 1] {
-                i_grid + 1
-            } else {
-                i_grid
-            };
-        let i_grid = i_grid.min(n - 2);
-
-        // Linear interpolation
-        let e0 = self.energy[i_grid];
-        let e1 = self.energy[i_grid + 1];
-        let f = (energy - e0) / (e1 - e0);
-
-        let xs0 = &self.xs[i_grid];
-        let xs1 = &self.xs[i_grid + 1];
-
-        (
-            xs0[XS_TOTAL] + f * (xs1[XS_TOTAL] - xs0[XS_TOTAL]),
-            xs0[XS_ABSORPTION] + f * (xs1[XS_ABSORPTION] - xs0[XS_ABSORPTION]),
-            xs0[XS_SCATTERING] + f * (xs1[XS_SCATTERING] - xs0[XS_SCATTERING]),
-            xs0[XS_FISSION] + f * (xs1[XS_FISSION] - xs0[XS_FISSION]),
-        )
+        self.lookup_with_index(energy).0
     }
 
-    /// Look up grid index and interpolation factor for given energy.
-    /// Returns (grid_index, interp_factor) for use with scatter_mt_xs.
+    /// The grid interval an energy is in and how far along it, for the lookups
+    /// that take `(i_grid, f)` ([`LogGrid::locate`]).
     #[inline]
     pub fn lookup_grid_index(&self, energy: f64) -> (usize, f64) {
-        let n = self.energy.len();
-        if n == 0 {
+        if self.energy.is_empty() {
             return (0, 0.0);
         }
-
-        // Handle boundary cases
-        if energy <= self.energy[0] {
-            return (0, 0.0);
-        }
-        if energy >= self.energy[n - 1] {
-            return (n - 1, 0.0);
-        }
-
-        // Use logarithmic grid to find narrow search range
-        let log_e = energy.ln();
-        let bin = ((log_e - self.log_e_min) * self.inv_log_delta) as usize;
-        let bin = bin.min(self.log_grid_index.len() - 2);
-
-        let i_low = self.log_grid_index[bin] as usize;
-        let i_high = self.log_grid_index[bin + 1] as usize + 1;
-
-        // Binary search in narrow range
-        let i_grid = i_low
-            + self.energy[i_low..i_high]
-                .partition_point(|&e| e <= energy)
-                .saturating_sub(1);
-        let i_grid = i_grid.min(n - 2);
-
-        // Check for rare case where two energy points are the same
-        let i_grid =
-            if i_grid + 1 < self.energy.len() && self.energy[i_grid] == self.energy[i_grid + 1] {
-                i_grid + 1
-            } else {
-                i_grid
-            };
-        let i_grid = i_grid.min(n - 2);
-
-        // Compute interpolation factor
-        let e0 = self.energy[i_grid];
-        let e1 = self.energy[i_grid + 1];
-        let f = (energy - e0) / (e1 - e0);
-
-        (i_grid, f)
+        self.log_grid.locate(&self.energy, energy)
     }
 
     /// [`FastXSGrid::lookup`] and [`FastXSGrid::lookup_grid_index`] at the same
-    /// energy from one grid search, for the callers that need both: each call
-    /// takes a logarithm and searches the grid, and a URR band or a reaction
-    /// split asked for both on every collision. Returns exactly what the two
-    /// would.
+    /// energy from one search, for the callers that need both.
     #[inline]
     pub fn lookup_with_index(&self, energy: f64) -> ((f64, f64, f64, f64), (usize, f64)) {
         let (i_grid, f) = self.lookup_grid_index(energy);
-        let n = self.energy.len();
-        if n == 0 {
-            return ((0.0, 0.0, 0.0, 0.0), (i_grid, f));
-        }
-        // At and beyond either end `lookup` returns that end point's values
-        // rather than interpolating, and `lookup_grid_index` puts `i_grid` on
-        // that end point.
-        if energy <= self.energy[0] || energy >= self.energy[n - 1] {
-            let xs = &self.xs[i_grid];
-            return (
+        let xs = match (self.xs.get(i_grid), self.xs.get(i_grid + 1)) {
+            (Some(low), Some(high)) => {
+                let at = |column: usize| low[column] + f * (high[column] - low[column]);
                 (
-                    xs[XS_TOTAL],
-                    xs[XS_ABSORPTION],
-                    xs[XS_SCATTERING],
-                    xs[XS_FISSION],
-                ),
-                (i_grid, f),
-            );
-        }
-        let xs0 = &self.xs[i_grid];
-        let xs1 = &self.xs[i_grid + 1];
-        (
-            (
-                xs0[XS_TOTAL] + f * (xs1[XS_TOTAL] - xs0[XS_TOTAL]),
-                xs0[XS_ABSORPTION] + f * (xs1[XS_ABSORPTION] - xs0[XS_ABSORPTION]),
-                xs0[XS_SCATTERING] + f * (xs1[XS_SCATTERING] - xs0[XS_SCATTERING]),
-                xs0[XS_FISSION] + f * (xs1[XS_FISSION] - xs0[XS_FISSION]),
+                    at(XS_TOTAL),
+                    at(XS_ABSORPTION),
+                    at(XS_SCATTERING),
+                    at(XS_FISSION),
+                )
+            }
+            (Some(end), None) => (
+                end[XS_TOTAL],
+                end[XS_ABSORPTION],
+                end[XS_SCATTERING],
+                end[XS_FISSION],
             ),
-            (i_grid, f),
-        )
+            (None, _) => (0.0, 0.0, 0.0, 0.0),
+        };
+        (xs, (i_grid, f))
     }
 
     /// Look up n_gamma (MT=102) cross-section at given grid index and interpolation factor.

@@ -41,9 +41,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::blend::build_log_grid_index;
 use crate::buffer::F64Buffer;
 use crate::fission_photon::FissionPhotonRelease;
+use crate::log_grid::LogGrid;
 use crate::nuclide::{flatten_row_major, is_fission_mt, FastXSGrid};
 use crate::particle_type::ParticleType;
 use crate::reaction::Reaction;
@@ -105,7 +105,7 @@ impl FastXSGrid {
         }
         // A grid that is present but has no positive extent cannot be indexed
         // logarithmically, and nothing downstream would notice: `ln(0.0)` is
-        // negative infinity, `inv_log_delta` comes out NaN, and every lookup
+        // negative infinity, so the width of a bin is not finite, and every lookup
         // would take bin 0's bracket for the whole grid.
         let (first, last) = (grid[0], grid[n_energy - 1]);
         if !(first > 0.0 && last > first && last.is_finite()) {
@@ -240,7 +240,6 @@ impl FastXSGrid {
             }
         }
 
-        let (log_e_min, inv_log_delta, log_grid_index) = build_log_grid_index(grid);
         let scatter_mt_xs =
             crate::threshold_table::ThresholdTable::from_columns(&scatter_cols, n_energy)
                 .map_err(|e| format!("{label}: {e}"))?;
@@ -349,9 +348,7 @@ impl FastXSGrid {
         }
 
         Ok(FastXSGrid {
-            log_grid_index,
-            log_e_min,
-            inv_log_delta,
+            log_grid: LogGrid::new(grid),
             xs,
             energy: energy.clone(),
             scatter_mt_numbers: scatter_mts,
@@ -511,7 +508,6 @@ mod tests {
         let point_3: Vec<f64> = (0..3).map(|j| built.scatter_xs_at(3, j)).collect();
         assert_eq!(point_3, vec![10.0, 2.0, 1.0]);
         assert_eq!(built.xs_ngamma.as_slice(), &[4.0; 4]);
-        assert_eq!(built.log_grid_index.len(), 8001);
         assert!(
             built.energy.shares_with(&g),
             "the grid is shared, not copied"
