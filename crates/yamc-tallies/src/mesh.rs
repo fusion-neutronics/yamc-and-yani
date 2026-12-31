@@ -209,177 +209,68 @@ impl RegularRectangularMesh {
             .map(|edges| edges.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect())
     }
 
-    /// Calculate which mesh bins are crossed by a particle track and the length
-    /// in each. Returns a [`BinsCrossedIter`] that lazily walks the track
-    /// without heap-allocating a `Vec<MeshCrossing>`, for the scoring hot path.
-    #[allow(clippy::needless_range_loop)]
+    /// The voxels a track crosses and the length in each, in the order it
+    /// crosses them: a [`BinsCrossedIter`], which allocates nothing.
+    ///
+    /// `direction` is the unit vector from `r0` to `r1`.
     pub fn bins_crossed_iter(
         &self,
         r0: [f64; 3],
         r1: [f64; 3],
         direction: [f64; 3],
-    ) -> BinsCrossedIter<'_> {
-        const TINY_BIT: f64 = 1e-8;
+    ) -> BinsCrossedIter {
+        let length = (0..3).map(|i| (r1[i] - r0[i]).powi(2)).sum::<f64>().sqrt();
 
-        let total_length =
-            ((r1[0] - r0[0]).powi(2) + (r1[1] - r0[1]).powi(2) + (r1[2] - r0[2]).powi(2)).sqrt();
-
-        // Precompute reciprocal direction components used in
-        // distance_to_boundary (one f64 div per axis saved per crossing).
-        // Zero/near-zero direction components yield 0.0 here; the
-        // distance_to_boundary axis-parallel shortcut runs before the
-        // multiplication so the bogus value is never consumed.
-        const FP_PRECISION: f64 = 1e-14;
-        let inv_direction = [
-            if direction[0].abs() < FP_PRECISION {
-                0.0
-            } else {
-                1.0 / direction[0]
-            },
-            if direction[1].abs() < FP_PRECISION {
-                0.0
-            } else {
-                1.0 / direction[1]
-            },
-            if direction[2].abs() < FP_PRECISION {
-                0.0
-            } else {
-                1.0 / direction[2]
-            },
-        ];
-        // Amanatides-Woo per-axis t_delta and step. t_delta is the
-        // distance along the track to cross one voxel in that axis;
-        // step is the per-axis index increment (+1, -1, or 0 for
-        // axis-parallel).  Both are constant for a given track, so
-        // computing them once here lets the per-crossing update in
-        // `Iterator::next` skip the full `distance_to_boundary` call.
-        let mut step = [0i8; 3];
-        let mut t_delta = [f64::INFINITY; 3];
+        // The part of the track in the mesh, between the last of the planes it
+        // comes in through and the first it goes out through.
+        let mut walk = BinsCrossedIter {
+            axes: [Axis::PARALLEL; 3],
+            bin: 0,
+            traveled: 0.0,
+            end: length,
+            length,
+        };
         for i in 0..3 {
-            if direction[i].abs() < FP_PRECISION {
+            let from_lower = r0[i] - self.lower_left[i];
+            if direction[i].abs() < PARALLEL {
+                if from_lower < 0.0 || r0[i] >= self.upper_right[i] {
+                    walk.end = 0.0;
+                }
                 continue;
             }
-            step[i] = if direction[i] > 0.0 { 1 } else { -1 };
-            t_delta[i] = self.width[i] * inv_direction[i].abs();
+            let axis = &mut walk.axes[i];
+            axis.origin = -from_lower / direction[i];
+            axis.spacing = self.width[i] / direction[i];
+            let (first, last) = (axis.origin, axis.distance_to(self.shape[i] as f64));
+            walk.traveled = walk.traveled.max(first.min(last));
+            walk.end = walk.end.min(first.max(last));
+        }
+        if walk.end - walk.traveled <= SHORTEST_SLICE {
+            walk.traveled = walk.end;
+            return walk;
         }
 
-        let finished_iter = BinsCrossedIter {
-            mesh: self,
-            t_delta,
-            step,
-            total_length,
-            indices: [0; 3],
-            distances: [MeshDistance {
-                next_index: 0,
-                distance: f64::INFINITY,
-            }; 3],
-            traveled: 0.0,
-            finished: true,
-        };
-
-        // Early exit for very short tracks.
-        if total_length < 2.0 * TINY_BIT {
-            return finished_iter;
-        }
-
-        // Check if start position is in mesh.
-        let mut indices = [0_usize; 3];
-        let mut in_mesh = true;
+        // The voxel it starts in. Round-off can put a point on the mesh's own
+        // boundary just outside, hence the clamp.
+        let mut stride = 1;
         for i in 0..3 {
-            if r0[i] < self.lower_left[i] || r0[i] >= self.upper_right[i] {
-                in_mesh = false;
-                break;
+            let position = r0[i] + walk.traveled * direction[i] - self.lower_left[i];
+            let index = ((position * self.inv_width[i]) as usize).min(self.shape[i] - 1);
+            walk.bin += index * stride;
+            let axis = &mut walk.axes[i];
+            if axis.spacing < 0.0 {
+                axis.plane = index as f64;
+                axis.step = -1.0;
+                axis.stride = stride.wrapping_neg();
+            } else {
+                axis.plane = index as f64 + 1.0;
+                axis.step = 1.0;
+                axis.stride = stride;
             }
-            let idx_float = (r0[i] - self.lower_left[i]) * self.inv_width[i];
-            indices[i] = idx_float.floor() as usize;
-            if indices[i] >= self.shape[i] {
-                indices[i] = self.shape[i] - 1;
-            }
+            axis.next = axis.distance_to(axis.plane);
+            stride *= self.shape[i];
         }
-
-        let mut traveled = 0.0;
-        let mut current_pos = r0;
-
-        if !in_mesh {
-            // Find where the ray enters the mesh bounding box (slab test).
-            let mut t_enter = f64::NEG_INFINITY;
-            let mut t_exit = f64::INFINITY;
-            for i in 0..3 {
-                if direction[i].abs() < 1e-14 {
-                    if r0[i] < self.lower_left[i] || r0[i] >= self.upper_right[i] {
-                        return finished_iter; // misses mesh entirely
-                    }
-                } else {
-                    let inv_d = 1.0 / direction[i];
-                    let t1 = (self.lower_left[i] - r0[i]) * inv_d;
-                    let t2 = (self.upper_right[i] - r0[i]) * inv_d;
-                    let (t_near, t_far) = if inv_d > 0.0 { (t1, t2) } else { (t2, t1) };
-                    t_enter = t_enter.max(t_near);
-                    t_exit = t_exit.min(t_far);
-                }
-            }
-            if t_enter >= t_exit || t_exit <= 0.0 || t_enter >= total_length {
-                return finished_iter;
-            }
-            let t_start = t_enter.max(0.0) + TINY_BIT;
-            traveled = t_start;
-            for i in 0..3 {
-                current_pos[i] = r0[i] + direction[i] * t_start;
-            }
-            in_mesh = true;
-            for i in 0..3 {
-                if current_pos[i] < self.lower_left[i] || current_pos[i] >= self.upper_right[i] {
-                    in_mesh = false;
-                    break;
-                }
-                let idx_float = (current_pos[i] - self.lower_left[i]) * self.inv_width[i];
-                indices[i] = idx_float.floor() as usize;
-                if indices[i] >= self.shape[i] {
-                    indices[i] = self.shape[i] - 1;
-                }
-            }
-            if !in_mesh {
-                return finished_iter;
-            }
-        }
-
-        let distances = [
-            self.distance_to_boundary(
-                indices,
-                0,
-                current_pos,
-                direction[0],
-                inv_direction[0],
-                traveled,
-            ),
-            self.distance_to_boundary(
-                indices,
-                1,
-                current_pos,
-                direction[1],
-                inv_direction[1],
-                traveled,
-            ),
-            self.distance_to_boundary(
-                indices,
-                2,
-                current_pos,
-                direction[2],
-                inv_direction[2],
-                traveled,
-            ),
-        ];
-
-        BinsCrossedIter {
-            mesh: self,
-            t_delta,
-            step,
-            total_length,
-            indices,
-            distances,
-            traveled,
-            finished: false,
-        }
+        walk
     }
 
     /// [`Self::bins_crossed_iter`] collected into a `Vec`.
@@ -390,57 +281,6 @@ impl RegularRectangularMesh {
         direction: [f64; 3],
     ) -> Vec<MeshCrossing> {
         self.bins_crossed_iter(r0, r1, direction).collect()
-    }
-
-    /// Calculate distance to the next grid boundary in a given dimension.
-    /// Takes the precomputed `inv_direction_dim = 1.0 / direction[dim]`
-    /// so the hot DDA path avoids one f64 division per crossing -- the
-    /// reciprocal is the same for every crossing along a track, so the
-    /// caller computes it once at iter creation.
-    #[inline(always)]
-    fn distance_to_boundary(
-        &self,
-        indices: [usize; 3],
-        dim: usize,
-        position: [f64; 3],
-        direction_dim: f64,
-        inv_direction_dim: f64,
-        traveled: f64,
-    ) -> MeshDistance {
-        const FP_PRECISION: f64 = 1e-14;
-
-        let mut result = MeshDistance {
-            next_index: indices[dim],
-            distance: f64::INFINITY,
-        };
-
-        // If direction is parallel to grid in this dimension, no crossing
-        if direction_dim.abs() < FP_PRECISION {
-            return result;
-        }
-
-        // Determine which surface we're moving toward
-        let moving_positive = direction_dim > 0.0;
-
-        if moving_positive && indices[dim] < self.shape[dim] {
-            // Moving toward max surface
-            result.next_index = indices[dim] + 1;
-            let boundary = self.lower_left[dim] + (indices[dim] + 1) as f64 * self.width[dim];
-            result.distance = traveled + (boundary - position[dim]) * inv_direction_dim;
-        } else if !moving_positive {
-            // Moving toward min surface
-            let boundary = self.lower_left[dim] + indices[dim] as f64 * self.width[dim];
-            result.distance = traveled + (boundary - position[dim]) * inv_direction_dim;
-            if indices[dim] > 0 {
-                result.next_index = indices[dim] - 1;
-            } else {
-                // Exiting mesh through lower boundary -- use sentinel that
-                // triggers the `>= dimension` exit check in bins_crossed.
-                result.next_index = self.shape[dim];
-            }
-        }
-
-        result
     }
 }
 
@@ -455,125 +295,100 @@ pub struct MeshCrossing {
     pub start_fraction: f64,
 }
 
-/// Helper struct for tracking distance to mesh boundaries
+/// A direction cosine below this is taken as zero: the track is parallel to the
+/// planes of that axis.
+const PARALLEL: f64 = 1e-14;
+/// A track's length in a voxel (cm) counts if it is longer than this. Below it
+/// lie the voxels that a track only touches at an edge or a corner.
+const SHORTEST_SLICE: f64 = 1e-8;
+
+/// Where a track meets the planes between the voxels of one axis. They are
+/// numbered from 0 at the lower side of the mesh, and equally spaced along the
+/// track as they are in space.
 #[derive(Debug, Clone, Copy)]
-struct MeshDistance {
-    /// Index of next voxel in this dimension
-    next_index: usize,
-    /// Distance along track to reach the boundary
-    distance: f64,
+struct Axis {
+    /// Distance along the track to plane 0, negative if that is behind it.
+    origin: f64,
+    /// Distance along the track from one plane to the next, negative if it
+    /// meets them in descending order.
+    spacing: f64,
+    /// Number of the next plane, and the distance to it.
+    plane: f64,
+    next: f64,
+    /// What crossing a plane adds to the plane number and to the bin.
+    step: f64,
+    stride: usize,
 }
 
-/// Lazy iterator over the mesh bins crossed by a single particle track.
+impl Axis {
+    /// A track parallel to the planes of an axis never meets one.
+    const PARALLEL: Axis = Axis {
+        origin: f64::INFINITY,
+        spacing: 0.0,
+        plane: 0.0,
+        next: f64::INFINITY,
+        step: 0.0,
+        stride: 0,
+    };
+
+    #[inline(always)]
+    fn distance_to(&self, plane: f64) -> f64 {
+        self.origin + plane * self.spacing
+    }
+}
+
+/// The voxels crossed by one track, one [`MeshCrossing`] each. Built by
+/// [`RegularRectangularMesh::bins_crossed_iter`].
 ///
-/// Yields one [`MeshCrossing`] per voxel intersected by the segment
-/// `r0 → r0 + direction * total_length`. The DDA state machine is identical
-/// to the original `bins_crossed` implementation, but no `Vec` is allocated:
-/// the per-event hot path in `score_track_length` consumes this
-/// directly and pays nothing to the global allocator.
-pub struct BinsCrossedIter<'a> {
-    mesh: &'a RegularRectangularMesh,
-    /// Amanatides-Woo "t_delta" per axis: the distance along the track
-    /// covered by moving exactly one voxel in axis i. Computed once at
-    /// iter creation as `width[i] / |direction[i]|` (or `INFINITY` for
-    /// axis-parallel directions). The per-crossing update for the
-    /// axis that was just crossed is then `distances[min_dim] +=
-    /// t_delta[min_dim]`, eliminating the per-crossing
-    /// `distance_to_boundary` call (which would otherwise require a
-    /// division, a `current_pos` recomputation, and three `f64` muls).
-    t_delta: [f64; 3],
-    /// Sign of `direction[i]`: +1, -1, or 0 (axis-parallel; t_delta is
-    /// INFINITY in that case so the axis is never picked as `min_dim`).
-    /// Used to advance the per-axis index on each crossing.
-    step: [i8; 3],
-    total_length: f64,
-    indices: [usize; 3],
-    distances: [MeshDistance; 3],
+/// The track goes from plane to plane, always to the nearest of the three axes'
+/// next ones (J. Amanatides and A. Woo, *Eurographics* 1987). The distance to
+/// each plane comes from its number, not from the distance to the one before,
+/// so round-off does not build up along the track. The end of the walk was
+/// found the same way, from the numbers of the outermost planes, so the walk
+/// stops there before it can leave the mesh.
+pub struct BinsCrossedIter {
+    axes: [Axis; 3],
+    /// The voxel the walk is in.
+    bin: usize,
+    /// Distance from the start of the track to where it entered that voxel.
     traveled: f64,
-    finished: bool,
+    /// Distance at which the track ends or leaves the mesh.
+    end: f64,
+    /// Length of the whole track.
+    length: f64,
 }
 
-impl<'a> Iterator for BinsCrossedIter<'a> {
+impl Iterator for BinsCrossedIter {
     type Item = MeshCrossing;
 
     #[inline(always)]
-    #[allow(clippy::needless_range_loop)]
     fn next(&mut self) -> Option<MeshCrossing> {
-        const TINY_BIT: f64 = 1e-8;
-
-        loop {
-            if self.finished {
-                return None;
-            }
-
-            // Find which face will be crossed first.
-            let mut min_dim = 0;
-            let mut min_dist = self.distances[0].distance;
-            for i in 1..3 {
-                if self.distances[i].distance < min_dist {
-                    min_dist = self.distances[i].distance;
-                    min_dim = i;
-                }
-            }
-
-            let length_in_voxel = if min_dist >= self.total_length {
-                self.total_length - self.traveled
+        while self.traveled < self.end {
+            let [x, y, z] = self.axes.each_ref().map(|axis| axis.next);
+            let nearest = if x <= y && x <= z {
+                0
+            } else if y <= z {
+                1
             } else {
-                min_dist - self.traveled
+                2
             };
+            let axis = &mut self.axes[nearest];
+            let (bin, entered) = (self.bin, self.traveled);
+            self.traveled = axis.next.min(self.end);
+            self.bin = bin.wrapping_add(axis.stride);
+            axis.plane += axis.step;
+            axis.next = axis.distance_to(axis.plane);
 
-            // Stage a crossing if the slice through this voxel is non-trivial.
-            let crossing = if length_in_voxel > TINY_BIT {
-                Some(MeshCrossing {
-                    bin: self.mesh.get_bin_from_indices(self.indices),
-                    length_fraction: length_in_voxel / self.total_length,
-                    start_fraction: self.traveled / self.total_length,
-                })
-            } else {
-                None
-            };
-
-            // End of track reached?
-            if min_dist >= self.total_length {
-                self.finished = true;
-                return crossing;
+            let slice = self.traveled - entered;
+            if slice > SHORTEST_SLICE {
+                return Some(MeshCrossing {
+                    bin,
+                    length_fraction: slice / self.length,
+                    start_fraction: entered / self.length,
+                });
             }
-
-            // Advance to the next voxel.
-            self.traveled = min_dist;
-            self.indices[min_dim] = self.distances[min_dim].next_index;
-
-            if self.indices[min_dim] >= self.mesh.shape[min_dim] {
-                self.finished = true;
-                return crossing;
-            }
-
-            // Amanatides-Woo update: the next boundary in `min_dim` is
-            // exactly one voxel further along, which is `t_delta[min_dim]`
-            // additional distance along the track. No division, no
-            // re-derivation of the current position -- both are subsumed
-            // by the precomputed `t_delta` / `step` arrays.
-            self.distances[min_dim].distance += self.t_delta[min_dim];
-            let step_dim = self.step[min_dim];
-            self.distances[min_dim].next_index = if step_dim > 0 {
-                self.indices[min_dim] + 1
-            } else if self.indices[min_dim] > 0 {
-                // step_dim < 0 (parallel axes never appear here because
-                // their t_delta is INFINITY, so they're never `min_dim`).
-                self.indices[min_dim] - 1
-            } else {
-                // step_dim < 0 and we're at index 0 -- next step exits the
-                // mesh through the lower boundary. Use the same `shape[dim]`
-                // sentinel that the original `distance_to_boundary` used
-                // so the outer `>= shape` check on the next iter trips.
-                self.mesh.shape[min_dim]
-            };
-
-            if let Some(c) = crossing {
-                return Some(c);
-            }
-            // Slice was below TINY_BIT -- keep walking without yielding.
         }
+        None
     }
 }
 
@@ -583,10 +398,10 @@ impl<'a> Iterator for BinsCrossedIter<'a> {
 
 /// Two pi, used as the upper bound / wrap point for the azimuthal grid.
 const TWO_PI: f64 = std::f64::consts::TAU;
-/// Distances below this along a track are treated as zero (matches the
-/// Cartesian DDA's `TINY_BIT`). Used both to nudge index lookups across a
-/// freshly crossed boundary and to discard degenerate (grazing) slices.
-const CYL_TINY: f64 = 1e-8;
+/// Distances below this along a track are treated as zero, as in the
+/// rectangular mesh. Used both to nudge index lookups across a freshly
+/// crossed boundary and to discard degenerate (grazing) slices.
+const CYL_TINY: f64 = SHORTEST_SLICE;
 /// Direction/denominator components below this are treated as zero.
 const CYL_FP: f64 = 1e-14;
 /// A candidate boundary crossing only counts if it lies more than this far
@@ -1524,5 +1339,76 @@ mod cylindrical_tests {
             }
         }
         acc
+    }
+}
+
+#[cfg(test)]
+mod rectangular_tests {
+    use super::*;
+
+    fn unit(a: [f64; 3], b: [f64; 3]) -> ([f64; 3], f64) {
+        let d: [f64; 3] = std::array::from_fn(|i| b[i] - a[i]);
+        let length = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        (d.map(|v| v / length), length)
+    }
+
+    /// Every slice is in the voxel its middle is in, starts where the one
+    /// before ended, and together they are the part of the track in the mesh.
+    #[test]
+    fn slices_tile_the_track_and_lie_in_their_voxels() {
+        let mesh = RegularRectangularMesh::new([-3.0, 1.0, -0.5], [5.0, 7.0, 2.5], [8, 3, 60]);
+        let mut state = 5_u64;
+        let mut random = || {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(11);
+            (state >> 11) as f64 / (1_u64 << 53) as f64
+        };
+        let mut crossed = 0;
+        for _ in 0..20_000 {
+            let mut point = || [0, 1, 2].map(|_| 16.0 * random() - 6.0);
+            let (a, b) = (point(), point());
+            let (direction, length) = unit(a, b);
+            let at = |t: f64| std::array::from_fn(|i| a[i] + t * length * direction[i]);
+
+            let slices = mesh.bins_crossed(a, b, direction);
+            for c in &slices {
+                let middle = at(c.start_fraction + 0.5 * c.length_fraction);
+                assert_eq!(mesh.get_bin(middle), Some(c.bin), "{a:?} to {b:?}");
+            }
+            for w in slices.windows(2) {
+                let gap = w[1].start_fraction - w[0].start_fraction - w[0].length_fraction;
+                // A voxel cut by less than the shortest slice is left out.
+                assert!((gap * length).abs() < 2.1 * SHORTEST_SLICE, "{gap}");
+            }
+            // Just outside the first and the last slice is outside the mesh,
+            // unless the track itself starts or ends there.
+            if let (Some(first), Some(last)) = (slices.first(), slices.last()) {
+                crossed += 1;
+                let end = last.start_fraction + last.length_fraction;
+                let beyond = 1e-6 / length;
+                if first.start_fraction > beyond {
+                    assert_eq!(mesh.get_bin(at(first.start_fraction - beyond)), None);
+                }
+                if end < 1.0 - beyond {
+                    assert_eq!(mesh.get_bin(at(end + beyond)), None);
+                }
+            } else {
+                assert!((0..=100).all(|k| mesh.get_bin(at(k as f64 / 100.0)).is_none()));
+            }
+        }
+        assert!(crossed > 1_000, "only {crossed} tracks crossed the mesh");
+    }
+
+    /// A track that comes in from outside scores all of its length in the mesh.
+    #[test]
+    fn nothing_is_lost_where_a_track_comes_in() {
+        let mesh = RegularRectangularMesh::new([0.0; 3], [10.0; 3], [2, 2, 2]);
+        let (from, to) = ([-1.0, 5.5, 5.5], [15.0, 5.5, 5.5]);
+        for (a, b) in [(from, to), (to, from)] {
+            let slices = mesh.bins_crossed(a, b, unit(a, b).0);
+            assert_eq!(slices.len(), 2);
+            for c in slices {
+                assert!((c.length_fraction - 5.0 / 16.0).abs() < 1e-15, "{c:?}");
+            }
+        }
     }
 }

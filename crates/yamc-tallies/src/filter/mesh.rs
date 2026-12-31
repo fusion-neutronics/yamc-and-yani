@@ -27,12 +27,12 @@ pub struct MeshFilter {
 /// mesh kind. The rectangular arm streams without allocating; the cylindrical
 /// arm walks a materialised `Vec` (one allocation per track), matching the
 /// unstructured-mesh path.
-pub enum MeshCrossingsIter<'a> {
-    Rectangular(BinsCrossedIter<'a>),
+pub enum MeshCrossingsIter {
+    Rectangular(BinsCrossedIter),
     Cylindrical(std::vec::IntoIter<MeshCrossing>),
 }
 
-impl Iterator for MeshCrossingsIter<'_> {
+impl Iterator for MeshCrossingsIter {
     type Item = MeshCrossing;
 
     #[inline]
@@ -93,7 +93,7 @@ impl MeshFilter {
         r0: [f64; 3],
         r1: [f64; 3],
         direction: [f64; 3],
-    ) -> MeshCrossingsIter<'_> {
+    ) -> MeshCrossingsIter {
         match &self.mesh {
             MeshKind::Rectangular(m) => {
                 MeshCrossingsIter::Rectangular(m.bins_crossed_iter(r0, r1, direction))
