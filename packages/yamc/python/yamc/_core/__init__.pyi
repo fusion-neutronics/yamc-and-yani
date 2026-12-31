@@ -11054,17 +11054,19 @@ def _solid_overlaps(vertices: typing.Sequence[typing.Sequence[builtins.float]], 
         isotropic tracks through the model that cross the overlap.
     """
 
-def _tet_mesh_solids(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], labels: typing.Sequence[builtins.int], to_mesh: typing.Sequence[tuple[builtins.str, typing.Sequence[builtins.int], builtins.float]], meshed: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[builtins.list[builtins.list[builtins.int]]], builtins.dict[builtins.str, builtins.int], builtins.int]:
+def _tet_mesh_solids(vertices: typing.Sequence[typing.Sequence[builtins.float]], triangles: typing.Sequence[typing.Sequence[builtins.int]], labels: typing.Sequence[builtins.int], to_mesh: typing.Sequence[tuple[builtins.str, typing.Sequence[builtins.int], builtins.float]], meshed: typing.Sequence[tuple[typing.Sequence[builtins.int], typing.Sequence[typing.Sequence[builtins.int]]]], threads: typing.Optional[builtins.int] = None) -> tuple[builtins.list[builtins.list[builtins.float]], builtins.list[builtins.list[builtins.int]], builtins.list[builtins.int], builtins.list[builtins.list[builtins.list[builtins.int]]], builtins.dict[builtins.str, builtins.int], builtins.int, builtins.list[builtins.str]]:
     r"""
     Fill the solids ``to_mesh`` of a surface with tets, conformal with each
     other, with the tets of the solids already ``meshed`` and with the surface,
     which is refined to match. ``labels`` gives each triangle's surface.
     
-    Returns ``(vertices, triangles, parent, tets, conform, unmatched)``: the
+    Returns ``(vertices, triangles, parent, tets, conform, unmatched, too_thin)``: the
     input vertices keep their indices, ``parent`` is the input triangle each
     triangle is part of, ``tets`` holds each solid's, those of ``to_mesh``
-    first, ``conform`` says what the repair did and ``unmatched`` is how many
-    triangles are not a face of the tets of every solid they bound. The work runs on
+    first, ``conform`` says what the repair did, ``unmatched`` is how many
+    triangles are not a face of the tets of every solid they bound and ``too_thin``
+    names the solids whose walls are too thin for their target edge length, so that
+    the tets there are flat. The work runs on
     ``threads`` threads, or all of them when it is ``None``. A solid that
     cannot be meshed raises an error naming it.
     """

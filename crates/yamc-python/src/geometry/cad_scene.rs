@@ -30,11 +30,13 @@ type Meshed = (Vec<usize>, Vec<[usize; 4]>);
 /// other, with the tets of the solids already ``meshed`` and with the surface,
 /// which is refined to match. ``labels`` gives each triangle's surface.
 ///
-/// Returns ``(vertices, triangles, parent, tets, conform, unmatched)``: the
+/// Returns ``(vertices, triangles, parent, tets, conform, unmatched, too_thin)``: the
 /// input vertices keep their indices, ``parent`` is the input triangle each
 /// triangle is part of, ``tets`` holds each solid's, those of ``to_mesh``
-/// first, ``conform`` says what the repair did and ``unmatched`` is how many
-/// triangles are not a face of the tets of every solid they bound. The work runs on
+/// first, ``conform`` says what the repair did, ``unmatched`` is how many
+/// triangles are not a face of the tets of every solid they bound and ``too_thin``
+/// names the solids whose walls are too thin for their target edge length, so that
+/// the tets there are flat. The work runs on
 /// ``threads`` threads, or all of them when it is ``None``. A solid that
 /// cannot be meshed raises an error naming it.
 #[gen_stub_pyfunction]
@@ -56,6 +58,7 @@ pub fn tet_mesh_solids(
     Vec<Vec<[usize; 4]>>,
     BTreeMap<&'static str, usize>,
     usize,
+    Vec<String>,
 )> {
     let mut names = Vec::with_capacity(to_mesh.len());
     let mut solids = Vec::with_capacity(to_mesh.len() + meshed.len());
@@ -81,6 +84,7 @@ pub fn tet_mesh_solids(
                  out of the volumes to tet-mesh, so it is meshed surface-only"
             ))
         })?;
+    let too_thin = out.too_thin.iter().map(|&s| names[s].clone()).collect();
     let c = out.conform;
     let conform = BTreeMap::from([
         ("edges_split", c.edges_split),
@@ -98,5 +102,6 @@ pub fn tet_mesh_solids(
         out.tets,
         conform,
         out.unmatched,
+        too_thin,
     ))
 }

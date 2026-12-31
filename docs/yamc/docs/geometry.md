@@ -1044,6 +1044,11 @@ their lengths and fold angles). To mesh the rest, leave that volume out of
 surface-only, or try another ``target_edge_length`` or a finer ``tolerance``
 for it.
 
+In a wall much thinner than ``target_edge_length`` the edges are made shorter, to
+about six times its thickness, as the tets there would be flat otherwise. That
+takes more tets, so it stops at a tenth of ``target_edge_length``, or sooner in a
+large model. A ``UserWarning`` names the volumes whose walls are too thin even so.
+
 The mesher prints nothing as it works. Set the ``YAMC_MESH_VERBOSE`` environment
 variable to see its progress (candidate points, filters, improvement passes
 and timings) on stderr, and ``YAMT_VERBOSE`` to have the SIMD instruction set
