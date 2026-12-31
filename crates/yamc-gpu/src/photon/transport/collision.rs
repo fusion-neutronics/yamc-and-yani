@@ -14,7 +14,7 @@ use crate::common::pcg32::{draw, pcg_next};
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
 use crate::common::walk::{turn, Walk};
 use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
-use crate::photon::sampling::compton_doppler::compton_doppler_sample;
+use crate::photon::sampling::compton_doppler::{compton_doppler_sample, recoil_electron};
 use crate::photon::sampling::compton_scatter::compton_kahn_propose;
 use crate::photon::sampling::incoherent_sf::incoherent_s_at;
 use crate::photon::sampling::pe_subshell::sample_pe_subshell;
@@ -848,13 +848,6 @@ fn compton(
         dx = scattered.x;
         dy = scattered.y;
         dz = scattered.z;
-        let momentum = (alpha * alpha + alpha_out * alpha_out - 2.0 * alpha * alpha_out * mu)
-            .max(0.0)
-            .sqrt();
-        let mut electron_mu = 1.0_f64;
-        if momentum > 1e-30 {
-            electron_mu = ((alpha - alpha_out * mu) / momentum).max(-1.0).min(1.0);
-        }
 
         let e_out_kn = alpha_out * MASS_ELECTRON_EV;
         let ds = compton_doppler_sample(
@@ -890,16 +883,16 @@ fn compton(
             }
         }
 
-        let recoil = photon.energy - energy;
-        if radiates(photon, ttb, recoil) {
-            let direction = deflected(photon, electron_mu, phi);
+        let recoil = recoil_electron(photon.energy, energy, mu, ds.binding);
+        if radiates(photon, ttb, recoil.energy) {
+            let direction = deflected(photon, recoil.mu, phi);
             bremsstrahlung(
                 photon,
                 ttb,
                 &ttb.electron_yield,
                 &ttb.electron_pdf,
                 &ttb.electron_cdf,
-                recoil,
+                recoil.energy,
                 &direction,
                 stack,
             );

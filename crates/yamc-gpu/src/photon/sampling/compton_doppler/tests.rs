@@ -49,7 +49,7 @@ fn gpu_compton_doppler_matches_cpu_distribution() {
         let seeds: Vec<u32> = (0..n)
             .map(|i| (i as u32).wrapping_mul(2_654_435_761).wrapping_add(13))
             .collect();
-        let gpu_e = run_compton_doppler(
+        let (samples, shells) = run_compton_doppler(
             &ctx,
             &seeds,
             e_ev,
@@ -63,6 +63,19 @@ fn gpu_compton_doppler_matches_cpu_distribution() {
             &dop.profile_tail_slope,
             &dop.profile_negative_mass,
         );
+
+        // The electron gets the energy left after its shell's binding, and the
+        // photon's lost momentum along and across the incident direction.
+        for (&[e_out, energy, electron_mu], &shell) in samples.iter().zip(&shells) {
+            let left = e_ev - e_out - fe.binding_energy[shell as usize];
+            assert!((energy - left.max(0.0)).abs() < 1e-9 * e_ev);
+            let along = e_ev - e_out * mu;
+            let across = e_out * (1.0 - mu * mu).sqrt();
+            assert!((electron_mu - along / along.hypot(across)).abs() < 1e-12);
+        }
+        // Some electrons leave the K shell, so the binding is seen to count.
+        assert!(shells.contains(&0));
+        let gpu_e: Vec<f64> = samples.iter().map(|s| s[0]).collect();
 
         let mut rng = rand::rngs::StdRng::seed_from_u64(0xD0FF);
         let mut cpu_sum = 0.0_f64;

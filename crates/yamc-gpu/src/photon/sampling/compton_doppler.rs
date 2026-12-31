@@ -58,6 +58,44 @@ pub struct DopplerSample {
     /// `i_shell = -1` case; the caller then skips atomic relaxation (its
     /// `< DOP_MAX_SHELLS` guard rejects the sentinel).
     pub shell: u32,
+    /// The energy (eV) that bound the electron in `shell`, 0 for no shell.
+    pub binding: f64,
+}
+
+/// The electron a Compton scatter sets free.
+#[derive(CubeType)]
+pub struct RecoilElectron {
+    /// Its kinetic energy (eV).
+    pub energy: f64,
+    /// The cosine between its direction and the incident photon's. It leaves in
+    /// the plane of the scatter, on the other side from the photon.
+    pub mu: f64,
+}
+
+/// The electron set free by a photon of `e_in` that leaves with `e_out` at the
+/// cosine `mu`, from a shell that bound it by `binding`. It gets what is left of
+/// the energy, and the direction of the momentum the photon lost.
+#[cube]
+#[allow(clippy::manual_clamp)]
+pub fn recoil_electron(e_in: f64, e_out: f64, mu: f64, binding: f64) -> RecoilElectron {
+    let mut energy = e_in - e_out - binding;
+    if energy < 0.0 {
+        energy = 0.0;
+    }
+    let along = e_in - e_out * mu;
+    // The square of the momentum lost, as a sum that cannot cancel.
+    let lost = (e_in - e_out) * (e_in - e_out) + 2.0 * e_in * e_out * (1.0 - mu);
+    let mut cosine = 1.0_f64;
+    if lost > 0.0 {
+        cosine = along / lost.sqrt();
+        if cosine > 1.0 {
+            cosine = 1.0;
+        }
+        if cosine < -1.0 {
+            cosine = -1.0f64;
+        }
+    }
+    RecoilElectron { energy, mu: cosine }
 }
 
 /// Kinematic bounds of one shell for one collision (Kaltiaisenaho Eqs. 3.73,
@@ -683,15 +721,22 @@ pub fn compton_doppler_sample(
         }
     }
 
+    let mut binding = 0.0_f64;
+    if shell_out < DOP_MAX_SHELLS {
+        binding = dop_binding_energy[(mat_idx * DOP_MAX_SHELLS + shell_out) as usize];
+    }
     DopplerSample {
         state: st,
         e_out: e_out_final,
         shell: shell_out,
+        binding,
     }
 }
 
 /// Per-thread test launcher: single material (`mat_idx = 0`), fixed incident
-/// energy + `mu`. Writes the Doppler-broadened `E_out` to `out_e[tid]`.
+/// energy + `mu`. Writes the Doppler-broadened `E_out`, then the energy and the
+/// cosine of the recoil electron, to `out[3 * tid..]`, and the shell to
+/// `out_shell[tid]`.
 #[cfg(test)]
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]
@@ -708,7 +753,8 @@ fn compton_doppler_kernel(
     dop_profile_cdf: &[f64],
     dop_tail_slope: &[f64],
     dop_negative_mass: &[f64],
-    out_e: &mut [f64],
+    out: &mut [f64],
+    out_shell: &mut [u32],
 ) {
     if ABSOLUTE_POS >= seeds.len() {
         terminate!();
@@ -735,10 +781,15 @@ fn compton_doppler_kernel(
         dop_tail_slope,
         dop_negative_mass,
     );
-    out_e[ABSOLUTE_POS] = ds.e_out;
+    let electron = recoil_electron(e_in, ds.e_out, mu, ds.binding);
+    out[3 * ABSOLUTE_POS] = ds.e_out;
+    out[3 * ABSOLUTE_POS + 1] = electron.energy;
+    out[3 * ABSOLUTE_POS + 2] = electron.mu;
+    out_shell[ABSOLUTE_POS] = ds.shell;
 }
 
-/// Run the Doppler sampler for a single material at fixed `(e_in, mu)`.
+/// Run the Doppler sampler for a single material at fixed `(e_in, mu)`. Returns
+/// each sample's `[E_out, recoil energy, recoil cosine]` and its shell.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_compton_doppler(
@@ -754,7 +805,7 @@ pub fn run_compton_doppler(
     profile_cdf: &[f64],
     tail_slope: &[f64],
     negative_mass: &[f64],
-) -> Vec<f64> {
+) -> (Vec<[f64; 3]>, Vec<u32>) {
     let client = ctx.client();
     let n = seeds.len();
     let seeds_h = Buffer::of(&client, seeds);
@@ -769,7 +820,8 @@ pub fn run_compton_doppler(
     let pcdf_h = Buffer::of(&client, profile_cdf);
     let slope_h = Buffer::of(&client, tail_slope);
     let negm_h = Buffer::of(&client, negative_mass);
-    let out_h = Buffer::uninit::<f64>(&client, n);
+    let out_h = Buffer::uninit::<f64>(&client, 3 * n);
+    let shell_h = Buffer::uninit::<u32>(&client, n);
 
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
@@ -791,9 +843,11 @@ pub fn run_compton_doppler(
         slope_h.arg(),
         negm_h.arg(),
         out_h.arg(),
+        shell_h.arg(),
     );
 
-    out_h.read(&client)
+    let samples = out_h.read(&client).as_chunks::<3>().0.to_vec();
+    (samples, shell_h.read(&client))
 }
 
 #[cfg(test)]
