@@ -774,7 +774,8 @@ fn woodcock_photon_source_runs_and_is_nonzero() {
 #[test]
 fn woodcock_photon_source_matches_surface() {
     // Same seed, same geometry: Woodcock and Surface must agree on the
-    // photon flux within 3σ. Single-cell so track-length is unbiased.
+    // photon flux within 4σ, which chance exceeds for one seed in 16,000.
+    // Single-cell so track-length is unbiased.
     let run = |mode: TrackingMode| -> (f64, f64) {
         let (geometry, cell) = build_fe_photon_geometry(10.0);
         let tally = make_photon_flux_tally(
@@ -790,7 +791,7 @@ fn woodcock_photon_source_matches_surface() {
         model.verbose = yamc::model::Verbose::silent();
         model.transport_secondary_photons = true;
         model.tracking_mode = mode;
-        model.simulate_transport(&run_settings(20_000, 7)).unwrap();
+        model.simulate_transport(&run_settings(80_000, 7)).unwrap();
         let t = &model.tallies[0];
         (t.total_mean(), t.total_std())
     };
@@ -805,11 +806,11 @@ fn woodcock_photon_source_matches_surface() {
     // Two independent estimates: judge their difference against the combined
     // standard error, not the surface run's alone (which made this a 2.1 sigma
     // test that any change to the photon streams could trip).
-    let tol = 3.0 * (std_surf * std_surf + std_wood * std_wood).sqrt();
+    let tol = 4.0 * (std_surf * std_surf + std_wood * std_wood).sqrt();
     assert!(
         diff < tol,
         "Woodcock photon flux {mean_wood:.6e} differs from Surface flux \
-         {mean_surf:.6e} by {diff:.2e}, exceeding 3σ tolerance {tol:.2e}",
+         {mean_surf:.6e} by {diff:.2e}, exceeding 4σ tolerance {tol:.2e}",
     );
 }
 

@@ -47,10 +47,10 @@ MESH = yamc.RegularRectangularMesh(lower_left=[-10, -10, 10], upper_right=[10, 1
                                    shape=[1, 1, 1])
 
 
-def _dose(model, steps, method="r2s"):
+def _dose(model, steps, method="r2s", particles=PARTICLES):
     tally = yamc.Tally(scores=["flux"], name="dose", mesh=MESH, particle="photon")
     return yamc.simulate_decay_photons(
-        model, yamc.PulseSchedule(steps), tallies=[tally], total_particles=PARTICLES, seed=3,
+        model, yamc.PulseSchedule(steps), tallies=[tally], total_particles=particles, seed=3,
         method=method,
     )["dose"]
 
@@ -172,7 +172,7 @@ def test_a_body_taken_out_emits_nothing_and_a_moved_one_emits_where_it_is():
         yamc.Pulse(rate=1e12, duration=(1, "h")),
         yamc.Cooldown(duration=(1, "h"), layout={"rod": None}),
         yamc.Cooldown(duration=(1, "s"), layout={"rod": (0, 0, 300)}),
-    ]))
+    ], particles=20 * PARTICLES))  # From there one photon in 2500 heads for the box.
     assert away[0] > 0
     assert away[1] == 0.0
     # 300 cm away the box sees almost nothing of it.

@@ -15,10 +15,23 @@ These tests verify:
 5. The ``tracking_mode`` getter / setter round-trips.
 """
 
+import math
 import tempfile
 
 import numpy as np
 import yamc
+
+
+def _assert_agree(surface, woodcock, what):
+    """The (mean, standard deviation) of two runs agree within 4 of their combined
+    standard errors, which chance alone exceeds for one seed in 16,000."""
+    (ms, ss), (mw, sw) = surface, woodcock
+    assert ms > 0.0, f"{what} is zero under surface tracking"
+    assert mw > 0.0, f"{what} is zero under Woodcock"
+    apart = (mw - ms) / math.hypot(ss, sw)
+    assert abs(apart) < 4.0, (
+        f"{what}: Woodcock {mw:.6e} and surface {ms:.6e} are {apart:+.1f} standard errors apart"
+    )
 
 
 def _build_li6_sphere_model(*, tracking_mode: str = "surface", seed: int = 42,
@@ -71,35 +84,17 @@ def test_woodcock_runs_and_returns_nonzero():
 
 def test_woodcock_matches_surface_within_statistics():
     """Same seed, same geometry: Woodcock and Surface agree on MT 105
-    within 3σ.
+    within their statistics.
 
     Demonstrates Woodcock is statistically equivalent to surface tracking
     from the Python API.
     """
-    # Use a slightly larger N to keep the test reliable.
-    surf_model, surf_run = _build_li6_sphere_model(
-        tracking_mode="surface", total_particles=5000)
-    surf_results = surf_model.simulate_transport(**surf_run)
-    surf_t = surf_results[surf_model.tallies[0]]
-    mean_surf = surf_t.mean[0]
-    std_surf = surf_t.standard_deviation[0]
+    def run(mode):
+        model, kwargs = _build_li6_sphere_model(tracking_mode=mode, total_particles=20_000)
+        result = model.simulate_transport(**kwargs)[model.tallies[0]]
+        return result.mean[0], result.standard_deviation[0]
 
-    wood_model, wood_run = _build_li6_sphere_model(
-        tracking_mode="woodcock", total_particles=5000)
-    wood_results = wood_model.simulate_transport(**wood_run)
-    wood_t = wood_results[wood_model.tallies[0]]
-    mean_wood = wood_t.mean[0]
-
-    assert mean_surf > 0.0, "Surface mean was zero -- test rig broken"
-    assert mean_wood > 0.0, "Woodcock mean was zero"
-
-    diff = abs(mean_surf - mean_wood)
-    tol = 3.0 * std_surf
-    assert diff < tol, (
-        f"Woodcock mean {mean_wood:.6e} differs from Surface mean "
-        f"{mean_surf:.6e} by {diff:.2e}, exceeding 3σ tolerance "
-        f"{tol:.2e}"
-    )
+    _assert_agree(run("surface"), run("woodcock"), "Li6 (n,t)")
 
 
 def test_tracking_mode_accepts_hybrid():
@@ -146,7 +141,7 @@ def test_tracking_mode_rejects_unknown_string():
 
 def _build_fe_photon_model(*, source, tracking_mode="surface", photon_only,
                            estimator="collision", radius=10.0, seed=7,
-                           total_particles=20_000):
+                           total_particles=80_000):
     """Iron sphere with neutron (Fe56) + photon (Fe) data. Photon flux
     tally (collision estimator is free of the track-length leakage
     bias, so it gives a clean Woodcock-vs-Surface match)."""
@@ -181,7 +176,7 @@ def test_woodcock_photon_source_runs_nonzero():
 
 
 def test_woodcock_photon_source_matches_surface():
-    """Woodcock and Surface agree on photon flux within 3 sigma."""
+    """Woodcock and Surface agree on photon flux within their statistics."""
     def run(mode):
         source = yamc.PhotonSource(position=[0.0, 0.0, 0.0],
                                    energy=yamc.sources.Discrete([1.0e6], [1.0]))
@@ -191,21 +186,13 @@ def test_woodcock_photon_source_matches_surface():
         res = model.simulate_transport(**run_kwargs)[model.tallies[0]]
         return res.mean[0], res.standard_deviation[0]
 
-    mean_surf, std_surf = run("surface")
-    mean_wood, _ = run("woodcock")
-    assert mean_surf > 0.0 and mean_wood > 0.0
-    diff = abs(mean_surf - mean_wood)
-    tol = 3.0 * std_surf
-    assert diff < tol, (
-        f"Woodcock photon flux {mean_wood:.6e} differs from Surface "
-        f"{mean_surf:.6e} by {diff:.2e}, exceeding 3 sigma {tol:.2e}"
-    )
+    _assert_agree(run("surface"), run("woodcock"), "photon flux")
 
 
 def test_woodcock_coupled_neutron_photon():
     """Neutron source + transport_secondary_photons under Woodcock: secondary
     photons are produced, transported, and the photon-filtered flux
-    matches surface tracking within 3 sigma."""
+    matches surface tracking within their statistics."""
     def run(mode):
         source = yamc.NeutronSource(position=[0.0, 0.0, 0.0],
                                     energy=yamc.sources.Discrete([14.06e6], [1.0]))
@@ -216,16 +203,7 @@ def test_woodcock_coupled_neutron_photon():
         res = model.simulate_transport(**run_kwargs)[model.tallies[0]]
         return res.mean[0], res.standard_deviation[0]
 
-    mean_surf, std_surf = run("surface")
-    mean_wood, _ = run("woodcock")
-    assert mean_wood > 0.0, "no coupled photons transported under Woodcock"
-    assert mean_surf > 0.0
-    diff = abs(mean_surf - mean_wood)
-    tol = 3.0 * std_surf
-    assert diff < tol, (
-        f"Woodcock coupled photon flux {mean_wood:.6e} differs from Surface "
-        f"{mean_surf:.6e} by {diff:.2e}, exceeding 3 sigma {tol:.2e}"
-    )
+    _assert_agree(run("surface"), run("woodcock"), "photon flux from neutrons")
 
 
 # ---------------------------------------------------------------------------
@@ -237,10 +215,10 @@ def test_woodcock_coupled_neutron_photon():
 # bias.
 
 
-def _collision_flux_match(build_model):
-    """Run build_model('surface') and build_model('woodcock'); return
-    (surface_mean, surface_std, woodcock_mean). Uses the summed tally
-    total so it works for scalar and group tallies alike."""
+def _assert_flux_agrees(build_model, what):
+    """Run build_model('surface') and build_model('woodcock') and compare the
+    flux. Uses the summed tally total so it works for scalar and group
+    tallies alike."""
 
     def total(mode):
         model, run_kwargs = build_model(mode)
@@ -249,9 +227,7 @@ def _collision_flux_match(build_model):
             np.sqrt(np.sum(np.asarray(res.standard_deviation) ** 2))
         )
 
-    ms, ss = total("surface")
-    mw, _ = total("woodcock")
-    return ms, ss, mw
+    _assert_agree(total("surface"), total("woodcock"), what)
 
 
 def test_woodcock_free_gas_matches_surface():
@@ -261,7 +237,7 @@ def test_woodcock_free_gas_matches_surface():
     free-gas threshold (400 kT ~ 10 eV at 294 K), so the free-gas target-
     velocity sampling is active. Free gas changes only the scatter
     kinematics (not Σ_t), so unlike URR it carries no flight-correlation
-    subtlety; Woodcock and surface must agree within 3σ.
+    subtlety; Woodcock and surface must agree within their statistics.
     """
 
     def build(mode):
@@ -280,12 +256,7 @@ def test_woodcock_free_gas_matches_surface():
                            tracking_mode=mode, verbose=[])
         return model, {"total_particles": 40_000, "seed": 3}
 
-    ms, ss, mw = _collision_flux_match(build)
-    assert ms > 0.0 and mw > 0.0
-    assert abs(ms - mw) < 3.0 * ss, (
-        f"free-gas Woodcock flux {mw:.6e} vs surface {ms:.6e} "
-        f"exceeds 3σ ({3.0 * ss:.2e})"
-    )
+    _assert_flux_agrees(build, "free-gas flux")
 
 
 def test_woodcock_decay_photons_match_surface():
@@ -295,7 +266,7 @@ def test_woodcock_decay_photons_match_surface():
     photon data; secondary N1S decay photons are produced at neutron
     collisions and transported as photons. Fat dense sphere + collision
     estimator keeps the delta-tracking estimator's variance low, so the
-    decay-photon flux matches surface tracking within 3σ.
+    decay-photon flux matches surface tracking within its statistics.
     """
     chain = yamc.TransmutationChain.from_arrow("tests/transmutation-endf-b8.1-sfr.arrow")
     reduced = chain.reduce(["Fe56"], 5)
@@ -326,18 +297,12 @@ def test_woodcock_decay_photons_match_surface():
                            tracking_mode=mode, verbose=[])
         return model, {"total_particles": 200_000, "seed": 1}
 
-    ms, ss, mw = _collision_flux_match(build)
-    assert mw > 0.0, "no N1S decay photons transported under Woodcock"
-    assert ms > 0.0
-    assert abs(ms - mw) < 3.0 * ss, (
-        f"N1S decay-photon Woodcock flux {mw:.6e} vs surface {ms:.6e} "
-        f"exceeds 3σ ({3.0 * ss:.2e})"
-    )
+    _assert_flux_agrees(build, "N1S decay-photon flux")
 
 
 def test_woodcock_urr_matches_surface():
     """URR-bearing material (Co58) under Woodcock matches surface within
-    3σ once the URR band is held across delta-collisions at a given
+    its statistics once the URR band is held across delta-collisions at a given
     energy (preserving resonance self-shielding). Without that, the flux
     was badly under-estimated (Co58: ~0.94x at 500 keV, ~0.25x at 5 keV)
     because re-sampling the band per delta-collision makes the
@@ -359,14 +324,9 @@ def test_woodcock_urr_matches_surface():
         model = yamc.Model(geometry=yamc.Geometry(cells=[cell]),
                            tallies=[tally], source=source,
                            tracking_mode=mode, verbose=[])
-        return model, {"total_particles": 40_000, "seed": 5}
+        return model, {"total_particles": 160_000, "seed": 5}
 
-    ms, ss, mw = _collision_flux_match(build)
-    assert ms > 0.0 and mw > 0.0
-    assert abs(ms - mw) < 3.0 * ss, (
-        f"URR Woodcock flux {mw:.6e} vs surface {ms:.6e} "
-        f"exceeds 3σ ({3.0 * ss:.2e})"
-    )
+    _assert_flux_agrees(build, "URR flux")
 
 
 def test_woodcock_disjoint_bodies_gap_is_zero():

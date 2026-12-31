@@ -15,16 +15,32 @@
 //! over-disperses the rare tail that dominates an absorbing /
 //! deep-penetration tally's variance, inflating the reported standard_deviation (means
 //! stay unbiased) versus the CPU's 64-bit `FastRng` outer loop. A 64-bit
-//! state (PCG-XSH-RR 64->32, period `2^64`, the same LCG constants as
-//! `FastRng`) removes that gap while keeping the shared CPU/GPU stream
+//! state (PCG-XSH-RR 64->32, period `2^64`) removes that gap while keeping the
+//! shared CPU/GPU stream
 //! bit-identical (both seed via [`expand_seed`] and step this same generator).
 //!
 //! From O'Neill's PCG paper, the "XSH-RR 64/32" variant.
 
-/// LCG multiplier (PCG / `FastRng` 64-bit constant).
+/// PCG's 64-bit LCG multiplier.
 pub const PCG_MULT: u64 = 6_364_136_223_846_793_005;
 /// LCG increment (must be odd). PCG's default stream constant.
 pub const PCG_INCR: u64 = 1_442_695_040_888_963_407;
+
+/// The next 64 bits of a SplitMix64 generator: step the state by a fixed odd
+/// number, then mix the bits of the result. Every seed gives the same cycle of
+/// `2^64` states from another starting point, and each output comes once in it.
+///
+/// G. L. Steele Jr., D. Lea and C. H. Flood, "Fast splittable pseudorandom
+/// number generators", OOPSLA 2014, doi:10.1145/2660193.2660195, with the
+/// mixing constants D. Stafford calls variant 13.
+#[inline(always)]
+pub fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
 
 /// Expand a 32-bit per-history seed into a well-mixed 64-bit PCG state via
 /// splitmix64. The CPU driver and the GPU kernel MUST apply this identically to
@@ -33,10 +49,7 @@ pub const PCG_INCR: u64 = 1_442_695_040_888_963_407;
 /// per-history bit-identity holds.
 #[inline]
 pub fn expand_seed(seed: u32) -> u64 {
-    let mut z = (seed as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    splitmix64(&mut u64::from(seed))
 }
 
 /// Odd multiplier that spreads consecutive history indices across the 32-bit
@@ -59,10 +72,8 @@ pub const HISTORY_SEED_GOLDEN: u32 = 2_654_435_761;
 /// seeds already had.
 #[inline]
 pub fn fold_base_seed(base_seed: u64) -> u32 {
-    let mut z = base_seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
+    let mut state = base_seed;
+    let z = splitmix64(&mut state);
     (z ^ (z >> 32)) as u32
 }
 
