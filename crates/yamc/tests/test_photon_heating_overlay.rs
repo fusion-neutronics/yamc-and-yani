@@ -234,7 +234,11 @@ fn a_response_reads_its_own_material_under_every_estimator_and_tracking_mode() {
             let mut model = Model::new(geometry, vec![source.clone()], tallies);
             model.verbose = yamc::model::Verbose::silent();
             model.tracking_mode = mode;
-            model.simulate_transport(&run_settings(20_000, 42)).unwrap();
+            // One run varies by 0.5%, and by 4% in the void for the photons' total,
+            // so the tolerances below are beyond chance.
+            model
+                .simulate_transport(&run_settings(320_000, 42))
+                .unwrap();
             model.tallies.iter().map(|t| t.get_mean()).collect()
         };
         let expected = run(TrackingMode::Surface);

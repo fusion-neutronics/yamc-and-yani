@@ -1,56 +1,42 @@
-// Fast random number generator using a PCG-LCG implementation
-//
-// This is significantly faster than rand_pcg::Pcg64 because:
-// 1. No struct construction overhead - just a u64 seed
-// 2. Fully inlineable - compiler can optimize completely
-// 3. Minimal state - 8 bytes vs Pcg64's larger internal state
+//! The CPU's random numbers where nothing on the GPU has to match them:
+//! source births, secondary particles, volume and overlap checks.
+//!
+//! SplitMix64 ([`yamc_rng::splitmix64`]), whose state is one `u64`, so a
+//! generator for each history costs nothing to make.
 
 use core::convert::Infallible;
 use rand::{rand_core::TryRng, SeedableRng};
+use yamc_rng::splitmix64;
 
-/// LCG multiplier
-const PRN_MULT: u64 = 6364136223846793005;
-/// LCG additive constant
-const PRN_ADD: u64 = 1442695040888963407;
-
-/// Fast RNG using a PCG-LCG algorithm.
-///
-/// This is a PCG (Permuted Congruential Generator) variant that uses
-/// an LCG as the base generator with output permutation for quality.
-///
-/// Reference: Melissa E. O'Neill, "PCG: A Family of Simple Fast Space-Efficient
-/// Statistically Good Algorithms for Random Number Generation"
+/// A SplitMix64 generator.
 #[derive(Clone, Copy, Debug)]
 pub struct FastRng {
-    seed: u64,
+    state: u64,
 }
 
 impl FastRng {
-    /// Create a new FastRng with the given seed
+    /// A generator that starts where the mixed `seed` points. SplitMix64 only
+    /// adds a constant to its state, so seeds that far apart, used as they are,
+    /// would give one sequence shifted by a number.
     #[inline]
-    pub fn new(seed: u64) -> Self {
-        Self { seed }
+    pub fn new(mut seed: u64) -> Self {
+        Self {
+            state: splitmix64(&mut seed),
+        }
     }
 
-    /// Generate a random f64 in [0, 1)
-    #[inline(always)]
-    pub fn random(&mut self) -> f64 {
-        // Advance the LCG
-        self.seed = PRN_MULT.wrapping_mul(self.seed).wrapping_add(PRN_ADD);
-
-        // PCG output permutation (RXS-M-XS variant)
-        let word =
-            ((self.seed >> ((self.seed >> 59) + 5)) ^ self.seed).wrapping_mul(12605985483714917081);
-        let result = (word >> 43) ^ word;
-
-        // Convert to f64 in [0, 1) - equivalent to ldexp(result, -64)
-        (result as f64) * 5.421010862427522e-20
-    }
-
-    /// Reseed the RNG (for reuse across particles)
+    /// Start again from a seed, as a generator made with [`FastRng::new`].
     #[inline]
     pub fn reseed(&mut self, seed: u64) {
-        self.seed = seed;
+        *self = Self::new(seed);
+    }
+
+    /// A uniform number in [0, 1): one of the 2^53 multiples of 2^-53, the
+    /// same number `rand` makes of the next 64 bits.
+    #[inline(always)]
+    pub fn random(&mut self) -> f64 {
+        const STEP: f64 = 1.0 / (1u64 << 53) as f64;
+        (splitmix64(&mut self.state) >> 11) as f64 * STEP
     }
 }
 
@@ -58,9 +44,7 @@ impl SeedableRng for FastRng {
     type Seed = [u8; 8];
 
     fn from_seed(seed: Self::Seed) -> Self {
-        Self {
-            seed: u64::from_le_bytes(seed),
-        }
+        Self::new(u64::from_le_bytes(seed))
     }
 }
 
@@ -69,32 +53,19 @@ impl TryRng for FastRng {
 
     #[inline(always)]
     fn try_next_u32(&mut self) -> Result<u32, Infallible> {
-        Ok(self.try_next_u64()? as u32)
+        Ok((splitmix64(&mut self.state) >> 32) as u32)
     }
 
     #[inline(always)]
     fn try_next_u64(&mut self) -> Result<u64, Infallible> {
-        // Advance the LCG
-        self.seed = PRN_MULT.wrapping_mul(self.seed).wrapping_add(PRN_ADD);
-
-        // PCG output permutation
-        let word =
-            ((self.seed >> ((self.seed >> 59) + 5)) ^ self.seed).wrapping_mul(12605985483714917081);
-        Ok((word >> 43) ^ word)
+        Ok(splitmix64(&mut self.state))
     }
 
     #[inline]
     fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
-        // Fill bytes using next_u64
-        let mut left = dest;
-        while left.len() >= 8 {
-            let bytes = self.try_next_u64()?.to_le_bytes();
-            left[..8].copy_from_slice(&bytes);
-            left = &mut left[8..];
-        }
-        if !left.is_empty() {
-            let bytes = self.try_next_u64()?.to_le_bytes();
-            left.copy_from_slice(&bytes[..left.len()]);
+        for chunk in dest.chunks_mut(8) {
+            let bytes = splitmix64(&mut self.state).to_le_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
         }
         Ok(())
     }

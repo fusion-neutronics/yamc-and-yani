@@ -76,12 +76,14 @@ def _run(geometry, source, tallies, windows, aim, n, seed=11, threads=None):
     return model.simulate_transport(total_particles=n, seed=seed, threads=threads)
 
 
+def _aim_acted(off, on):
+    """Whether the aimed run's means differ from the unaimed run's by more
+    than the rounding a run on several threads leaves in them."""
+    return list(on.mean) != pytest.approx(list(off.mean), rel=1e-9, abs=0)
+
+
 def _assert_aim_acted(off, on):
-    """The aimed run's means differ from the unaimed run's by more than the
-    rounding a run on several threads leaves in them, so the aim acted."""
-    assert list(on.mean) != pytest.approx(list(off.mean), rel=1e-9, abs=0), (
-        "the aim never acted: the aimed run differs only by rounding"
-    )
+    assert _aim_acted(off, on), "the aim never acted: the aimed run differs only by rounding"
 
 
 @requires_photon_data
@@ -136,21 +138,28 @@ def test_aimed_prompt_photons_leave_the_detector_results_unchanged():
     """Prompt photons from neutron collisions are aimed at birth as well as
     at their scatters: with and without aiming, on the same photon windows,
     the detector's photon flux and heating agree within their errors, and
-    the aimed run differs, so the aim acted. With the duct 6 cm off the
-    source's axis some of the windows' bins aim; 8 cm off, none of them do
-    for prompt photons."""
+    the aimed run differs, so the aim acted. For about half the seeds no bin
+    of the windows aims prompt photons, so the test takes the first seed
+    whose windows do."""
     geometry, _, tallies, mesh, _ = _duct_model(offset=6.0)
     source = yamc.NeutronSource(
         position=(0.0, 0.0, -5.0), energy=yamc.sources.Discrete([14.1e6], [1.0])
     )
-    windows = yamc.Model(
-        geometry=geometry, source=source, tallies=tallies, transport_secondary_photons=True
-    ).generate_weight_windows(
-        yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
-        total_particles=50_000,
-        seed=1,
-        threads=1,
-    )
+    for seed in range(1, 13):
+        windows = yamc.Model(
+            geometry=geometry, source=source, tallies=tallies, transport_secondary_photons=True
+        ).generate_weight_windows(
+            yamc.WeightWindowGeneratorDeGVR(mesh=mesh, particle="photon", energy_bins=None),
+            total_particles=50_000,
+            seed=seed,
+            threads=1,
+        )
+        off, on = (
+            _run(geometry, source, tallies, windows, aim, 100_000)["detector"]
+            for aim in (False, True)
+        )
+        if _aim_acted(off, on):
+            break
     n = 1_200_000
     off = _run(geometry, source, tallies, windows, False, n)["detector"]
     on = _run(geometry, source, tallies, windows, True, n)["detector"]

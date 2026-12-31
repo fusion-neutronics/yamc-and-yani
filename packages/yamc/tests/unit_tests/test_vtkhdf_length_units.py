@@ -33,7 +33,8 @@ def _beam():
         tallies=[tally],
         verbose=[],
     )
-    return tally, model.simulate_transport(total_particles=50, seed=1, capture_tracks=2).tracks
+    # Enough particles for each bin to see some: with 50, seven seeds in eight left one empty.
+    return tally, model.simulate_transport(total_particles=2000, seed=1, capture_tracks=2).tracks
 
 
 @pytest.mark.parametrize("units, scale", SCALES)

@@ -5,10 +5,11 @@ import yamc
 
 
 def _model(tally_target=False):
-    # Void, so transport needs no nuclear data. A small sphere off to one side
-    # is crossed by a few percent of the histories, so its flux has a spread.
+    # Void, so transport needs no nuclear data. A sphere off to one side is
+    # crossed by a tenth of the histories, so its flux has a spread, and the
+    # first 100 histories, after which a line is printed, reach it.
     world = yamc.Sphere(radius=50.0, boundary="vacuum")
-    target = yamc.Sphere(x0=20.0, radius=5.0)
+    target = yamc.Sphere(x0=20.0, radius=12.0)
     cells = [yamc.Cell(region=target.below), yamc.Cell(region=target.above & world.below)]
     geometry = yamc.Geometry(cells)
     tallies = [yamc.Tally(scores=["flux"], cells=cells[0], name="target")] if tally_target else []
