@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use endf::ace;
+use endf::ace_blocks::Law;
 use endf::mf::atomic::ElectroAtomicDistribution;
 use endf::mf::covariance::Mf33Subsection;
 use endf::mf::mf1::{FissionEnergyRelease, Nu, FISSION_ENERGY_COMPONENTS};
@@ -1371,14 +1372,11 @@ fn dump_ace_dlw(d: &mut Dump, path: &str, t: &ace::Table) {
         while lnw > 0 {
             let k = chain.len();
             chain.push(lnw);
-            d.tab1(
-                &format!("{rp}/{k}/applicability"),
-                &Tabulated1D::from_ace(&t.xss, (dlw + lnw + 2).max(0) as usize, true),
-            );
             // Law 66 wants the reaction's Q value; a fixed stand-in is passed,
             // since what is held here is the table, not the kinematics.
-            let ae = AngleEnergy::from_ace(t, dlw, lnw, Some(0.0)).unwrap();
-            dump_angle_energy(d, &format!("{rp}/{k}"), &ae);
+            let law = Law::from_ace(t, dlw, lnw, Some(0.0)).unwrap();
+            d.tab1(&format!("{rp}/{k}/applicability"), &law.probability);
+            dump_angle_energy(d, &format!("{rp}/{k}"), &law.distribution);
             lnw = at(dlw + lnw - 1) as i64;
         }
         d.ints(format!("{rp}/chain"), chain);
