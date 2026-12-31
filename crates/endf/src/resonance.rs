@@ -1710,115 +1710,13 @@ impl RangeReconstruction for RMatrixRange {
     }
 }
 
-/// NJOY 2016's fluctuation-integral quadrature (`reconr`'s `gnrl`): ten
-/// abscissae `QP` and weights `QW` for a chi-squared width distribution of one
-/// to four degrees of freedom, `[dof - 1][point]`.
-const URR_QW: [[f64; 10]; 4] = [
-    [
-        1.1120413e-1,
-        2.3546798e-1,
-        2.8440987e-1,
-        2.2419127e-1,
-        0.10967668,
-        0.030493789,
-        0.0042930874,
-        2.5827047e-4,
-        4.9031965e-6,
-        1.4079206e-8,
-    ],
-    [
-        0.033773418,
-        0.079932171,
-        0.12835937,
-        0.17652616,
-        0.21347043,
-        0.21154965,
-        0.13365186,
-        0.022630659,
-        1.6313638e-5,
-        2.745383e-31,
-    ],
-    [
-        3.3376214e-4,
-        0.018506108,
-        0.12309946,
-        0.29918923,
-        0.33431475,
-        0.17766657,
-        0.042695894,
-        4.0760575e-3,
-        1.1766115e-4,
-        5.0989546e-7,
-    ],
-    [
-        1.7623788e-3,
-        0.021517749,
-        0.080979849,
-        0.18797998,
-        0.30156335,
-        0.29616091,
-        0.10775649,
-        2.5171914e-3,
-        8.9630388e-10,
-        0.0,
-    ],
-];
-const URR_QP: [[f64; 10]; 4] = [
-    [
-        3.0013465e-3,
-        7.8592886e-2,
-        4.3282415e-1,
-        1.3345267,
-        3.0481846,
-        5.8263198,
-        9.9452656,
-        1.5782128e1,
-        23.996824,
-        36.216208,
-    ],
-    [
-        1.3219203e-2,
-        7.2349624e-2,
-        0.19089473,
-        0.39528842,
-        0.74083443,
-        1.3498293,
-        2.5297983,
-        5.2384894,
-        13.821772,
-        75.647525,
-    ],
-    [
-        1.0004488e-3,
-        0.026197629,
-        0.14427472,
-        0.44484223,
-        1.0160615,
-        1.9421066,
-        3.3150885,
-        5.2607092,
-        7.9989414,
-        12.072069,
-    ],
-    [
-        0.013219203,
-        0.072349624,
-        0.19089473,
-        0.39528842,
-        0.74083443,
-        1.3498293,
-        2.5297983,
-        5.2384894,
-        13.821772,
-        75.647525,
-    ],
-];
-
-/// One fluctuation integral (NJOY's `gnrl`): the average over the width
+/// One fluctuation integral, from rustjoy's `gnrl`: the average over the width
 /// distributions of `G_n^2 / G` (`id` 1, elastic), `G_n / G` (2, capture) or
 /// `G_n G_f / G` (3, fission), each in units of the average widths, for
 /// average neutron, fission, capture and competitive widths `alpha`, `beta`,
-/// `gamma` and `df` with `mu`, `nu` and `lambda` degrees of freedom.
+/// `gamma` and `df` with `mu`, `nu` and `lambda` degrees of freedom. `gnrl` has
+/// tables for one to four; an evaluation may give 0 for a width it does not
+/// have, so each is brought into that range.
 #[allow(clippy::too_many_arguments)]
 fn fluctuation(
     alpha: f64,
@@ -1828,63 +1726,10 @@ fn fluctuation(
     nu: usize,
     lambda: usize,
     df: f64,
-    id: u8,
+    id: i32,
 ) -> f64 {
-    if alpha <= 0.0 || gamma <= 0.0 || beta < 0.0 || (beta > 0.0 && df < 0.0) {
-        return 0.0;
-    }
-    let dof = |m: usize| m.clamp(1, 4) - 1;
-    let (qwm, qpm) = (URR_QW[dof(mu)], URR_QP[dof(mu)]);
-    let (qwn, qpn) = (URR_QW[dof(nu)], URR_QP[dof(nu)]);
-    let (qwl, qpl) = (URR_QW[dof(lambda)], URR_QP[dof(lambda)]);
-    let num = |x: f64, y: f64| -> f64 {
-        match id {
-            1 => x * x,
-            2 => x,
-            _ => x * y,
-        }
-    };
-    let mut s = 0.0;
-    match (beta > 0.0, df > 0.0) {
-        (false, false) => {
-            if id == 3 {
-                return 0.0;
-            }
-            for j in 0..10 {
-                s += qwm[j] * num(qpm[j], 0.0) / (alpha * qpm[j] + gamma);
-            }
-        }
-        (false, true) => {
-            if id == 3 {
-                return 0.0;
-            }
-            for j in 0..10 {
-                for k in 0..10 {
-                    s +=
-                        qwm[j] * qwl[k] * num(qpm[j], 0.0) / (alpha * qpm[j] + gamma + df * qpl[k]);
-                }
-            }
-        }
-        (true, false) => {
-            for j in 0..10 {
-                for k in 0..10 {
-                    s += qwm[j] * qwn[k] * num(qpm[j], qpn[k])
-                        / (alpha * qpm[j] + beta * qpn[k] + gamma);
-                }
-            }
-        }
-        (true, true) => {
-            for j in 0..10 {
-                for k in 0..10 {
-                    for l in 0..10 {
-                        s += qwm[j] * qwn[k] * qwl[l] * num(qpm[j], qpn[k])
-                            / (alpha * qpm[j] + beta * qpn[k] + gamma + df * qpl[l]);
-                    }
-                }
-            }
-        }
-    }
-    s
+    let dof = |m: usize| m.clamp(1, 4) as i32;
+    rustjoy::reconr::gnrl(alpha, beta, gamma, dof(mu), dof(nu), dof(lambda), df, id)
 }
 
 /// The average parameters of one `(l, J)`, tabulated in energy: a table of
@@ -1967,19 +1812,20 @@ pub struct UnresolvedAverages {
 const WIDE: f64 = 1.26;
 
 /// `y` at `x` between `(x1, y1)` and `(x2, y2)` under ENDF interpolation law
-/// `law`, as NJOY's `terp1` takes it. A logarithmic law across a zero or
-/// negative value falls back to linear, where `terp1` would give a NaN.
+/// `law`, by rustjoy's `terp1`. A logarithmic law across a zero or negative
+/// value falls back to linear, where `terp1` would give a NaN.
 fn interpolate(x1: f64, y1: f64, x2: f64, y2: f64, x: f64, law: i64) -> f64 {
-    if x2 == x1 || law == 1 || y2 == y1 || x == x1 {
-        return y1;
-    }
-    let linear = || y1 + (x - x1) * (y2 - y1) / (x2 - x1);
-    match law {
-        3 => y1 + (x / x1).ln() * (y2 - y1) / (x2 / x1).ln(),
-        4 if y1 > 0.0 && y2 > 0.0 => y1 * ((x - x1) * (y2 / y1).ln() / (x2 - x1)).exp(),
-        5 if y1 > 0.0 && y2 > 0.0 => y1 * ((x / x1).ln() * (y2 / y1).ln() / (x2 / x1).ln()).exp(),
-        _ => linear(),
-    }
+    let law = match law {
+        1 => 1,
+        3 => 3,
+        4 if y1 > 0.0 && y2 > 0.0 => 4,
+        5 if y1 > 0.0 && y2 > 0.0 => 5,
+        _ => 2,
+    };
+    let mut y = 0.0;
+    // The last argument is a threshold only law 6 reads.
+    rustjoy::endf::terp1(x1, y1, x2, y2, x, &mut y, law, 0.0);
+    y
 }
 
 /// What a multiplier on an unresolved parameter scales: column of
