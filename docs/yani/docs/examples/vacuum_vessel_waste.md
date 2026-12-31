@@ -52,13 +52,13 @@ vessel_spectrum = yani.NeutronSource(
     )
 )
 
-# 316L(N)-IG, the ITER vacuum vessel steel, from the fusion collection: by mass
+# 316L(N)-IG, the ITER vacuum vessel steel, from the nmm collection: by mass
 # with iron the balance. The
 # impurities are at their specified maxima, since they decide the long-lived
 # waste: Co makes Co60, Nb and Mo make Nb94 and Mo93, Ni makes Ni59 and Ni63,
 # and N makes C14.
 def vessel_steel(name: str) -> yani.Material:
-    return yani.materials.fusion.material(key="316L(N)-IG-with-impurities", name=name)
+    return yani.materials.nmm.material(key="316L(N)-IG-with-impurities", name=name)
 ```
 
 ## A lifetime of irradiation, at three fluxes

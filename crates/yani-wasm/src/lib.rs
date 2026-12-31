@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
+use yamc_materials::collections::{to_material, Conditions, PNNL};
 use yamc_materials::Material;
 use yamc_nuclide::storage::in_memory_storage::InMemoryStorage;
 use yani::{BranchTable, ChainNuclide, ChainSections};
@@ -268,19 +269,26 @@ impl YaniSession {
     /// separator cheap enough to be worth using is already taken.
     #[wasm_bindgen(js_name = pnnlNames)]
     pub fn pnnl_names() -> String {
-        serde_json::Value::from(yamc_materials::collections::pnnl::PNNL.names()).to_string()
+        PNNL.search("")
+            .into_iter()
+            .collect::<serde_json::Value>()
+            .to_string()
     }
 
     /// PNNL names matching `query`, case-insensitively, as a JSON array.
     #[wasm_bindgen(js_name = pnnlSearch)]
     pub fn pnnl_search(query: &str) -> String {
-        serde_json::Value::from(yamc_materials::collections::pnnl::PNNL.search(query)).to_string()
+        PNNL.search(query)
+            .into_iter()
+            .collect::<serde_json::Value>()
+            .to_string()
     }
 
     /// Set the current material from the PNNL compendium.
     #[wasm_bindgen(js_name = pnnlMaterial)]
     pub fn pnnl_material(&mut self, name: &str, volume: f64) -> Result<(), String> {
-        let mut material = yamc_materials::collections::pnnl::PNNL.material(name)?;
+        let entry = PNNL.lookup(name).map_err(|e| e.to_string())?;
+        let (mut material, _) = to_material(entry, &Conditions::default())?;
         material.volume(Some(volume))?;
         self.material = Some(material);
         self.screening = None;

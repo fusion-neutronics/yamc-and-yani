@@ -228,28 +228,27 @@ concrete = yani.materials.pnnl.material(key="Concrete, Ordinary (NIST)", volume=
 list(yani.materials.pnnl)          # every name in the compendium
 ```
 
-`yani.materials.fusion` holds the common fusion materials at their specified
-compositions by mass. Activation is decided by the impurities (cobalt, niobium,
-tantalum, uranium), so where a source gives them a material comes twice: `NAME`
-with its specified elements only, and `NAME-with-impurities` with the
-impurities at their specified maxima or a heat's analysis. Use the
-`-with-impurities` entries for activation, shutdown dose and waste.
-`entry(name)["source"]` says which values are targets, which are maxima and
-which a heat's analysis, and where each comes from.
+`yani.materials.nmm` holds the fusion materials of
+[neutronics_material_maker](https://github.com/fusion-energy/neutronics_material_maker)
+([full list](https://neutronics-material-maker.readthedocs.io/en/latest/material_list.html)).
+Activation is decided by the impurities (cobalt, niobium, tantalum, uranium), so some
+materials come twice: `NAME` with its specified elements only, and
+`NAME-with-impurities` with the impurities at their specified maxima or a heat's
+analysis. Use the `-with-impurities` entries for activation, shutdown dose and waste.
+`entry(name)["source"]` says which values are targets, which are maxima and which a
+heat's analysis, and where each comes from.
 
-The table is generated from the bundled data. Compositions are mass fractions,
-as the specifications give them.
-
-<!-- fusion-materials -->
-
-Breeders come with natural lithium and ceramics at full density: for an
-enriched or porous breeder, build the material from its composition with
-`yani.enriched` and the density you want, or pass `density=` to `material()`.
+The density of a coolant needs a `temperature` in K and a `pressure` in Pa. That of a
+lithium material follows its `enrichment`, the atom percent of Li6. Ceramics are at
+full density, so give a `density` for a porous one.
 
 <!-- doctest: skip -->
 ```python
-wall = yani.materials.fusion.material(key="Eurofer97", volume=1000.0)
-yani.materials.fusion.entry("Eurofer97")["source"]
+wall = yani.materials.nmm.material(key="Eurofer97", volume=1000.0)
+yani.materials.nmm.entry("Eurofer97")["source"]
+
+helium = yani.materials.nmm.material(key="He", temperature=673, pressure=8e6)
+breeder = yani.materials.nmm.material(key="Pb-17Li", temperature=600, enrichment=90)
 ```
 
 Pass `volume` at construction for either route: it is what turns the solver's

@@ -45,7 +45,7 @@ vessel_spectrum = yani.NeutronSource(
 )
 
 # 316L(N)-IG by mass, iron the balance, impurities at their specified maxima.
-steel = yani.materials.fusion["316L(N)-IG-with-impurities"]
+steel = yani.materials.nmm["316L(N)-IG-with-impurities"]
 
 schedule = yani.PulseSchedule(
     steps=[

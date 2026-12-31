@@ -274,9 +274,9 @@ fn set_wheel(package: &str) {
 /// `materials` carries as attributes so they subscript with the source
 /// document's verbatim names.
 fn add_collections(materials: &Bound<'_, PyModule>) -> PyResult<()> {
-    for c in yamc_materials::collections::all() {
+    for c in yamc_materials::collections::libraries() {
         materials.add(
-            c.key,
+            c.name,
             Py::new(materials.py(), material::PyMaterialCollection::new(c))?,
         )?;
     }

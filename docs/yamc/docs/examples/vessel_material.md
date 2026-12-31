@@ -15,7 +15,7 @@ plant lifetime, and contact dose and clearance
 
 ## The candidates
 
-Four alloys from ``yamc.materials.fusion``: the reduced-activation ferritic
+Four alloys from ``yamc.materials.nmm``: the reduced-activation ferritic
 martensitic steels Eurofer97 and F82H, the ITER vessel's 316L(N)-IG, and the
 vanadium alloy V-4Cr-4Ti. What decides a waste class is mostly the
 impurities, so three of them are the collection's ``-with-impurities``
@@ -34,7 +34,7 @@ yamc.transmutation_decay_data = "endf-b8.1"
 yamc.transmutation_reactions = "endf-b8.1"
 yamc.transmutation_fission_yields = "endf-b8.1"
 
-fusion = yamc.materials.fusion
+nmm = yamc.materials.nmm
 entries = {
     "Eurofer97": "Eurofer97-with-impurities",
     "F82H": "F82H",
@@ -42,7 +42,7 @@ entries = {
     "V-4Cr-4Ti": "V-4Cr-4Ti-with-impurities",
 }
 for name, key in entries.items():
-    print(f"{name:>10}: {fusion.entry(key)['source']}")
+    print(f"{name:>10}: {nmm.entry(key)['source']}")
 ```
 
 ```text
@@ -57,13 +57,13 @@ given Eurofer97's specified maxima for every impurity it does not already
 have, taken from its iron:
 
 ```python
-alloys = {name: fusion.material(key, name=name) for name, key in entries.items()}
-f82h, eurofer = (fusion.entry(entries[name])["composition"] for name in ("F82H", "Eurofer97"))
-targets = fusion.entry("Eurofer97")["composition"]
+alloys = {name: nmm.material(key, name=name) for name, key in entries.items()}
+f82h, eurofer = (nmm.entry(entries[name])["composition"] for name in ("F82H", "Eurofer97"))
+targets = nmm.entry("Eurofer97")["composition"]
 added = {element: f for element, f in eurofer.items() if element not in targets and element not in f82h}
 alloys["F82H"] = yamc.Material(
     composition={**f82h, **added, "Fe": f82h["Fe"] - sum(added.values())},
-    density=fusion.entry("F82H")["density"],
+    density=nmm.entry("F82H")["density"],
     fraction_type="mass",
     name="F82H",
 )
@@ -82,8 +82,8 @@ steel shield and a 6 cm vessel. One transport gives the spectrum in the
 first wall and in the vessel, on 709 groups, at 500 MW:
 
 ```python
-tungsten = yamc.materials.fusion.material("Tungsten")
-breeder = yamc.materials.fusion.material("Pb-17Li")
+tungsten = nmm.material("tungsten")
+breeder = nmm.material("Pb-17Li")
 water = yamc.Material(composition={"H2O": 1.0}, density=1.0, name="water")
 shield = yamc.Material.mix_materials([alloys["316L(N)-IG"], water], [0.6, 0.4], fraction_type="volume", name="shield")
 

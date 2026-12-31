@@ -4,7 +4,10 @@ use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use yamc_materials::collections::{all, Collection, CollectionEntry};
+use yamc_materials::collections::{
+    fraction_type, libraries, reference_density, to_material, to_material_at_density, Conditions,
+    Entry, Library,
+};
 
 use crate::material::PyMaterial;
 
@@ -23,20 +26,34 @@ use crate::material::PyMaterial;
 #[gen_stub_pyclass]
 #[pyclass(name = "MaterialCollection", frozen)]
 pub struct PyMaterialCollection {
-    inner: &'static Collection,
+    inner: &'static Library,
+}
+
+/// Warn, as raised by the line of Python that called.
+fn warn(py: Python<'_>, message: String) -> PyResult<()> {
+    let message =
+        std::ffi::CString::new(message).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    PyErr::warn(
+        py,
+        &py.get_type::<pyo3::exceptions::PyUserWarning>(),
+        &message,
+        1,
+    )
 }
 
 impl PyMaterialCollection {
-    pub fn new(inner: &'static Collection) -> Self {
+    pub fn new(inner: &'static Library) -> Self {
         PyMaterialCollection { inner }
     }
 
-    fn entries(&self) -> &'static [CollectionEntry] {
+    fn entries(&self) -> &'static [Entry] {
         self.inner.entries()
     }
 
-    fn lookup(&self, name: &str) -> PyResult<&'static CollectionEntry> {
-        self.inner.lookup(name).map_err(PyKeyError::new_err)
+    fn lookup(&self, name: &str) -> PyResult<&'static Entry> {
+        self.inner
+            .lookup(name)
+            .map_err(|e| PyKeyError::new_err(e.to_string()))
     }
 }
 
@@ -55,9 +72,13 @@ impl PyMaterialCollection {
     /// Raises:
     ///     KeyError: If no entry has that name. The message suggests near
     ///         matches.
+    ///     ValueError: If its density needs a temperature or a pressure, such
+    ///         as that of a coolant. Use :meth:`material` for those.
     fn __getitem__(&self, name: &str) -> PyResult<PyMaterial> {
         let entry = self.lookup(name)?;
-        let mut internal = entry.to_material().map_err(PyValueError::new_err)?;
+        let (mut internal, _) = to_material(entry, &Conditions::default()).map_err(|e| {
+            PyValueError::new_err(format!("{e}, use material() to give the conditions"))
+        })?;
         internal
             .assign_material_id(None)
             .map_err(PyValueError::new_err)?;
@@ -77,7 +98,7 @@ impl PyMaterialCollection {
     /// Iterate over the material names, in source-document order.
     fn __iter__(&self) -> NameIter {
         NameIter {
-            names: self.entries().iter().map(|e| e.name).collect(),
+            names: self.names(),
             pos: 0,
         }
     }
@@ -85,7 +106,7 @@ impl PyMaterialCollection {
     fn __repr__(&self) -> String {
         format!(
             "<MaterialCollection '{}': {} materials from {}>",
-            self.inner.key,
+            self.inner.name,
             self.entries().len(),
             self.inner.citation
         )
@@ -96,7 +117,7 @@ impl PyMaterialCollection {
     /// Returns:
     ///     list[str]: All names in the collection.
     fn names(&self) -> Vec<&'static str> {
-        self.entries().iter().map(|e| e.name).collect()
+        self.entries().iter().map(|e| e.name.as_str()).collect()
     }
 
     /// Names containing ``query``, compared case-insensitively.
@@ -118,11 +139,17 @@ impl PyMaterialCollection {
     /// than its reference density, e.g. a concrete at a different porosity
     /// or a steel diluted by a coolant void fraction.
     ///
+    /// The density of the coolants in ``nmm`` depends on the temperature and
+    /// the pressure, that of its liquid breeders on the temperature, and that
+    /// of its lithium materials on the enrichment.
+    ///
     /// Examples:
     ///     >>> steel = yamc.materials.pnnl.material("Steel, Stainless 316", temperature=600)
     ///     >>> porous = yamc.materials.pnnl.material(
     ///     ...     "Steel, Stainless 316", density=7000, density_units="kg/m3"
     ///     ... )
+    ///     >>> helium = yamc.materials.nmm.material("He", temperature=673, pressure=8e6)
+    ///     >>> breeder = yamc.materials.nmm.material("Pb-17Li", temperature=600, enrichment=90)
     ///
     /// Args:
     ///     key (str): The source document's name, verbatim.
@@ -136,7 +163,14 @@ impl PyMaterialCollection {
     ///         ``"g/cc"``, ``"kg/m3"`` or ``"atom/barn-cm"``.
     ///     temperature (Optional[float]): Temperature in Kelvin. If omitted,
     ///         294 K is used, or the only temperature the nuclear data carries
-    ///         when it carries just one.
+    ///         when it carries just one. It also sets the density of a
+    ///         material whose density depends on it, with a warning outside
+    ///         the range that its equation was made for.
+    ///     pressure (Optional[float]): Pressure in Pa, for a density that
+    ///         depends on it.
+    ///     enrichment (Optional[float]): Atom percent of the material's
+    ///         ``enrichment_target``, which is Li6 for the lithium materials.
+    ///         The density follows it.
     ///     volume (Optional[float]): Volume in cm³.
     ///     transmutable (bool): Mark for depletion by
     ///         ``Model.simulate_transmutation``.
@@ -146,8 +180,8 @@ impl PyMaterialCollection {
     /// Returns:
     ///     Material: The material with the overrides applied.
     #[pyo3(
-        signature = (key, *, name=None, density=None, density_units="g/cm3", temperature=None, volume=None, transmutable=false, id=None),
-        text_signature = "(key, *, name=None, density=None, density_units='g/cm3', temperature=None, volume=None, transmutable=False, id=None)"
+        signature = (key, *, name=None, density=None, density_units="g/cm3", temperature=None, pressure=None, enrichment=None, volume=None, transmutable=false, id=None),
+        text_signature = "(key, *, name=None, density=None, density_units='g/cm3', temperature=None, pressure=None, enrichment=None, volume=None, transmutable=False, id=None)"
     )]
     #[allow(clippy::too_many_arguments)]
     fn material(
@@ -158,11 +192,18 @@ impl PyMaterialCollection {
         density: Option<f64>,
         density_units: &str,
         temperature: Option<f64>,
+        pressure: Option<f64>,
+        enrichment: Option<f64>,
         volume: Option<f64>,
         transmutable: bool,
         id: Option<u32>,
     ) -> PyResult<PyMaterial> {
         let entry = self.lookup(key)?;
+        let conditions = Conditions {
+            temperature,
+            pressure,
+            enrichment,
+        };
         let mut internal = match density {
             // Rebuild at the requested density rather than mutating after the
             // fact, so the per-nuclide atom densities are consistent with it.
@@ -172,24 +213,25 @@ impl PyMaterialCollection {
                         "density must be a positive, finite number, got {d}"
                     )));
                 }
-                let m = entry
-                    .to_material_at_density(d, density_units)
+                let m = to_material_at_density(entry, enrichment, d, density_units)
                     .map_err(PyValueError::new_err)?;
-                let ratio = entry.density_ratio(&m).map_err(PyValueError::new_err)?;
-                if ratio > 1.0 + 1e-9 {
-                    let msg = std::ffi::CString::new(format!(
-                        "density {d} {density_units} is {ratio:.3} times the reference \
-                         density of '{key}' ({} g/cm3, {}); a void fraction or porosity \
-                         only lowers it",
-                        entry.density, self.inner.citation
-                    ))
-                    .map_err(|e| PyValueError::new_err(e.to_string()))?;
-                    PyErr::warn(
-                        py,
-                        &py.get_type::<pyo3::exceptions::PyUserWarning>(),
-                        &msg,
-                        1,
-                    )?;
+                // There is none for a coolant without a temperature and pressure.
+                if let Ok((reference, _)) = to_material(entry, &conditions) {
+                    let reference = reference
+                        .get_mass_density()
+                        .map_err(PyValueError::new_err)?;
+                    let ratio = m.get_mass_density().map_err(PyValueError::new_err)? / reference;
+                    if ratio > 1.0 + 1e-9 {
+                        warn(
+                            py,
+                            format!(
+                                "density {d} {density_units} is {ratio:.3} times the reference \
+                                 density of '{key}' ({reference:.6} g/cm3, {}); a void fraction \
+                                 or porosity only lowers it",
+                                self.inner.citation
+                            ),
+                        )?;
+                    }
                 }
                 m
             }
@@ -198,7 +240,14 @@ impl PyMaterialCollection {
                     "density_units was given without a density",
                 ));
             }
-            None => entry.to_material().map_err(PyValueError::new_err)?,
+            None => {
+                let (m, warning) =
+                    to_material(entry, &conditions).map_err(PyValueError::new_err)?;
+                if let Some(warning) = warning {
+                    warn(py, warning)?;
+                }
+                m
+            }
         };
         if let Some(n) = name {
             internal.name = Some(n);
@@ -224,25 +273,30 @@ impl PyMaterialCollection {
     ///     name (str): The source document's name, verbatim.
     ///
     /// Returns:
-    ///     dict: ``name``, ``number`` (the entry number in the source
-    ///     document), ``density`` (g/cm3), ``formula`` (or None),
-    ///     ``composition`` (element symbol or nuclide name -> fraction),
-    ///     ``fraction`` (``"atom"`` or ``"mass"``), ``source`` (the entry's
-    ///     own source, or None), ``citation`` and ``url``.
+    ///     dict: ``name``, ``number`` (the entry number in the PNNL report,
+    ///     or None), ``density`` (g/cm3 with natural isotopes, or None if it
+    ///     needs a temperature or a pressure), ``formula`` (or None),
+    ///     ``composition`` (element symbol or nuclide name -> amount),
+    ///     ``fraction`` (``"atom"`` or ``"mass"``), ``enrichment_target`` (the
+    ///     isotope that ``enrichment`` is of, or None), ``source`` (the
+    ///     entry's own source, or None), ``citation`` and ``url``.
     fn entry<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyDict>> {
         let e = self.lookup(name)?;
         let d = PyDict::new(py);
-        d.set_item("name", e.name)?;
+        d.set_item("name", &e.name)?;
         d.set_item("number", e.number)?;
-        d.set_item("density", e.density)?;
-        d.set_item("formula", e.formula)?;
+        d.set_item("density", reference_density(e))?;
+        d.set_item("formula", &e.formula)?;
         let comp = PyDict::new(py);
         for (k, v) in &e.composition {
-            comp.set_item(*k, *v)?;
+            comp.set_item(k, v)?;
         }
         d.set_item("composition", comp)?;
-        d.set_item("fraction", e.fraction)?;
-        d.set_item("source", e.source)?;
+        d.set_item("fraction", fraction_type(e))?;
+        d.set_item("enrichment_target", &e.enrichment_target)?;
+        // The PNNL materials only have the source of the whole collection.
+        let source = (e.comment != self.inner.url).then_some(&e.comment);
+        d.set_item("source", source)?;
         d.set_item("citation", self.inner.citation)?;
         d.set_item("url", self.inner.url)?;
         Ok(d)
@@ -289,5 +343,5 @@ impl NameIter {
 #[gen_stub_pyfunction]
 #[pyfunction]
 pub fn collections() -> Vec<&'static str> {
-    all().iter().map(|c| c.key).collect()
+    libraries().iter().map(|l| l.name).collect()
 }

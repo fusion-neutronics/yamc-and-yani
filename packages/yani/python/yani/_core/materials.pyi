@@ -16,8 +16,8 @@ __all__ = [
     "MaterialCollection",
     "NameIter",
     "collections",
+    "nmm",
     "pnnl",
-    "fusion",
 ]
 
 @typing.final
@@ -60,6 +60,8 @@ class MaterialCollection:
         Raises:
             KeyError: If no entry has that name. The message suggests near
                 matches.
+            ValueError: If its density needs a temperature or a pressure, such
+                as that of a coolant. Use :meth:`material` for those.
         """
     def __len__(self) -> builtins.int:
         r"""
@@ -91,7 +93,7 @@ class MaterialCollection:
         Returns:
             list[str]: Matching names, ready to pass straight back to ``[]``.
         """
-    def material(self, key: builtins.str, *, name: typing.Optional[builtins.str] = None, density: typing.Optional[builtins.float] = None, density_units: builtins.str = 'g/cm3', temperature: typing.Optional[builtins.float] = None, volume: typing.Optional[builtins.float] = None, transmutable: builtins.bool = False, id: typing.Optional[builtins.int] = None) -> Material:
+    def material(self, key: builtins.str, *, name: typing.Optional[builtins.str] = None, density: typing.Optional[builtins.float] = None, density_units: builtins.str = 'g/cm3', temperature: typing.Optional[builtins.float] = None, pressure: typing.Optional[builtins.float] = None, enrichment: typing.Optional[builtins.float] = None, volume: typing.Optional[builtins.float] = None, transmutable: builtins.bool = False, id: typing.Optional[builtins.int] = None) -> Material:
         r"""
         Build the named material, overriding fields the collection does not set.
         
@@ -101,11 +103,17 @@ class MaterialCollection:
         than its reference density, e.g. a concrete at a different porosity
         or a steel diluted by a coolant void fraction.
         
+        The density of the coolants in ``nmm`` depends on the temperature and
+        the pressure, that of its liquid breeders on the temperature, and that
+        of its lithium materials on the enrichment.
+        
         Examples:
             >>> steel = yani.materials.pnnl.material("Steel, Stainless 316", temperature=600)
             >>> porous = yani.materials.pnnl.material(
             ...     "Steel, Stainless 316", density=7000, density_units="kg/m3"
             ... )
+            >>> helium = yani.materials.nmm.material("He", temperature=673, pressure=8e6)
+            >>> breeder = yani.materials.nmm.material("Pb-17Li", temperature=600, enrichment=90)
         
         Args:
             key (str): The source document's name, verbatim.
@@ -119,7 +127,14 @@ class MaterialCollection:
                 ``"g/cc"``, ``"kg/m3"`` or ``"atom/barn-cm"``.
             temperature (Optional[float]): Temperature in Kelvin. If omitted,
                 294 K is used, or the only temperature the nuclear data carries
-                when it carries just one.
+                when it carries just one. It also sets the density of a
+                material whose density depends on it, with a warning outside
+                the range that its equation was made for.
+            pressure (Optional[float]): Pressure in Pa, for a density that
+                depends on it.
+            enrichment (Optional[float]): Atom percent of the material's
+                ``enrichment_target``, which is Li6 for the lithium materials.
+                The density follows it.
             volume (Optional[float]): Volume in cm³.
             transmutable (bool): Mark for depletion by
                 ``Model.simulate_transmutation``.
@@ -137,11 +152,13 @@ class MaterialCollection:
             name (str): The source document's name, verbatim.
         
         Returns:
-            dict: ``name``, ``number`` (the entry number in the source
-            document), ``density`` (g/cm3), ``formula`` (or None),
-            ``composition`` (element symbol or nuclide name -> fraction),
-            ``fraction`` (``"atom"`` or ``"mass"``), ``source`` (the entry's
-            own source, or None), ``citation`` and ``url``.
+            dict: ``name``, ``number`` (the entry number in the PNNL report,
+            or None), ``density`` (g/cm3 with natural isotopes, or None if it
+            needs a temperature or a pressure), ``formula`` (or None),
+            ``composition`` (element symbol or nuclide name -> amount),
+            ``fraction`` (``"atom"`` or ``"mass"``), ``enrichment_target`` (the
+            isotope that ``enrichment`` is of, or None), ``source`` (the
+            entry's own source, or None), ``citation`` and ``url``.
         """
 
 @typing.final
@@ -160,11 +177,11 @@ def collections() -> builtins.list[builtins.str]:
         list[str]: Collection names, each an attribute of ``yani.materials``.
     """
 
+nmm: MaterialCollection
+r"""The fusion materials of neutronics_material_maker: structural, armour,
+breeder, multiplier, coolant and magnet materials. Each entry has its own
+source."""
 pnnl: MaterialCollection
 r"""The PNNL Compendium of Material Composition Data for Radiation
 Transport Modeling (PNNL-15870, Rev. 2): 411 materials keyed by the
 report's own names."""
-fusion: MaterialCollection
-r"""Fusion structural, armour, breeder and multiplier materials at their
-specified compositions by mass, impurities included; each entry cites
-its source."""

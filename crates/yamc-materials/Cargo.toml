@@ -13,6 +13,8 @@ name = "yamc_materials"
 path = "src/lib.rs"
 
 [dependencies]
+# The bundled materials: their compositions, densities and sources.
+neutronics-material-maker = { git = "https://github.com/fusion-energy/neutronics_material_maker", rev = "39553c809142041f94cc0d863ff74443a1d1098c" }
 rand.workspace = true
 serde.workspace = true
 smallvec.workspace = true
