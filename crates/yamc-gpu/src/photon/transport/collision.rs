@@ -16,7 +16,7 @@ use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::common::walk::{turn, Walk};
 use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
 use crate::photon::sampling::compton_doppler::{compton_doppler_sample, recoil_electron};
-use crate::photon::sampling::compton_scatter::compton_kahn_propose;
+use crate::photon::sampling::compton_scatter::{klein_nishina, klein_nishina_try};
 use crate::photon::sampling::incoherent_sf::incoherent_s_at;
 use crate::photon::sampling::pe_subshell::sample_pe_subshell;
 use crate::photon::sampling::photon_element_select::select_photon_element;
@@ -788,8 +788,8 @@ fn pair_production(
     emit(stack, photon, MASS_ELECTRON_EV, &opposite);
 }
 
-/// Compton scattering (CPU: `photon_incoherent`): Klein-Nishina by Kahn's
-/// method, the bound electrons' form factor and Doppler broadening. The recoil
+/// Compton scattering (CPU: `photon_incoherent`): Klein-Nishina with
+/// the bound electrons' form factor and Doppler broadening. The recoil
 /// electron radiates and the shell it left relaxes.
 #[cube]
 #[allow(clippy::too_many_arguments, clippy::manual_clamp)]
@@ -813,13 +813,14 @@ fn compton(
         s_max = incoherent_s_at(x_max, points, n_points, &iff.x, &iff.s);
     }
 
+    let free = klein_nishina(alpha);
     let mut alpha_out = alpha;
     let mut mu = 1.0_f64;
     let mut accepted = false;
     let mut tries = 0u32;
     while tries < 32u32 && !accepted {
         tries += 1u32;
-        let proposal = compton_kahn_propose(photon.rng.read(), alpha);
+        let proposal = klein_nishina_try(photon.rng.read(), &free);
         photon.rng.store(proposal.state);
         if proposal.accepted == 1u32 {
             alpha_out = proposal.alpha_out;

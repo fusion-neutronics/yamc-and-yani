@@ -104,7 +104,7 @@ fn gpu_photon_heating_fe_sphere_matches_cpu() {
 
     // Both sides score from the same heating / KERMA table, so the
     // ratio is bounded by MC noise plus the transport approximations
-    // (Kahn vs incoherent-form-factor Compton, secondary cascade
+    // (free-electron vs incoherent-form-factor Compton, secondary cascade
     // ordering). The heating tally must be clearly non-zero: a kernel that does
     // not score the HEATING MT returns a flat 0.
     assert!(

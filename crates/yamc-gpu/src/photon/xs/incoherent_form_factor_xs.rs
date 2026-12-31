@@ -45,7 +45,7 @@ pub struct GpuIncoherentFormFactor {
     pub n_points: Vec<u32>,
     /// Per-element flag: `1` when tables are populated, `0` when the
     /// kernel should skip form-factor rejection (fall back to pure
-    /// free-electron Kahn).
+    /// free-electron Klein-Nishina).
     pub has_data: Vec<u32>,
 }
 

@@ -2502,14 +2502,15 @@ mod tests {
     /// even emission.
     #[test]
     fn outcomes_toward_a_target_leave_expectations_unchanged() {
-        use yamc_element::photon::{klein_nishina, klein_nishina_density};
+        use yamc_element::photon::{klein_nishina_density, KleinNishina};
         let alpha = 0.3;
+        let free = KleinNishina::new(alpha);
         let accept = |mu: f64| 0.2 + 0.8 * (0.5 * (1.0 + mu)).powi(3);
         let compton = move |rng: &mut rand::rngs::StdRng| {
             let mut trials = 0;
             loop {
                 trials += 1;
-                let (alpha_out, mu) = klein_nishina(alpha, rng);
+                let (alpha_out, mu) = free.sample(rng);
                 if rng.random::<f64>() < accept(mu) {
                     return (mu, alpha_out, trials);
                 }

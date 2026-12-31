@@ -1,134 +1,118 @@
-//! Compton (incoherent) scatter kinematics on the GPU -- the
-//! free-electron Klein-Nishina energy/angle sampler via Kahn's
-//! rejection method, extracted from the inline block in
-//! `multi_cell_photon_transport` so it can be unit-tested in isolation
-//! against the CPU reference `yamc_element::photon::klein_nishina`.
+//! The free-electron part of a Compton scatter on the GPU: the Klein-Nishina
+//! energy and angle, tested on their own against the CPU's
+//! `yamc_element::photon::KleinNishina`, which says how they are drawn.
 //!
-//! This is the per-scatter energy-loss core. The full transport adds the
-//! incoherent scattering function S(x,Z) and Doppler broadening on top of
-//! this; those are separate samplers. Isolating the bare Klein-Nishina here
-//! lets a distribution test catch a per-scatter energy-loss bias directly,
-//! instead of only via a downstream tally (where a photoelectric deficit
-//! can go unnoticed).
-//!
-//! Kahn's method (valid for `alpha < 3`, i.e. E < ~1.53 MeV; the CPU
-//! switches to a different sampler above that, and so should this kernel
-//! before it's wired into the main loop for high-E photons):
-//! - With probability `(2α+1)/(2α+9)` take the "left" branch:
-//!   `x = 1 + 2α·r2` (so `x ∈ [1, 1+2α]`), accept if `r3·x² ≤ 4(x−1)`;
-//!   then `α' = α/x`, `µ = 1 − (x−1)/α`.
-//! - Else the "right" branch: `x = (2α+1)/(1+2α·r2)`,
-//!   `µ = 1 − (x−1)/α`, accept if `r3 ≤ ½(µ² + 1/x)`; `α' = α/x`.
+//! The transport adds the incoherent scattering function S(x, Z) and Doppler
+//! broadening, each a sampler of its own. A test of the bare distribution catches
+//! a wrong energy loss per scatter directly, where a tally downstream can hide it.
 
 #[cfg(test)]
 use crate::common::launch::Buffer;
+use crate::common::pcg32::draw_uniform;
 #[cfg(test)]
 use crate::common::pcg32::expand_seed;
-use crate::common::pcg32::pcg_out;
-use crate::common::rng::{PCG_INCR, PCG_MULT};
 #[cfg(test)]
 use crate::GpuContext;
 use cubecl::prelude::*;
 
-/// Result of ONE free-electron Klein-Nishina (Kahn) proposal -- a single
-/// 3-random-draw attempt (one branch, one accept test). Carries the
-/// advanced PCG state back so callers compose it inside their own
-/// rejection loop without re-seeding. `accepted == 0` means this proposal
-/// was KN-rejected (caller should draw again).
-///
-/// Deliberately ONE proposal, not a full loop: the inline Compton branch of
-/// `multi_cell_photon_transport` runs a single rejection loop that shares
-/// its iteration cap across both the Kahn KN-rejection and the incoherent-
-/// form-factor rejection. Keeping the helper a single proposal lets the
-/// mega kernel preserve that exact loop (and so byte-identical sampling),
-/// while the test launcher wraps it in its own loop.
+/// What the tries for one photon share (CPU: `KleinNishina::new`).
 #[derive(CubeType)]
-pub struct KahnProposal {
-    /// Advanced PCG-32 state after this proposal's 3 draws.
+pub struct KleinNishina {
+    alpha: f64,
+    root_most: f64,
+    bound: f64,
+    first: f64,
+    both: f64,
+}
+
+/// The Klein-Nishina distribution for `alpha` = E / m_e c^2.
+#[cube]
+pub fn klein_nishina(alpha: f64) -> KleinNishina {
+    let most = 1.0 + 2.0 * alpha;
+    let root_most = most.sqrt();
+    // (x - 1)^2 / x^2.5, at `most` below its largest value, at x = 5.
+    let mut bound = 0.286_216_701_119_973_07_f64;
+    if most < 5.0 {
+        let lost = 2.0 * alpha / most;
+        bound = lost * lost / root_most;
+    }
+    let first = 4.0 * alpha / most;
+    let both = first + 4.0 * alpha * bound / (root_most + 1.0);
+    KleinNishina {
+        alpha,
+        root_most,
+        bound,
+        first,
+        both,
+    }
+}
+
+/// One try at a Klein-Nishina energy and angle, with the state after its two
+/// draws. The caller tries again when it is not `accepted`; its loop also holds
+/// the rejection by the form factor.
+#[derive(CubeType)]
+pub struct KleinNishinaTry {
+    /// Advanced PCG-32 state.
     pub state: u64,
-    /// Scattered photon energy in electron-mass units, α' = α/x.
+    /// Scattered photon energy over the electron rest mass.
     pub alpha_out: f64,
-    /// Scattering cosine µ.
+    /// Scattering cosine.
     pub mu: f64,
-    /// 1 if this proposal was accepted, 0 if KN-rejected.
+    /// 1 if this try counts, 0 if it was rejected.
     pub accepted: u32,
 }
 
-/// One free-electron Klein-Nishina proposal via Kahn's method (3 PCG draws,
-/// one branch, one accept test). THE single source of truth for the Kahn
-/// step -- called both by the test launcher below and by the inline Compton
-/// branch of `multi_cell_photon_transport`. When `accepted == 0` the values
-/// `alpha_out`/`mu` are the incident `alpha` / `1.0` and the caller retries.
+/// One try (CPU: the body of `KleinNishina::sample`'s loop).
 #[cube]
-pub fn compton_kahn_propose(state: u64, alpha: f64) -> KahnProposal {
-    let mut st = state;
-    let mut alpha_out = alpha;
-    let mut mu = 1.0_f64;
-    let mut accepted = 0u32;
-
-    let two_alpha_p1 = 2.0_f64 * alpha + 1.0_f64;
-    let two_alpha_p9 = 2.0_f64 * alpha + 9.0_f64;
-
-    let s1 = st;
-    let r_1 = pcg_out(s1);
-    st = s1 * PCG_MULT + PCG_INCR;
-    let r1 = (r_1 as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-
-    let s2 = st;
-    let r_2 = pcg_out(s2);
-    st = s2 * PCG_MULT + PCG_INCR;
-    let r2 = (r_2 as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-
-    let s3 = st;
-    let r_3 = pcg_out(s3);
-    st = s3 * PCG_MULT + PCG_INCR;
-    let r3 = (r_3 as f64 + 1.0_f64) * (1.0_f64 / 4_294_967_297.0_f64);
-
-    if two_alpha_p1 / two_alpha_p9 > r1 {
-        // Left branch.
-        let x = 1.0_f64 + 2.0_f64 * alpha * r2;
-        if r3 * x * x <= 4.0_f64 * (x - 1.0_f64) {
-            alpha_out = alpha / x;
-            mu = 1.0_f64 - (x - 1.0_f64) / alpha;
-            accepted = 1u32;
-        }
-    } else {
-        // Right branch.
-        let x = two_alpha_p1 / (1.0_f64 + 2.0_f64 * alpha * r2);
-        let mu_try = 1.0_f64 - (x - 1.0_f64) / alpha;
-        let acc = 0.5_f64 * (mu_try * mu_try + 1.0_f64 / x);
-        if r3 <= acc {
-            alpha_out = alpha / x;
-            mu = mu_try;
-            accepted = 1u32;
+pub fn klein_nishina_try(state: u64, free: &KleinNishina) -> KleinNishinaTry {
+    let alpha = free.alpha;
+    let d_pick = draw_uniform(state);
+    let d_keep = draw_uniform(d_pick.state);
+    let pick = d_pick.xi * free.both;
+    // 1 - mu and the chance to keep it, from the first part.
+    let u = pick / free.first;
+    let mut lost = 2.0 * u / (1.0 + 2.0 * alpha * (1.0 - u));
+    let mut chance = 0.5 * (1.0 + (1.0 - lost) * (1.0 - lost));
+    if pick >= free.first {
+        let u = (pick - free.first) / (free.both - free.first);
+        let root = 2.0 * alpha * u / (free.root_most + 1.0);
+        let grown = root * (2.0 + root);
+        let ratio = grown / (1.0 + grown);
+        chance = ratio * ratio / (free.bound * (1.0 + root));
+        lost = grown / alpha;
+        if lost > 2.0 {
+            lost = 2.0f64;
         }
     }
-
-    KahnProposal {
-        state: st,
-        alpha_out,
-        mu,
+    let mut accepted = 0u32;
+    if d_keep.xi < chance {
+        accepted = 1u32;
+    }
+    KleinNishinaTry {
+        state: d_keep.state,
+        alpha_out: alpha / (1.0 + alpha * lost),
+        mu: 1.0 - lost,
         accepted,
     }
 }
 
-/// Per-thread test launcher: loops `compton_kahn_propose` until a sample is
-/// accepted (free-electron Klein-Nishina, no form factor), then writes
+/// Per-thread test launcher: tries until a sample is accepted, then writes
 /// `out_eratio[tid] = α'/α` and `out_mu[tid] = µ`.
 #[cfg(test)]
 #[cube(launch)]
-fn compton_kahn_kernel(seeds: &[u32], alphas: &[f64], out_eratio: &mut [f64], out_mu: &mut [f64]) {
+fn klein_nishina_kernel(seeds: &[u32], alphas: &[f64], out_eratio: &mut [f64], out_mu: &mut [f64]) {
     if ABSOLUTE_POS >= seeds.len() {
         terminate!();
     }
     let alpha = alphas[ABSOLUTE_POS];
+    let free = klein_nishina(alpha);
     let mut state = expand_seed(seeds[ABSOLUTE_POS]);
     let mut alpha_out = alpha;
     let mut mu = 1.0_f64;
     let mut accepted = 0u32;
     let mut k_iter = 0u32;
     while k_iter < 64u32 && accepted == 0u32 {
-        let p = compton_kahn_propose(state, alpha);
+        let p = klein_nishina_try(state, &free);
         state = p.state;
         if p.accepted == 1u32 {
             alpha_out = p.alpha_out;
@@ -141,11 +125,11 @@ fn compton_kahn_kernel(seeds: &[u32], alphas: &[f64], out_eratio: &mut [f64], ou
     out_mu[ABSOLUTE_POS] = mu;
 }
 
-/// Run the free-electron Klein-Nishina (Kahn) sampler. Each
+/// Run the free-electron Klein-Nishina sampler. Each
 /// `(seeds[i], alphas[i])` is one independent sample. Returns
 /// `(e_ratio, mu)` = (E'/E, cosine) in input order.
 #[cfg(test)]
-pub fn run_compton_kahn(ctx: &GpuContext, seeds: &[u32], alphas: &[f64]) -> (Vec<f64>, Vec<f64>) {
+pub fn run_klein_nishina(ctx: &GpuContext, seeds: &[u32], alphas: &[f64]) -> (Vec<f64>, Vec<f64>) {
     assert_eq!(seeds.len(), alphas.len());
     let client = ctx.client();
     let n = seeds.len();
@@ -157,7 +141,7 @@ pub fn run_compton_kahn(ctx: &GpuContext, seeds: &[u32], alphas: &[f64]) -> (Vec
     const WORKGROUP_SIZE: u32 = 64;
     let groups = (n as u32).div_ceil(WORKGROUP_SIZE);
 
-    compton_kahn_kernel::launch(
+    klein_nishina_kernel::launch(
         &client,
         CubeCount::Static(groups, 1, 1),
         CubeDim::new_1d(WORKGROUP_SIZE),
