@@ -37,7 +37,9 @@ pub mod urr;
 // crate root below, so the flat `yamc_nuclide::<module>` paths (and the
 // internal `crate::<module>` paths) resolve.
 pub mod secondary;
-pub use secondary::{sampling, secondary_correlated, secondary_kalbach, secondary_uncorrelated};
+pub use secondary::{
+    sampling, secondary_correlated, secondary_kalbach, secondary_uncorrelated, tables,
+};
 
 pub mod storage;
 pub use storage::{in_memory_storage, nuclide_loader, url_cache};

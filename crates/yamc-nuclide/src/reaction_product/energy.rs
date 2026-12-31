@@ -1,6 +1,7 @@
 //! Outgoing-energy distributions (level inelastic, tabulated, Maxwell, Watt, ...).
 
 use super::*;
+use crate::tables::Bracket;
 use rand::{Rng, RngExt};
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +23,8 @@ pub enum EnergyDistribution {
     ContinuousTabular {
         energy: Vec<f64>,
         energy_out: Vec<TabulatedProbability>,
-        /// If true, use histogram interpolation for incident energy (no stochastic bin selection)
-        /// This matches the histogram_interp flag in ContinuousTabular::sample()
+        /// Whether the table of the incident energy at or below applies as it
+        /// is, a histogram in incident energy.
         #[serde(default)]
         histogram_interp: bool,
     },
@@ -110,7 +111,7 @@ impl EnergyDistribution {
                 if energy.is_empty() || energy_out.is_empty() {
                     return incoming_energy;
                 }
-                let i = Self::find_energy_index(incoming_energy, energy);
+                let i = Bracket::of(energy, incoming_energy).below;
                 if i >= energy_out.len() {
                     return incoming_energy;
                 }
@@ -130,118 +131,20 @@ impl EnergyDistribution {
                     return incoming_energy;
                 }
 
-                let n_energy = energy.len();
-
-                // Find energy bin and interpolation factor
-                let (i, r) = if incoming_energy <= energy[0] {
-                    (0, 0.0)
-                } else if incoming_energy >= energy[n_energy - 1] {
-                    (n_energy.saturating_sub(2), 1.0)
+                let bracket = Bracket::of(energy, incoming_energy);
+                // A histogram in incident energy uses the table below, as it is.
+                let chosen = if *histogram_interp {
+                    bracket.below
                 } else {
-                    let idx = Self::find_energy_index(incoming_energy, energy);
-                    let interp = if idx + 1 < n_energy && energy[idx + 1] > energy[idx] {
-                        (incoming_energy - energy[idx]) / (energy[idx + 1] - energy[idx])
-                    } else {
-                        0.0
-                    };
-                    (idx, interp)
+                    bracket.pick(rng.random::<f64>())
                 };
-
-                // Check bounds
-                if i >= energy_out.len() || i + 1 >= energy_out.len() {
-                    if i < energy_out.len() {
-                        return energy_out[i].sample(rng);
-                    }
-                    return incoming_energy;
-                }
-
-                // If histogram interpolation, always use bin i (no stochastic selection)
-                // Otherwise, stochastically choose between i and i+1
-                let l = if *histogram_interp {
-                    i // histogram: always use lower bin
-                } else if r > rng.random::<f64>() {
-                    i + 1
+                let table = |i: usize| energy_out[i].table();
+                let landing = table(chosen).at(rng.random::<f64>());
+                if *histogram_interp || landing.is_line {
+                    landing.x
                 } else {
-                    i
-                };
-
-                // Sample from chosen distribution, getting discrete line info
-                // Sample from chosen distribution, getting discrete line info
-                let (e_out_raw, is_discrete) = energy_out[l].sample_with_discrete_info(rng);
-
-                // Skip E_out interpolation for histogram interpolation or discrete lines
-                if *histogram_interp || is_discrete {
-                    #[cfg(feature = "debug_sampling")]
-                    {
-                        use std::sync::atomic::{AtomicU64, Ordering};
-                        static E_OUT_HIST_COUNT: AtomicU64 = AtomicU64::new(0);
-                        let count = E_OUT_HIST_COUNT.fetch_add(1, Ordering::Relaxed);
-                        if count < 100 || count.is_multiple_of(10000) {
-                            let reason = if is_discrete { "discrete" } else { "hist" };
-                            eprintln!(
-                                "[DEBUG_SAMPLING] E_out({}): E_in={:.4e} eV, bin={}, E_out={:.4e} eV",
-                                reason, incoming_energy, l, e_out_raw
-                            );
-                        }
-                    }
-                    return e_out_raw;
+                    bracket.on_unit_base(landing.x, chosen, table)
                 }
-
-                // Get E_out bounds for both bins using FIRST CONTINUOUS energy (not first discrete)
-                // Use first continuous energy (not first discrete) as E_i_1
-                let e_i_1 = energy_out[i].get_first_continuous_energy();
-                let e_i_k = energy_out[i].get_last_energy();
-                let e_i1_1 = energy_out[i + 1].get_first_continuous_energy();
-                let e_i1_k = energy_out[i + 1].get_last_energy();
-
-                // Check for valid bounds
-                if e_i_k <= e_i_1 || e_i1_k <= e_i1_1 {
-                    #[cfg(feature = "debug_sampling")]
-                    {
-                        use std::sync::atomic::{AtomicU64, Ordering};
-                        static E_OUT_EMPTY_COUNT: AtomicU64 = AtomicU64::new(0);
-                        let count = E_OUT_EMPTY_COUNT.fetch_add(1, Ordering::Relaxed);
-                        if count < 100 || count.is_multiple_of(10000) {
-                            eprintln!(
-                                "[DEBUG_SAMPLING] E_out(invalid bounds): E_in={:.4e} eV, bin={}, E_out={:.4e} eV",
-                                incoming_energy, l, e_out_raw
-                            );
-                        }
-                    }
-                    return e_out_raw;
-                }
-
-                // Interpolated E_out bounds
-                let e_1 = e_i_1 + r * (e_i1_1 - e_i_1);
-                let e_k = e_i_k + r * (e_i1_k - e_i_k);
-
-                // Interpolate outgoing energy between incident energy bins
-                let (e_l_1, e_l_k) = if l == i {
-                    (e_i_1, e_i_k)
-                } else {
-                    (e_i1_1, e_i1_k)
-                };
-
-                let e_out_final = if e_l_k > e_l_1 && e_k > e_1 {
-                    e_1 + (e_out_raw - e_l_1) * (e_k - e_1) / (e_l_k - e_l_1)
-                } else {
-                    e_out_raw
-                };
-
-                #[cfg(feature = "debug_sampling")]
-                {
-                    use std::sync::atomic::{AtomicU64, Ordering};
-                    static E_OUT_SAMPLE_COUNT: AtomicU64 = AtomicU64::new(0);
-                    let count = E_OUT_SAMPLE_COUNT.fetch_add(1, Ordering::Relaxed);
-                    if count < 100 || count.is_multiple_of(10000) {
-                        eprintln!(
-                            "[DEBUG_SAMPLING] E_out: E_in={:.4e} eV, bin={}, E_out_raw={:.4e}, E_out_final={:.4e} eV",
-                            incoming_energy, l, e_out_raw, e_out_final
-                        );
-                    }
-                }
-
-                e_out_final
             }
             EnergyDistribution::Maxwell { theta, u } => {
                 // Get temperature at incident energy
@@ -300,18 +203,6 @@ impl EnergyDistribution {
                 }
             }
         }
-    }
-
-    fn find_energy_index(target_energy: f64, energy_grid: &[f64]) -> usize {
-        if target_energy <= energy_grid[0] {
-            return 0;
-        }
-        if target_energy >= energy_grid[energy_grid.len() - 1] {
-            return energy_grid.len() - 1;
-        }
-        energy_grid
-            .binary_search_by(|&val| val.partial_cmp(&target_energy).unwrap())
-            .unwrap_or_else(|i| i.saturating_sub(1))
     }
 
     /// Get the name of this energy distribution type

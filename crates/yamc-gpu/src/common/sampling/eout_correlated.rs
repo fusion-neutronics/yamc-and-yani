@@ -1,35 +1,18 @@
 //! Shared correlated angle-energy outgoing-energy sampler (ENDF File-6 Law-1,
 //! `CorrelatedAngleEnergy`).
 //!
-//! Bracket the incident energy between two `corr_energy_grid` points,
-//! stochastically pick one bracketing distribution (via the shared
-//! [`pick_energy_bracket`](crate::common::sampling::energy_bracket::pick_energy_bracket())),
-//! invert the chosen slice's outgoing-energy CDF, then stretch the result into
-//! the incident-energy-interpolated bounds. This is the E_out half of the
-//! kernel's `eout_kind == EOUT_KIND_CORRELATED (2)` branch; the matching `mu`
-//! sample is a per-`(E_in, E_out)` angular sub-table that the caller draws with
-//! the shared [`invert_angle_cdf`](crate::common::sampling::angle_cdf_invert::invert_angle_cdf()),
-//! keyed by the `mu_idx_off` this sampler returns. Splitting the law here keeps
-//! both shared CDF inverters single-sourced while still preserving the exact
-//! `(E_out CDF draw, then mu draw)` RNG order at the call site.
-//!
-//! Faithful to `yamc_nuclide`'s `CorrelatedAngleEnergy::sample` +
-//! `TabulatedProbability::sample_with_discrete_info`. The E_out walk draws up
-//! to two PCG-32 uniforms (the incident-energy bracket pick, then the CDF
-//! inversion -- the latter only when the chosen slice has >= 2 points), so it
-//! both consumes and returns the RNG `state`. When the chosen slice has < 2
-//! points the result carries `valid == 0`: the caller leaves its current
-//! `e_cm` / `mu_sampled` untouched and consumes only the bracket-pick draw,
-//! reproducing the kernel's `if n_x >= 2` guard exactly.
-//!
-//! Pure integer-PCG + f64 arithmetic apart from one `sqrt` in the LinLin
-//! quadratic inversion, so the `#[cube]` kernel, followed by the `mu` draw,
-//! matches `yamc_physics::gpu::flat::correlated_angle_energy` to within a few
-//! ULPs (`gpu_correlated_angle_energy_matches_flat`).
+//! The energy half of `yamc_physics::gpu::flat::correlated_angle_energy`, on the
+//! steps in [`super::tabulated`]. The caller draws the angle, from the table of
+//! the outgoing energy at the `mu_idx_off` returned, with
+//! [`invert_angle_cdf`](super::angle_cdf_invert::invert_angle_cdf()). When the
+//! chosen row has fewer than two points `valid` is 0 and only the row has been
+//! drawn. Matches the CPU draw for draw, and in value to a few ULPs
+//! (`gpu_correlated_angle_energy_matches_flat`).
 
+use super::tabulated::{bracket, land, on_unit_base, pick, table_row};
 #[cfg(test)]
 use crate::common::launch::Buffer;
-use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
+use crate::common::pcg32::draw_uniform;
 use cubecl::prelude::*;
 
 /// Result of [`sample_correlated_eout()`]: the sampled outgoing energy, the flat
@@ -72,161 +55,48 @@ pub fn sample_correlated_eout(
     corr_n_discrete: &[u32],
     state_in: u64,
 ) -> CorrelatedEoutSample {
-    let mut state = state_in;
     let mut e_out = 0.0_f64;
     let mut mu_idx_off = 0u32;
     let mut valid = 0u32;
-
-    let mut i_eb = 0u32;
-    let e_first = corr_energy_grid[eg_off_c as usize];
-    let e_last = corr_energy_grid[(eg_off_c + n_corr - 1u32) as usize];
-    let mut r_eb = 0.0_f64;
-    if energy >= e_last {
-        if n_corr > 1u32 {
-            i_eb = n_corr - 2u32;
-        }
-        r_eb = 1.0;
-    } else if energy > e_first {
-        let mut k = 0u32;
-        while k + 1u32 < n_corr {
-            let e_k = corr_energy_grid[(eg_off_c + k) as usize];
-            let e_k1 = corr_energy_grid[(eg_off_c + k + 1u32) as usize];
-            if energy >= e_k && energy < e_k1 {
-                i_eb = k;
-                let de = e_k1 - e_k;
-                if de > 0.0 {
-                    r_eb = (energy - e_k) / de;
-                }
-            }
-            k += 1u32;
-        }
-    }
-
-    // Stochastic incident-energy-bracket pick (shared helper draws one uniform).
-    let pick_c =
-        crate::common::sampling::energy_bracket::pick_energy_bracket(r_eb, i_eb, n_corr, state);
-    state = pick_c.state;
-    let bin_e = pick_c.bin;
-
-    let n_x = corr_n_x[(eg_off_c + bin_e) as usize];
-    if n_x >= 2u32 {
+    let at = bracket(corr_energy_grid, eg_off_c, n_corr, energy);
+    let picked = pick(&at, state_in);
+    let mut state = picked.state;
+    let table = table_row(
+        corr_x_offset,
+        corr_n_x,
+        corr_n_discrete,
+        corr_interp,
+        picked.row,
+    );
+    if table.n >= 2u32 {
         valid = 1u32;
-        let x_off = corr_x_offset[(eg_off_c + bin_e) as usize];
-        let d_xi_cx = crate::common::pcg32::draw_uniform(state);
-        state = d_xi_cx.state;
-        let xi_cx = d_xi_cx.xi;
-
-        let n_disc = corr_n_discrete[(eg_off_c + bin_e) as usize];
-        let interp_kind = corr_interp[(eg_off_c + bin_e) as usize];
-        // Discrete-then-continuous CDF search matching the CPU reference
-        // `sample_with_discrete_info`: discrete head (first
-        // `n_disc` points) searched with `xi < c[k]` (exact line), continuous
-        // tail from `n_disc` with `xi <= c[k+1]`, carrying `c_j`. A single
-        // scan over both would collapse every discrete line onto index 0. For
-        // `n_disc == 0` the two agree.
-        let mut j = 0u32;
-        let mut c_j = corr_cdf[x_off as usize];
-        let mut is_discrete = 0u32;
-        let mut done = 0u32;
-        let mut kd = 0u32;
-        while kd < n_disc {
-            if done == 0u32 {
-                j = kd;
-                c_j = corr_cdf[(x_off + kd) as usize];
-                if xi_cx < c_j {
-                    is_discrete = 1u32;
-                    done = 1u32;
-                }
-            }
-            kd += 1u32;
+        let draw = draw_uniform(state);
+        state = draw.state;
+        let landing = land(corr_x, corr_p, corr_cdf, &table, draw.xi);
+        e_out = landing.x;
+        if !landing.is_line {
+            let below = table_row(
+                corr_x_offset,
+                corr_n_x,
+                corr_n_discrete,
+                corr_interp,
+                at.below,
+            );
+            let above = table_row(
+                corr_x_offset,
+                corr_n_x,
+                corr_n_discrete,
+                corr_interp,
+                at.above,
+            );
+            e_out = on_unit_base(landing.x, &at, picked.row, corr_x, &below, &above);
         }
-        let mut kc = n_disc;
-        while kc + 1u32 < n_x {
-            if done == 0u32 {
-                j = kc;
-                let c_k1 = corr_cdf[(x_off + kc + 1u32) as usize];
-                if xi_cx <= c_k1 {
-                    done = 1u32;
-                } else {
-                    j = kc + 1u32;
-                    c_j = c_k1;
-                }
-            }
-            kc += 1u32;
+        if e_out <= 0.0 {
+            e_out = 0.0;
         }
-        if is_discrete == 0u32 && j >= n_x - 1u32 {
-            j = n_x - 2u32;
-        }
-        let x_j = corr_x[(x_off + j) as usize];
-        let x_j1 = corr_x[(x_off + j + 1u32) as usize];
-        let p_j = corr_p[(x_off + j) as usize];
-        let p_j1 = corr_p[(x_off + j + 1u32) as usize];
-        let dx = x_j1 - x_j;
-        let mut e_sampled = x_j;
-        if is_discrete == 0u32 {
-            if interp_kind == ANGLE_INTERP_LINLIN && dx > 0.0 {
-                // CPU's LinLin Tabular quadratic inversion:
-                //   x_k + (sqrt(p_k^2 + 2*m*(r - c_k)) - p_k) / m
-                let m = (p_j1 - p_j) / dx;
-                let abs_m = if m < 0.0 { -m } else { m };
-                if abs_m < 1e-30 {
-                    if p_j > 0.0 {
-                        e_sampled = x_j + (xi_cx - c_j) / p_j;
-                    }
-                } else {
-                    let mut disc = p_j * p_j + 2.0 * m * (xi_cx - c_j);
-                    if disc < 0.0 {
-                        disc = 0.0;
-                    }
-                    e_sampled = x_j + (disc.sqrt() - p_j) / m;
-                }
-            } else if p_j > 0.0 {
-                // Histogram bracket.
-                e_sampled = x_j + (xi_cx - c_j) / p_j;
-            }
-        }
-        // else: discrete delta -- keep e_sampled = x_j.
-
-        // Bracket-bound stretch -- SKIP when sampled bin was discrete (mirrors
-        // CPU's early return).
-        if is_discrete == 0u32 && n_corr >= 2u32 {
-            let n_x_i = corr_n_x[(eg_off_c + i_eb) as usize];
-            let n_x_i1 = corr_n_x[(eg_off_c + i_eb + 1u32) as usize];
-            if n_x_i >= 2u32 && n_x_i1 >= 2u32 {
-                let x_off_i = corr_x_offset[(eg_off_c + i_eb) as usize];
-                let x_off_i1 = corr_x_offset[(eg_off_c + i_eb + 1u32) as usize];
-                let e_i_1 = corr_x[x_off_i as usize];
-                let e_i_k = corr_x[(x_off_i + n_x_i - 1u32) as usize];
-                let e_i1_1 = corr_x[x_off_i1 as usize];
-                let e_i1_k = corr_x[(x_off_i1 + n_x_i1 - 1u32) as usize];
-                let e_1 = e_i_1 + r_eb * (e_i1_1 - e_i_1);
-                let e_k = e_i_k + r_eb * (e_i1_k - e_i_k);
-                let e_l_1 = if bin_e == i_eb { e_i_1 } else { e_i1_1 };
-                let e_l_k = if bin_e == i_eb { e_i_k } else { e_i1_k };
-                let denom_l = e_l_k - e_l_1;
-                if denom_l > 0.0 {
-                    e_sampled = e_1 + (e_sampled - e_l_1) * (e_k - e_1) / denom_l;
-                }
-            }
-        }
-
-        if e_sampled <= 0.0 {
-            e_sampled = 0.0;
-        }
-        e_out = e_sampled;
-        // Angular sub-table at the NEARER of the two bracketing E_out points,
-        // measured on the CDF. Taking `j` unconditionally, as this
-        // did, biases μ wherever adjacent sub-tables differ -- which is exactly
-        // at a spectrum's falling edge. Reads `corr_cdf` only, so the draw
-        // schedule is unchanged.
-        let mut mu_bin = j;
-        if is_discrete == 0u32 && interp_kind == ANGLE_INTERP_LINLIN {
-            let c_j1 = corr_cdf[(x_off + j + 1u32) as usize];
-            if xi_cx - c_j >= c_j1 - xi_cx {
-                mu_bin = j + 1u32;
-            }
-        }
-        mu_idx_off = x_off + mu_bin;
+        // The angle is tabulated at the outgoing energies, so the nearer one
+        // supplies it.
+        mu_idx_off = landing.nearer;
     }
 
     CorrelatedEoutSample {
@@ -321,6 +191,7 @@ fn eout_corr_test_kernel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
     use crate::{GpuContext, GpuInitError};
 
     // Fixed test layout (kept tiny; the kernel hardcodes max_corr_x = 8).

@@ -10,3 +10,4 @@ pub mod sampling;
 pub mod secondary_correlated;
 pub mod secondary_kalbach;
 pub mod secondary_uncorrelated;
+pub mod tables;

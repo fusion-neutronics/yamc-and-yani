@@ -1,30 +1,16 @@
 //! Shared continuous-tabular outgoing-energy sampler (ENDF `ContinuousTabular`).
 //!
-//! Bracket the incident energy between two grid points, stochastically pick
-//! one bracketing distribution, invert its outgoing-energy CDF, then stretch
-//! the result into the incident-energy-interpolated bounds. Extracted verbatim
-//! from the neutron transport kernel's `eout_kind == CONTINUOUS_TABULAR`
-//! branch so one `#[cube]` sampler serves neutron outgoing energy and (in the
-//! coupled-photon work) neutron-induced photon production -- both use
-//! `EnergyDistribution::ContinuousTabular`. Faithful to `yamc_nuclide`'s
-//! `EnergyDistribution::sample` + `TabulatedProbability::sample_with_discrete_info`.
-//!
-//! The walk draws up to two PCG-32 uniforms (the incident-energy bracket pick,
-//! then the CDF inversion -- the second only when the chosen bin has >= 2
-//! points), so it both consumes and returns the RNG `state`; passing the
-//! caller's current `e_cm` as `e_default` and returning it unchanged when the
-//! slot has no usable distribution reproduces the kernel's in-place behaviour
-//! exactly. Pure integer-PCG + f64 arithmetic apart from one `sqrt` in the
-//! LinLin quadratic inversion, so the `#[cube]` kernel matches
-//! `yamc_physics::gpu::flat::tabulated_continuous_eout`, the sampler the CPU
-//! transport uses, to within a few ULPs
-//! (`gpu_eout_continuous_tabular_matches_flat`).
+//! The kernel form of `yamc_physics::gpu::flat::tabulated_continuous_eout`, which
+//! the CPU transport uses, on the steps in [`super::tabulated`]. It serves
+//! neutrons and the photons neutrons produce. Matches it draw for draw, and in
+//! value to a few ULPs (`gpu_eout_continuous_tabular_matches_flat`).
 
+use super::tabulated::{bracket, land, on_unit_base, pick, table_row};
 #[cfg(test)]
 use crate::common::launch::Buffer;
+use crate::common::pcg32::draw_uniform;
 #[cfg(test)]
 use crate::common::pcg32::expand_seed;
-use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
 use cubecl::prelude::*;
 
 /// Result of [`sample_continuous_tabular_eout()`]: the sampled outgoing energy
@@ -62,163 +48,49 @@ pub fn sample_continuous_tabular_eout(
     eout_n_discrete: &[u32],
     state_in: u64,
 ) -> EoutSample {
-    let mut state = state_in;
     let mut e_cm = e_default;
-
-    let mut i_eb = 0u32;
-    let e_first = eout_energy_grid[eg_off_e as usize];
-    let e_last = eout_energy_grid[(eg_off_e + n_eout - 1u32) as usize];
-    let mut r_eb = 0.0_f64;
-    if energy >= e_last {
-        if n_eout > 1u32 {
-            i_eb = n_eout - 2u32;
-        }
-        r_eb = 1.0;
-    } else if energy > e_first {
-        let mut k = 0u32;
-        while k + 1u32 < n_eout {
-            let e_k = eout_energy_grid[(eg_off_e + k) as usize];
-            let e_k1 = eout_energy_grid[(eg_off_e + k + 1u32) as usize];
-            if energy >= e_k && energy < e_k1 {
-                i_eb = k;
-                let de = e_k1 - e_k;
-                if de > 0.0 {
-                    r_eb = (energy - e_k) / de;
-                }
-            }
-            k += 1u32;
-        }
+    let at = bracket(eout_energy_grid, eg_off_e, n_eout, energy);
+    // Always drawn, also where a histogram in incident energy takes the lower
+    // table whatever it is.
+    let picked = pick(&at, state_in);
+    let mut state = picked.state;
+    let mut drawn = picked.row;
+    if hist_outer != 0u32 {
+        drawn = at.below;
     }
-
-    // Stochastic incident-energy-bracket pick. Suppressed when the outer
-    // histogram_interp is set (mirrors CPU's `l = i` when histogram).
-    let d_xi_eeb = crate::common::pcg32::draw_uniform(state);
-    state = d_xi_eeb.state;
-    let xi_eeb = d_xi_eeb.xi;
-    let mut bin_e = i_eb;
-    if hist_outer == 0u32 && r_eb > xi_eeb && bin_e + 1u32 < n_eout {
-        bin_e = i_eb + 1u32;
+    let table = table_row(eout_x_offset, eout_n_x, eout_n_discrete, eout_interp, drawn);
+    if table.n >= 2u32 {
+        let draw = draw_uniform(state);
+        state = draw.state;
+        let landing = land(eout_x, eout_p, eout_cdf, &table, draw.xi);
+        e_cm = landing.x;
+        if hist_outer == 0u32 && !landing.is_line {
+            let below = table_row(
+                eout_x_offset,
+                eout_n_x,
+                eout_n_discrete,
+                eout_interp,
+                at.below,
+            );
+            let above = table_row(
+                eout_x_offset,
+                eout_n_x,
+                eout_n_discrete,
+                eout_interp,
+                at.above,
+            );
+            e_cm = on_unit_base(landing.x, &at, drawn, eout_x, &below, &above);
+        }
+        if e_cm <= 0.0 {
+            e_cm = 0.0;
+        }
+    } else if table.n == 1u32 {
+        // One tabulated outgoing energy (e.g. a fixed gamma line stored as a
+        // one-point row): all the probability is there. No draw. `e_default`
+        // would be wrong, being the incident neutron's energy for some callers.
+        e_cm = eout_x[table.first as usize];
     }
-
-    let n_x = eout_n_x[(eg_off_e + bin_e) as usize];
-    if n_x >= 2u32 {
-        let x_off = eout_x_offset[(eg_off_e + bin_e) as usize];
-        let n_disc = eout_n_discrete[(eg_off_e + bin_e) as usize];
-        let interp_kind = eout_interp[(eg_off_e + bin_e) as usize];
-        let d_xi_x = crate::common::pcg32::draw_uniform(state);
-        state = d_xi_x.state;
-        let xi_x = d_xi_x.xi;
-
-        // Discrete-then-continuous CDF search matching the CPU reference
-        // `sample_with_discrete_info`: the discrete head (first
-        // `n_disc` points) is searched with `xi < c[k]` (selects the exact
-        // line); the continuous tail from `n_disc` with `xi <= c[k+1]`,
-        // carrying `c_j` as the CPU does. A single scan over both would
-        // collapse every discrete line onto index 0. For `n_disc == 0` the two
-        // agree (`c_j == c[j]`).
-        let mut j = 0u32;
-        let mut c_j = eout_cdf[x_off as usize];
-        let mut is_discrete = 0u32;
-        let mut done = 0u32;
-        let mut kd = 0u32;
-        while kd < n_disc {
-            if done == 0u32 {
-                j = kd;
-                c_j = eout_cdf[(x_off + kd) as usize];
-                if xi_x < c_j {
-                    is_discrete = 1u32;
-                    done = 1u32;
-                }
-            }
-            kd += 1u32;
-        }
-        let mut kc = n_disc;
-        while kc + 1u32 < n_x {
-            if done == 0u32 {
-                j = kc;
-                let c_k1 = eout_cdf[(x_off + kc + 1u32) as usize];
-                if xi_x <= c_k1 {
-                    done = 1u32;
-                } else {
-                    j = kc + 1u32;
-                    c_j = c_k1;
-                }
-            }
-            kc += 1u32;
-        }
-        if is_discrete == 0u32 && j >= n_x - 1u32 {
-            j = n_x - 2u32;
-        }
-        let x_j = eout_x[(x_off + j) as usize];
-        let x_j1 = eout_x[(x_off + j + 1u32) as usize];
-        let p_j = eout_p[(x_off + j) as usize];
-        let p_j1 = eout_p[(x_off + j + 1u32) as usize];
-        let dx = x_j1 - x_j;
-        let mut e_sampled = x_j;
-        if is_discrete == 0u32 {
-            if interp_kind == ANGLE_INTERP_LINLIN && dx > 0.0 {
-                // CPU's LinLin Tabular quadratic inversion:
-                // x_k + (sqrt(p_k^2 + 2*m*(r - c_k)) - p_k) / m.
-                let m = (p_j1 - p_j) / dx;
-                let abs_m = if m < 0.0 { -m } else { m };
-                if abs_m < 1e-30 {
-                    if p_j > 0.0 {
-                        e_sampled = x_j + (xi_x - c_j) / p_j;
-                    }
-                } else {
-                    let mut disc = p_j * p_j + 2.0 * m * (xi_x - c_j);
-                    if disc < 0.0 {
-                        disc = 0.0;
-                    }
-                    e_sampled = x_j + (disc.sqrt() - p_j) / m;
-                }
-            } else if p_j > 0.0 {
-                // Histogram bracket (continuous part).
-                e_sampled = x_j + (xi_x - c_j) / p_j;
-            }
-        }
-        // else: discrete line -- e_sampled stays x_j.
-
-        // Bracket-bound stretch -- skipped when the outer histogram_interp is
-        // set or the sampled bin was discrete (mirrors CPU's early-return).
-        if hist_outer == 0u32 && is_discrete == 0u32 && n_eout >= 2u32 {
-            let n_x_i = eout_n_x[(eg_off_e + i_eb) as usize];
-            let n_x_i1 = eout_n_x[(eg_off_e + i_eb + 1u32) as usize];
-            if n_x_i >= 2u32 && n_x_i1 >= 2u32 {
-                let x_off_i = eout_x_offset[(eg_off_e + i_eb) as usize];
-                let x_off_i1 = eout_x_offset[(eg_off_e + i_eb + 1u32) as usize];
-                let e_i_1 = eout_x[x_off_i as usize];
-                let e_i_k = eout_x[(x_off_i + n_x_i - 1u32) as usize];
-                let e_i1_1 = eout_x[x_off_i1 as usize];
-                let e_i1_k = eout_x[(x_off_i1 + n_x_i1 - 1u32) as usize];
-                let e_1 = e_i_1 + r_eb * (e_i1_1 - e_i_1);
-                let e_k = e_i_k + r_eb * (e_i1_k - e_i_k);
-                let e_l_1 = if bin_e == i_eb { e_i_1 } else { e_i1_1 };
-                let e_l_k = if bin_e == i_eb { e_i_k } else { e_i1_k };
-                let denom_l = e_l_k - e_l_1;
-                if denom_l > 0.0 {
-                    e_sampled = e_1 + (e_sampled - e_l_1) * (e_k - e_1) / denom_l;
-                }
-            }
-        }
-
-        if e_sampled <= 0.0 {
-            e_sampled = 0.0;
-        }
-        e_cm = e_sampled;
-    } else if n_x == 1u32 {
-        // Single tabulated outgoing energy (e.g. a fixed level-inelastic gamma
-        // line stored as a one-point ContinuousTabular row): emit that energy.
-        // Returning `e_default` here would be wrong: with the incident NEUTRON
-        // energy as `e_default` on the coupled-photon path, these one-point
-        // rows would emit spurious ~14 MeV photons. Matches the CPU
-        // single-point `TabulatedProbability` sample and the `flat` sampler.
-        // No RNG draw.
-        let x_off = eout_x_offset[(eg_off_e + bin_e) as usize];
-        e_cm = eout_x[x_off as usize];
-    }
-    // n_x == 0: no sampleable point; `e_cm` stays `e_default` (callers pass 0.0
-    // so the empty row drops the secondary rather than emitting a bogus energy).
+    // An empty row leaves `e_default`.
 
     EoutSample { e_cm, state }
 }
@@ -276,6 +148,7 @@ fn eout_ct_test_kernel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
     use crate::{GpuContext, GpuInitError};
 
     // Fixed test layout (kept tiny; the kernel hardcodes max_eout_x = 8).

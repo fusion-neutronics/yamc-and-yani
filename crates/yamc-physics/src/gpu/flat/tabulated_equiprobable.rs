@@ -5,6 +5,7 @@
 //! CDF column is zero-padded on this branch and one uniform draw
 //! picks an outgoing-energy bin directly. No rejection loop.
 
+use yamc_nuclide::tables::Bracket;
 use yamc_rng::next_xi;
 
 /// Sample an outgoing center-of-mass energy from a tabulated
@@ -13,8 +14,7 @@ use yamc_rng::next_xi;
 /// # Arguments
 /// * `e_in` -- incident energy.
 /// * `energy_grid` -- sorted per-slot incident-energy grid of length
-///   `n_e`. Used to pick a nearest-lower index `i`, matching the
-///   `find_energy_index` semantics in `yamc-nuclide::reaction_product`.
+///   `n_e`. The one at or below `e_in` applies.
 /// * `n_x_per_i` -- number of equiprobable bins at each incident-energy
 ///   point, length `n_e`.
 /// * `x_table` -- flat table of outgoing energies packed
@@ -35,28 +35,10 @@ pub fn sample_tabulated_equiprobable(
     x_offset: &[u32],
     state: &mut u64,
 ) -> Option<f64> {
-    let n_e = energy_grid.len();
-    if n_e == 0 {
+    if energy_grid.is_empty() {
         return None;
     }
-    let e_first = energy_grid[0];
-    let e_last = energy_grid[n_e - 1];
-    let i = if e_in >= e_last {
-        n_e - 1
-    } else if e_in <= e_first {
-        0
-    } else {
-        let mut idx = 0usize;
-        for k in 0..n_e - 1 {
-            let e_k = energy_grid[k];
-            let e_k1 = energy_grid[k + 1];
-            if e_in >= e_k && e_in < e_k1 {
-                idx = k;
-                break;
-            }
-        }
-        idx
-    };
+    let i = Bracket::of(energy_grid, e_in).below;
     let n_x = n_x_per_i[i] as usize;
     if n_x == 0 {
         return None;

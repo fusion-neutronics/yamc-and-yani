@@ -27,7 +27,7 @@
 //!    the incident-energy bin `(i, r)` is found the same way
 //!    `AngleDistribution::sample` finds it (clamp below -> `(0, 0)`, above ->
 //!    `(n-2, 1)`, else lower-bound index + linear fraction), one stochastic
-//!    bracket pick selects `bin in {i, i+1}` ([`pick_energy_bracket`], one
+//!    bracket pick selects `bin in {i, i+1}` ([`pick`], one
 //!    draw), and the row's tabulated CDF is inverted ([`invert_angle_cdf`], one
 //!    draw when `n_mu >= 2`). `mu` is clamped to `[-1, 1]`.
 //! 2. **Energy.** Dispatched on the product's eout kind (packed by
@@ -47,13 +47,13 @@
 //! LinLin angle inversion and the continuous-tabular quadratic inversion).
 //! `gpu_photon_kinematics_matches_cpu` pins that on real hardware.
 //!
-//! The building blocks ([`pick_energy_bracket`], [`invert_angle_cdf`],
+//! The building blocks ([`pick`], [`invert_angle_cdf`],
 //! [`sample_continuous_tabular_eout`], [`draw_uniform`]) are the existing,
 //! separately-tested shared helpers -- this module only sequences them in
 //! the CPU's draw order; it does not reimplement any sampling math.
 //!
 //! [`sample_photon_kinematics`]: crate::photon::production_kinematics::sample_photon_kinematics()
-//! [`pick_energy_bracket`]: crate::common::sampling::energy_bracket::pick_energy_bracket()
+//! [`pick`]: crate::common::sampling::tabulated::pick()
 //! [`invert_angle_cdf`]: crate::common::sampling::angle_cdf_invert::invert_angle_cdf()
 //! [`sample_continuous_tabular_eout`]: crate::common::sampling::eout_continuous_tabular::sample_continuous_tabular_eout()
 //! [`draw_uniform`]: crate::common::pcg32::draw_uniform()
@@ -66,10 +66,8 @@ use crate::common::pcg32::{draw_uniform_cpu, expand_seed};
 use crate::common::sampling::angle_cdf_invert::invert_angle_cdf;
 #[cfg(test)]
 use crate::common::sampling::angle_cdf_invert::invert_angle_cdf_cpu;
-use crate::common::sampling::energy_bracket::pick_energy_bracket;
-#[cfg(test)]
-use crate::common::sampling::energy_bracket::pick_energy_bracket_cpu;
 use crate::common::sampling::eout_continuous_tabular::sample_continuous_tabular_eout;
+use crate::common::sampling::tabulated::{bracket, pick};
 use crate::neutron::xs::photon_production::{
     PHOTON_EOUT_KIND_CONTINUOUS_TABULAR, PHOTON_EOUT_KIND_DISCRETE,
 };
@@ -147,60 +145,19 @@ pub fn sample_photon_kinematics(
         2.0 * d.xi - 1.0
     } else {
         let n_ae = pa_n_energies[p as usize];
-        // Find the incident-energy bin (i, r) the same way the CPU
-        // `AngleDistribution::sample` does (clamp below/above, else
-        // lower-bound index + linear fraction). Tight CSR: this
-        // product's rows start at the global ae-row `pa_ae_offset[p]`.
-        let ae_off = pa_ae_offset[p as usize];
-        let e_first = pa_energy_grid[ae_off as usize];
-        let e_last = pa_energy_grid[(ae_off + n_ae - 1u32) as usize];
-        let mut i_ab = 0u32;
-        let mut r_ab = 0.0_f64;
-        if e_in < e_first {
-            i_ab = 0u32;
-            r_ab = 0.0;
-        } else if e_in > e_last {
-            if n_ae >= 2u32 {
-                i_ab = n_ae - 2u32;
-            }
-            r_ab = 1.0;
-        } else {
-            // Lower-bound walk: the largest `k + 1` whose grid energy is
-            // <= e_in, clamped to [0, n-2] (matches the CPU twin and
-            // `find_energy_index`). No early break -- cubecl prefers a
-            // branch-free loop that scans every point.
-            let mut idx = 0u32;
-            let mut k = 0u32;
-            while k + 1u32 < n_ae {
-                let e_k1 = pa_energy_grid[(ae_off + k + 1u32) as usize];
-                if e_k1 <= e_in {
-                    idx = k + 1u32;
-                }
-                k += 1u32;
-            }
-            // Clamp to the top bracket [0, n-2] (n_ae >= 2 for our photon
-            // angle rows). Written as a select to avoid an
-            // `a > b { a = b }` assignment.
-            i_ab = if idx + 2u32 <= n_ae { idx } else { n_ae - 2u32 };
-            let e_i = pa_energy_grid[(ae_off + i_ab) as usize];
-            let e_i1 = pa_energy_grid[(ae_off + i_ab + 1u32) as usize];
-            let de = e_i1 - e_i;
-            if de > 0.0 {
-                r_ab = (e_in - e_i) / de;
-            }
-        }
-
-        // Stochastic bracket pick (one draw): bin in {i, i+1}.
-        let bp = pick_energy_bracket(r_ab, i_ab, n_ae, state);
-        state = bp.state;
-        let bin = bp.bin;
+        // Tight CSR: this product's rows start at `pa_ae_offset[p]`.
+        let picked = pick(
+            &bracket(pa_energy_grid, pa_ae_offset[p as usize], n_ae, e_in),
+            state,
+        );
+        state = picked.state;
 
         // Invert the chosen row's tabulated angle CDF (one draw when
         // n_mu >= 2). Default mu = the row's lower endpoint (the closest
         // analogue of the CPU single-point `Tabulated::sample` return).
         // Tight CSR: the row's mu points start at
         // `pa_mu_offset[row]`.
-        let row = ae_off + bin;
+        let row = picked.row;
         let mu_off = pa_mu_offset[row as usize];
         let n_mu = pa_n_mu[row as usize];
         let mu_default = pa_mu[mu_off as usize];
@@ -319,38 +276,13 @@ pub fn sample_photon_kinematics_cpu(
         // Tight CSR: this product's rows start at the global
         // ae-row `pa_ae_offset[p]`.
         let ae_off = pa_ae_offset[p as usize];
-        let e_first = pa_energy_grid[ae_off as usize];
-        let e_last = pa_energy_grid[(ae_off + n_ae - 1) as usize];
-        let (i_ab, r_ab) = if e_in < e_first {
-            (0u32, 0.0_f64)
-        } else if e_in > e_last {
-            (n_ae.saturating_sub(2), 1.0)
-        } else {
-            // Lower-bound index: largest k with energy_grid[k] <= e_in,
-            // clamped to [0, n-2] (matches `find_energy_index`).
-            let mut idx = 0u32;
-            let mut k = 0u32;
-            while k + 1 < n_ae {
-                let e_k1 = pa_energy_grid[(ae_off + k + 1) as usize];
-                if e_k1 <= e_in {
-                    idx = k + 1;
-                }
-                k += 1;
-            }
-            let idx = idx.min(n_ae.saturating_sub(2));
-            let e_i = pa_energy_grid[(ae_off + idx) as usize];
-            let e_i1 = pa_energy_grid[(ae_off + idx + 1) as usize];
-            let de = e_i1 - e_i;
-            let r = if de > 0.0 { (e_in - e_i) / de } else { 0.0 };
-            (idx, r)
-        };
-
-        let (bin, st) = pick_energy_bracket_cpu(r_ab, i_ab, n_ae, state);
+        let grid = &pa_energy_grid[ae_off as usize..(ae_off + n_ae) as usize];
+        let (xi, st) = draw_uniform_cpu(state);
         state = st;
 
         // Tight CSR: the row's mu points start at
         // `pa_mu_offset[row]`.
-        let row = ae_off + bin;
+        let row = ae_off + yamc_nuclide::tables::Bracket::of(grid, e_in).pick(xi) as u32;
         let mu_off = pa_mu_offset[row as usize];
         let n_mu = pa_n_mu[row as usize];
         let mu_default = pa_mu[mu_off as usize];
