@@ -1,38 +1,41 @@
 //! Not-a-knot cubic spline interpolation.
 //!
 //! The Seltzer-Berger bremsstrahlung cross sections are tabulated on 57
-//! electron energies and resampled onto a 200-point grid before use. The
-//! Python package does that with `scipy.interpolate.CubicSpline`, whose
-//! default boundary condition is **not-a-knot**, the first two segments at
-//! each end are forced to be the same cubic. Natural or clamped boundaries
-//! would give visibly different values near the ends of the grid, so the
-//! condition matters and is not a detail.
+//! electron energies and resampled onto a 200-point grid before use. The curve
+//! is the not-a-knot spline: of all the piecewise cubics with a continuous
+//! second derivative, the one whose first two segments are a single cubic, and
+//! whose last two are. Setting the curvature or the slope at the ends instead
+//! would give visibly different values there.
 //!
-//! This is a direct transcription of what SciPy does, so the two agree to
-//! within a few units in the last place. Verified against SciPy over the whole
-//! of the Seltzer-Berger table (100 elements by 30 reduced photon energies by 200 sampled
-//! energies) where the worst relative difference is 4.3e-16.
+//! The unknowns are the second derivatives `m` at the points (C. de Boor,
+//! *A Practical Guide to Splines*, chapter IV). With `h` the length of a
+//! segment and `s` the slope of its chord, a continuous first derivative asks
+//! of every inner point that
 //!
-//! Only what the photon data needs: one dependent variable, strictly
-//! increasing abscissae, and evaluation that extrapolates with the end cubics
-//! rather than clamping, as SciPy's does.
+//! ```text
+//! h[i-1] m[i-1] + 2 (h[i-1] + h[i]) m[i] + h[i] m[i+1] = 6 (s[i] - s[i-1])
+//! ```
+//!
+//! A single cubic over two segments has its second derivative on a straight
+//! line through all three points, which gives `m` at each end from the two next
+//! to it. Put into the first and last equations, that leaves a tridiagonal
+//! system in the inner points alone. Its diagonal outweighs the rest of every
+//! row, so elimination needs no pivoting.
 
 use crate::error::{Error, Result};
 
-/// A cubic spline through a set of points, as piecewise polynomial
-/// coefficients.
-///
-/// Segment `i` covers `x[i]..x[i + 1]` and is evaluated in the local
-/// coordinate `x - x[i]`, highest order first, matching SciPy's `PPoly`.
+/// A cubic spline through a set of points: the points, and the second
+/// derivative of the curve at each.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CubicSpline {
     x: Vec<f64>,
-    /// `[c3, c2, c1, c0]` per segment: `c3*d^3 + c2*d^2 + c1*d + c0`.
-    coefficients: Vec<[f64; 4]>,
+    y: Vec<f64>,
+    curvature: Vec<f64>,
 }
 
 impl CubicSpline {
-    /// Fit a not-a-knot cubic spline through `(x, y)`.
+    /// Fit a not-a-knot cubic spline through `(x, y)`: a straight line through
+    /// two points, a parabola through three.
     ///
     /// `x` must be strictly increasing and the two slices the same length,
     /// with at least two points.
@@ -52,129 +55,76 @@ impl CubicSpline {
                 what: "a cubic spline whose abscissae are not strictly increasing",
             });
         }
-
-        let n = x.len();
-        let dx: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
-        let slope: Vec<f64> = y
-            .windows(2)
-            .zip(&dx)
-            .map(|(w, d)| (w[1] - w[0]) / d)
-            .collect();
-
-        // The first derivative at each point. Everything else follows.
-        let s = match n {
-            // A single segment is the straight line through its two points;
-            // there is no room for a cubic.
-            2 => vec![slope[0], slope[0]],
-            // Not-a-knot with three points means one parabola through all
-            // three, which is a 3x3 system rather than a banded one.
-            3 => solve_three(&dx, &slope),
-            _ => solve_banded(x, &dx, &slope),
-        };
-
-        // SciPy's coefficients, in the same order, so the arithmetic below
-        // reproduces its rounding as well as its result.
-        let mut coefficients = Vec::with_capacity(n - 1);
-        for i in 0..n - 1 {
-            let t = (s[i] + s[i + 1] - 2.0 * slope[i]) / dx[i];
-            coefficients.push([t / dx[i], (slope[i] - s[i]) / dx[i] - t, s[i], y[i]]);
-        }
         Ok(CubicSpline {
+            curvature: curvature(x, y),
             x: x.to_vec(),
-            coefficients,
+            y: y.to_vec(),
         })
     }
 
-    /// Evaluate at one point.
-    ///
-    /// Outside the fitted range the nearest end segment's cubic is continued,
-    /// which is what SciPy does by default. That is deliberate: clamping to
-    /// the end value would be a different function.
+    /// Evaluate at one point. Outside the fitted range the cubic of the
+    /// nearest end segment is continued.
     pub fn eval(&self, x: f64) -> f64 {
-        let i = self.segment(x);
-        let d = x - self.x[i];
-        let [c3, c2, c1, c0] = self.coefficients[i];
-        ((c3 * d + c2) * d + c1) * d + c0
-    }
-
-    /// The segment whose cubic applies at `x`.
-    fn segment(&self, x: f64) -> usize {
-        // The last index whose abscissa does not exceed `x`, clamped to a real
-        // segment so that both tails extrapolate.
-        match self.x.partition_point(|&xi| xi <= x) {
-            0 => 0,
-            i => (i - 1).min(self.coefficients.len() - 1),
-        }
+        let last = self.x.len() - 2;
+        let i = self.x[1..=last].partition_point(|&inner| inner <= x);
+        let h = self.x[i + 1] - self.x[i];
+        // How far along the segment `x` is, and how far from its end. The
+        // chord, less a cubic that is zero at both ends.
+        let u = (x - self.x[i]) / h;
+        let v = (self.x[i + 1] - x) / h;
+        let chord = v * self.y[i] + u * self.y[i + 1];
+        let bend = (1.0 + v) * self.curvature[i] + (1.0 + u) * self.curvature[i + 1];
+        chord - h * h / 6.0 * u * v * bend
     }
 }
 
-/// The three-point case: one parabola through all three points.
-fn solve_three(dx: &[f64], slope: &[f64]) -> Vec<f64> {
-    // s0 + s1        = 2*slope0
-    // dx1*s0 + 2*(dx0+dx1)*s1 + dx0*s2 = 3*(dx0*slope1 + dx1*slope0)
-    //      s1 + s2   = 2*slope1
-    //
-    // Substituting the outer two into the middle leaves one unknown.
-    let (d0, d1) = (dx[0], dx[1]);
-    let (m0, m1) = (slope[0], slope[1]);
-    let rhs = 3.0 * (d0 * m1 + d1 * m0) - d1 * 2.0 * m0 - d0 * 2.0 * m1;
-    let s1 = rhs / (2.0 * (d0 + d1) - d1 - d0);
-    vec![2.0 * m0 - s1, s1, 2.0 * m1 - s1]
-}
-
-/// The general case: a tridiagonal system solved by the Thomas algorithm.
-///
-/// SciPy uses LAPACK's banded solver, which pivots; this does not. The two
-/// agree to the last bit or two on the data this crate reads, because the
-/// interior rows are strictly diagonally dominant and only the two not-a-knot
-/// boundary rows are not.
-fn solve_banded(x: &[f64], dx: &[f64], slope: &[f64]) -> Vec<f64> {
-    let n = x.len();
-    let mut lower = vec![0.0; n];
-    let mut diagonal = vec![0.0; n];
-    let mut upper = vec![0.0; n];
-    let mut rhs = vec![0.0; n];
-
-    for i in 1..n - 1 {
-        diagonal[i] = 2.0 * (dx[i - 1] + dx[i]);
-        upper[i] = dx[i - 1];
-        lower[i] = dx[i];
-        rhs[i] = 3.0 * (dx[i] * slope[i - 1] + dx[i - 1] * slope[i]);
+/// The second derivative at each point.
+fn curvature(x: &[f64], y: &[f64]) -> Vec<f64> {
+    let h: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
+    let chord: Vec<f64> = y
+        .windows(2)
+        .zip(&h)
+        .map(|(w, h)| (w[1] - w[0]) / h)
+        .collect();
+    let segments = h.len();
+    match segments {
+        1 => return vec![0.0; 2],
+        2 => return vec![2.0 * (chord[1] - chord[0]) / (h[0] + h[1]); 3],
+        _ => {}
     }
 
-    // Not-a-knot at the low end: the third derivative is continuous across
-    // the second point, which makes the first two segments one cubic.
-    let d = x[2] - x[0];
-    diagonal[0] = dx[1];
-    upper[0] = d;
-    rhs[0] = ((dx[0] + 2.0 * d) * dx[1] * slope[0] + dx[0] * dx[0] * slope[1]) / d;
+    // An end's second derivative is `(1 + r)` of its neighbour's less `r` of
+    // the next one's, with `r` the ratio of the two segments' lengths.
+    let first = h[0] / h[1];
+    let last = h[segments - 1] / h[segments - 2];
 
-    // And the same at the high end.
-    let d = x[n - 1] - x[n - 3];
-    diagonal[n - 1] = dx[n - 3];
-    lower[n - 1] = d;
-    rhs[n - 1] = (dx[n - 2] * dx[n - 2] * slope[n - 3]
-        + (2.0 * d + dx[n - 2]) * dx[n - 3] * slope[n - 2])
-        / d;
-
-    // Thomas: forward sweep, then back substitution.
-    let mut c = vec![0.0; n];
-    let mut e = vec![0.0; n];
-    c[0] = upper[0] / diagonal[0];
-    e[0] = rhs[0] / diagonal[0];
-    for i in 1..n {
-        let m = diagonal[i] - lower[i] * c[i - 1];
-        if i < n - 1 {
-            c[i] = upper[i] / m;
+    // Eliminate downwards: `m[i] = reduced[i] - above[i] * m[i + 1]`.
+    let mut above = vec![0.0; segments];
+    let mut reduced = vec![0.0; segments];
+    for i in 1..segments {
+        let (mut below, mut diagonal, mut next) = (h[i - 1], 2.0 * (h[i - 1] + h[i]), h[i]);
+        if i == 1 {
+            diagonal += (1.0 + first) * h[0];
+            next -= first * h[0];
+            below = 0.0;
         }
-        e[i] = (rhs[i] - lower[i] * e[i - 1]) / m;
+        if i == segments - 1 {
+            diagonal += (1.0 + last) * h[i];
+            below -= last * h[i];
+            next = 0.0;
+        }
+        let pivot = diagonal - below * above[i - 1];
+        above[i] = next / pivot;
+        reduced[i] = (6.0 * (chord[i] - chord[i - 1]) - below * reduced[i - 1]) / pivot;
     }
-    let mut s = vec![0.0; n];
-    s[n - 1] = e[n - 1];
-    for i in (0..n - 1).rev() {
-        s[i] = e[i] - c[i] * s[i + 1];
+
+    let mut m = vec![0.0; segments + 1];
+    for i in (1..segments).rev() {
+        m[i] = reduced[i] - above[i] * m[i + 1];
     }
-    s
+    m[0] = (1.0 + first) * m[1] - first * m[2];
+    m[segments] = (1.0 + last) * m[segments - 1] - last * m[segments - 2];
+    m
 }
 
 #[cfg(test)]
