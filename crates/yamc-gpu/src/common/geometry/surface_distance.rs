@@ -22,10 +22,9 @@
 //!
 //! `surface_distance()` picks the arm for a surface's kind.
 //!
-//! Each `#[cube]` function has a hand-mirrored `_cpu` twin (same
-//! algorithm in plain Rust) so the rayon CPU transport path produces
-//! bit-comparable results, following the established pattern in
-//! `poly_solve`.
+//! Each `#[cube]` function has a `_cpu` twin (same algorithm in plain
+//! Rust) so the rayon CPU transport path produces comparable results. The
+//! torus's is `yamc-geo`'s own function.
 
 use super::boundary_distance::{
     SURFACE_CONE, SURFACE_CYLINDER, SURFACE_PARAM_STRIDE, SURFACE_PLANE, SURFACE_QUADRIC,
@@ -34,12 +33,12 @@ use super::boundary_distance::{
 #[cfg(test)]
 use crate::common::launch::Buffer;
 use crate::common::launch::Geometry;
-use crate::common::poly_solve::{
-    quadratic_root_max, quadratic_root_max_cpu, quadratic_root_min, quadratic_root_min_cpu,
-    quartic_factors, quartic_factors_cpu, NO_ROOT,
-};
 use crate::neutron::transport::REGION_CROSS_EPS;
 use cubecl::prelude::*;
+use yamc_geo::surface::torus::{
+    torus_distance, BALL_SLACK, CROSSING_STEP, MAX_STEPS, MIN_DISTANCE, ON_SURFACE_TOLERANCE,
+    TURNING_STEP,
+};
 
 /// Distance returned when a surface is not hit forward. Crate-internal;
 /// the public dispatch sites expose their own `MISS_SENTINEL` (same value).
@@ -99,32 +98,144 @@ pub fn quadratic_smallest_positive(qa: f64, qb: f64, qc: f64) -> f64 {
     result
 }
 
-/// Crossings closer than this fraction of the torus size to the point
-/// where the particle crossed the torus are that crossing. Same value
-/// and reasoning as `yamc-geo`'s torus `ON_SURFACE_TOLERANCE`.
-pub const TORUS_ON_SURFACE_TOLERANCE: f64 = 1e-9;
+/// A ray and a torus in the coordinates of `yamc_geo`'s `torus_distance`: the
+/// torus is where `u^2 + g - 2 a rho` is zero, with `rho^2 = t u^2 + 2 k u + n`.
+#[derive(CubeType)]
+struct TorusRay {
+    a: f64,
+    g: f64,
+    t: f64,
+    k: f64,
+    n: f64,
+    /// Where the particle, or the crossing it has just made, is.
+    start: f64,
+    rho_start: f64,
+    /// It has just crossed this torus.
+    on_surface: bool,
+}
 
-/// Smallest positive ray-torus intersection in axis-permuted
-/// coordinates: `(t1, t2)` are the transverse displacements from the
-/// torus centre, `ax` the axial one, with matching direction
-/// components `(dt1, dt2, dax)`. `a` is the major radius, `b` the
-/// axial minor, `c` the radial minor (the `yamc-geo` convention).
-///
-/// Port of `yamc_geo`'s `torus_distance`, which documents the method:
-/// the axial coordinate is scaled by `c/b` (elliptical to circular),
-/// lengths are divided by `a + c`, the quartic is factorised by
-/// [`quartic_factors()`] (Algorithm 1010), and roots on the mirror torus
-/// (`|q|^2 + a^2 - c^2 < 0` at the hit point) are rejected.
-///
-/// `on_surface_offset >= 0` says the particle has just crossed this
-/// torus and sits that far past the crossing along the ray (the
-/// transport nudge); the quartic is then built at the crossing point
-/// with its constant term exactly zero, and roots within
-/// [`TORUS_ON_SURFACE_TOLERANCE`] of it are dropped. Pass a negative
-/// value when the particle is not on the torus.
+/// A function's value and slope.
+#[derive(CubeType)]
+struct ValueSlope {
+    value: f64,
+    slope: f64,
+}
+
+/// `rho` at `u`, from the ray's `t`, `k` and `n`.
 #[cube]
-// `a - a` is a runtime zero (cubecl keeps literal-seeded f64s comptime).
-#[allow(clippy::too_many_arguments, clippy::eq_op)]
+fn torus_rho(t: f64, k: f64, n: f64, u: f64) -> f64 {
+    let mut squared = u * (t * u + 2.0 * k) + n;
+    if squared < 0.0 {
+        squared = 0.0;
+    }
+    squared.sqrt()
+}
+
+/// A change of `rho` per length along the ray, which is at most one.
+#[cube]
+#[allow(clippy::manual_clamp)]
+fn torus_rate(change: f64, length: f64) -> f64 {
+    let mut rate = change / (length + 1e-300);
+    if rate > 1.0 {
+        rate = 1.0;
+    }
+    if rate < -1.0 {
+        rate = -1.0;
+    }
+    rate
+}
+
+/// The torus function (negative inside), measured from its value at the
+/// crossing if the particle has just made one.
+#[cube]
+fn torus_function(ray: &TorusRay, u: f64) -> ValueSlope {
+    let rho = torus_rho(ray.t, ray.k, ray.n, u);
+    let mut value = u * u + ray.g - 2.0 * ray.a * rho;
+    if ray.on_surface {
+        let sum = u + ray.start;
+        let rate = torus_rate(ray.t * sum + 2.0 * ray.k, rho + ray.rho_start);
+        value = (u - ray.start) * (sum - 2.0 * ray.a * rate);
+    }
+    let slope = 2.0 * (u - ray.a * torus_rate(ray.t * u + ray.k, rho));
+    ValueSlope { value, slope }
+}
+
+/// The cubic whose zeros separate the crossings.
+#[cube]
+fn torus_turning(ray: &TorusRay, u: f64) -> ValueSlope {
+    let p = ray.g - 2.0 * ray.a * ray.a * ray.t;
+    let value = u * (u * u + p) - 2.0 * ray.a * ray.a * ray.k;
+    let slope = 3.0 * u * u + p;
+    ValueSlope { value, slope }
+}
+
+/// 1 for a positive value, -1 for any other. The kernel compares signs with it,
+/// because cubecl compiles a comparison of two `bool`s to an invalid shader.
+#[cube]
+fn sign_of(value: f64) -> f64 {
+    let mut sign = value * 0.0 - 1.0;
+    if value > 0.0 {
+        sign = 1.0;
+    }
+    sign
+}
+
+/// The zero of the torus function, or of the cubic if `turning`, between `from`
+/// and `to`, where its sign differs and is `end` at `to`. `yamc_geo`'s
+/// `zero_between`.
+#[cube]
+fn torus_zero(ray: &TorusRay, from: f64, to: f64, end: f64, turning: bool) -> f64 {
+    let mut lo = from + 0.0;
+    let mut hi = to + 0.0;
+    let mut u = 0.5 * (lo + hi);
+    let mut smallest_step = u * 0.0 + CROSSING_STEP;
+    if turning {
+        smallest_step = u * 0.0 + TURNING_STEP;
+    }
+    let mut steps = 0u32;
+    while steps < MAX_STEPS {
+        let cubic = torus_turning(ray, u);
+        let mut value = cubic.value + 0.0;
+        let mut slope = cubic.slope + 0.0;
+        if !turning {
+            let f = torus_function(ray, u);
+            value = f.value;
+            slope = f.slope;
+        }
+        if sign_of(value) == end {
+            hi = u;
+        } else {
+            lo = u;
+        }
+        let step = value / slope;
+        let next = u - step;
+        steps += 1u32;
+        if step <= smallest_step && step >= -smallest_step {
+            u = next;
+            steps = MAX_STEPS;
+        } else if next > lo && next < hi {
+            u = next;
+        } else {
+            u = 0.5 * (lo + hi);
+        }
+    }
+    u
+}
+
+/// Distance to the first crossing of a ray with a torus, in axis-permuted
+/// coordinates: `(t1, t2)` are the transverse displacements from the torus
+/// centre, `ax` the axial one, with matching direction components
+/// `(dt1, dt2, dax)`. `a` is the major radius, `b` the axial minor, `c` the
+/// radial minor (the `yamc-geo` convention).
+///
+/// The twin of `yamc_geo::surface::torus::torus_distance`, which explains the
+/// method, in the same order of operations.
+///
+/// `on_surface_offset >= 0` says that the particle has just crossed this torus
+/// and sits that far past the crossing along the ray (the transport nudge).
+/// Pass a negative value when it is not on the torus.
+#[cube]
+#[allow(clippy::too_many_arguments)]
 pub fn torus_smallest_positive(
     t1: f64,
     t2: f64,
@@ -138,87 +249,112 @@ pub fn torus_smallest_positive(
     on_surface_offset: f64,
 ) -> f64 {
     let on_surface = on_surface_offset >= 0.0;
-    // Runtime zero (cubecl keeps literal-seeded `let mut` f64s comptime).
-    let rt_zero = a - a;
-    let mut offset = rt_zero;
+    let mut offset = a * 0.0;
     if on_surface {
         offset = on_surface_offset;
     }
-    let size = a + c;
-    let inv = 1.0 / size;
     let ax_scale = c / b;
-    let x = (t1 - offset * dt1) * inv;
-    let y = (t2 - offset * dt2) * inv;
-    let z = (ax - offset * dax) * ax_scale * inv;
     let w = dax * ax_scale;
-    let ar = a * inv;
-    let cr = c * inv;
-    let m = dt1 * dt1 + dt2 * dt2 + w * w;
-    let k = x * dt1 + y * dt2 + z * w;
-    let n = x * x + y * y + z * z;
-    let m_t = dt1 * dt1 + dt2 * dt2;
-    let k_t = x * dt1 + y * dt2;
-    let n_t = x * x + y * y;
-    let a2 = ar * ar;
-    let cr2 = cr * cr;
-    let big_s = n + a2 - cr2;
-    let c4 = m * m;
-    let c3 = 4.0 * m * k;
-    let c2 = 4.0 * k * k + 2.0 * m * big_s - 4.0 * a2 * m_t;
-    let c1 = 4.0 * k * big_s - 8.0 * a2 * k_t;
-    let mut c0 = big_s * big_s - 4.0 * a2 * n_t;
-    if on_surface {
-        c0 = 0.0;
+    let stretch = (dt1 * dt1 + dt2 * dt2 + w * w).sqrt();
+    let per_cm = stretch / (a + c);
+    let d1 = dt1 / stretch;
+    let d2 = dt2 / stretch;
+    let d3 = w / stretch;
+
+    let inv = 1.0 / (a + c);
+    let x0 = (t1 - offset * dt1) * inv;
+    let y0 = (t2 - offset * dt2) * inv;
+    let z0 = (ax - offset * dax) * ax_scale * inv;
+    let start0 = x0 * d1 + y0 * d2 + z0 * d3;
+    let x1 = x0 - start0 * d1;
+    let y1 = y0 - start0 * d2;
+    let z1 = z0 - start0 * d3;
+    let rest = x1 * d1 + y1 * d2 + z1 * d3;
+    let start = start0 + rest;
+    let x = x1 - rest * d1;
+    let y = y1 - rest * d2;
+    let z = z1 - rest * d3;
+    let h = x * x + y * y + z * z;
+
+    let mut result = a * 0.0 + MISS;
+    let mut half_chord_squared = 1.0 + BALL_SLACK - h;
+    if half_chord_squared < 0.0 {
+        half_chord_squared = 0.0;
     }
-    let mut floor = (1e-12 + offset) * inv;
-    if on_surface && floor < TORUS_ON_SURFACE_TOLERANCE {
-        floor = TORUS_ON_SURFACE_TOLERANCE;
+    let half_chord = half_chord_squared.sqrt();
+    let mut ahead = (MIN_DISTANCE + offset) * per_cm;
+    if on_surface && ahead < ON_SURFACE_TOLERANCE {
+        ahead = ON_SURFACE_TOLERANCE;
     }
-    let mut min_t = rt_zero + 1e30;
-    // Bounding ball |q| <= a + c (radius 1 here): a ray starting outside
-    // that moves away or whose line misses it cannot hit.
-    let mut may_hit = c4 != 0.0;
-    if n > 1.0 + 1e-9 && (k >= 0.0 || n - k * k / m > 1.0 + 1e-9) {
-        may_hit = false;
+    let mut near = start + ahead;
+    if near < -half_chord {
+        near = -half_chord;
     }
-    if may_hit {
-        let f = quartic_factors(c3 / c4, c2 / c4, c1 / c4, c0 / c4);
-        if f.real == 1u32 {
-            let mut q = 0u32;
-            while q < 2u32 {
-                let mut alpha = f.alpha1;
-                let mut beta = f.beta1;
-                if q == 1u32 {
-                    alpha = f.alpha2;
-                    beta = f.beta2;
-                }
-                let x_max = quadratic_root_max(alpha, beta);
-                if x_max < NO_ROOT {
-                    let x_min = quadratic_root_min(beta, x_max);
-                    let mut r = 0u32;
-                    while r < 2u32 {
-                        let mut t = x_max * f.scale;
-                        if r == 1u32 {
-                            t = x_min * f.scale;
-                        }
-                        if t > floor && t < min_t {
-                            let sx = x + t * dt1;
-                            let sy = y + t * dt2;
-                            let sz = z + t * w;
-                            if sx * sx + sy * sy + sz * sz + a2 - cr2 >= 0.0 {
-                                min_t = t;
-                            }
-                        }
-                        r += 1u32;
-                    }
-                }
-                q += 1u32;
-            }
+    if near < half_chord {
+        let ar = a * inv;
+        let g = h + ar - c * inv;
+        let t = d1 * d1 + d2 * d2;
+        let k = x * d1 + y * d2;
+        let n = x * x + y * y;
+        let ray = TorusRay {
+            a: ar,
+            g,
+            t,
+            k,
+            n,
+            start,
+            rho_start: torus_rho(t, k, n, start),
+            on_surface,
+        };
+
+        let mut bend_squared = -(ray.g - 2.0 * ar * ar * ray.t) / 3.0;
+        if bend_squared < 0.0 {
+            bend_squared = 0.0;
         }
-    }
-    let mut result = rt_zero + MISS;
-    if min_t < 1e30_f64 {
-        result = min_t * size - offset;
+        let bend = bend_squared.sqrt();
+        // 1 inside the torus, -1 outside.
+        let inside = sign_of(-torus_function(&ray, near).value);
+        let mut from = near + 0.0;
+        let mut left = near + 0.0;
+        let mut left_sign = sign_of(torus_turning(&ray, left).value);
+        // The bracket the first crossing is in, once `found`.
+        let mut to = half_chord + 0.0;
+        let mut found = false;
+        let mut piece = 0u32;
+        while piece < 3u32 && !found {
+            let mut right = -bend;
+            if piece == 1u32 {
+                right = bend + 0.0;
+            }
+            if piece == 2u32 || right > half_chord {
+                right = half_chord + 0.0;
+            }
+            if right < left {
+                right = left + 0.0;
+            }
+            let right_sign = sign_of(torus_turning(&ray, right).value);
+            to = right + 0.0;
+            if left_sign != right_sign {
+                to = torus_zero(&ray, left, right, right_sign, true);
+            }
+            if sign_of(-torus_function(&ray, to).value) != inside {
+                found = true;
+            } else {
+                from = to + 0.0;
+                left = right + 0.0;
+                left_sign = right_sign;
+            }
+            piece += 1u32;
+        }
+        if !found && inside > 0.0 {
+            // Past the last turning point. The ray leaves the ball outside.
+            to = half_chord + 0.0;
+            found = true;
+        }
+        if found {
+            let u = torus_zero(&ray, from, to, inside, false);
+            result = (u - start) / per_cm - offset;
+        }
     }
     result
 }
@@ -376,7 +512,7 @@ pub fn quadratic_smallest_positive_cpu(qa: f64, qb: f64, qc: f64) -> f64 {
     }
 }
 
-/// CPU mirror of `torus_smallest_positive()`. Same algorithm.
+/// `torus_smallest_positive()` on the CPU: `yamc_geo`'s own.
 #[allow(clippy::too_many_arguments)]
 pub fn torus_smallest_positive_cpu(
     t1: f64,
@@ -390,67 +526,8 @@ pub fn torus_smallest_positive_cpu(
     c: f64,
     on_surface_offset: f64,
 ) -> f64 {
-    let on_surface = on_surface_offset >= 0.0;
-    let offset = if on_surface { on_surface_offset } else { 0.0 };
-    let size = a + c;
-    let inv = 1.0 / size;
-    let ax_scale = c / b;
-    let x = (t1 - offset * dt1) * inv;
-    let y = (t2 - offset * dt2) * inv;
-    let z = (ax - offset * dax) * ax_scale * inv;
-    let w = dax * ax_scale;
-    let ar = a * inv;
-    let cr = c * inv;
-    let m = dt1 * dt1 + dt2 * dt2 + w * w;
-    let k = x * dt1 + y * dt2 + z * w;
-    let n = x * x + y * y + z * z;
-    let m_t = dt1 * dt1 + dt2 * dt2;
-    let k_t = x * dt1 + y * dt2;
-    let n_t = x * x + y * y;
-    let a2 = ar * ar;
-    let cr2 = cr * cr;
-    let big_s = n + a2 - cr2;
-    let c4 = m * m;
-    let c3 = 4.0 * m * k;
-    let c2 = 4.0 * k * k + 2.0 * m * big_s - 4.0 * a2 * m_t;
-    let c1 = 4.0 * k * big_s - 8.0 * a2 * k_t;
-    let c0 = if on_surface {
-        0.0
-    } else {
-        big_s * big_s - 4.0 * a2 * n_t
-    };
-    let mut floor = (1e-12 + offset) * inv;
-    if on_surface && floor < TORUS_ON_SURFACE_TOLERANCE {
-        floor = TORUS_ON_SURFACE_TOLERANCE;
-    }
-    if c4 == 0.0 || (n > 1.0 + 1e-9 && (k >= 0.0 || n - k * k / m > 1.0 + 1e-9)) {
-        return MISS;
-    }
-    let f = quartic_factors_cpu(c3 / c4, c2 / c4, c1 / c4, c0 / c4);
-    if !f.real {
-        return MISS;
-    }
-    let mut min_t = 1e30_f64;
-    for (alpha, beta) in [(f.alpha1, f.beta1), (f.alpha2, f.beta2)] {
-        let x_max = quadratic_root_max_cpu(alpha, beta);
-        if x_max >= NO_ROOT {
-            continue;
-        }
-        let x_min = quadratic_root_min_cpu(beta, x_max);
-        for t in [x_max * f.scale, x_min * f.scale] {
-            if t > floor && t < min_t {
-                let (sx, sy, sz) = (x + t * dt1, y + t * dt2, z + t * w);
-                if sx * sx + sy * sy + sz * sz + a2 - cr2 >= 0.0 {
-                    min_t = t;
-                }
-            }
-        }
-    }
-    if min_t < 1e30_f64 {
-        min_t * size - offset
-    } else {
-        MISS
-    }
+    let on_surface = (on_surface_offset >= 0.0).then_some(on_surface_offset);
+    torus_distance(t1, t2, ax, dt1, dt2, dax, a, b, c, on_surface).unwrap_or(MISS)
 }
 
 /// CPU mirror of [`quadric_smallest_positive()`]. Same algorithm.
@@ -1214,8 +1291,8 @@ mod tests {
     /// Torus test cases in axis-frame coordinates, stride 10 as the
     /// test kernel takes them, from points on circular and elliptical
     /// tori (unit-sized and at the 907 cm blanket scale) along a
-    /// direction fan and a fan perpendicular to the axis (whose quartic
-    /// has `d2` exactly zero): flagged exactly on the surface,
+    /// direction fan and a fan perpendicular to the axis: flagged exactly on
+    /// the surface,
     /// flagged after the 1e-8 cm crossing nudge, and unflagged from
     /// off-surface points.
     fn torus_cases() -> Vec<[f64; 10]> {
@@ -1231,6 +1308,9 @@ mod tests {
                 let theta = std::f64::consts::TAU * (i as f64 + 0.3) / 6.0;
                 let phi = 0.4 + 1.1 * i as f64;
                 let rho = a + c * theta.cos();
+                if rho < 0.0 {
+                    continue; // Not on the torus, which has rho >= 0.
+                }
                 let p = [rho * phi.cos(), rho * phi.sin(), b * theta.sin()];
                 let perpendicular = (0..24).map(|j| {
                     let psi = std::f64::consts::TAU * (j as f64 + 0.21) / 24.0;
@@ -1275,8 +1355,7 @@ mod tests {
     }
 
     /// GPU twin parity for the torus: the kernel matches its CPU twin
-    /// on every case (identical arithmetic up to the sqrt-based cube
-    /// root, so to round-off).
+    /// on every case, to round-off.
     #[test]
     fn gpu_torus_matches_cpu_twin() {
         let ctx = match crate::GpuContext::new() {

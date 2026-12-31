@@ -1012,7 +1012,7 @@ fn cpu_gpu_equivalence_weight_windows() {
 /// End-to-end CPU/GPU transport through curved bounding surfaces
 /// (quadric, double and one-sheet cones, X-torus, Y-torus) -- the PR's new dispatch arms in
 /// kernel and twin that the plane-only equivalence test never
-/// touches. Unlike planes, the quartic torus and quadric/cone quadratic
+/// touches. Unlike planes, the torus and the quadric/cone quadratic
 /// are not bit-exact across backends (~1e-11 FMA drift), so a few
 /// grazing trajectories diverge; we assert the aggregate tallies and
 /// survivor count agree closely rather than bit-for-bit, plus a

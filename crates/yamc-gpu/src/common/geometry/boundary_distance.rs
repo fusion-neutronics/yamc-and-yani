@@ -13,11 +13,9 @@
 //!   the intersection is the quadratic
 //!   `|D⊥|² t² + 2(D⊥·q⊥) t + (|q⊥|² − r²) = 0`.
 //! - **X/Y/ZTorus** (axis-symmetric, possibly elliptical): the
-//!   ray-torus intersection is a quartic in `t`, built from
-//!   `(major a, axial minor b, radial minor c)` and solved via
-//!   `poly_solve::quartic_factors` (Algorithm 1010). All three route
-//!   through `surface_distance::torus_smallest_positive` with their
-//!   transverse/axial coordinates permuted.
+//!   first crossing with the torus `(major a, axial minor b, radial
+//!   minor c)` comes from `surface_distance::torus_smallest_positive`,
+//!   with the transverse/axial coordinates permuted.
 //! - **Quadric** (general): `Σ` of the ten quadric terms reduces to a
 //!   quadratic in `t`.
 //! - **Cone** (arbitrary-axis double cone): also a quadratic in `t`.
@@ -914,7 +912,7 @@ mod tests {
             both_hit > 100,
             "random-ray fixture degenerated: only {both_hit} hits"
         );
-        // 1e-9 relative is far below MC noise; the quartic-based torus
+        // 1e-9 relative is far below MC noise; the torus
         // arms accumulate more FMA drift across the two backends than
         // the sphere/plane quadratics, so this is looser than the
         // sphere-only ULP bound but still a tight bug catch.

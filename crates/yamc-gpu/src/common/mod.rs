@@ -2,7 +2,7 @@
 //!
 //! Split into always-compiled host data types (`rng`, `particle`,
 //! `tallies` -- pure CPU, no cubecl) and the cubecl `#[cube]` helpers
-//! (`polyfills`, `poly_solve`, `pcg32`, plus the `geometry`, and `sampling`
+//! (`polyfills`, `pcg32`, plus the `geometry`, and `sampling`
 //! groups) which are gated out on macOS along with the rest
 //! of the GPU path.
 
@@ -22,7 +22,6 @@ pub mod particle_bank;
 #[cfg(not(target_os = "macos"))]
 pub mod pcg32;
 #[cfg(not(target_os = "macos"))]
-pub mod poly_solve;
 #[cfg(not(target_os = "macos"))]
 pub mod polyfills;
 #[cfg(not(target_os = "macos"))]

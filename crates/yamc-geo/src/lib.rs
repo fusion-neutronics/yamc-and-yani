@@ -17,9 +17,7 @@ pub use geometry::CsgGeometry;
 pub use grid::{Basis, Resolution, SliceGrid, VoxelGrid};
 pub use mesh::{GeoMesh, GeoMeshVolume};
 pub use region::{FlatRegion, HalfspaceType, Region, RegionExpr};
-pub use surface::{
-    quartic_real_roots, BoundaryType, ConeSheet, ConicalFrustum, Halfspace, Surface, SurfaceKind,
-};
+pub use surface::{BoundaryType, ConeSheet, ConicalFrustum, Halfspace, Surface, SurfaceKind};
 
 /// The length units plots and VTK-HDF files can be in, with the factor from cm.
 const LENGTH_UNITS: [(&str, f64); 4] = [("mm", 10.0), ("cm", 1.0), ("m", 0.01), ("km", 1e-5)];

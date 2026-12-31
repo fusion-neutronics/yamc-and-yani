@@ -5,16 +5,14 @@ mod frustum;
 mod implicit;
 mod plane;
 mod quadric;
-mod roots;
 mod search;
 mod sphere;
-mod torus;
+pub mod torus;
 
 use crate::region::{HalfspaceType, RegionExpr};
 pub use flux::FluxBoundary;
 pub use frustum::ConicalFrustum;
 pub use implicit::ImplicitFormula;
-pub use roots::quartic_real_roots;
 use search::Trace;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
