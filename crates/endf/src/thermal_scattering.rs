@@ -273,17 +273,6 @@ impl ThermalScattering {
     pub fn kts(&self) -> Vec<f64> {
         self.temperatures.iter().map(|t| K_BOLTZMANN * t).collect()
     }
-
-    /// The ZA of every atom MF=7 MT=451 names, principal first, or `None`
-    /// when the evaluation has no MT=451.
-    pub fn atom_zas(&self) -> Option<Vec<i64>> {
-        self.atoms.as_ref().map(|elements| {
-            elements
-                .iter()
-                .flat_map(|e| e.zai.iter().map(|&z| z as i64))
-                .collect()
-        })
-    }
 }
 
 fn tab2_regions(t: &Tabulated2D) -> (Vec<i32>, Vec<i32>) {
@@ -732,7 +721,6 @@ mod tests {
         assert_eq!(t.secondary[0].model, SecondaryModel::FreeGas);
         assert_eq!(t.effective_temperature.len(), 1);
         assert_eq!(t.lat, 0);
-        assert!(t.atoms.is_none() || t.atom_zas().is_some());
     }
 
     #[test]

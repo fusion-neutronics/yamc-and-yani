@@ -1481,9 +1481,6 @@ mod tests {
         assert!(what.contains("LRF=1"), "{what:?}");
         assert!(m.mf2().is_some());
         assert!(m.mf3(1).is_some());
-        assert!(matches!(
-            m.interpret(),
-            Ok(crate::Interpretation::IncidentNeutron(_))
-        ));
+        assert!(crate::IncidentNeutron::from_endf(&m).is_ok());
     }
 }

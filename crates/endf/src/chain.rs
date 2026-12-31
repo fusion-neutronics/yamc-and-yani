@@ -883,54 +883,6 @@ impl Chain {
             .flat_map(|n| n.validate(tolerance))
             .collect()
     }
-
-    /// The chain reachable from a set of starting nuclides.
-    ///
-    /// `level` bounds how many steps to follow; `None` follows to the end.
-    /// Nuclides outside the reduced set keep their paths only where the target
-    /// is also inside it, so the result is closed.
-    pub fn reduce(&self, initial: &[&str], level: Option<usize>) -> Chain {
-        let mut reachable: Vec<String> = Vec::new();
-        let mut frontier: Vec<String> = initial.iter().map(|s| s.to_string()).collect();
-        let mut depth = 0;
-        while !frontier.is_empty() && level.is_none_or(|l| depth <= l) {
-            let mut next = Vec::new();
-            for name in frontier {
-                if reachable.contains(&name) || !self.contains(&name) {
-                    continue;
-                }
-                reachable.push(name.clone());
-                let nuclide = self.get(&name).expect("just checked");
-                for target in nuclide
-                    .decay_modes
-                    .iter()
-                    .filter_map(|m| m.target.clone())
-                    .chain(nuclide.reactions.iter().filter_map(|r| r.target.clone()))
-                {
-                    next.push(target);
-                }
-            }
-            frontier = next;
-            depth += 1;
-        }
-
-        let mut out = Chain::new();
-        for name in &reachable {
-            let mut nuclide = self.get(name).expect("reachable").clone();
-            nuclide.decay_modes.retain(|m| match &m.target {
-                Some(t) => reachable.contains(t),
-                None => true,
-            });
-            nuclide.reactions.retain(|r| match &r.target {
-                Some(t) => reachable.contains(t),
-                None => true,
-            });
-            out.nuclides.push(nuclide);
-        }
-        out.nuclides
-            .sort_by_key(|n| zam(&n.name).unwrap_or((0, 0, 0)));
-        out
-    }
 }
 
 /// The key a fission yield energy is stored under.
@@ -1117,48 +1069,5 @@ mod tests {
         assert_eq!(paths[0].branching_ratio, 1.0);
         assert_eq!(paths[0].evaluated_branching_ratio, 0.45);
         assert_eq!(paths[0].branching_ratio_uncertainty, 0.15);
-    }
-
-    #[test]
-    fn a_reduced_chain_is_closed() {
-        let mut chain = Chain::new();
-        for (name, target) in [("A", Some("B")), ("B", Some("C")), ("C", None)] {
-            let mut n = Nuclide::new(name);
-            if let Some(target) = target {
-                n.decay_modes.push(DecayPath {
-                    kind: "beta-".to_string(),
-                    target: Some(target.to_string()),
-                    branching_ratio: 1.0,
-                    branching_ratio_uncertainty: 0.0,
-                    evaluated_branching_ratio: 1.0,
-                });
-            }
-            chain.nuclides.push(n);
-        }
-        // Unbounded: everything reachable comes along.
-        let all = chain.reduce(&["A"], None);
-        assert_eq!(
-            all.nuclides
-                .iter()
-                .map(|n| n.name.as_str())
-                .collect::<Vec<_>>(),
-            ["A", "B", "C"]
-        );
-
-        // One step: A and B, and A's path to B survives because B is in.
-        let one = chain.reduce(&["A"], Some(1));
-        assert_eq!(
-            one.nuclides
-                .iter()
-                .map(|n| n.name.as_str())
-                .collect::<Vec<_>>(),
-            ["A", "B"]
-        );
-        assert_eq!(one.get("A").unwrap().decay_modes.len(), 1);
-        // B's path to C does not: C is outside, so the chain stays closed.
-        assert!(one.get("B").unwrap().decay_modes.is_empty());
-
-        // A starting nuclide the chain does not have contributes nothing.
-        assert!(chain.reduce(&["Z"], None).is_empty());
     }
 }

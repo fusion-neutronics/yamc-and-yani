@@ -7,7 +7,7 @@ use crate::data::{gnds_name, ATOMIC_SYMBOL};
 use crate::error::{Error, Result};
 use crate::material::Material;
 use crate::mf::mf8::{ContinuousCovariance, DiscreteCovariance, WithUncertainty};
-use crate::univariate::{combine_distributions, Discrete, Interpolation, Tabular, Univariate};
+use crate::univariate::{Discrete, Interpolation, Tabular, Univariate};
 
 /// Each decay mode's name, and what it does to the mass and atomic numbers.
 ///
@@ -30,9 +30,8 @@ pub const DECAY_MODES: [(&str, Option<(i64, i64)>); 11] = [
 /// Which particle each radiation type emits, named as a source distribution
 /// keys them.
 ///
-/// Several radiation types share a particle (gammas and x-rays are both
-/// photons, betas and Auger electrons both electrons) and their spectra are
-/// combined by [`Decay::sources`].
+/// Several radiation types share a particle: gammas and x-rays are both
+/// photons, betas and Auger electrons both electrons.
 pub const SOURCE_PARTICLES: [(&str, &str); 11] = [
     ("gamma", "photon"),
     ("xray", "photon"),
@@ -658,34 +657,6 @@ impl Decay {
         out
     }
 
-    /// The particles this nuclide emits, as distributions in emitted particles
-    /// per second.
-    ///
-    /// The spectra are intensities per decay; multiplying by the decay
-    /// constant makes them rates. Lines and continua of the same particle are
-    /// combined, so a nuclide that emits both gammas and x-rays gives one
-    /// photon distribution. [`spectrum_sources`](Self::spectrum_sources)
-    /// keeps them apart, with their uncertainties. It is built on that, so a
-    /// tape it refuses (a covariance with nothing to carry it, or a LIST
-    /// header that disagrees with its values) is refused here too, although
-    /// the covariance plays no part in these numbers.
-    pub fn sources(&self) -> Result<BTreeMap<&'static str, Univariate>> {
-        let mut by_particle: BTreeMap<&'static str, Vec<Univariate>> = BTreeMap::new();
-        for source in self.spectrum_sources()? {
-            by_particle
-                .entry(source.particle)
-                .or_default()
-                .push(source.distribution);
-        }
-
-        let mut sources = BTreeMap::new();
-        for (particle, dists) in by_particle {
-            let probs = vec![1.0; dists.len()];
-            sources.insert(particle, combine_distributions(&dists, &probs)?);
-        }
-        Ok(sources)
-    }
-
     /// Every spectrum's lines and continuum as emission rates per atom, one
     /// entry each, in radiation-type order with the lines before the
     /// continuum.
@@ -693,8 +664,7 @@ impl Decay {
     /// Nothing is merged, sorted or dropped: the lines are in the order the
     /// evaluation lists them, a repeated energy stays repeated, and each
     /// entry carries its own spectrum's normalisation. That keeps which lines
-    /// share an FD, and so a common sigma, which [`sources`](Self::sources)
-    /// loses when it merges the gamma and x-ray spectra.
+    /// share an FD, and so a common sigma.
     pub fn spectrum_sources(&self) -> Result<Vec<SpectrumSource>> {
         let Some((decay_constant, _)) = self.decay_constant() else {
             return Ok(Vec::new());
@@ -1009,36 +979,6 @@ mod tests {
         assert_eq!(d.decay_energy().0, sum);
     }
 
-    #[test]
-    fn gammas_and_xrays_become_one_photon_source() {
-        let d = decay(IN116M1);
-        let sources = d.sources().unwrap();
-        // Four radiation types, two particles: gamma and xray are both
-        // photons, beta- and e- both electrons.
-        assert_eq!(
-            sources.keys().copied().collect::<Vec<_>>(),
-            ["electron", "photon"]
-        );
-
-        let Univariate::Discrete(photons) = &sources["photon"] else {
-            panic!("both photon spectra are discrete, so they merge into one");
-        };
-        // Every line of both spectra is there, and the energies ascend.
-        let lines: usize = ["gamma", "xray"]
-            .iter()
-            .map(|r| d.spectra[r].discrete.len())
-            .sum();
-        assert_eq!(photons.x.len(), lines);
-        assert!(photons.x.windows(2).all(|w| w[1] > w[0]));
-
-        // The intensities are rates, so they scale with the decay constant.
-        let (lambda, _) = d.decay_constant().unwrap();
-        let norm = d.spectra["gamma"].discrete_normalization.0;
-        let first = &d.spectra["gamma"].discrete[0];
-        let i = photons.x.iter().position(|&e| e == first.energy.0).unwrap();
-        assert_eq!(photons.p[i], lambda * norm * first.intensity.0);
-    }
-
     /// Each spectrum is its own entry with its own normalisation, and the
     /// per-line sigmas are the tape's, scaled exactly as the intensities.
     #[test]
@@ -1312,7 +1252,7 @@ mod tests {
         assert_eq!(d.decay_constant(), None);
         // Every source rate is a multiple of the decay constant, so there is
         // nothing to report rather than a rate of zero.
-        assert!(d.sources().unwrap().is_empty());
+        assert!(d.spectrum_sources().unwrap().is_empty());
 
         // A nuclide with a real half-life is unaffected.
         const CS137: &[u8] = include_bytes!("../fixtures/dec-055_Cs_137.endf.xz");

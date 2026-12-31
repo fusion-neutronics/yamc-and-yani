@@ -135,35 +135,6 @@ impl Discrete {
             *v /= total;
         }
     }
-
-    /// Combine several discrete distributions, weighting each by a probability.
-    ///
-    /// A value appearing in more than one becomes a single entry whose
-    /// probability is the weighted sum. The result is sorted by value.
-    pub fn merge(dists: &[Discrete], probs: &[f64]) -> Result<Discrete> {
-        if dists.len() != probs.len() {
-            return Err(Error::Mismatched {
-                what: "number of distributions and probabilities",
-            });
-        }
-        // Values are floats, so they are collected by bit pattern rather than
-        // through a hash map, and sorted afterwards.
-        let mut merged: Vec<(f64, f64)> = Vec::new();
-        for (dist, &weight) in dists.iter().zip(probs) {
-            for (&x, &p) in dist.x.iter().zip(&dist.p) {
-                match merged.iter_mut().find(|(v, _)| *v == x) {
-                    Some((_, total)) => *total += p * weight,
-                    None => merged.push((x, p * weight)),
-                }
-            }
-        }
-        merged.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        Ok(Discrete {
-            x: merged.iter().map(|&(v, _)| v).collect(),
-            p: merged.iter().map(|&(_, p)| p).collect(),
-            c: None,
-        })
-    }
 }
 
 /// A tabulated probability density.
@@ -364,91 +335,6 @@ impl Mixture {
     }
 }
 
-/// Combine distributions, each weighted by a probability or an intensity.
-///
-/// Several [`Discrete`] distributions merge into one; the rest go into a
-/// [`Mixture`]. A `Mixture` in the input is flattened first, so the result is
-/// never nested.
-///
-/// [`Uniform`] is not accepted, since nothing produces one here. It is folded
-/// into a [`Tabular`] by `Uniform::to_tabular` if a caller needs it combined.
-pub fn combine_distributions(dists: &[Univariate], probs: &[f64]) -> Result<Univariate> {
-    if dists.len() != probs.len() {
-        return Err(Error::Mismatched {
-            what: "number of distributions and probabilities",
-        });
-    }
-
-    // Flatten any mixture, scaling its components by its own weight.
-    let mut flat: Vec<(f64, &Univariate)> = Vec::new();
-    for (dist, &prob) in dists.iter().zip(probs) {
-        match dist {
-            Univariate::Mixture(m) => {
-                for (&p, d) in m.probability.iter().zip(&m.distribution) {
-                    flat.push((prob * p, d));
-                }
-            }
-            _ => flat.push((prob, dist)),
-        }
-    }
-
-    let mut discrete: Vec<Discrete> = Vec::new();
-    let mut discrete_probs: Vec<f64> = Vec::new();
-    let mut continuous: Vec<Univariate> = Vec::new();
-    let mut continuous_probs: Vec<f64> = Vec::new();
-    for (prob, dist) in flat {
-        match dist {
-            Univariate::Discrete(d) => {
-                discrete.push(d.clone());
-                discrete_probs.push(prob);
-            }
-            Univariate::Tabular(_) => {
-                continuous.push(dist.clone());
-                continuous_probs.push(prob);
-            }
-            other => {
-                return Err(Error::Unsupported {
-                    what: match other {
-                        Univariate::Uniform(_) => "combining a uniform distribution",
-                        _ => "combining a nested mixture",
-                    },
-                });
-            }
-        }
-    }
-
-    if !discrete.is_empty() {
-        let merged = Univariate::Discrete(Discrete::merge(&discrete, &discrete_probs)?);
-        if continuous.is_empty() {
-            return Ok(merged);
-        }
-        // The merged discrete distribution already carries its weights, so it
-        // enters the mixture with a probability of one.
-        continuous_probs.push(1.0);
-        continuous.push(merged);
-        return Ok(Univariate::Mixture(Mixture::new(
-            continuous_probs,
-            continuous,
-        )));
-    }
-
-    if continuous.len() == 1 {
-        let Univariate::Tabular(t) = &continuous[0] else {
-            unreachable!("only tabular distributions reach here");
-        };
-        let mut scaled = t.clone();
-        for v in &mut scaled.p {
-            *v *= continuous_probs[0];
-        }
-        return Ok(Univariate::Tabular(scaled));
-    }
-
-    Ok(Univariate::Mixture(Mixture::new(
-        continuous_probs,
-        continuous,
-    )))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,22 +347,6 @@ mod tests {
         d.normalize();
         assert_eq!(d.p, vec![0.25, 0.5, 0.25]);
         assert_eq!(d.integral(), 1.0);
-    }
-
-    #[test]
-    fn discrete_merge_combines_shared_values() {
-        let a = Discrete::new(vec![1.0, 2.0], vec![0.5, 0.5]);
-        let b = Discrete::new(vec![2.0, 3.0], vec![1.0, 1.0]);
-        // Weighted by 1.0 and 2.0: the shared value 2.0 gets 0.5 + 2.0.
-        let m = Discrete::merge(&[a, b], &[1.0, 2.0]).unwrap();
-        assert_eq!(m.x, vec![1.0, 2.0, 3.0]);
-        assert_eq!(m.p, vec![0.5, 2.5, 2.0]);
-    }
-
-    #[test]
-    fn merge_rejects_mismatched_lengths() {
-        let a = Discrete::new(vec![1.0], vec![1.0]);
-        assert!(Discrete::merge(&[a], &[1.0, 2.0]).is_err());
     }
 
     #[test]

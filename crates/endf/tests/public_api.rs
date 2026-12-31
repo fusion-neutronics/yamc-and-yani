@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 use endf::{
     q_values, tables_from_str, AngleEnergy, Chain, Decay, FissionProductYields, IncidentNeutron,
-    IncidentPhoton, Interpretation, Material, MetastableScheme, ProbabilityTables, QValues,
-    RadionuclideProduction, Tabulated1D,
+    IncidentPhoton, Material, MetastableScheme, ProbabilityTables, QValues, RadionuclideProduction,
+    Tabulated1D,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -45,11 +45,7 @@ fn from_a_file_to_a_cross_section() {
     assert_eq!(material.mat, 9552);
     assert!(material.contains(3, 1));
 
-    // The sublibrary decides the class, without the caller reading NSUB.
-    let neutron = match material.interpret().unwrap() {
-        Interpretation::IncidentNeutron(n) => n,
-        other => panic!("an incident-neutron evaluation gave {other:?}"),
-    };
+    let neutron = IncidentNeutron::from_endf(&material).unwrap();
     assert_eq!(neutron.name(), "Am244");
     assert_eq!(neutron.atomic_number, 95);
 
@@ -61,10 +57,6 @@ fn from_a_file_to_a_cross_section() {
     // A consumer that wants one gets it from ACE, or builds it itself; see
     // the ACE test below.
     assert!(neutron.energy.is_empty());
-
-    // The same nuclide built directly, which is the other entry point.
-    let direct = IncidentNeutron::from_endf(&material).unwrap();
-    assert_eq!(direct.name(), neutron.name());
 }
 
 /// Every product distribution shape reachable without naming a private type.

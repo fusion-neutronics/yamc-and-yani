@@ -275,63 +275,6 @@ impl AngleDistribution {
 
         Ok(AngleDistribution { energy, mu })
     }
-
-    /// Fraction of scattering into the cone `mu >= mu_cutoff`, at each energy.
-    ///
-    /// Used for the removal cross sections of point-kernel shielding, where a
-    /// forward-scattered neutron counts as still in the uncollided beam.
-    ///
-    /// Every shape is handled, including the two an ACE table produces.
-    pub fn forward_fraction(&self, mu_cutoff: f64) -> Vec<f64> {
-        let mut fractions = vec![0.0; self.energy.len()];
-        for (i, mu_i) in self.mu.iter().enumerate() {
-            if i >= fractions.len() {
-                break;
-            }
-            fractions[i] = match mu_i {
-                AngleAtEnergy::Legendre(leg) => {
-                    // The stored coefficients are the ENDF `a_l`; the density
-                    // is p(mu) = sum_l (2l+1)/2 a_l P_l(mu).
-                    let pdf_coeffs: Vec<f64> = leg
-                        .coefficients
-                        .iter()
-                        .enumerate()
-                        .map(|(l, &a)| (2.0 * l as f64 + 1.0) / 2.0 * a)
-                        .collect();
-                    let antideriv = Legendre::new(pdf_coeffs).integ();
-                    antideriv.eval(1.0) - antideriv.eval(mu_cutoff)
-                }
-                AngleAtEnergy::Tabulated(f) => {
-                    let cdf = f.integral();
-                    let cdf_func = Tabulated1D::new(f.x.clone(), cdf.clone());
-                    let total = *cdf.last().unwrap_or(&0.0);
-                    (total - cdf_func.eval(mu_cutoff)) / total
-                }
-                AngleAtEnergy::Tabular(t) => {
-                    // The same, through the density's own cumulative
-                    // distribution rather than through an integral of a TAB1.
-                    let cdf = t.cdf();
-                    let cdf_func = Tabulated1D::new(t.x.clone(), cdf.clone());
-                    let total = *cdf.last().unwrap_or(&0.0);
-                    if total > 0.0 {
-                        (total - cdf_func.eval(mu_cutoff)) / total
-                    } else {
-                        0.0
-                    }
-                }
-                AngleAtEnergy::Isotropic(u) => {
-                    // The part of [a, b] that lies at or above the cutoff.
-                    let width = u.b - u.a;
-                    if width > 0.0 {
-                        ((u.b - mu_cutoff.max(u.a)) / width).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    }
-                }
-            };
-        }
-        fractions
-    }
 }
 
 #[cfg(test)]

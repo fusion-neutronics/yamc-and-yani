@@ -1311,10 +1311,6 @@ fn dump_decay_section(d: &mut Dump, path: &str, decay: &endf::Decay) {
             d.tab1(&format!("{sp}/continuous"), continuous);
         }
     }
-
-    for (particle, dist) in decay.sources().unwrap() {
-        dump_univariate(d, &format!("{path}/sources/{particle}"), &dist);
-    }
 }
 
 fn dump_incident_neutron_endf(d: &mut Dump, path: &str, material: &Material) {
@@ -1340,19 +1336,6 @@ fn dump_incident_neutron_endf(d: &mut Dump, path: &str, material: &Material) {
                 .map(|&m| m as i64)
                 .collect(),
         );
-    }
-
-    // The removal cross section, which folds the elastic angular distribution
-    // into the total. Several cutoffs, since each picks a different slice of
-    // the forward cone.
-    if n.contains(1) && n.contains(2) {
-        for cutoff in [-1.0, 0.0, 0.5] {
-            let name = format!("{cutoff:+.1}");
-            d.tab1(
-                &format!("{path}/removal_xs/{name}"),
-                &n.removal_xs("0K", cutoff).unwrap(),
-            );
-        }
     }
 }
 
@@ -1761,15 +1744,6 @@ fn dump_section(d: &mut Dump, path: &str, section: &Section) {
             // The interpreted form, which is what a consumer actually uses.
             let dist = AngleDistribution::from_mf4(s);
             dump_angle_distribution(d, &format!("{path}/angle"), &dist);
-            if !dist.energy.is_empty() {
-                for cutoff in [-1.0, -0.5, 0.0, 0.5] {
-                    let name = format!("{cutoff:+.1}");
-                    d.floats(
-                        format!("{path}/angle/forward_fraction/{name}"),
-                        dist.forward_fraction(cutoff),
-                    );
-                }
-            }
         }
 
         Section::Mf5(s) => {
@@ -2446,11 +2420,6 @@ fn is_interpolated(path: &str) -> bool {
         // with their propagated uncertainties.
         || path.ends_with("/decay_constant")
         || path.ends_with("/decay_energy")
-        // The forward-scattered fraction, and the removal cross section that
-        // folds it into the total. Both integrate a Legendre series, whose
-        // last bit depends on the order of the sums.
-        || path.contains("/forward_fraction/")
-        || path.contains("/removal_xs/")
 }
 
 /// Whether `path` is the CDF of a tabular distribution under a log law.
