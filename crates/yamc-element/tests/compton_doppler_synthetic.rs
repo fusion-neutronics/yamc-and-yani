@@ -73,7 +73,7 @@ fn synthetic_element() -> PhotonInteraction {
         profile_tail_slope,
         profile_negative_mass,
         shells: Vec::new(),
-        cross_sections: Vec::new(),
+        shell_cross_sections: Default::default(),
         subshell_radiative_energy: Vec::new(),
         compton_radiative_energy: 0.0,
         compton_transfer_fraction: Vec::new(),
