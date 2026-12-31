@@ -157,30 +157,10 @@ impl Material {
             })
             .collect();
 
-        // For the collision stopping power, we need per-element AWRs that match
-        // the deduplicated element order. Use the AWR of the first nuclide for
-        // each element (they differ only slightly for isotopes).
-        let elem_awrs: Vec<f64> = {
-            let mut awrs = Vec::with_capacity(elem_indices.len());
-            for &i_element in &elem_indices {
-                // Find first nuclide mapping to this element
-                let awr = self
-                    .element_indices
-                    .iter()
-                    .find(|(_, idx)| *idx == i_element)
-                    .and_then(|(name, _)| self.nuclide_data.get(name))
-                    .and_then(|n| n.atomic_weight_ratio)
-                    .unwrap_or(1.0);
-                awrs.push(awr);
-            }
-            awrs
-        };
-
         self.ttb = Some(yamc_element::bremsstrahlung::init_bremsstrahlung(
             &ttb_e_grid,
             &ttb_k_grid,
             &element_data,
-            &elem_awrs,
         ));
     }
 
