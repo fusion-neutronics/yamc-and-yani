@@ -13,11 +13,13 @@
 # Columns, pipe-delimited:
 #   number | name | density g/cm3 | formula | composition
 # Composition is space-delimited '<key> <atom fraction>' pairs, taken
-# verbatim from the report's Elemental atom-fraction column. Element
+# verbatim from the report's Elemental atom-fraction column, except for
+# the corrected entries below, which use PNNL's JSON file. Element
 # symbols are expanded by yamc's own natural abundances; explicit
 # nuclides appear only where the report's material is not natural.
 #
-# Omitted: entry 173 'Iron Boride (Fe2B)' -- formula/molecular weight (Fe2B) contradict the composition (FeB2)
+# Corrected: entry 173 'Iron Boride (Fe2B)', the report gives the composition of FeB2
+# Corrected: entry 332 'Steel, Stainless 304L', the report repeats the composition of entry 331, Stainless 304
 #
 1|A-150 Tissue-Equivalent Plastic|1.127||H 0.58363 C 0.374869 N 0.014531 O 0.018984 F 0.005324 Ca 0.002662
 2|Acetone|0.7899|C3H6O|H 0.6 C 0.3 O 0.1
@@ -191,6 +193,7 @@
 170|Inconel Alloy 718|8.19||B 0.000294 C 0.003498 Al 0.010694 Si 0.006542 P 0.000253 S 0.000245 Ti 0.01085 Cr 0.210869 Mn 0.003344 Fe 0.175669 Ni 0.516178 Co 0.008909 Cu 0.002478 Nb 0.031833 Mo 0.018344
 171|Indium|7.31|In|In 1
 172|Iron|7.874|Fe|Fe 1
+173|Iron Boride (Fe2B)|7.3|Fe2B|B 0.333333 Fe 0.666667
 174|Iron Boride (FeB)|7.15|FeB|B 0.5 Fe 0.5
 175|Iron, Armco Ingot|7.866||C 0.000556 O 0.003826 P 9e-05 S 0.000434 Mn 0.000172 Fe 0.994922
 176|Iron, Cast (gray)|7.15||C 0.137105 Si 0.044837 P 0.004691 S 0.00151 Mn 0.00573 Fe 0.806127
@@ -349,7 +352,7 @@
 329|Steel, Stainless 202|7.86||C 0.006733 Mn 0.085864 P 0.001044 S 0.000504 Si 0.019196 Cr 0.186629 Ni 0.045926 N 0.009622 Fe 0.644482
 330|Steel, Stainless 302|7.86||C 0.006783 Mn 0.019772 P 0.000789 S 0.000508 Si 0.019339 Cr 0.188019 Ni 0.083282 N 0.003878 Fe 0.67763
 331|Steel, Stainless 304|8.03||C 0.003635 Mn 0.01987 P 0.000793 S 0.000511 Si 0.019434 Cr 0.199443 Ni 0.088343 Fe 0.667971
-332|Steel, Stainless 304L|8||C 0.003635 Mn 0.01987 P 0.000793 S 0.000511 Si 0.019434 Cr 0.199443 Ni 0.088343 Fe 0.667971
+332|Steel, Stainless 304L|8||C 0.001366 Mn 0.01991 P 0.000795 S 0.000512 Si 0.019473 Cr 0.199847 Ni 0.09318 Fe 0.664917
 333|Steel, Stainless 316|8||C 0.003683 Mn 0.020128 P 0.000803 S 0.000517 Si 0.019687 Cr 0.180771 Ni 0.113043 Mo 0.014406 Fe 0.646962
 334|Steel, Stainless 316L|8||C 0.001384 Mn 0.020165 P 0.000805 S 0.000518 Si 0.019722 Cr 0.181098 Ni 0.113247 Mo 0.014432 Fe 0.648629
 335|Steel, Stainless 321|8||C 0.00364 Mn 0.019894 P 0.000794 S 0.000511 Si 0.019457 Cr 0.189172 Ni 0.097759 Fe 0.668773

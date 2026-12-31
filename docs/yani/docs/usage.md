@@ -216,7 +216,7 @@ results.get_composition_effect(steel.id, -1, "contact_dose")
 ```
 
 For a standard shielding or structural material, the PNNL Compendium
-(PNNL-15870 Rev. 2) ships with the package, 410 materials keyed by the report's
+(PNNL-15870 Rev. 2) ships with the package, 411 materials keyed by the report's
 own names, so the composition and density come from a citable source rather
 than from your own retyping:
 

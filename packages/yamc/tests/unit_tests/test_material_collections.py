@@ -18,9 +18,8 @@ def test_dotted_import_works():
 
 
 def test_length_is_the_bundled_count():
-    # 411 entries in PNNL-15870 Rev. 2, less the self-contradictory Fe2B one.
-    assert len(pnnl) == 410
-    assert len(pnnl.names()) == 410
+    assert len(pnnl) == 411
+    assert len(pnnl.names()) == 411
 
 
 def test_lookup_returns_a_material():
@@ -78,7 +77,7 @@ def test_contains_and_iteration():
     assert "Steel, Stainless 304" in pnnl
     assert "Steel, Stainless 999" not in pnnl
     names = list(pnnl)
-    assert len(names) == 410
+    assert len(names) == 411
     assert names == pnnl.names()
 
 
@@ -183,10 +182,14 @@ def test_material_unknown_name_raises_keyerror():
         pnnl.material("Not A Material")
 
 
-def test_the_contradictory_iron_boride_entry_is_omitted():
-    assert "Iron Boride (Fe2B)" not in pnnl
-    # The unaffected FeB entry is still there.
-    assert pnnl.entry("Iron Boride (FeB)")["number"] == 174
+def test_entries_that_are_wrong_in_the_report():
+    """The report has FeB2 for Fe2B, and repeats Stainless 304 for 304L"""
+    boride = pnnl.entry("Iron Boride (Fe2B)")
+    assert boride["number"] == 173
+    assert boride["composition"] == {"B": 0.333333, "Fe": 0.666667}
+    low_carbon = pnnl.entry("Steel, Stainless 304L")["composition"]
+    assert low_carbon["C"] == 0.001366
+    assert low_carbon["C"] < 0.5 * pnnl.entry("Steel, Stainless 304")["composition"]["C"]
 
 
 def test_every_entry_builds_a_material():
@@ -200,7 +203,7 @@ def test_every_entry_builds_a_material():
 
 def test_collection_repr_names_the_source():
     text = repr(pnnl)
-    assert "410" in text
+    assert "411" in text
     assert "PNNL-15870" in text
 
 

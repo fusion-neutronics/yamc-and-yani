@@ -5,10 +5,12 @@
 //! Pacific Northwest National Laboratory, 2021):
 //! <https://www.pnnl.gov/main/publications/external/technical_reports/PNNL-15870Rev2.pdf>
 //!
-//! 410 of the report's 411 entries are bundled. Entry 173 "Iron Boride
-//! (Fe2B)" is omitted because the report contradicts itself there: the
-//! stated formula and molecular weight are Fe2B's, while every composition
-//! number in the row describes FeB2.
+//! All 411 of the report's entries are bundled. The compositions of two are
+//! wrong in the report, and come from the JSON file that PNNL made for the
+//! same compendium. Entry 173 "Iron Boride (Fe2B)" has the composition of
+//! FeB2 in the report, and entry 332 "Steel, Stainless 304L" repeats the
+//! composition of entry 331, Stainless 304, with 0.08 wt% C where 304L has at
+//! most 0.03.
 //!
 //! Names are the report's own, verbatim, so an entry can be quoted straight
 //! back to it: `"Steel, Stainless 304"` is entry 331.
@@ -47,8 +49,7 @@ mod tests {
 
     #[test]
     fn bundles_the_expected_number_of_entries() {
-        // 411 in the report, less the self-contradictory Fe2B entry.
-        assert_eq!(PNNL.entries().len(), 410);
+        assert_eq!(PNNL.entries().len(), 411);
     }
 
     #[test]
@@ -142,11 +143,40 @@ mod tests {
     }
 
     #[test]
-    fn the_self_contradictory_iron_boride_entry_is_absent() {
-        // Entry 173 is omitted; entry 174 (FeB) is not.
-        assert!(PNNL.entry("Iron Boride (Fe2B)").is_none());
-        let feb = PNNL.entry("Iron Boride (FeB)").expect("entry 174 kept");
-        assert_eq!(feb.number, 174);
+    fn iron_boride_has_the_composition_of_its_formula() {
+        // The report has these two fractions the other way round.
+        let e = PNNL.entry("Iron Boride (Fe2B)").expect("entry 173");
+        assert_eq!(e.number, 173);
+        assert_eq!(e.composition, [("B", 0.333333), ("Fe", 0.666667)]);
+    }
+
+    #[test]
+    fn stainless_304l_is_the_low_carbon_grade() {
+        // The report repeats 304 here. UNS S30403 has at most 0.03 wt% C.
+        let carbon_in_wt_percent = |name: &str| {
+            let atomic_mass = |element: &str| match element {
+                "C" => 12.011,
+                "Mn" => 54.938,
+                "P" => 30.974,
+                "S" => 32.06,
+                "Si" => 28.085,
+                "Cr" => 51.996,
+                "Ni" => 58.693,
+                "Fe" => 55.845,
+                other => panic!("{other} is not in this steel"),
+            };
+            let e = PNNL.entry(name).unwrap();
+            let mass = |only: Option<&str>| -> f64 {
+                e.composition
+                    .iter()
+                    .filter(|(k, _)| only.is_none_or(|o| o == *k))
+                    .map(|(k, v)| v * atomic_mass(k))
+                    .sum()
+            };
+            100.0 * mass(Some("C")) / mass(None)
+        };
+        assert!((carbon_in_wt_percent("Steel, Stainless 304L") - 0.03).abs() < 1e-4);
+        assert!((carbon_in_wt_percent("Steel, Stainless 304") - 0.08).abs() < 1e-4);
     }
 
     #[test]
@@ -175,7 +205,7 @@ mod tests {
 
     #[test]
     fn entry_numbers_are_the_reports_own() {
-        // A spot check that numbering was not renumbered by the omission.
+        // A spot check of the numbering.
         assert_eq!(
             PNNL.entry("A-150 Tissue-Equivalent Plastic")
                 .unwrap()

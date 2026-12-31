@@ -33,7 +33,7 @@ the fastest way to try YANI before installing anything, and the easiest way to
 hand a colleague a worked example, since a link carries the whole setup.
 
 **A citable material library ships in the wheel.** The PNNL Compendium
-(PNNL-15870 Rev. 2), 410 named materials with their compositions and
+(PNNL-15870 Rev. 2), 411 named materials with their compositions and
 densities, is bundled rather than a separate download, so a standard
 shielding or structural material is `yani.materials.pnnl.material(key="Steel,
 Stainless 316", volume=...)` away instead of a retyping exercise from someone

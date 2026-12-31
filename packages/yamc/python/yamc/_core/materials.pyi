@@ -163,7 +163,7 @@ def collections() -> builtins.list[builtins.str]:
 
 pnnl: MaterialCollection
 r"""The PNNL Compendium of Material Composition Data for Radiation
-Transport Modeling (PNNL-15870, Rev. 2): 410 materials keyed by the
+Transport Modeling (PNNL-15870, Rev. 2): 411 materials keyed by the
 report's own names."""
 fusion: MaterialCollection
 r"""Fusion structural, armour, breeder and multiplier materials at their

@@ -347,7 +347,7 @@ Atom and mass fractions have to sum to 1, since void has neither atoms nor mass.
 
 ### Material collections
 
-A material can also be taken directly from a curated collection instead of typing in its composition. ``yamc.materials.pnnl`` holds 410 materials from the [PNNL Compendium of Material Composition Data for Radiation Transport Modeling (PNNL-15870, Rev. 2)](https://www.pnnl.gov/main/publications/external/technical_reports/PNNL-15870Rev2.pdf): concretes, steels, tissues, air, soils, shielding, scintillators, fuels and more. The data is bundled in the wheel, so a lookup needs no network and cannot fail.
+A material can also be taken directly from a curated collection instead of typing in its composition. ``yamc.materials.pnnl`` holds 411 materials from the [PNNL Compendium of Material Composition Data for Radiation Transport Modeling (PNNL-15870, Rev. 2)](https://www.pnnl.gov/main/publications/external/technical_reports/PNNL-15870Rev2.pdf): concretes, steels, tissues, air, soils, shielding, scintillators, fuels and more. The data is bundled in the wheel, so a lookup needs no network and cannot fail.
 
 Materials are keyed by the report's own name, verbatim, so an entry can be quoted straight back to it.
 
@@ -365,8 +365,8 @@ See the [full list of PNNL materials](pnnl_materials.md) for every name, or sear
 
 ```python
 yamc.materials.pnnl.search("concrete")   # -> ['Concrete [Los Alamos (MCNP) Mix]', ...]
-yamc.materials.pnnl.names()              # -> all 410 names
-len(yamc.materials.pnnl)                 # -> 410
+yamc.materials.pnnl.names()              # -> all 411 names
+len(yamc.materials.pnnl)                 # -> 411
 "Steel, Stainless 304" in yamc.materials.pnnl
 yamc.materials.collections()             # -> ['pnnl', 'fusion']
 ```
@@ -447,8 +447,8 @@ yamc.materials.pnnl.entry("Steel, Stainless 304")["composition"]  # {'Fe': 0.667
 yamc.materials.pnnl.entry("Water, Heavy")["composition"]          # {'H2': 0.666667, 'O': 0.333333}
 ```
 
-!!! note "One entry is omitted"
-    The report has 411 entries; yamc bundles 410. Entry 173 "Iron Boride (Fe2B)" is omitted because it contradicts itself: its stated formula and molecular weight are those of Fe₂B, while its atom fractions, weight fractions and atom densities all describe FeB₂. Entry 174 "Iron Boride (FeB)" is unaffected and is included.
+!!! note "Two entries are corrected"
+    The report has the wrong composition for two of its 411 entries, so yamc takes them from the JSON file that PNNL made for the same compendium. Entry 173 "Iron Boride (Fe2B)" has the composition of FeB₂ in the report. Entry 332 "Steel, Stainless 304L" repeats entry 331, Stainless 304, with 0.08 wt% carbon where 304L has at most 0.03.
 
 The compositions are reproduced from a US Department of Energy technical report (R.J. McConn Jr et al., Pacific Northwest National Laboratory, 2021). yamc bundles them for lookup convenience and claims no authorship of them.
 
