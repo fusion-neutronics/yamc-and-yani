@@ -25,5 +25,5 @@
 12|Beryllium S-65C|1.85||Be 1|S-65C grade density, beryllium alone: no BeO or impurities
 13|Beryllium S-65C-with-impurities|1.85||Be 0.98997327 O 0.00639673 C 0.001 Fe 0.0008 Al 0.0006 Si 0.0006 Mg 0.0006 U 3e-05|Brush Wellman S-65C maxima (BeO 1.0 wt%, given here as its oxygen; C 0.10, Fe 0.08, Al, Si and Mg 0.06 wt%), uranium at ITER's 30 wppm limit
 14|Pb-17Li|9.84||Pb 0.993186 Li 0.00681352|eutectic Pb-17at.%Li with natural lithium; density at 300 C from Mas de les Valls et al., J. Nucl. Mater. 376 (2008) 353
-15|Li4SiO4|2.4|Li4SiO4|Li 0.23164 Si 0.234352 O 0.534008|stoichiometric, natural lithium, at the theoretical density of Roux et al., J. Nucl. Mater. 233-237 (1996) 1431
-16|Li2TiO3|3.43|Li2TiO3|Li 0.126476 Ti 0.43617 O 0.437354|stoichiometric, natural lithium, at the theoretical density of Roux et al., J. Nucl. Mater. 233-237 (1996) 1431
+15|Li4SiO4|2.393|Li4SiO4|Li 0.23164 Si 0.234352 O 0.534008|stoichiometric, natural lithium, fully dense: 14 formula units in the unit cell of 1164.31 cubic angstrom measured at 293 K by Deng et al., J. Am. Chem. Soc. 137 (2015) 9136
+16|Li2TiO3|3.414|Li2TiO3|Li 0.126476 Ti 0.43617 O 0.437354|stoichiometric, natural lithium, fully dense: 8 formula units in the unit cell of 427.01 cubic angstrom measured by Kataoka et al., Mater. Res. Bull. 44 (2009) 168
