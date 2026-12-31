@@ -34,7 +34,7 @@
 //! (`yamc_nuclide::nuclide::INELASTIC_MT_SLOTS`), so the same `xi_mt` selects
 //! the same MT on both sides. Both of those are asserted to be gone. So is the
 //! (n,xn) / (n,n'x) arm (MT 5 / 16 / 17 / 22 / 28 / ...), which runs on the
-//! same shared flat tables and PCG stream (not the legacy `scatter_other`
+//! same shared flat tables and PCG stream (not the legacy `scatter_by_products`
 //! FastRng sampler), including the analog (n,xn) secondaries: those are sampled
 //! independently on both backends, in the same draw order, and the CPU banks
 //! them into the same history the twin queues them in, so a `(n,2n)` history
@@ -295,7 +295,7 @@ struct CaseReport {
     collision0_same_mt: usize,
     /// Subset of `collision0_same_mt` on an MT the production CPU routes
     /// through the SHARED samplers (`scatter_inelastic_level` /
-    /// `scatter_inelastic_shared` for MT 51..=91, `scatter_other_shared` for
+    /// `scatter_by_law` for MT 51..=91, `scatter_by_law` for
     /// the (n,xn) / (n,n'x) slots). This metric sits at the last-place-rounding
     /// floor. Reported; the
     /// assertion is on `collision0_same_mt_shared_physical`.
@@ -307,7 +307,7 @@ struct CaseReport {
     /// is asserted to be exactly zero.
     collision0_same_mt_shared_physical: usize,
     /// Subset of `collision0_same_mt` on an MT the production CPU can still
-    /// only sample with the legacy `scatter_other` FastRng path: a channel
+    /// only sample with the legacy `scatter_by_products` FastRng path: a channel
     /// outside the GPU's `MT_SLOTS` table (MT 11 / 29 / 30 / 35 / 36 / 42 /
     /// 152..200), which the GPU cannot select at all. Reported, not asserted;
     /// 0 on a fixture whose scatter MTs are all in the table.
@@ -325,9 +325,9 @@ struct CaseReport {
 
 /// True when the production CPU routes this inelastic constituent through the
 /// SHARED PCG samplers: `scatter_inelastic_level` for the closed-form-Q
-/// discrete levels, `scatter_inelastic_shared` for the continuum / tabulated
+/// discrete levels, `scatter_by_law` for the continuum / tabulated
 /// laws (the `50..=91 | 875..=890` match arm in `yamc::transport`'s analog
-/// collision block), and `scatter_other_shared` for the (n,xn) / (n,n'x)
+/// collision block), and `scatter_by_law` for the (n,xn) / (n,n'x)
 /// channels MT 5 / 16 / 17 / 22 / 28 / 32 / 33 / 34 / ... (its `_` arm).
 ///
 /// The `_` arm covers any non-elastic scatter MT, but only the ones in the
@@ -695,7 +695,7 @@ fn elastic_only_first_collision_is_bit_identical() {
 /// collision-0 mismatch survives where both backends selected the same MT AND
 /// the CPU sampled it on the shared samplers -- the discrete levels, the
 /// continuum / tabulated laws and the (n,xn) / (n,n'x)
-/// channels (the `scatter_other_shared` move) all read the same flat tables off
+/// channels (the `scatter_by_law` move) all read the same flat tables off
 /// the PCG stream; and (3) NO collision-0 mismatch survives from the two
 /// backends selecting DIFFERENT MTs -- what the walk-order unification bought,
 /// since the CPU now visits the non-elastic candidates in the GPU's `MT_SLOTS`
@@ -734,7 +734,7 @@ fn fast_source_divergence_report() {
     }
     // Same-MT kinematics parity on every MT the CPU samples with a shared
     // sampler (the discrete levels, continuum / tabulated laws and the (n,xn) /
-    // (n,n'x) MTs via `scatter_other_shared`), to the last place.
+    // (n,n'x) MTs via `scatter_by_law`), to the last place.
     //
     // The bound is `== 0` on the subset that last-place rounding cannot
     // explain, not on the raw bit-difference. The two backends evaluate the

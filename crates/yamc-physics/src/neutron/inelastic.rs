@@ -7,6 +7,13 @@ use yamc_nuclide::reaction::Reaction;
 use yamc_nuclide::reaction_product::{ParticleType, ReactionProduct};
 use yamc_particle::particle::Particle;
 
+/// The first neutron product of `reaction`, which has the yield and the laws of
+/// its neutrons.
+pub fn neutron_product(reaction: &Reaction) -> Option<&ReactionProduct> {
+    let mut products = reaction.products.iter();
+    products.find(|p| p.is_particle_type(&ParticleType::Neutron))
+}
+
 /// How many neutrons `product` gives at an incident `energy`, and the factor on
 /// the weight of each: a whole yield is that many neutrons, any other is one that
 /// carries the yield in its weight.
@@ -44,8 +51,7 @@ pub fn emitted_neutrons<R: rand::Rng>(
         "Missing product distributions for sampled reaction MT {} at E={energy:.4e} eV",
         reaction.mt_number
     );
-    let is_neutron = |p: &&ReactionProduct| p.is_particle_type(&ParticleType::Neutron);
-    let Some(product) = reaction.products.iter().find(is_neutron) else {
+    let Some(product) = neutron_product(reaction) else {
         return SecondaryNeutrons::new();
     };
     let (count, weight) = multiplicity(product, energy);
@@ -58,8 +64,8 @@ pub fn emitted_neutrons<R: rand::Rng>(
         };
         let mut neutron = particle.clone();
         neutron.weight *= weight;
-        // No energy left in the lab, which only rounding brings about, leaves
-        // the neutron as it came, as in the samplers on the shared stream.
+        // Only rounding leaves no energy in the lab. The neutron then stays as
+        // it came.
         if let Some((mu, e_out)) = lab {
             neutron.energy = e_out.max(1e-11);
             rotate_direction(&mut neutron.direction, mu, rng);
@@ -113,7 +119,7 @@ pub fn rotate_direction<R: rand::Rng>(
 /// here, after the caller's `xi3`).
 ///
 /// Returns `(e_lab, mu_lab)`, or `None` when the lab energy is non-positive (the
-/// caller then leaves the particle state unchanged, as the GPU does).
+/// caller then ends the particle, as the GPU does).
 #[allow(clippy::too_many_arguments)]
 pub fn sample_level_inelastic(
     e_in: f64,
@@ -152,8 +158,8 @@ pub fn sample_level_inelastic(
     );
 
     if scatter_in_cm {
-        // cm_to_lab returns (mu_lab, e_lab); expose (e_lab, mu_lab). None when
-        // e_lab <= 0 -> caller leaves the particle unchanged (GPU behaviour).
+        // cm_to_lab returns (mu_lab, e_lab); expose (e_lab, mu_lab), or None
+        // when e_lab <= 0.
         crate::gpu::flat::cm_to_lab::cm_to_lab(e_in, e_cm, mu_cm, awr)
             .map(|(mu_lab, e_lab)| (e_lab, mu_lab))
     } else {
