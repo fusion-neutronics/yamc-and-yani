@@ -1239,9 +1239,8 @@ fn constructed_anomalous_scattering_columns_keep_their_own_abscissae() {
 /// A failure means `element.arrow` grew a heating column back.
 ///
 /// `heating_xs` was declared but unfillable and is now gone. MT 525 is the MT
-/// named `"heating"` (`crates/endf/src/incident_photon.rs:33`) and it reaches
-/// an `IncidentPhoton` only through `from_ace`; the converter is ENDF-only,
-/// and ENDF photoatomic MF=23 has no MT 525. The column was empty in all 261
+/// named `"heating"` in `crates/endf/src/incident_photon.rs`; the converter
+/// reads ENDF only, where photoatomic MF=23 has no MT 525. The column was empty in all 261
 /// published elements across endf-b8.1, fendl-3.2d and jendl-5.0, so nothing
 /// ever read a value from it.
 ///

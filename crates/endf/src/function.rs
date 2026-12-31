@@ -169,9 +169,7 @@ impl Tabulated1D {
     /// with the number of interpolation regions. `convert_units` multiplies the
     /// abscissa by [`EV_PER_MEV`], which is wanted whenever it is an energy.
     ///
-    /// The number of values consumed is
-    /// `2 + 2 * n_regions + 2 * n_pairs`; [`Self::ace_len`] computes it for a
-    /// caller that has to step past the record.
+    /// The record is `2 + 2 * n_regions + 2 * n_pairs` values long.
     pub fn from_ace(xss: &[f64], idx: usize, convert_units: bool) -> Tabulated1D {
         let at = |i: usize| xss.get(i).copied().unwrap_or(0.0);
 
@@ -209,14 +207,6 @@ impl Tabulated1D {
             threshold_idx: None,
         }
     }
-
-    /// Number of XSS values the record at `idx` occupies.
-    pub fn ace_len(xss: &[f64], idx: usize) -> usize {
-        let at = |i: usize| xss.get(i).copied().unwrap_or(0.0);
-        let n_regions = at(idx) as usize;
-        let n_pairs = at(idx + 1 + 2 * n_regions) as usize;
-        2 + 2 * n_regions + 2 * n_pairs
-    }
 }
 
 /// A Legendre series, `sum_l c_l P_l(x)`.
@@ -253,35 +243,6 @@ impl Legendre {
     /// did, changes the last bit or two of the result.
     pub fn eval(&self, x: f64) -> f64 {
         legval(x, &self.coefficients)
-    }
-
-    /// The antiderivative that vanishes at zero, as `legint` gives it.
-    pub fn integ(&self) -> Legendre {
-        let c = &self.coefficients;
-        let n = c.len();
-        if n == 0 {
-            return Legendre::new(Vec::new());
-        }
-        if n == 1 && c[0] == 0.0 {
-            return Legendre::new(vec![0.0]);
-        }
-
-        let mut tmp = vec![0.0; n + 1];
-        tmp[1] = c[0];
-        if n > 1 {
-            tmp[2] = c[1] / 3.0;
-        }
-        for j in 2..n {
-            let d = c[j] / (2.0 * j as f64 + 1.0);
-            tmp[j + 1] = d;
-            tmp[j - 1] -= d;
-        }
-        // Shift so the antiderivative vanishes at the lower bound of zero.
-        // `tmp[0]` is still zero at this point, so subtracting the value there
-        // is the whole of the adjustment. `legint` evaluates the untrimmed
-        // coefficients here and trims only what it returns.
-        tmp[0] -= legval(0.0, &tmp);
-        Legendre::new(tmp)
     }
 }
 
@@ -394,21 +355,11 @@ mod tests {
     }
 
     #[test]
-    fn legendre_integrates_as_numpy_does() {
-        // The antiderivative of P_2 is (P_3 - P_1)/5, and numpy gives the
-        // coefficients and the value at one to the last bit.
-        let a = Legendre::new(vec![0.0, 0.0, 1.0]).integ();
-        assert_eq!(a.coefficients, vec![0.0, -0.2, 0.0, 0.2]);
-        assert_eq!(a.eval(1.0), -5.551115123125783e-17);
-    }
-
-    #[test]
     fn legendre_keeps_trailing_zeros() {
         // numpy's constructor does not trim, and the recurrence takes a step
         // per coefficient, so the length is part of the answer.
         let l = Legendre::new(vec![1.0, 0.0, 0.0]);
         assert_eq!(l.coefficients.len(), 3);
-        assert_eq!(l.integ().coefficients, vec![0.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -427,7 +378,6 @@ mod tests {
         assert_eq!(f.interpolation, vec![5]);
         assert_eq!(f.x, vec![1.0e6, 2.0e6, 3.0e6]);
         assert_eq!(f.y, vec![10.0, 20.0, 30.0]);
-        assert_eq!(Tabulated1D::ace_len(&xss, 0), xss.len());
 
         // Left in MeV when the abscissa is not an energy.
         assert_eq!(Tabulated1D::from_ace(&xss, 0, false).x, vec![1.0, 2.0, 3.0]);
@@ -441,7 +391,6 @@ mod tests {
         assert_eq!(f.interpolation, vec![2]);
         assert_eq!(f.x, vec![1.0, 2.0]);
         assert_eq!(f.y, vec![7.0, 8.0]);
-        assert_eq!(Tabulated1D::ace_len(&xss, 0), xss.len());
     }
 
     #[test]

@@ -329,55 +329,6 @@ impl IncidentNeutron {
         rx.redundant = true;
         rx
     }
-
-    /// The removal cross section: the total less the part of elastic
-    /// scattering that goes forward.
-    ///
-    /// Point-kernel shielding treats a forward-scattered neutron as still in
-    /// the uncollided beam, so it is not removed. `mu_cutoff` is the cosine of
-    /// the cone's half angle; zero is the forward hemisphere.
-    pub fn removal_xs(&self, temperature: &str, mu_cutoff: f64) -> Result<Tabulated1D> {
-        let total =
-            self.get(1)
-                .and_then(|rx| rx.xs.get(temperature))
-                .ok_or(Error::Unsupported {
-                    what: "a removal cross section without the total cross section",
-                })?;
-        let elastic_rx = self.get(2).ok_or(Error::Unsupported {
-            what: "a removal cross section without elastic scattering",
-        })?;
-        let elastic = elastic_rx.xs.get(temperature).ok_or(Error::Unsupported {
-            what: "a removal cross section without elastic scattering",
-        })?;
-
-        let angle = elastic_rx
-            .products
-            .first()
-            .and_then(|p| p.distribution.first())
-            .and_then(|d| match d {
-                crate::angle_energy::AngleEnergy::Uncorrelated(u) => u.angle.as_ref(),
-                _ => None,
-            });
-
-        let (energies, forward) = match angle {
-            Some(angle) if !angle.energy.is_empty() => {
-                (angle.energy.clone(), angle.forward_fraction(mu_cutoff))
-            }
-            // Isotropic scattering sends the same fraction forward at every
-            // energy, so the elastic grid will do.
-            _ => (
-                elastic.x.clone(),
-                vec![(1.0 - mu_cutoff) / 2.0; elastic.x.len()],
-            ),
-        };
-
-        let y: Vec<f64> = energies
-            .iter()
-            .zip(&forward)
-            .map(|(&e, &f)| total.eval(e) - f * elastic.eval(e))
-            .collect();
-        Ok(Tabulated1D::new(energies, y))
-    }
 }
 
 #[cfg(test)]
@@ -536,37 +487,5 @@ mod tests {
         n.add_temperature_from_ace(&table, MetastableScheme::Mcnp)
             .unwrap();
         assert_eq!(n, before);
-    }
-
-    #[test]
-    fn the_removal_cross_section_takes_the_forward_cone_off_the_total() {
-        let m = Material::from_str(&crate::testdata::text(AM244)).unwrap();
-        let n = IncidentNeutron::from_endf(&m).unwrap();
-
-        let total = &n.get(1).unwrap().xs["0K"];
-        let elastic = &n.get(2).unwrap().xs["0K"];
-
-        // At a cutoff of -1 the whole of elastic scattering is forward, so
-        // removal is the total less all of it.
-        let all = n.removal_xs("0K", -1.0).unwrap();
-        for (i, &e) in all.x.iter().enumerate() {
-            let want = total.eval(e) - elastic.eval(e);
-            assert!((all.y[i] - want).abs() <= 1e-9 * want.abs().max(1e-30));
-        }
-
-        // Raising the cutoff can only take less off, so removal rises.
-        let half = n.removal_xs("0K", 0.0).unwrap();
-        let most = n.removal_xs("0K", 0.5).unwrap();
-        for (i, &e) in all.x.iter().enumerate() {
-            assert!(all.y[i] <= half.y[i] + 1e-9, "at {e} eV");
-            assert!(half.y[i] <= most.y[i] + 1e-9, "at {e} eV");
-            assert!(most.y[i] <= total.eval(e) + 1e-9, "at {e} eV");
-        }
-    }
-
-    #[test]
-    fn a_removal_cross_section_needs_the_total_and_the_elastic() {
-        let n = IncidentNeutron::new(3, 6, 0);
-        assert!(n.removal_xs("0K", 0.0).is_err());
     }
 }

@@ -814,9 +814,8 @@ impl PhotonInteraction {
         //
         // Computed from the components rather than read from a table. There was
         // a `heating_xs` column for an NJOY HEATR / ACE KERMA, but nothing could
-        // ever fill it: MT 525 reaches an `IncidentPhoton` only through the ACE
-        // route, and the converter is ENDF-only, where MF=23 has no MT 525. It
-        // was empty in all 261 published elements across endf-b8.1, fendl-3.2d
+        // ever fill it: the converter reads ENDF only, where MF=23 has no
+        // MT 525. It was empty in all 261 published elements across endf-b8.1, fendl-3.2d
         // and jendl-5.0, so this expression is what every run has always used.
         let heating = {
             // Compton (incoherent): average electron recoil energy from the

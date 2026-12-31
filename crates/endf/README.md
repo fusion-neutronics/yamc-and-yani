@@ -9,7 +9,7 @@ built on top, which is then free to depend on whatever it needs without that
 cost reaching everyone who just wants to read a file.
 
 ```rust
-use endf::{IncidentNeutron, Interpretation, Material};
+use endf::{IncidentNeutron, Material};
 
 let material = Material::from_file("n-095_Am_244.endf")?;
 
@@ -17,10 +17,9 @@ let material = Material::from_file("n-095_Am_244.endf")?;
 let capture = material.mf3(102).expect("a capture cross section");
 println!("{} barns at 0.0253 eV", capture.sigma.eval(0.0253));
 
-// Or the high-level view the sublibrary calls for.
-if let Interpretation::IncidentNeutron(nuclide) = material.interpret()? {
-    println!("{} has {} reactions", nuclide.name(), nuclide.reactions.len());
-}
+// Or the high-level view of an incident-neutron evaluation.
+let nuclide = IncidentNeutron::from_endf(&material)?;
+println!("{} has {} reactions", nuclide.name(), nuclide.reactions.len());
 # Ok::<(), endf::Error>(())
 ```
 

@@ -75,7 +75,7 @@ pub use function::{Polynomial, Tabulated1D, Tabulated2D};
 pub use header::{get_headers, headers_from_str, Header};
 pub use incident_neutron::IncidentNeutron;
 pub use incident_photon::{AtomicRelaxation, IncidentPhoton, PhotonReaction};
-pub use material::{get_materials, materials_from_str, Interpretation, Material, Section};
+pub use material::{get_materials, materials_from_str, Material, Section};
 pub use photon_data::{ComptonProfile, PhotonData};
 pub use product::{EmissionMode, Product, Yield};
 pub use radionuclide_production::{

@@ -161,15 +161,6 @@ pub(crate) fn text_from_bytes(bytes: Vec<u8>) -> String {
     }
 }
 
-/// What [`Material::interpret`] built, one variant per sublibrary that has a
-/// high-level interface.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Interpretation {
-    IncidentNeutron(Box<crate::IncidentNeutron>),
-    IncidentPhoton(Box<crate::IncidentPhoton>),
-    ThermalScattering(Box<crate::ThermalScattering>),
-}
-
 impl Material {
     /// Parse the first material in `text`, skipping the TPID record that
     /// opens it, if it has one.
@@ -461,38 +452,6 @@ impl Material {
         }
     }
 
-    /// Build the high-level interface the material's sublibrary calls for.
-    ///
-    /// NSUB in MF=1 MT=451 says which: 3 is photoatomic, 10 incident
-    /// neutron, 12 thermal scattering.
-    /// A photoatomic evaluation is interpreted on its own, so any atomic
-    /// relaxation data has to come from its own MF=28; pass a separate
-    /// evaluation to [`IncidentPhoton::from_endf`] directly when there is one.
-    ///
-    /// [`IncidentPhoton::from_endf`]: crate::IncidentPhoton::from_endf
-    pub fn interpret(&self) -> Result<Interpretation> {
-        let nsub = self
-            .mf1_mt451()
-            .ok_or(Error::Unsupported {
-                what: "a material with no MF=1 MT=451 to interpret",
-            })?
-            .nsub;
-        match nsub {
-            3 => Ok(Interpretation::IncidentPhoton(Box::new(
-                crate::IncidentPhoton::from_endf(self, None)?,
-            ))),
-            10 => Ok(Interpretation::IncidentNeutron(Box::new(
-                crate::IncidentNeutron::from_endf(self)?,
-            ))),
-            12 => Ok(Interpretation::ThermalScattering(Box::new(
-                crate::ThermalScattering::from_endf(self)?,
-            ))),
-            _ => Err(Error::Unsupported {
-                what: "a sublibrary with no high-level interface (NSUB is not 3, 10 or 12)",
-            }),
-        }
-    }
-
     /// A neutron yield: MT=452 total, MT=456 prompt.
     pub fn mf1_mt452(&self, mt: i32) -> Option<&mf::mf1::Mf1Mt452> {
         match self.section_data.get(&(1, mt))? {
@@ -754,39 +713,5 @@ mod tests {
                 .any(|line| line.contains("Bruyères-le-Châtel)")),
             "{description:?}"
         );
-    }
-
-    #[test]
-    fn interprets_by_sublibrary() {
-        let neutron = Material::from_str(&crate::testdata::text(FIXTURE)).unwrap();
-        match neutron.interpret().unwrap() {
-            Interpretation::IncidentNeutron(n) => assert_eq!(n.name(), "Am244"),
-            other => panic!("NSUB=10 gave {other:?}"),
-        }
-
-        const PHOTOATOMIC: &[u8] = include_bytes!("../fixtures/photoat-001_H_000.endf.xz");
-        let photon = Material::from_str(&crate::testdata::text(PHOTOATOMIC)).unwrap();
-        match photon.interpret().unwrap() {
-            Interpretation::IncidentPhoton(p) => assert_eq!(p.atomic_number, 1),
-            other => panic!("NSUB=3 gave {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_sublibrary_with_no_interface_says_so() {
-        // Decay data: NSUB=4, read through `Decay` rather than `interpret`.
-        const DECAY: &[u8] = include_bytes!("../fixtures/dec-041_Nb_092.endf.xz");
-        let m = Material::from_str(&crate::testdata::text(DECAY)).unwrap();
-        assert!(m.interpret().is_err());
-    }
-
-    #[test]
-    fn thermal_scattering_is_interpreted() {
-        const TSL: &[u8] = include_bytes!("../fixtures/tsl-s-CH4.endf.xz");
-        let m = Material::from_str(&crate::testdata::text(TSL)).unwrap();
-        match m.interpret().unwrap() {
-            Interpretation::ThermalScattering(t) => assert_eq!(t.temperatures.len(), 1),
-            other => panic!("NSUB=12 gave {other:?}"),
-        }
     }
 }

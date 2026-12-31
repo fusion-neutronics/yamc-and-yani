@@ -6,8 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::ace::{self, Table};
-use crate::data::{sum_components, ATOMIC_SYMBOL, EV_PER_MEV};
+use crate::data::{sum_components, ATOMIC_SYMBOL};
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::material::Material;
@@ -170,61 +169,6 @@ impl AtomicRelaxation {
                     },
                 );
             }
-        }
-        Ok(out)
-    }
-
-    /// Read atomic relaxation data from an ACE photoatomic table.
-    pub fn from_ace(table: &Table) -> Result<AtomicRelaxation> {
-        let at = |i: i64| -> f64 {
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| table.xss.get(i).copied())
-                .unwrap_or(0.0)
-        };
-        let name = |designator: f64| -> Result<&'static str> {
-            SUBSHELLS
-                .get(designator as usize)
-                .copied()
-                .ok_or(Error::Unsupported {
-                    what: "an atomic subshell designator the format does not define",
-                })
-        };
-
-        let n = table.nxs[7].max(0);
-        let shells: Vec<&'static str> = (0..n)
-            .map(|i| name(at(table.jxs[11] + i)))
-            .collect::<Result<_>>()?;
-
-        let mut out = AtomicRelaxation::default();
-        for (i, &shell) in shells.iter().enumerate() {
-            out.num_electrons
-                .insert(shell, at(table.jxs[12] + i as i64));
-            out.binding_energy
-                .insert(shell, at(table.jxs[13] + i as i64) * EV_PER_MEV);
-        }
-
-        let mut idx = table.jxs[18];
-        for (i, &subi) in shells.iter().enumerate() {
-            let n_transitions = at(table.jxs[15] + i as i64) as i64;
-            if n_transitions <= 0 {
-                continue;
-            }
-            let mut transitions = Transitions::default();
-            for j in 0..n_transitions {
-                transitions.secondary_subshell.push(name(at(idx))?);
-                transitions.tertiary_subshell.push(name(at(idx + 1))?);
-                transitions.energy.push(at(idx + 2) * EV_PER_MEV);
-                // The table stores cumulative probabilities, so each one after
-                // the first is the difference from the one before.
-                transitions.probability.push(if j == 0 {
-                    at(idx + 3)
-                } else {
-                    at(idx + 3) - at(idx - 1)
-                });
-                idx += 4;
-            }
-            out.transitions.insert(subi, transitions);
         }
         Ok(out)
     }
@@ -467,118 +411,6 @@ impl IncidentPhoton {
         }
         if let Some(relaxation) = relaxation {
             data.atomic_relaxation = Some(AtomicRelaxation::from_endf(relaxation)?);
-        }
-
-        Ok(data)
-    }
-
-    /// Read photon data from an ACE photoatomic table.
-    pub fn from_ace(table: &Table) -> Result<IncidentPhoton> {
-        if table.data_type()? != ace::TableType::Photoatomic {
-            return Err(Error::BadAceTable {
-                what: format!("{} is not a photoatomic table", table.name),
-            });
-        }
-        let meta = ace::get_metadata(table.zaid()?, ace::MetastableScheme::Mcnp)?;
-        let mut data = IncidentPhoton::new(meta.z as i64);
-
-        let at = |i: i64| -> f64 {
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| table.xss.get(i).copied())
-                .unwrap_or(0.0)
-        };
-        let slice = |i: i64, n: usize| -> Vec<f64> { (0..n as i64).map(|k| at(i + k)).collect() };
-
-        // The energy grid is stored as logarithms.
-        let n_energy = table.nxs[3].max(0) as usize;
-        let energy: Vec<f64> = slice(table.jxs[1], n_energy)
-            .into_iter()
-            .map(|e| e.exp() * EV_PER_MEV)
-            .collect();
-
-        // The five main cross sections sit in columns beside the grid, also as
-        // logarithms; a stored zero means zero rather than one.
-        for (mt, column) in [(502, 2), (504, 1), (517, 4), (522, 3), (525, 5)] {
-            let mut rx = PhotonReaction::new(mt);
-            let raw = slice(table.jxs[1] + (column * n_energy) as i64, n_energy);
-            let y: Vec<f64> = raw
-                .iter()
-                .map(|&v| if v == 0.0 { 0.0 } else { v.exp() })
-                .collect();
-            // Log-log, which is how the columns were stored.
-            rx.xs = Some(Tabulated1D::with_regions(
-                energy.clone(),
-                y,
-                vec![n_energy as i32],
-                vec![5],
-            ));
-            data.reactions.insert(mt, rx);
-        }
-
-        // The Compton profiles the table carries.
-        let n_shell = table.nxs[5].max(0) as usize;
-        if n_shell != 0 {
-            let mut profiles = Vec::with_capacity(n_shell);
-            for k in 0..n_shell as i64 {
-                let loca = at(table.jxs[9] + k) as i64;
-                let jj = at(table.jxs[10] + loca - 1) as i32;
-                let m = at(table.jxs[10] + loca) as usize;
-                let idx = table.jxs[10] + loca + 1;
-                profiles.push(Tabulated1D::with_regions(
-                    slice(idx, m),
-                    slice(idx + m as i64, m),
-                    vec![m as i32],
-                    vec![jj],
-                ));
-            }
-            data.compton_profiles = Some(ComptonProfiles {
-                subshells: Vec::new(),
-                num_electrons: slice(table.jxs[6], n_shell),
-                binding_energy: slice(table.jxs[7], n_shell)
-                    .into_iter()
-                    .map(|e| e * EV_PER_MEV)
-                    .collect(),
-                j: profiles,
-            });
-        }
-
-        // The subshell photoelectric cross sections, and the relaxation data
-        // that names their binding energies.
-        if table.nxs[7] > 0 {
-            let relaxation = AtomicRelaxation::from_ace(table)?;
-            let n_subshells = table.nxs[7];
-            let designators: Vec<i64> = (0..n_subshells)
-                .map(|i| at(table.jxs[11] + i) as i64)
-                .collect();
-
-            let mut idx = table.jxs[16];
-            for d in designators {
-                let mt = 533 + d as i32;
-                let mut rx = PhotonReaction::new(mt);
-
-                // Stored as logarithms above the threshold and zero below it.
-                let raw = slice(idx, n_energy);
-                let y: Vec<f64> = raw
-                    .iter()
-                    .map(|&v| if v == 0.0 { 0.0 } else { v.exp() })
-                    .collect();
-                let threshold = y.iter().position(|&v| v > 0.0).unwrap_or(0);
-                rx.xs = Some(Tabulated1D::with_regions(
-                    energy[threshold..].to_vec(),
-                    y[threshold..].to_vec(),
-                    vec![(n_energy - threshold) as i32],
-                    vec![5],
-                ));
-                idx += n_energy as i64;
-
-                rx.subshell_binding_energy = SUBSHELLS
-                    .get(d as usize)
-                    .and_then(|shell| relaxation.binding_energy.get(shell))
-                    .copied();
-                data.reactions.insert(mt, rx);
-            }
-            data.atomic_relaxation = Some(relaxation);
         }
 
         Ok(data)

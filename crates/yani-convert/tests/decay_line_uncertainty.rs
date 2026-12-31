@@ -22,6 +22,25 @@ fn material(compressed: &[u8]) -> Material {
     Material::from_str(&yamc_test_cache::unxz_text(compressed)).expect("parses")
 }
 
+/// Every photon line of a decay evaluation, in ascending energy, with the
+/// lines at one energy added up in the order the evaluation lists them.
+fn merged_photon_lines(decay: &Decay) -> Vec<(f64, f64)> {
+    let (lambda, _) = decay.decay_constant().expect("a half-life");
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for radiation in ["gamma", "xray"] {
+        let spectrum = &decay.spectra[radiation];
+        for line in &spectrum.discrete {
+            let rate = lambda * spectrum.discrete_normalization.0 * line.intensity.0;
+            match merged.iter_mut().find(|(e, _)| *e == line.energy.0) {
+                Some((_, sum)) => *sum += rate,
+                None => merged.push((line.energy.0, rate)),
+            }
+        }
+    }
+    merged.sort_by(|a, b| a.0.total_cmp(&b.0));
+    merged
+}
+
 /// The tape's decay data, and the nuclide as yani reads it back after a
 /// conversion. `tag` keeps concurrent tests' directories apart.
 fn converted(compressed: &[u8], name: &str, tag: &str) -> (Decay, ChainNuclide) {
@@ -173,8 +192,8 @@ fn a_continuum_keeps_its_normalisation_sigma_and_no_per_point_sigma() {
 }
 
 /// In116m1 emits gammas and x-rays. They are two rows now, each with its own
-/// spectrum's normalisation, and together they are exactly the one merged
-/// photon distribution `Decay::sources` gives, to the last bit.
+/// spectrum's normalisation, and together they are exactly the evaluation's
+/// lines with those at one energy added up, to the last bit.
 #[test]
 fn gamma_and_xray_spectra_are_separate_rows_that_merge_to_the_old_one() {
     let (decay, in116m1) = converted(fixture!("dec-049_In_116m1.endf.xz"), "In116_m1", "in116");
@@ -188,18 +207,15 @@ fn gamma_and_xray_spectra_are_separate_rows_that_merge_to_the_old_one() {
         );
     }
 
-    let endf::univariate::Univariate::Discrete(merged) = &decay.sources().unwrap()["photon"] else {
-        panic!("both photon spectra are lines, so they merge into one");
-    };
-    let (energies, intensities): (Vec<f64>, Vec<f64>) = in116m1.photon_lines().into_iter().unzip();
-    assert_eq!(energies, merged.x);
-    assert_eq!(intensities, merged.p);
+    let merged = merged_photon_lines(&decay);
+    assert_eq!(in116m1.photon_lines(), merged);
 }
 
 /// JEFF-4.0 Ac227 has a gamma and an x-ray line at the same energy, and
 /// energies that repeat within one spectrum. Those are the lines whose sums
 /// depend on the order they are added in, so this is where the split rows
-/// read back through `photon_lines` must still give `Decay::sources` exactly.
+/// read back through `photon_lines` must still give the evaluation's
+/// lines, added up in the order it lists them, exactly.
 #[test]
 fn coincident_and_repeated_lines_merge_to_the_old_row_bit_for_bit() {
     let (decay, ac227) = converted(fixture!("dec-089_Ac_227.jeff40.endf.xz"), "Ac227", "ac227");
@@ -222,12 +238,8 @@ fn coincident_and_repeated_lines_merge_to_the_old_row_bit_for_bit() {
         "the fixture repeats an energy within a spectrum"
     );
 
-    let endf::univariate::Univariate::Discrete(merged) = &decay.sources().unwrap()["photon"] else {
-        panic!("both photon spectra are lines, so they merge into one");
-    };
-    let (energies, intensities): (Vec<f64>, Vec<f64>) = ac227.photon_lines().into_iter().unzip();
-    assert_eq!(energies, merged.x);
-    assert_eq!(intensities, merged.p);
+    let merged = merged_photon_lines(&decay);
+    assert_eq!(ac227.photon_lines(), merged);
 }
 
 /// No library ships a photon covariance, so one is set by hand on the JEFF-4.0

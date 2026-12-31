@@ -79,11 +79,6 @@ impl FissionEnergyRelease {
         self.recoverable(e) + self.neutrinos.eval(e)
     }
 
-    /// Prompt fission Q value: the prompt release less the incident energy.
-    pub fn q_prompt(&self, e: f64) -> f64 {
-        self.fragments.eval(e) + self.prompt_neutrons.eval(e) + self.prompt_photons.eval(e) - e
-    }
-
     /// Read the fission energy release from an evaluation.
     ///
     /// `nu` is only consulted when the evaluation gives a single coefficient
@@ -229,7 +224,7 @@ mod tests {
         let fer = FissionEnergyRelease::from_material(&m, nu).unwrap();
 
         // (incident energy, fragments, prompt neutrons, prompt photons,
-        //  delayed photons, neutrinos, total, prompt Q)
+        //  delayed photons, neutrinos, total)
         let cases = [
             (
                 0.0253,
@@ -239,7 +234,6 @@ mod tests {
                 5106196.998,
                 7058463.997,
                 211579126.0,
-                194160600.0,
             ),
             (
                 1.0e6,
@@ -249,7 +243,6 @@ mod tests {
                 5031197.0,
                 6958464.0,
                 211178500.4,
-                193010056.4,
             ),
             (
                 1.4e7,
@@ -259,11 +252,10 @@ mod tests {
                 4056197.0,
                 5658464.0,
                 205970367.6,
-                178052989.6,
             ),
         ];
 
-        for (e, frag, pn, pp, dp, nu_, total, q_prompt) in cases {
+        for (e, frag, pn, pp, dp, nu_, total) in cases {
             let close = |got: f64, want: f64, what: &str| {
                 assert!(
                     (got - want).abs() <= 1e-6 * want.abs(),
@@ -276,7 +268,6 @@ mod tests {
             close(fer.delayed_photons.eval(e), dp, "delayed photons");
             close(fer.neutrinos.eval(e), nu_, "neutrinos");
             close(fer.total(e), total, "total");
-            close(fer.q_prompt(e), q_prompt, "prompt Q");
         }
 
         // The neutrinos escape, so the recoverable release is strictly less.
