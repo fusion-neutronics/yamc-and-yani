@@ -34,7 +34,6 @@ fn njoy_is_handed_the_first_temperature_only() {
         neutron: &neutron,
         bound_nuclides: &["Zr90".to_string()],
         zaids: &[40090],
-        ace_name: "zr90z",
         nmix: 1,
         threads: 1,
         runs: 1,

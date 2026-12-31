@@ -44,7 +44,6 @@ fn split_njoy_runs_make_the_table_one_run_makes() {
             neutron: &neutron,
             bound_nuclides: &["Zr90".to_string()],
             zaids: &[40090],
-            ace_name: "zrzrh",
             nmix: 1,
             threads: 1,
             runs,

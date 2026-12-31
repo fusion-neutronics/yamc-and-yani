@@ -672,7 +672,6 @@ fn convert_one(job: &Job, path: &Path, options: &Options, threads: usize) -> Res
                 neutron: &job.input,
                 bound_nuclides: &t.bound,
                 zaids: &t.zaids,
-                ace_name: t.binding.ace,
                 nmix: t.binding.nmix,
                 // One thread per run: the table's runs take `slots` workers.
                 threads: 1,

@@ -11,11 +11,10 @@
 //! Each [`Binding`] names the table (`c_H_in_H2O`, the one name for that
 //! material in every library), the neutron evaluation THERMR reads for its
 //! principal atom, the nuclides the table applies to (an element symbol
-//! meaning every isotope of it the library's neutron sublibrary has), the
-//! table name ACER records, and ACER's `nmix`, the number of atom types the
-//! table's cross section is shared between. `nmix` is not cosmetic: ACER
-//! divides the cross sections by it, so it goes with the bound nuclides it
-//! was chosen for.
+//! meaning every isotope of it the library's neutron sublibrary has), and
+//! ACER's `nmix`, the number of atom types the table's cross section is shared
+//! between. `nmix` is not cosmetic: ACER divides the cross sections by it, so
+//! it goes with the bound nuclides it was chosen for.
 //!
 //! The principal atom's neutron evaluation is the isotope whose mass is the
 //! law's A0 when one is (a table per isotope), and otherwise the most abundant
@@ -39,8 +38,6 @@ pub struct Binding {
     /// The nuclides the table applies to; an element symbol is every isotope
     /// of it the library has.
     pub bound: &'static [&'static str],
-    /// The table name ACER records (six characters at most).
-    pub ace: &'static str,
     /// ACER's number of atom types in a mixed moderator.
     pub nmix: u32,
 }
@@ -134,7 +131,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Al27",
         principal: "Al27",
         bound: &["Al27"],
-        ace: "al27",
         nmix: 1,
     },
     Binding {
@@ -142,7 +138,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Fe56",
         principal: "Fe56",
         bound: &["Fe56"],
-        ace: "fe56",
         nmix: 1,
     },
     Binding {
@@ -150,7 +145,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Li_in_7LiD",
         principal: "Li7",
         bound: &["Li7"],
-        ace: "lilid",
         nmix: 1,
     },
     Binding {
@@ -158,7 +152,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Li_in_7LiH",
         principal: "Li7",
         bound: &["Li7"],
-        ace: "lilih",
         nmix: 1,
     },
     Binding {
@@ -166,7 +159,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Al_in_Al2O3",
         principal: "Al27",
         bound: &["Al27"],
-        ace: "asap00",
         nmix: 1,
     },
     Binding {
@@ -174,7 +166,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Be",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "be",
         nmix: 1,
     },
     Binding {
@@ -182,7 +173,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Be_distinct",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "besd",
         nmix: 1,
     },
     Binding {
@@ -190,7 +180,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Be_in_Be2C",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "bebe2c",
         nmix: 1,
     },
     Binding {
@@ -198,7 +187,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Be_in_BeF2",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "bebef2",
         nmix: 1,
     },
     Binding {
@@ -206,7 +194,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Be_in_BeO",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "bebeo",
         nmix: 1,
     },
     Binding {
@@ -214,7 +201,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Be_in_FLiBe",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "beflib",
         nmix: 1,
     },
     Binding {
@@ -222,7 +208,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Ca_in_CaH2",
         principal: "Ca40",
         bound: &["Ca40", "Ca42", "Ca43", "Ca44", "Ca46", "Ca48"],
-        ace: "cacah2",
         nmix: 1,
     },
     Binding {
@@ -230,7 +215,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_Be2C",
         principal: "C12",
         bound: &["C"],
-        ace: "cbe2c",
         nmix: 1,
     },
     Binding {
@@ -238,7 +222,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_C5O2H8",
         principal: "C12",
         bound: &["C"],
-        ace: "clucit",
         nmix: 1,
     },
     Binding {
@@ -246,7 +229,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_C8H8",
         principal: "C12",
         bound: &["C"],
-        ace: "cc8h8",
         nmix: 1,
     },
     Binding {
@@ -254,7 +236,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_CF2",
         principal: "C12",
         bound: &["C"],
-        ace: "ccf2",
         nmix: 1,
     },
     Binding {
@@ -262,7 +243,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_SiC",
         principal: "C12",
         bound: &["C"],
-        ace: "csic",
         nmix: 1,
     },
     Binding {
@@ -270,7 +250,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_UC",
         principal: "C12",
         bound: &["C"],
-        ace: "cinuc",
         nmix: 1,
     },
     Binding {
@@ -278,7 +257,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_UC_100p",
         principal: "C12",
         bound: &["C"],
-        ace: "cuc100",
         nmix: 1,
     },
     Binding {
@@ -286,7 +264,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_UC_10p",
         principal: "C12",
         bound: &["C"],
-        ace: "cuc10",
         nmix: 1,
     },
     Binding {
@@ -294,7 +271,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_UC_5p",
         principal: "C12",
         bound: &["C"],
-        ace: "cuc5",
         nmix: 1,
     },
     Binding {
@@ -302,7 +278,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_UC_HALEU",
         principal: "C12",
         bound: &["C"],
-        ace: "cuchal",
         nmix: 1,
     },
     Binding {
@@ -310,7 +285,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_UC_HEU",
         principal: "C12",
         bound: &["C"],
-        ace: "cucheu",
         nmix: 1,
     },
     Binding {
@@ -318,7 +292,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C_in_ZrC",
         principal: "C12",
         bound: &["C"],
-        ace: "czrc",
         nmix: 1,
     },
     Binding {
@@ -326,7 +299,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_D_in_7LiD",
         principal: "H2",
         bound: &["H2"],
-        ace: "dlid",
         nmix: 1,
     },
     Binding {
@@ -334,7 +306,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_D_in_D2O",
         principal: "H2",
         bound: &["H2"],
-        ace: "dd2o",
         nmix: 1,
     },
     Binding {
@@ -342,7 +313,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_F_in_Be2",
         principal: "F19",
         bound: &["F19"],
-        ace: "fbef2",
         nmix: 1,
     },
     Binding {
@@ -350,7 +320,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_F_in_CF2",
         principal: "F19",
         bound: &["F19"],
-        ace: "fcf2",
         nmix: 1,
     },
     Binding {
@@ -358,7 +327,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_F_in_FLiBe",
         principal: "F19",
         bound: &["F19"],
-        ace: "fflibe",
         nmix: 1,
     },
     Binding {
@@ -366,7 +334,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_F_in_HF",
         principal: "F19",
         bound: &["F19"],
-        ace: "f_hf",
         nmix: 1,
     },
     Binding {
@@ -374,7 +341,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_F_in_MgF2",
         principal: "F19",
         bound: &["F19"],
-        ace: "fmgf2",
         nmix: 1,
     },
     Binding {
@@ -382,7 +348,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H1_in_CaH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "h1cah2",
         nmix: 1,
     },
     Binding {
@@ -390,7 +355,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H2_in_CaH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "h2cah2",
         nmix: 1,
     },
     Binding {
@@ -398,7 +362,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_7LiH",
         principal: "H1",
         bound: &["H1"],
-        ace: "hlih",
         nmix: 1,
     },
     Binding {
@@ -406,7 +369,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_C5O2H8",
         principal: "H1",
         bound: &["H1"],
-        ace: "lucite",
         nmix: 1,
     },
     Binding {
@@ -414,7 +376,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_C8H8",
         principal: "H1",
         bound: &["H1"],
-        ace: "hc8h8",
         nmix: 1,
     },
     Binding {
@@ -422,7 +383,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_CH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hch2",
         nmix: 1,
     },
     Binding {
@@ -430,7 +390,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_H2O",
         principal: "H1",
         bound: &["H1"],
-        ace: "hh2o",
         nmix: 1,
     },
     Binding {
@@ -438,7 +397,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_HF",
         principal: "H1",
         bound: &["H1"],
-        ace: "hhf",
         nmix: 1,
     },
     Binding {
@@ -446,7 +404,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_H2O_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hice",
         nmix: 1,
     },
     Binding {
@@ -454,7 +411,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_ParaffinicOil",
         principal: "H1",
         bound: &["H1"],
-        ace: "hparaf",
         nmix: 1,
     },
     Binding {
@@ -462,7 +418,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_UH3",
         principal: "H1",
         bound: &["H1"],
-        ace: "huh3",
         nmix: 1,
     },
     Binding {
@@ -470,7 +425,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_YH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hyh2",
         nmix: 1,
     },
     Binding {
@@ -478,7 +432,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_ZrH",
         principal: "H1",
         bound: &["H1"],
-        ace: "hzrh",
         nmix: 1,
     },
     Binding {
@@ -486,7 +439,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_ZrH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hzrh2",
         nmix: 1,
     },
     Binding {
@@ -494,7 +446,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_ZrHx",
         principal: "H1",
         bound: &["H1"],
-        ace: "hzrhx",
         nmix: 1,
     },
     Binding {
@@ -502,7 +453,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Li_in_FLiBe",
         principal: "Li7",
         bound: &["Li6", "Li7"],
-        ace: "liflib",
         nmix: 1,
     },
     Binding {
@@ -510,7 +460,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Mg_in_MgF2",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgmgf2",
         nmix: 1,
     },
     Binding {
@@ -518,7 +467,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Mg_in_MgO",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgmgo",
         nmix: 1,
     },
     Binding {
@@ -526,7 +474,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_N_in_UN",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "n-un",
         nmix: 1,
     },
     Binding {
@@ -534,7 +481,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_N_in_UN_100p",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "nun100",
         nmix: 1,
     },
     Binding {
@@ -542,7 +488,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_N_in_UN_10p",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "nun10",
         nmix: 1,
     },
     Binding {
@@ -550,7 +495,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_N_in_UN_5p",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "nun5",
         nmix: 1,
     },
     Binding {
@@ -558,7 +502,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_N_in_UN_HALEU",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "nunhal",
         nmix: 1,
     },
     Binding {
@@ -566,7 +509,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_N_in_UN_HEU",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "nunheu",
         nmix: 1,
     },
     Binding {
@@ -574,7 +516,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_Al2O3",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "osap00",
         nmix: 1,
     },
     Binding {
@@ -582,7 +523,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_BeO",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "obeo",
         nmix: 1,
     },
     Binding {
@@ -590,7 +530,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_C5O2H8",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "olucit",
         nmix: 1,
     },
     Binding {
@@ -598,7 +537,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_D2O",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "od2o",
         nmix: 1,
     },
     Binding {
@@ -606,7 +544,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_H2O_solid",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "oice",
         nmix: 1,
     },
     Binding {
@@ -614,7 +551,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_MgO",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "omgo",
         nmix: 1,
     },
     Binding {
@@ -622,7 +558,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_PuO2",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "opuo2",
         nmix: 1,
     },
     Binding {
@@ -630,7 +565,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_SiO2_alpha",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "osio2a",
         nmix: 1,
     },
     Binding {
@@ -638,7 +572,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_UO2",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ouo2",
         nmix: 1,
     },
     Binding {
@@ -646,7 +579,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_UO2_100p",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ouo200",
         nmix: 1,
     },
     Binding {
@@ -654,7 +586,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_UO2_10p",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ouo210",
         nmix: 1,
     },
     Binding {
@@ -662,7 +593,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_UO2_5p",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ouo25",
         nmix: 1,
     },
     Binding {
@@ -670,7 +600,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_UO2_HALEU",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ouo2hl",
         nmix: 1,
     },
     Binding {
@@ -678,7 +607,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_O_in_UO2_HEU",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ouo2he",
         nmix: 1,
     },
     Binding {
@@ -686,7 +614,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Pu_in_PuO2",
         principal: "Pu239",
         bound: &["Pu239", "Pu240", "Pu241", "Pu242", "Pu243"],
-        ace: "puo2",
         nmix: 1,
     },
     Binding {
@@ -694,7 +621,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_SiO2_beta",
         principal: "Si28",
         bound: &["O16", "O17", "O18", "Si28", "Si29", "Si30"],
-        ace: "sio2-b",
         nmix: 3,
     },
     Binding {
@@ -702,7 +628,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Si_in_SiC",
         principal: "Si28",
         bound: &["Si28", "Si29", "Si30"],
-        ace: "sisic",
         nmix: 1,
     },
     Binding {
@@ -710,7 +635,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Si_in_SiO2_alpha",
         principal: "Si28",
         bound: &["Si28", "Si29", "Si30"],
-        ace: "si_o2a",
         nmix: 1,
     },
     Binding {
@@ -718,7 +642,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_metal",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "umetal",
         nmix: 1,
     },
     Binding {
@@ -726,7 +649,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_metal_100p",
         principal: "U235",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "u-100p",
         nmix: 1,
     },
     Binding {
@@ -734,7 +656,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_metal_10p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "u-10p",
         nmix: 1,
     },
     Binding {
@@ -742,7 +663,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_metal_5p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "u-5p",
         nmix: 1,
     },
     Binding {
@@ -750,7 +670,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_metal_HALEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uhaleu",
         nmix: 1,
     },
     Binding {
@@ -758,7 +677,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_metal_HEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "u-heu",
         nmix: 1,
     },
     Binding {
@@ -766,7 +684,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UC",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uc-nat",
         nmix: 1,
     },
     Binding {
@@ -774,7 +691,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UC_100p",
         principal: "U235",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uc-100",
         nmix: 1,
     },
     Binding {
@@ -782,7 +698,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UC_10p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uc-10",
         nmix: 1,
     },
     Binding {
@@ -790,7 +705,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UC_5p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uc-5",
         nmix: 1,
     },
     Binding {
@@ -798,7 +712,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UC_HALEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uc-hal",
         nmix: 1,
     },
     Binding {
@@ -806,7 +719,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UC_HEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uc-heu",
         nmix: 1,
     },
     Binding {
@@ -814,7 +726,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UN",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "u-un",
         nmix: 1,
     },
     Binding {
@@ -822,7 +733,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UN_100p",
         principal: "U235",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "un-100",
         nmix: 1,
     },
     Binding {
@@ -830,7 +740,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UN_10p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "un-10",
         nmix: 1,
     },
     Binding {
@@ -838,7 +747,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UN_5p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "un-5",
         nmix: 1,
     },
     Binding {
@@ -846,7 +754,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UN_HALEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "un-hal",
         nmix: 1,
     },
     Binding {
@@ -854,7 +761,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UN_HEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "un-heu",
         nmix: 1,
     },
     Binding {
@@ -862,7 +768,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UO2",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uuo2",
         nmix: 1,
     },
     Binding {
@@ -870,7 +775,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UO2_100p",
         principal: "U235",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uuo2",
         nmix: 1,
     },
     Binding {
@@ -878,7 +782,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UO2_10p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uuo2",
         nmix: 1,
     },
     Binding {
@@ -886,7 +789,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UO2_5p",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uuo2",
         nmix: 1,
     },
     Binding {
@@ -894,7 +796,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UO2_HALEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uo2hal",
         nmix: 1,
     },
     Binding {
@@ -902,7 +803,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_U_in_UO2_HEU",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uo2heu",
         nmix: 1,
     },
     Binding {
@@ -910,7 +810,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Y_in_YH2",
         principal: "Y89",
         bound: &["Y89"],
-        ace: "yyh2",
         nmix: 1,
     },
     Binding {
@@ -918,7 +817,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Zr_in_ZrC",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrc",
         nmix: 1,
     },
     Binding {
@@ -926,7 +824,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Zr_in_ZrH",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrh",
         nmix: 1,
     },
     Binding {
@@ -934,7 +831,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Zr_in_ZrH2",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrh2",
         nmix: 1,
     },
     Binding {
@@ -942,7 +838,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Zr_in_ZrHx",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrhx",
         nmix: 1,
     },
     Binding {
@@ -950,7 +845,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_C6H6",
         principal: "H1",
         bound: &["H1", "C"],
-        ace: "benz",
         nmix: 2,
     },
     Binding {
@@ -958,7 +852,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Graphite",
         principal: "C12",
         bound: &["C"],
-        ace: "graph",
         nmix: 1,
     },
     Binding {
@@ -966,7 +859,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Graphite_distinct",
         principal: "C12",
         bound: &["C"],
-        ace: "grphsd",
         nmix: 1,
     },
     Binding {
@@ -974,7 +866,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_CH4_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "lch4",
         nmix: 1,
     },
     Binding {
@@ -982,7 +873,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_ortho_D",
         principal: "H2",
         bound: &["H2"],
-        ace: "orthod",
         nmix: 1,
     },
     Binding {
@@ -990,7 +880,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_ortho_H",
         principal: "H1",
         bound: &["H1"],
-        ace: "orthoh",
         nmix: 1,
     },
     Binding {
@@ -998,7 +887,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_para_D",
         principal: "H2",
         bound: &["H2"],
-        ace: "parad",
         nmix: 1,
     },
     Binding {
@@ -1006,7 +894,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_para_H",
         principal: "H1",
         bound: &["H1"],
-        ace: "parah",
         nmix: 1,
     },
     Binding {
@@ -1014,7 +901,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Graphite_10p",
         principal: "C12",
         bound: &["C"],
-        ace: "grph10",
         nmix: 1,
     },
     Binding {
@@ -1022,7 +908,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Graphite_20p",
         principal: "C12",
         bound: &["C"],
-        ace: "grph20",
         nmix: 1,
     },
     Binding {
@@ -1030,7 +915,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_Graphite_30p",
         principal: "C12",
         bound: &["C"],
-        ace: "grph30",
         nmix: 1,
     },
     Binding {
@@ -1038,7 +922,6 @@ pub static ENDF_B8_1: &[Binding] = &[
         name: "c_H_in_CH4_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "sch4",
         nmix: 1,
     },
 ];
@@ -1051,7 +934,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Li_in_7LiD",
         principal: "Li7",
         bound: &["Li7"],
-        ace: "lilid",
         nmix: 1,
     },
     Binding {
@@ -1059,7 +941,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ag",
         principal: "Ag108",
         bound: &["Ag107", "Ag109"],
-        ace: "ag",
         nmix: 1,
     },
     Binding {
@@ -1067,7 +948,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Al27",
         principal: "Al27",
         bound: &["Al27"],
-        ace: "al27",
         nmix: 1,
     },
     Binding {
@@ -1075,7 +955,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Al_in_Al2O3",
         principal: "Al27",
         bound: &["Al27"],
-        ace: "asap00",
         nmix: 1,
     },
     Binding {
@@ -1083,7 +962,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Al_in_Y3Al5O12",
         principal: "Al27",
         bound: &["Al27"],
-        ace: "alyag",
         nmix: 1,
     },
     Binding {
@@ -1091,7 +969,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Au",
         principal: "Au197",
         bound: &["Au197"],
-        ace: "au",
         nmix: 1,
     },
     Binding {
@@ -1099,7 +976,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Be",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "be",
         nmix: 1,
     },
     Binding {
@@ -1107,7 +983,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Be_in_Be2C",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "bebe2c",
         nmix: 1,
     },
     Binding {
@@ -1115,7 +990,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Be_in_BeF2",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "bebef2",
         nmix: 1,
     },
     Binding {
@@ -1123,7 +997,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Be_in_BeO",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "bebeo",
         nmix: 1,
     },
     Binding {
@@ -1131,7 +1004,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Be_in_FLiBe",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "beflib",
         nmix: 1,
     },
     Binding {
@@ -1139,7 +1011,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Bi",
         principal: "Bi209",
         bound: &["Bi209"],
-        ace: "bi",
         nmix: 1,
     },
     Binding {
@@ -1147,7 +1018,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Bi_in_Ge3Bi4O12",
         principal: "Bi209",
         bound: &["Bi209"],
-        ace: "bigbo",
         nmix: 1,
     },
     Binding {
@@ -1155,7 +1025,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_Be2C",
         principal: "C12",
         bound: &["C"],
-        ace: "cbe2c",
         nmix: 1,
     },
     Binding {
@@ -1163,7 +1032,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_C5O2H8",
         principal: "C12",
         bound: &["C"],
-        ace: "clucit",
         nmix: 1,
     },
     Binding {
@@ -1171,7 +1039,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_C8H8",
         principal: "C12",
         bound: &["C"],
-        ace: "cc8h8",
         nmix: 1,
     },
     Binding {
@@ -1179,7 +1046,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_CF2",
         principal: "C12",
         bound: &["C"],
-        ace: "ccf2",
         nmix: 1,
     },
     Binding {
@@ -1187,7 +1053,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_CH2",
         principal: "C12",
         bound: &["C"],
-        ace: "cch2",
         nmix: 1,
     },
     Binding {
@@ -1195,7 +1060,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_Diamond",
         principal: "C12",
         bound: &["C"],
-        ace: "cdiam",
         nmix: 1,
     },
     Binding {
@@ -1203,7 +1067,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Graphite",
         principal: "C12",
         bound: &["C"],
-        ace: "graph",
         nmix: 1,
     },
     Binding {
@@ -1211,7 +1074,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_UC",
         principal: "C12",
         bound: &["C"],
-        ace: "cinuc",
         nmix: 1,
     },
     Binding {
@@ -1219,7 +1081,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C_in_ZrC",
         principal: "C12",
         bound: &["C"],
-        ace: "czrc",
         nmix: 1,
     },
     Binding {
@@ -1227,7 +1088,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ca",
         principal: "Ca40",
         bound: &["Ca40", "Ca42", "Ca43", "Ca44", "Ca46", "Ca48"],
-        ace: "ca",
         nmix: 1,
     },
     Binding {
@@ -1235,7 +1095,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ca_in_CaH2",
         principal: "Ca40",
         bound: &["Ca40", "Ca42", "Ca43", "Ca44", "Ca46", "Ca48"],
-        ace: "cacah2",
         nmix: 1,
     },
     Binding {
@@ -1243,7 +1102,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ca_in_CaO2H2",
         principal: "Ca40",
         bound: &["Ca40", "Ca42", "Ca43", "Ca44", "Ca46", "Ca48"],
-        ace: "cacaoh",
         nmix: 1,
     },
     Binding {
@@ -1251,7 +1109,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Cr",
         principal: "Cr52",
         bound: &["Cr50", "Cr52", "Cr53", "Cr54"],
-        ace: "cr",
         nmix: 1,
     },
     Binding {
@@ -1259,7 +1116,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Cu",
         principal: "Cu63",
         bound: &["Cu63", "Cu65"],
-        ace: "cu",
         nmix: 1,
     },
     Binding {
@@ -1267,7 +1123,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_D_in_7LiD",
         principal: "H2",
         bound: &["H2"],
-        ace: "dlid",
         nmix: 1,
     },
     Binding {
@@ -1275,7 +1130,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_D_in_D2O",
         principal: "H2",
         bound: &["H2"],
-        ace: "dd2o",
         nmix: 1,
     },
     Binding {
@@ -1283,7 +1137,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_D_in_MgD2",
         principal: "H2",
         bound: &["H2"],
-        ace: "dmgd2",
         nmix: 1,
     },
     Binding {
@@ -1291,7 +1144,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_ortho_D",
         principal: "H2",
         bound: &["H2"],
-        ace: "orthod",
         nmix: 1,
     },
     Binding {
@@ -1299,7 +1151,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_para_D",
         principal: "H2",
         bound: &["H2"],
-        ace: "parad",
         nmix: 1,
     },
     Binding {
@@ -1307,7 +1158,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_F_in_Be2",
         principal: "F19",
         bound: &["F19"],
-        ace: "fbef2",
         nmix: 1,
     },
     Binding {
@@ -1315,7 +1165,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_F_in_CF2",
         principal: "F19",
         bound: &["F19"],
-        ace: "fcf2",
         nmix: 1,
     },
     Binding {
@@ -1323,7 +1172,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_F_in_FLiBe",
         principal: "F19",
         bound: &["F19"],
-        ace: "fflibe",
         nmix: 1,
     },
     Binding {
@@ -1331,7 +1179,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_F_in_LiF",
         principal: "F19",
         bound: &["F19"],
-        ace: "flif",
         nmix: 1,
     },
     Binding {
@@ -1339,7 +1186,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_F_in_MgF2",
         principal: "F19",
         bound: &["F19"],
-        ace: "fmgf2",
         nmix: 1,
     },
     Binding {
@@ -1347,7 +1193,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Fe_in_Fe_alpha",
         principal: "Fe56",
         bound: &["Fe54", "Fe56", "Fe57", "Fe58"],
-        ace: "fealph",
         nmix: 1,
     },
     Binding {
@@ -1355,7 +1200,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Fe_in_Fe_gamma",
         principal: "Fe56",
         bound: &["Fe54", "Fe56", "Fe57", "Fe58"],
-        ace: "fegamm",
         nmix: 1,
     },
     Binding {
@@ -1363,7 +1207,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ga_in_GaN",
         principal: "Ga69",
         bound: &["Ga69", "Ga71"],
-        ace: "gagan",
         nmix: 1,
     },
     Binding {
@@ -1371,7 +1214,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ga_in_GaSe",
         principal: "Ga69",
         bound: &["Ga69", "Ga71"],
-        ace: "gagase",
         nmix: 1,
     },
     Binding {
@@ -1379,7 +1221,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ge",
         principal: "Ge74",
         bound: &["Ge70", "Ge72", "Ge73", "Ge74", "Ge76"],
-        ace: "ge",
         nmix: 1,
     },
     Binding {
@@ -1387,7 +1228,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ge_in_Ge3Bi4O12",
         principal: "Ge74",
         bound: &["Ge70", "Ge72", "Ge73", "Ge74", "Ge76"],
-        ace: "gegbo",
         nmix: 1,
     },
     Binding {
@@ -1395,7 +1235,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ge_in_GeTe",
         principal: "Ge74",
         bound: &["Ge70", "Ge72", "Ge73", "Ge74", "Ge76"],
-        ace: "gegete",
         nmix: 1,
     },
     Binding {
@@ -1403,7 +1242,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_C6H6",
         principal: "H1",
         bound: &["H1", "C"],
-        ace: "benz",
         nmix: 2,
     },
     Binding {
@@ -1411,7 +1249,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_C5O2H8",
         principal: "H1",
         bound: &["H1"],
-        ace: "lucite",
         nmix: 1,
     },
     Binding {
@@ -1419,7 +1256,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_C8H8",
         principal: "H1",
         bound: &["H1"],
-        ace: "hc8h8",
         nmix: 1,
     },
     Binding {
@@ -1427,7 +1263,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_CH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hch2",
         nmix: 1,
     },
     Binding {
@@ -1435,7 +1270,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_CH4_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "lch4",
         nmix: 1,
     },
     Binding {
@@ -1443,7 +1277,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_CH4_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "sch4",
         nmix: 1,
     },
     Binding {
@@ -1451,7 +1284,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_CaH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hcah2",
         nmix: 1,
     },
     Binding {
@@ -1459,7 +1291,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_CaO2H2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hcaoh",
         nmix: 1,
     },
     Binding {
@@ -1467,7 +1298,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_H2O",
         principal: "H1",
         bound: &["H1"],
-        ace: "hh2o",
         nmix: 1,
     },
     Binding {
@@ -1475,7 +1305,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_HF",
         principal: "H1",
         bound: &["H1"],
-        ace: "hhf",
         nmix: 1,
     },
     Binding {
@@ -1483,7 +1312,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_H2O_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hice",
         nmix: 1,
     },
     Binding {
@@ -1491,7 +1319,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_KOH",
         principal: "H1",
         bound: &["H1"],
-        ace: "hkoh",
         nmix: 1,
     },
     Binding {
@@ -1499,7 +1326,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_LiH",
         principal: "H1",
         bound: &["H1"],
-        ace: "hlih2",
         nmix: 1,
     },
     Binding {
@@ -1507,7 +1333,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_Mesitylene",
         principal: "H1",
         bound: &["H1"],
-        ace: "mesi00",
         nmix: 1,
     },
     Binding {
@@ -1515,7 +1340,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_MgH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hmgh2",
         nmix: 1,
     },
     Binding {
@@ -1523,7 +1347,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_MgOH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hmgoh",
         nmix: 1,
     },
     Binding {
@@ -1531,7 +1354,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_NaMgH3",
         principal: "H1",
         bound: &["H1"],
-        ace: "hnamg",
         nmix: 1,
     },
     Binding {
@@ -1539,7 +1361,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_NaOH",
         principal: "H1",
         bound: &["H1"],
-        ace: "hnaoh",
         nmix: 1,
     },
     Binding {
@@ -1547,7 +1368,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_ParaffinicOil",
         principal: "H1",
         bound: &["H1"],
-        ace: "hparaf",
         nmix: 1,
     },
     Binding {
@@ -1555,7 +1375,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_SrH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hsrh2",
         nmix: 1,
     },
     Binding {
@@ -1563,7 +1382,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_Toluene",
         principal: "H1",
         bound: &["H1"],
-        ace: "tol00",
         nmix: 1,
     },
     Binding {
@@ -1571,7 +1389,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_UH3",
         principal: "H1",
         bound: &["H1"],
-        ace: "huh3",
         nmix: 1,
     },
     Binding {
@@ -1579,7 +1396,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_YH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hyh2",
         nmix: 1,
     },
     Binding {
@@ -1587,7 +1403,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_ZrH",
         principal: "H1",
         bound: &["H1"],
-        ace: "hzrh",
         nmix: 1,
     },
     Binding {
@@ -1595,7 +1410,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_ZrHx",
         principal: "H1",
         bound: &["H1"],
-        ace: "hzrhx",
         nmix: 1,
     },
     Binding {
@@ -1603,7 +1417,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_H_in_ZrH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hzrh2",
         nmix: 1,
     },
     Binding {
@@ -1611,7 +1424,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_ortho_H",
         principal: "H1",
         bound: &["H1"],
-        ace: "orthoh",
         nmix: 1,
     },
     Binding {
@@ -1619,7 +1431,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_para_H",
         principal: "H1",
         bound: &["H1"],
-        ace: "parah",
         nmix: 1,
     },
     Binding {
@@ -1627,7 +1438,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_I_in_NaI",
         principal: "I127",
         bound: &["I127"],
-        ace: "inai",
         nmix: 1,
     },
     Binding {
@@ -1635,7 +1445,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_K",
         principal: "K39",
         bound: &["K39", "K40", "K41"],
-        ace: "k",
         nmix: 1,
     },
     Binding {
@@ -1643,7 +1452,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_K_in_KOH",
         principal: "K39",
         bound: &["K39", "K40", "K41"],
-        ace: "kkoh",
         nmix: 1,
     },
     Binding {
@@ -1651,7 +1459,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Li_in_FLiBe",
         principal: "Li7",
         bound: &["Li6", "Li7"],
-        ace: "liflib",
         nmix: 1,
     },
     Binding {
@@ -1659,7 +1466,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Li_in_LiF",
         principal: "Li7",
         bound: &["Li6", "Li7"],
-        ace: "lilif",
         nmix: 1,
     },
     Binding {
@@ -1667,7 +1473,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Li_in_LiH",
         principal: "Li7",
         bound: &["Li6", "Li7"],
-        ace: "lilih2",
         nmix: 1,
     },
     Binding {
@@ -1675,7 +1480,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mg24",
         principal: "Mg24",
         bound: &["Mg24"],
-        ace: "mg24",
         nmix: 1,
     },
     Binding {
@@ -1683,7 +1487,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mg_in_MgD2",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgmgd2",
         nmix: 1,
     },
     Binding {
@@ -1691,7 +1494,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mg_in_MgF2",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgmgf2",
         nmix: 1,
     },
     Binding {
@@ -1699,7 +1501,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mg_in_MgH2",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgmgh2",
         nmix: 1,
     },
     Binding {
@@ -1707,7 +1508,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mg_in_MgO",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgmgo",
         nmix: 1,
     },
     Binding {
@@ -1715,7 +1515,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mg_in_MgOH2",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgoh2",
         nmix: 1,
     },
     Binding {
@@ -1723,7 +1522,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mg_in_NaMgH3",
         principal: "Mg24",
         bound: &["Mg24", "Mg25", "Mg26"],
-        ace: "mgnamg",
         nmix: 1,
     },
     Binding {
@@ -1731,7 +1529,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Mo",
         principal: "Mo96",
         bound: &["Mo92", "Mo94", "Mo95", "Mo96", "Mo97", "Mo98", "Mo100"],
-        ace: "mo",
         nmix: 1,
     },
     Binding {
@@ -1739,7 +1536,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_N_in_GaN",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "ngan",
         nmix: 1,
     },
     Binding {
@@ -1747,7 +1543,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_N_in_UN",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "n-un",
         nmix: 1,
     },
     Binding {
@@ -1755,7 +1550,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Na",
         principal: "Na23",
         bound: &["Na23"],
-        ace: "na",
         nmix: 1,
     },
     Binding {
@@ -1763,7 +1557,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Na_in_NaI",
         principal: "Na23",
         bound: &["Na23"],
-        ace: "nanai",
         nmix: 1,
     },
     Binding {
@@ -1771,7 +1564,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Na_in_NaMgH3",
         principal: "Na23",
         bound: &["Na23"],
-        ace: "nanamg",
         nmix: 1,
     },
     Binding {
@@ -1779,7 +1571,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Na_in_NaOH",
         principal: "Na23",
         bound: &["Na23"],
-        ace: "nanaoh",
         nmix: 1,
     },
     Binding {
@@ -1787,7 +1578,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Nb",
         principal: "Nb93",
         bound: &["Nb93"],
-        ace: "nb",
         nmix: 1,
     },
     Binding {
@@ -1795,7 +1585,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ni",
         principal: "Ni58",
         bound: &["Ni58", "Ni60", "Ni61", "Ni62", "Ni64"],
-        ace: "ni",
         nmix: 1,
     },
     Binding {
@@ -1803,7 +1592,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O16_in_PuO2",
         principal: "O16",
         bound: &["O16"],
-        ace: "o16puo",
         nmix: 1,
     },
     Binding {
@@ -1811,7 +1599,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O16_in_ThO2",
         principal: "O16",
         bound: &["O16"],
-        ace: "o16tho",
         nmix: 1,
     },
     Binding {
@@ -1819,7 +1606,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O16_in_UO2",
         principal: "O16",
         bound: &["O16"],
-        ace: "o16uo2",
         nmix: 1,
     },
     Binding {
@@ -1827,7 +1613,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_Al2O3",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "osap00",
         nmix: 1,
     },
     Binding {
@@ -1835,7 +1620,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_BeO",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "obeo",
         nmix: 1,
     },
     Binding {
@@ -1843,7 +1627,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_C5O2H8",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "olucit",
         nmix: 1,
     },
     Binding {
@@ -1851,7 +1634,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_CaO2H2",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ocaoh",
         nmix: 1,
     },
     Binding {
@@ -1859,7 +1641,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_D2O",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "od2o",
         nmix: 1,
     },
     Binding {
@@ -1867,7 +1648,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_Ge3Bi4O12",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ogbo",
         nmix: 1,
     },
     Binding {
@@ -1875,7 +1655,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_KOH",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "okoh",
         nmix: 1,
     },
     Binding {
@@ -1883,7 +1662,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_MgO",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "omgo",
         nmix: 1,
     },
     Binding {
@@ -1891,7 +1669,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_MgOH2",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "omgoh",
         nmix: 1,
     },
     Binding {
@@ -1899,7 +1676,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_NaOH",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "onaoh",
         nmix: 1,
     },
     Binding {
@@ -1907,7 +1683,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_O_in_Y3Al5O12",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "oyag",
         nmix: 1,
     },
     Binding {
@@ -1915,7 +1690,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pb",
         principal: "Pb208",
         bound: &["Pb204", "Pb206", "Pb207", "Pb208"],
-        ace: "pb",
         nmix: 1,
     },
     Binding {
@@ -1923,7 +1697,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pd",
         principal: "Pd106",
         bound: &["Pd102", "Pd104", "Pd105", "Pd106", "Pd108", "Pd110"],
-        ace: "pd",
         nmix: 1,
     },
     Binding {
@@ -1931,7 +1704,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pt",
         principal: "Pt195",
         bound: &["Pt190", "Pt192", "Pt194", "Pt195", "Pt196", "Pt198"],
-        ace: "pt",
         nmix: 1,
     },
     Binding {
@@ -1939,7 +1711,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pu238_in_PuO2",
         principal: "Pu238",
         bound: &["Pu238"],
-        ace: "pu238p",
         nmix: 1,
     },
     Binding {
@@ -1947,7 +1718,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pu239_in_PuO2",
         principal: "Pu239",
         bound: &["Pu239"],
-        ace: "pu239p",
         nmix: 1,
     },
     Binding {
@@ -1955,7 +1725,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pu240_in_PuO2",
         principal: "Pu240",
         bound: &["Pu240"],
-        ace: "pu240p",
         nmix: 1,
     },
     Binding {
@@ -1963,7 +1732,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pu241_in_PuO2",
         principal: "Pu241",
         bound: &["Pu241"],
-        ace: "pu241p",
         nmix: 1,
     },
     Binding {
@@ -1971,7 +1739,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Pu242_in_PuO2",
         principal: "Pu242",
         bound: &["Pu242"],
-        ace: "pu242p",
         nmix: 1,
     },
     Binding {
@@ -1979,7 +1746,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_S_in_ZnS",
         principal: "S32",
         bound: &["S32", "S33", "S34", "S36"],
-        ace: "szns",
         nmix: 1,
     },
     Binding {
@@ -1987,7 +1753,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Se_in_GaSe",
         principal: "Se80",
         bound: &["Se74", "Se76", "Se77", "Se78", "Se80", "Se82"],
-        ace: "segase",
         nmix: 1,
     },
     Binding {
@@ -1995,7 +1760,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Si28",
         principal: "Si28",
         bound: &["Si28"],
-        ace: "si00",
         nmix: 1,
     },
     Binding {
@@ -2003,7 +1767,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "sn112z",
         nmix: 1,
     },
     Binding {
@@ -2011,7 +1774,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "sn114z",
         nmix: 1,
     },
     Binding {
@@ -2019,7 +1781,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "sn115z",
         nmix: 1,
     },
     Binding {
@@ -2027,7 +1788,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "sn116z",
         nmix: 1,
     },
     Binding {
@@ -2035,7 +1795,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "sn117z",
         nmix: 1,
     },
     Binding {
@@ -2043,7 +1802,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "sn118z",
         nmix: 1,
     },
     Binding {
@@ -2051,7 +1809,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "sn119z",
         nmix: 1,
     },
     Binding {
@@ -2059,7 +1816,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "sn120z",
         nmix: 1,
     },
     Binding {
@@ -2067,7 +1823,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "sn122z",
         nmix: 1,
     },
     Binding {
@@ -2075,7 +1830,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "sn124z",
         nmix: 1,
     },
     Binding {
@@ -2086,7 +1840,6 @@ pub static JEFF_4_0: &[Binding] = &[
             "Sn112", "Sn114", "Sn115", "Sn116", "Sn117", "Sn118", "Sn119", "Sn120", "Sn122",
             "Sn124",
         ],
-        ace: "sn",
         nmix: 1,
     },
     Binding {
@@ -2094,7 +1847,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sr_in_SrH2",
         principal: "Sr88",
         bound: &["Sr84", "Sr86", "Sr87", "Sr88"],
-        ace: "srsrh2",
         nmix: 1,
     },
     Binding {
@@ -2104,7 +1856,6 @@ pub static JEFF_4_0: &[Binding] = &[
         bound: &[
             "Te120", "Te122", "Te123", "Te124", "Te125", "Te126", "Te128", "Te130",
         ],
-        ace: "tegete",
         nmix: 1,
     },
     Binding {
@@ -2112,7 +1863,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Th232_in_ThO2",
         principal: "Th232",
         bound: &["Th232"],
-        ace: "th232t",
         nmix: 1,
     },
     Binding {
@@ -2120,7 +1870,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Ti",
         principal: "Ti48",
         bound: &["Ti46", "Ti47", "Ti48", "Ti49", "Ti50"],
-        ace: "ti",
         nmix: 1,
     },
     Binding {
@@ -2128,7 +1877,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_U238_in_UO2",
         principal: "U238",
         bound: &["U238"],
-        ace: "u238uo",
         nmix: 1,
     },
     Binding {
@@ -2136,7 +1884,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_U_metal",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "umetal",
         nmix: 1,
     },
     Binding {
@@ -2144,7 +1891,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_U_in_UC",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uc-nat",
         nmix: 1,
     },
     Binding {
@@ -2152,7 +1898,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_U_in_UN",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "u-un",
         nmix: 1,
     },
     Binding {
@@ -2160,7 +1905,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_V",
         principal: "V51",
         bound: &["V50", "V51"],
-        ace: "v",
         nmix: 1,
     },
     Binding {
@@ -2168,7 +1912,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_W",
         principal: "W184",
         bound: &["W180", "W182", "W183", "W184", "W186"],
-        ace: "w",
         nmix: 1,
     },
     Binding {
@@ -2176,7 +1919,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Y_in_Y3Al5O12",
         principal: "Y89",
         bound: &["Y89"],
-        ace: "yyag",
         nmix: 1,
     },
     Binding {
@@ -2184,7 +1926,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Y_in_YH2",
         principal: "Y89",
         bound: &["Y89"],
-        ace: "yyh2",
         nmix: 1,
     },
     Binding {
@@ -2192,7 +1933,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zn",
         principal: "Zn64",
         bound: &["Zn64", "Zn66", "Zn67", "Zn68", "Zn70"],
-        ace: "zn",
         nmix: 1,
     },
     Binding {
@@ -2200,7 +1940,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zn_in_ZnS",
         principal: "Zn64",
         bound: &["Zn64", "Zn66", "Zn67", "Zn68", "Zn70"],
-        ace: "znzns",
         nmix: 1,
     },
     Binding {
@@ -2208,7 +1947,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "zr90zy",
         nmix: 1,
     },
     Binding {
@@ -2216,7 +1954,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "zr91zy",
         nmix: 1,
     },
     Binding {
@@ -2224,7 +1961,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "zr92zy",
         nmix: 1,
     },
     Binding {
@@ -2232,7 +1968,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "zr94zy",
         nmix: 1,
     },
     Binding {
@@ -2240,7 +1975,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "zr96zy",
         nmix: 1,
     },
     // Zircaloy-4 at burnups of 10 to 80 GWd/t, one table per isotope and
@@ -2250,7 +1984,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_10GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b1",
         nmix: 1,
     },
     Binding {
@@ -2258,7 +1991,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_10GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b1",
         nmix: 1,
     },
     Binding {
@@ -2266,7 +1998,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_10GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b1",
         nmix: 1,
     },
     Binding {
@@ -2274,7 +2005,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_10GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b1",
         nmix: 1,
     },
     Binding {
@@ -2282,7 +2012,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_10GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b1",
         nmix: 1,
     },
     Binding {
@@ -2290,7 +2019,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_10GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b1",
         nmix: 1,
     },
     Binding {
@@ -2298,7 +2026,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_10GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b1",
         nmix: 1,
     },
     Binding {
@@ -2306,7 +2033,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_10GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b1",
         nmix: 1,
     },
     Binding {
@@ -2314,7 +2040,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_10GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b1",
         nmix: 1,
     },
     Binding {
@@ -2322,7 +2047,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_10GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b1",
         nmix: 1,
     },
     Binding {
@@ -2330,7 +2054,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_10GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b1",
         nmix: 1,
     },
     Binding {
@@ -2338,7 +2061,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_10GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b1",
         nmix: 1,
     },
     Binding {
@@ -2346,7 +2068,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_10GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b1",
         nmix: 1,
     },
     Binding {
@@ -2354,7 +2075,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_10GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b1",
         nmix: 1,
     },
     Binding {
@@ -2362,7 +2082,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_10GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b1",
         nmix: 1,
     },
     Binding {
@@ -2370,7 +2089,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_20GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b2",
         nmix: 1,
     },
     Binding {
@@ -2378,7 +2096,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_20GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b2",
         nmix: 1,
     },
     Binding {
@@ -2386,7 +2103,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_20GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b2",
         nmix: 1,
     },
     Binding {
@@ -2394,7 +2110,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_20GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b2",
         nmix: 1,
     },
     Binding {
@@ -2402,7 +2117,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_20GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b2",
         nmix: 1,
     },
     Binding {
@@ -2410,7 +2124,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_20GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b2",
         nmix: 1,
     },
     Binding {
@@ -2418,7 +2131,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_20GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b2",
         nmix: 1,
     },
     Binding {
@@ -2426,7 +2138,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_20GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b2",
         nmix: 1,
     },
     Binding {
@@ -2434,7 +2145,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_20GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b2",
         nmix: 1,
     },
     Binding {
@@ -2442,7 +2152,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_20GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b2",
         nmix: 1,
     },
     Binding {
@@ -2450,7 +2159,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_20GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b2",
         nmix: 1,
     },
     Binding {
@@ -2458,7 +2166,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_20GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b2",
         nmix: 1,
     },
     Binding {
@@ -2466,7 +2173,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_20GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b2",
         nmix: 1,
     },
     Binding {
@@ -2474,7 +2180,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_20GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b2",
         nmix: 1,
     },
     Binding {
@@ -2482,7 +2187,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_20GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b2",
         nmix: 1,
     },
     Binding {
@@ -2490,7 +2194,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_30GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b3",
         nmix: 1,
     },
     Binding {
@@ -2498,7 +2201,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_30GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b3",
         nmix: 1,
     },
     Binding {
@@ -2506,7 +2208,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_30GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b3",
         nmix: 1,
     },
     Binding {
@@ -2514,7 +2215,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_30GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b3",
         nmix: 1,
     },
     Binding {
@@ -2522,7 +2222,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_30GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b3",
         nmix: 1,
     },
     Binding {
@@ -2530,7 +2229,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_30GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b3",
         nmix: 1,
     },
     Binding {
@@ -2538,7 +2236,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_30GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b3",
         nmix: 1,
     },
     Binding {
@@ -2546,7 +2243,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_30GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b3",
         nmix: 1,
     },
     Binding {
@@ -2554,7 +2250,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_30GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b3",
         nmix: 1,
     },
     Binding {
@@ -2562,7 +2257,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_30GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b3",
         nmix: 1,
     },
     Binding {
@@ -2570,7 +2264,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_30GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b3",
         nmix: 1,
     },
     Binding {
@@ -2578,7 +2271,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_30GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b3",
         nmix: 1,
     },
     Binding {
@@ -2586,7 +2278,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_30GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b3",
         nmix: 1,
     },
     Binding {
@@ -2594,7 +2285,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_30GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b3",
         nmix: 1,
     },
     Binding {
@@ -2602,7 +2292,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_30GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b3",
         nmix: 1,
     },
     Binding {
@@ -2610,7 +2299,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_40GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b4",
         nmix: 1,
     },
     Binding {
@@ -2618,7 +2306,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_40GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b4",
         nmix: 1,
     },
     Binding {
@@ -2626,7 +2313,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_40GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b4",
         nmix: 1,
     },
     Binding {
@@ -2634,7 +2320,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_40GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b4",
         nmix: 1,
     },
     Binding {
@@ -2642,7 +2327,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_40GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b4",
         nmix: 1,
     },
     Binding {
@@ -2650,7 +2334,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_40GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b4",
         nmix: 1,
     },
     Binding {
@@ -2658,7 +2341,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_40GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b4",
         nmix: 1,
     },
     Binding {
@@ -2666,7 +2348,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_40GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b4",
         nmix: 1,
     },
     Binding {
@@ -2674,7 +2355,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_40GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b4",
         nmix: 1,
     },
     Binding {
@@ -2682,7 +2362,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_40GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b4",
         nmix: 1,
     },
     Binding {
@@ -2690,7 +2369,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_40GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b4",
         nmix: 1,
     },
     Binding {
@@ -2698,7 +2376,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_40GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b4",
         nmix: 1,
     },
     Binding {
@@ -2706,7 +2383,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_40GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b4",
         nmix: 1,
     },
     Binding {
@@ -2714,7 +2390,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_40GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b4",
         nmix: 1,
     },
     Binding {
@@ -2722,7 +2397,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_40GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b4",
         nmix: 1,
     },
     Binding {
@@ -2730,7 +2404,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_50GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b5",
         nmix: 1,
     },
     Binding {
@@ -2738,7 +2411,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_50GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b5",
         nmix: 1,
     },
     Binding {
@@ -2746,7 +2418,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_50GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b5",
         nmix: 1,
     },
     Binding {
@@ -2754,7 +2425,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_50GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b5",
         nmix: 1,
     },
     Binding {
@@ -2762,7 +2432,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_50GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b5",
         nmix: 1,
     },
     Binding {
@@ -2770,7 +2439,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_50GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b5",
         nmix: 1,
     },
     Binding {
@@ -2778,7 +2446,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_50GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b5",
         nmix: 1,
     },
     Binding {
@@ -2786,7 +2453,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_50GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b5",
         nmix: 1,
     },
     Binding {
@@ -2794,7 +2460,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_50GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b5",
         nmix: 1,
     },
     Binding {
@@ -2802,7 +2467,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_50GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b5",
         nmix: 1,
     },
     Binding {
@@ -2810,7 +2474,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_50GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b5",
         nmix: 1,
     },
     Binding {
@@ -2818,7 +2481,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_50GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b5",
         nmix: 1,
     },
     Binding {
@@ -2826,7 +2488,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_50GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b5",
         nmix: 1,
     },
     Binding {
@@ -2834,7 +2495,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_50GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b5",
         nmix: 1,
     },
     Binding {
@@ -2842,7 +2502,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_50GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b5",
         nmix: 1,
     },
     Binding {
@@ -2850,7 +2509,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_60GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b6",
         nmix: 1,
     },
     Binding {
@@ -2858,7 +2516,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_60GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b6",
         nmix: 1,
     },
     Binding {
@@ -2866,7 +2523,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_60GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b6",
         nmix: 1,
     },
     Binding {
@@ -2874,7 +2530,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_60GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b6",
         nmix: 1,
     },
     Binding {
@@ -2882,7 +2537,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_60GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b6",
         nmix: 1,
     },
     Binding {
@@ -2890,7 +2544,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_60GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b6",
         nmix: 1,
     },
     Binding {
@@ -2898,7 +2551,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_60GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b6",
         nmix: 1,
     },
     Binding {
@@ -2906,7 +2558,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_60GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b6",
         nmix: 1,
     },
     Binding {
@@ -2914,7 +2565,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_60GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b6",
         nmix: 1,
     },
     Binding {
@@ -2922,7 +2572,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_60GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b6",
         nmix: 1,
     },
     Binding {
@@ -2930,7 +2579,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_60GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b6",
         nmix: 1,
     },
     Binding {
@@ -2938,7 +2586,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_60GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b6",
         nmix: 1,
     },
     Binding {
@@ -2946,7 +2593,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_60GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b6",
         nmix: 1,
     },
     Binding {
@@ -2954,7 +2600,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_60GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b6",
         nmix: 1,
     },
     Binding {
@@ -2962,7 +2607,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_60GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b6",
         nmix: 1,
     },
     Binding {
@@ -2970,7 +2614,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_70GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b7",
         nmix: 1,
     },
     Binding {
@@ -2978,7 +2621,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_70GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b7",
         nmix: 1,
     },
     Binding {
@@ -2986,7 +2628,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_70GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b7",
         nmix: 1,
     },
     Binding {
@@ -2994,7 +2635,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_70GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b7",
         nmix: 1,
     },
     Binding {
@@ -3002,7 +2642,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_70GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b7",
         nmix: 1,
     },
     Binding {
@@ -3010,7 +2649,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_70GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b7",
         nmix: 1,
     },
     Binding {
@@ -3018,7 +2656,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_70GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b7",
         nmix: 1,
     },
     Binding {
@@ -3026,7 +2663,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_70GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b7",
         nmix: 1,
     },
     Binding {
@@ -3034,7 +2670,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_70GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b7",
         nmix: 1,
     },
     Binding {
@@ -3042,7 +2677,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_70GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b7",
         nmix: 1,
     },
     Binding {
@@ -3050,7 +2684,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_70GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b7",
         nmix: 1,
     },
     Binding {
@@ -3058,7 +2691,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_70GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b7",
         nmix: 1,
     },
     Binding {
@@ -3066,7 +2698,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_70GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b7",
         nmix: 1,
     },
     Binding {
@@ -3074,7 +2705,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_70GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b7",
         nmix: 1,
     },
     Binding {
@@ -3082,7 +2712,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_70GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b7",
         nmix: 1,
     },
     Binding {
@@ -3090,7 +2719,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn112_in_Zy4_80GWdt",
         principal: "Sn112",
         bound: &["Sn112"],
-        ace: "s112b8",
         nmix: 1,
     },
     Binding {
@@ -3098,7 +2726,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn114_in_Zy4_80GWdt",
         principal: "Sn114",
         bound: &["Sn114"],
-        ace: "s114b8",
         nmix: 1,
     },
     Binding {
@@ -3106,7 +2733,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn115_in_Zy4_80GWdt",
         principal: "Sn115",
         bound: &["Sn115"],
-        ace: "s115b8",
         nmix: 1,
     },
     Binding {
@@ -3114,7 +2740,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn116_in_Zy4_80GWdt",
         principal: "Sn116",
         bound: &["Sn116"],
-        ace: "s116b8",
         nmix: 1,
     },
     Binding {
@@ -3122,7 +2747,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn117_in_Zy4_80GWdt",
         principal: "Sn117",
         bound: &["Sn117"],
-        ace: "s117b8",
         nmix: 1,
     },
     Binding {
@@ -3130,7 +2754,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn118_in_Zy4_80GWdt",
         principal: "Sn118",
         bound: &["Sn118"],
-        ace: "s118b8",
         nmix: 1,
     },
     Binding {
@@ -3138,7 +2761,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn119_in_Zy4_80GWdt",
         principal: "Sn119",
         bound: &["Sn119"],
-        ace: "s119b8",
         nmix: 1,
     },
     Binding {
@@ -3146,7 +2768,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn120_in_Zy4_80GWdt",
         principal: "Sn120",
         bound: &["Sn120"],
-        ace: "s120b8",
         nmix: 1,
     },
     Binding {
@@ -3154,7 +2775,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn122_in_Zy4_80GWdt",
         principal: "Sn122",
         bound: &["Sn122"],
-        ace: "s122b8",
         nmix: 1,
     },
     Binding {
@@ -3162,7 +2782,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Sn124_in_Zy4_80GWdt",
         principal: "Sn124",
         bound: &["Sn124"],
-        ace: "s124b8",
         nmix: 1,
     },
     Binding {
@@ -3170,7 +2789,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr90_in_Zy4_80GWdt",
         principal: "Zr90",
         bound: &["Zr90"],
-        ace: "z090b8",
         nmix: 1,
     },
     Binding {
@@ -3178,7 +2796,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr91_in_Zy4_80GWdt",
         principal: "Zr91",
         bound: &["Zr91"],
-        ace: "z091b8",
         nmix: 1,
     },
     Binding {
@@ -3186,7 +2803,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr92_in_Zy4_80GWdt",
         principal: "Zr92",
         bound: &["Zr92"],
-        ace: "z092b8",
         nmix: 1,
     },
     Binding {
@@ -3194,7 +2810,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr94_in_Zy4_80GWdt",
         principal: "Zr94",
         bound: &["Zr94"],
-        ace: "z094b8",
         nmix: 1,
     },
     Binding {
@@ -3202,7 +2817,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr96_in_Zy4_80GWdt",
         principal: "Zr96",
         bound: &["Zr96"],
-        ace: "z096b8",
         nmix: 1,
     },
     Binding {
@@ -3210,7 +2824,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr",
         principal: "Zr90",
         bound: &["Zr90", "Zr91", "Zr92", "Zr94", "Zr96"],
-        ace: "zr",
         nmix: 1,
     },
     Binding {
@@ -3218,7 +2831,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr_in_ZrC",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrc",
         nmix: 1,
     },
     Binding {
@@ -3226,7 +2838,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr_in_ZrHx",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrhx",
         nmix: 1,
     },
     Binding {
@@ -3234,7 +2845,6 @@ pub static JEFF_4_0: &[Binding] = &[
         name: "c_Zr_in_ZrH2",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrh2",
         nmix: 1,
     },
 ];
@@ -3247,7 +2857,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Al27",
         principal: "Al27",
         bound: &["Al27"],
-        ace: "al27",
         nmix: 1,
     },
     Binding {
@@ -3255,7 +2864,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Fe56",
         principal: "Fe56",
         bound: &["Fe56"],
-        ace: "fe56",
         nmix: 1,
     },
     Binding {
@@ -3263,7 +2871,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Be",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "be",
         nmix: 1,
     },
     Binding {
@@ -3271,7 +2878,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Be_in_BeO",
         principal: "Be9",
         bound: &["Be9"],
-        ace: "bebeo",
         nmix: 1,
     },
     Binding {
@@ -3279,7 +2885,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C6H6_liquid",
         principal: "C12",
         bound: &["C"],
-        ace: "benzlq",
         nmix: 1,
     },
     Binding {
@@ -3287,7 +2892,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C2H6O_liquid",
         principal: "C12",
         bound: &["C"],
-        ace: "ethliq",
         nmix: 1,
     },
     Binding {
@@ -3295,7 +2899,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C8H10_liquid",
         principal: "C12",
         bound: &["C"],
-        ace: "xylliq",
         nmix: 1,
     },
     Binding {
@@ -3303,7 +2906,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C9H12_liquid",
         principal: "C12",
         bound: &["C"],
-        ace: "mesliq",
         nmix: 1,
     },
     Binding {
@@ -3311,7 +2913,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_CH4_liquid",
         principal: "C12",
         bound: &["C"],
-        ace: "cch4lq",
         nmix: 1,
     },
     Binding {
@@ -3319,7 +2920,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C7H8_liquid",
         principal: "C12",
         bound: &["C"],
-        ace: "tolliq",
         nmix: 1,
     },
     Binding {
@@ -3327,7 +2927,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C19H16_liquid",
         principal: "C12",
         bound: &["C"],
-        ace: "c19liq",
         nmix: 1,
     },
     Binding {
@@ -3335,7 +2934,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_SiC",
         principal: "C12",
         bound: &["C"],
-        ace: "csic",
         nmix: 1,
     },
     Binding {
@@ -3343,7 +2941,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C6H6_solid",
         principal: "C12",
         bound: &["C"],
-        ace: "benzsl",
         nmix: 1,
     },
     Binding {
@@ -3351,7 +2948,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C2H6O_solid",
         principal: "C12",
         bound: &["C"],
-        ace: "ethsol",
         nmix: 1,
     },
     Binding {
@@ -3359,7 +2955,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C8H10_solid",
         principal: "C12",
         bound: &["C"],
-        ace: "xylsol",
         nmix: 1,
     },
     Binding {
@@ -3367,7 +2962,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C9H12_solid",
         principal: "C12",
         bound: &["C"],
-        ace: "messol",
         nmix: 1,
     },
     Binding {
@@ -3375,7 +2969,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_CH4_solid",
         principal: "C12",
         bound: &["C"],
-        ace: "cch4sl",
         nmix: 1,
     },
     Binding {
@@ -3383,7 +2976,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C7H8_solid",
         principal: "C12",
         bound: &["C"],
-        ace: "tolsol",
         nmix: 1,
     },
     Binding {
@@ -3391,7 +2983,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_C_in_C19H16_solid",
         principal: "C12",
         bound: &["C"],
-        ace: "c19sol",
         nmix: 1,
     },
     Binding {
@@ -3399,7 +2990,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_D_in_D2O",
         principal: "H2",
         bound: &["H2"],
-        ace: "dd2o",
         nmix: 1,
     },
     Binding {
@@ -3407,7 +2997,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_ortho_D",
         principal: "H2",
         bound: &["H2"],
-        ace: "orthod",
         nmix: 1,
     },
     Binding {
@@ -3415,7 +3004,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_para_D",
         principal: "H2",
         bound: &["H2"],
-        ace: "parad",
         nmix: 1,
     },
     Binding {
@@ -3423,7 +3011,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C5O2H8",
         principal: "H1",
         bound: &["H1"],
-        ace: "lucite",
         nmix: 1,
     },
     Binding {
@@ -3431,7 +3018,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_CH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hch2",
         nmix: 1,
     },
     Binding {
@@ -3439,7 +3025,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_H2O",
         principal: "H1",
         bound: &["H1"],
-        ace: "hh2o",
         nmix: 1,
     },
     Binding {
@@ -3447,7 +3032,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_H2O_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hice",
         nmix: 1,
     },
     Binding {
@@ -3455,7 +3039,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C6H6_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hbzliq",
         nmix: 1,
     },
     Binding {
@@ -3463,7 +3046,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C2H6O_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hetliq",
         nmix: 1,
     },
     Binding {
@@ -3471,7 +3053,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C8H10_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hxyliq",
         nmix: 1,
     },
     Binding {
@@ -3479,7 +3060,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C9H12_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hmsliq",
         nmix: 1,
     },
     Binding {
@@ -3487,7 +3067,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_CH4_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "lch4",
         nmix: 1,
     },
     Binding {
@@ -3495,7 +3074,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C7H8_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "htlliq",
         nmix: 1,
     },
     Binding {
@@ -3503,7 +3081,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C19H16_liquid",
         principal: "H1",
         bound: &["H1"],
-        ace: "h19liq",
         nmix: 1,
     },
     Binding {
@@ -3511,7 +3088,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_ortho_H",
         principal: "H1",
         bound: &["H1"],
-        ace: "orthoh",
         nmix: 1,
     },
     Binding {
@@ -3519,7 +3095,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_para_H",
         principal: "H1",
         bound: &["H1"],
-        ace: "parah",
         nmix: 1,
     },
     Binding {
@@ -3527,7 +3102,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C6H6_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hbzsol",
         nmix: 1,
     },
     Binding {
@@ -3535,7 +3109,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C2H6O_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hetsol",
         nmix: 1,
     },
     Binding {
@@ -3543,7 +3116,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C8H10_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hxysol",
         nmix: 1,
     },
     Binding {
@@ -3551,7 +3123,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C9H12_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "hmssol",
         nmix: 1,
     },
     Binding {
@@ -3559,7 +3130,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_CH4_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "sch4",
         nmix: 1,
     },
     Binding {
@@ -3567,7 +3137,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C7H8_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "htlsol",
         nmix: 1,
     },
     Binding {
@@ -3575,7 +3144,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_C19H16_solid",
         principal: "H1",
         bound: &["H1"],
-        ace: "h19sol",
         nmix: 1,
     },
     Binding {
@@ -3583,7 +3151,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_YH2",
         principal: "H1",
         bound: &["H1"],
-        ace: "hyh2",
         nmix: 1,
     },
     Binding {
@@ -3591,7 +3158,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_H_in_ZrH",
         principal: "H1",
         bound: &["H1"],
-        ace: "hzrh",
         nmix: 1,
     },
     Binding {
@@ -3599,7 +3165,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_N_in_UN",
         principal: "N14",
         bound: &["N14", "N15"],
-        ace: "n-un",
         nmix: 1,
     },
     Binding {
@@ -3607,7 +3172,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_O_in_BeO",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "obeo",
         nmix: 1,
     },
     Binding {
@@ -3615,7 +3179,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_O_in_D2O",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "od2o",
         nmix: 1,
     },
     Binding {
@@ -3623,7 +3186,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_O_in_H2O",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "oh2o",
         nmix: 1,
     },
     Binding {
@@ -3631,7 +3193,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_O_in_H2O_solid",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "oice",
         nmix: 1,
     },
     Binding {
@@ -3639,7 +3200,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_O_in_C2H6O_liquid",
         principal: "O16",
         bound: &["O"],
-        ace: "oetliq",
         nmix: 1,
     },
     Binding {
@@ -3647,7 +3207,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_O_in_C2H6O_solid",
         principal: "O16",
         bound: &["O"],
-        ace: "oetsol",
         nmix: 1,
     },
     Binding {
@@ -3655,7 +3214,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_O_in_UO2",
         principal: "O16",
         bound: &["O16", "O17", "O18"],
-        ace: "ouo2",
         nmix: 1,
     },
     Binding {
@@ -3663,7 +3221,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_SiO2_alpha",
         principal: "Si28",
         bound: &["O16", "O17", "O18", "Si28", "Si29", "Si30"],
-        ace: "sio2-a",
         nmix: 3,
     },
     Binding {
@@ -3671,7 +3228,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_SiO2_beta",
         principal: "Si28",
         bound: &["O16", "O17", "O18", "Si28", "Si29", "Si30"],
-        ace: "sio2-b",
         nmix: 3,
     },
     Binding {
@@ -3679,7 +3235,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Si_in_SiC",
         principal: "Si28",
         bound: &["Si28", "Si29", "Si30"],
-        ace: "sisic",
         nmix: 1,
     },
     Binding {
@@ -3687,7 +3242,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_U_in_UN",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "u-un",
         nmix: 1,
     },
     Binding {
@@ -3695,7 +3249,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_U_in_UO2",
         principal: "U238",
         bound: &["U233", "U234", "U235", "U236", "U238"],
-        ace: "uuo2",
         nmix: 1,
     },
     Binding {
@@ -3703,7 +3256,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Y_in_YH2",
         principal: "Y89",
         bound: &["Y89"],
-        ace: "yyh2",
         nmix: 1,
     },
     Binding {
@@ -3711,7 +3263,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Zr_in_ZrH",
         principal: "Zr90",
         bound: &["Zr"],
-        ace: "zrzrh",
         nmix: 1,
     },
     Binding {
@@ -3719,7 +3270,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Graphite",
         principal: "C12",
         bound: &["C"],
-        ace: "graph",
         nmix: 1,
     },
     Binding {
@@ -3727,7 +3277,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Graphite_10p",
         principal: "C12",
         bound: &["C"],
-        ace: "grph10",
         nmix: 1,
     },
     Binding {
@@ -3735,7 +3284,6 @@ pub static JENDL_5_0: &[Binding] = &[
         name: "c_Graphite_30p",
         principal: "C12",
         bound: &["C"],
-        ace: "grph30",
         nmix: 1,
     },
 ];
@@ -3776,14 +3324,13 @@ mod tests {
     }
 
     #[test]
-    fn every_table_has_a_unique_name_and_a_short_ace_name() {
+    fn every_table_has_a_unique_name_and_file() {
         for table in [ENDF_B8_1, JEFF_4_0, JENDL_5_0] {
             let names: BTreeSet<&str> = table.iter().map(|b| b.name).collect();
             assert_eq!(names.len(), table.len(), "duplicate table name");
             let files: BTreeSet<&str> = table.iter().map(|b| b.file).collect();
             assert_eq!(files.len(), table.len(), "duplicate file");
             for b in table {
-                assert!(!b.ace.is_empty() && b.ace.len() <= 6, "{}", b.name);
                 assert!(b.nmix >= 1, "{}", b.name);
                 assert!(!b.bound.is_empty(), "{}", b.name);
             }
@@ -3791,8 +3338,7 @@ mod tests {
     }
 
     /// Each of JEFF-4.0's eight Zircaloy-4 burnup sets is a table per
-    /// isotope, found from the name the extractor gives its file, with an
-    /// ACE name no other JEFF-4.0 table has.
+    /// isotope, found from the name the extractor gives its file.
     #[test]
     fn every_zircaloy_burnup_set_has_its_tables() {
         let isotopes = [
@@ -3807,12 +3353,6 @@ mod tests {
                 assert_eq!((b.principal, b.bound), (iso, &[iso][..]));
             }
         }
-        let aces: BTreeSet<&str> = JEFF_4_0.iter().map(|b| b.ace).collect();
-        assert_eq!(
-            aces.len(),
-            JEFF_4_0.len(),
-            "two JEFF-4.0 tables share an ACE name"
-        );
     }
 
     #[test]
