@@ -1,6 +1,6 @@
 //! Shared tabulated angle-CDF inverter (ENDF `TabulatedAngleDistribution`).
 //!
-//! A cosine from one table, with one draw, on [`super::tabulated::land`]. It serves
+//! A cosine from one table, with one draw, on [`super::tabulated::land()`]. It serves
 //! the elastic and inelastic angle tables, those of correlated outgoing energies
 //! and those of the photons neutrons produce, which differ only in the cosine
 //! they default to. Matches [`yamc_nuclide::tables::Table::at`] to a few ULPs
