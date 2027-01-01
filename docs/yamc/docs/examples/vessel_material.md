@@ -5,10 +5,10 @@ whatever steel it is made of (see the [activation example](activation_waste.md))
 The vacuum vessel sits behind the blanket and shield, in a flux ten thousand
 times lower, for the life of the plant. There the choice of alloy can decide
 whether it is low level waste when the plant closes. Which of the candidate
-alloys in yamc's fusion materials collection gets there, after how long, and
+alloys in yamc's `nmm` material collection gets there, after how long, and
 what holds back the ones that don't?
 
-**Uses:** the [fusion materials collection](../materials.md#material-collections),
+**Uses:** the [`nmm` material collection](../materials.md#material-collections),
 a flux spectrum on cells ([Tallies](../tallies.md)), ``transmute()`` over a
 plant lifetime, and contact dose and clearance
 ([Materials](../materials.md#transmutation)).

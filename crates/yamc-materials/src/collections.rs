@@ -1,7 +1,7 @@
 //! The bundled collections of published materials.
 //!
 //! They are the libraries of the `neutronics-material-maker` crate: [`NMM`],
-//! its fusion materials, and [`PNNL`], the Compendium of Material Composition
+//! its own materials, and [`PNNL`], the Compendium of Material Composition
 //! Data for Radiation Transport Modeling (PNNL-15870, Rev. 2). That crate has
 //! the compositions and works out the densities. This makes an ordinary
 //! [`Material`] of an entry, with yamc's own abundances and atomic masses.

@@ -168,7 +168,7 @@ nav:
     - Nuclear data: nuclear_data.md
     - Materials: materials.md
     - PNNL material list: pnnl_materials.md
-    - Fusion material list: nmm_materials.md
+    - nmm material list: nmm_materials.md
     - Geometry: geometry.md
     - Sources: sources.md
     - Tallies: tallies.md

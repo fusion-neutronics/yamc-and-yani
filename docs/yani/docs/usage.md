@@ -228,7 +228,7 @@ concrete = yani.materials.pnnl.material(key="Concrete, Ordinary (NIST)", volume=
 list(yani.materials.pnnl)          # every name in the compendium
 ```
 
-`yani.materials.nmm` holds the fusion materials of
+`yani.materials.nmm` holds the materials of
 [neutronics_material_maker](https://github.com/fusion-energy/neutronics_material_maker)
 ([full list](https://neutronics-material-maker.readthedocs.io/en/latest/material_list.html)).
 Activation is decided by the impurities (cobalt, niobium, tantalum, uranium), so some

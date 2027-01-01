@@ -79,7 +79,7 @@ page that explains them, which is where every option is listed.
   half a field period of a stellarator between stellarator planes against
   the whole machine, a field period and mirrors.
 - [Which structural alloy lets the vacuum vessel become low level waste?](vessel_material.md)
-  Eurofer97, F82H, 316L(N)-IG and V-4Cr-4Ti from the fusion materials
+  Eurofer97, F82H, 316L(N)-IG and V-4Cr-4Ti from the `nmm` material
   collection, thirty years in a vessel's spectrum: contact dose and time to
   low level waste, compared on equal impurities.
 
