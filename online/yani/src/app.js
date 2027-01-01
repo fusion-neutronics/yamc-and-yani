@@ -104,6 +104,10 @@ const state = {
   // Compared before rebuilding: a fresh Material is an empty one, and throwing
   // the old one away throws away the cross sections decoded into it.
   materialKey: null,
+  // What the solver warned of when it built that material, if anything.
+  materialWarning: null,
+  // The materials of each bundled library, by the library's name.
+  entries: {},
   // The MT numbers the loaded chain names, from the solver, or null when this
   // build cannot say. Null is what puts the fetch back on whole files: the set
   // decides which byte ranges to ask for, and guessing it wrong is a reaction
@@ -213,15 +217,14 @@ class Solver {
   }
 
   init(payload) { return this.call("init", [payload]); }
-  pnnlNames() { return this.call("pnnlNames"); }
-  pnnlSearch(query) { return this.call("pnnlSearch", [query]); }
+  libraryEntries(library) { return this.call("libraryEntries", [library]); }
   groupStructure(name) { return this.call("groupStructure", [name]); }
   requiredNuclides() { return this.call("requiredNuclides"); }
   capabilities() { return this.call("capabilities"); }
   requiredMts() { return this.call("requiredMts"); }
   productScreening() { return this.call("productScreening"); }
   durationsToSeconds(steps) { return this.call("durationsToSeconds", [steps]); }
-  pnnlMaterial(name, volume) { return this.call("pnnlMaterial", [name, volume]); }
+  libraryMaterial(...args) { return this.call("libraryMaterial", args); }
   materialJson() { return this.call("materialJson"); }
   unitFactors(wanted) { return this.call("unitFactors", [wanted]); }
   buildMaterial(...args) { return this.call("buildMaterial", args); }
@@ -703,17 +706,54 @@ function activeTab(panel) {
   return panel.querySelector('[role="tab"][aria-selected="true"]').dataset.tab;
 }
 
+/// The bundled material libraries, each with a tab of its own.
+const LIBRARY_TABS = ["pnnl", "nmm"];
+
+/// The entry picked on a library's tab, or undefined with none picked.
+function pickedEntry(library) {
+  const name = $(`${library}-select`).value;
+  return state.entries[library].find((entry) => entry.name === name);
+}
+
+/// The material a library's tab describes.
+///
+/// A condition the entry does not depend on is null whatever its field holds,
+/// so a pressure typed for helium does not follow the user to a steel.
+function libraryChoice(library) {
+  const entry = pickedEntry(library);
+  if (!entry) throw new Error("choose a material");
+  const typed = (id) => ($(id).value.trim() ? Number($(id).value) : null);
+  const megapascal = entry.needs_pressure ? typed("pressure") : null;
+  return {
+    kind: "library",
+    library,
+    name: entry.name,
+    // Rounded, since 8.2 * 1e6 is not 8200000.
+    pressure: megapascal === null ? null : Number((megapascal * 1e6).toPrecision(12)),  // Pa
+    enrichment: entry.enrichment_target ? typed("enrichment") : null,  // atom %
+  };
+}
+
+/// Show what the picked nmm material needs, and where its values are from.
+function refreshEntry() {
+  const entry = pickedEntry("nmm");
+  $("nmm-source").hidden = !entry;
+  $("nmm-source").textContent = entry ? `Source: ${entry.source}` : "";
+  $("pressure-field").hidden = !entry?.needs_pressure;
+  $("enrichment-field").hidden = !entry?.enrichment_target;
+  $("enrichment-target").textContent = entry?.enrichment_target ?? "";
+}
+
 /// The arguments that would build the material the form describes.
 ///
 /// Split out from applying it so the two can be compared: what decides whether
 /// a rebuild is needed is exactly what the builders are passed.
 function materialSpec() {
   const volume = Number($("volume").value);
-  const materialPanel = $("material-panel");
-  if (activeTab(materialPanel) === "pnnl") {
-    const name = $("pnnl-select").value;
-    if (!name) throw new Error("choose a material");
-    return { kind: "pnnl", args: [name, volume] };
+  const tab = activeTab($("material-panel"));
+  if (LIBRARY_TABS.includes(tab)) {
+    const { library, name, pressure, enrichment } = libraryChoice(tab);
+    return { kind: "library", args: [library, name, volume, requestedKelvin(), pressure, enrichment] };
   }
   const composition = {};
   for (const { name, fraction } of state.composition) {
@@ -764,8 +804,8 @@ async function applyMaterial(solver) {
   // it had before, and calling that one applied would run the next solve
   // against a material the form no longer describes.
   state.materialKey = null;
-  await (spec.kind === "pnnl"
-    ? solver.pnnlMaterial(...spec.args)
+  state.materialWarning = await (spec.kind === "library"
+    ? solver.libraryMaterial(...spec.args)
     : solver.buildMaterial(...spec.args));
   await solver.setTemperature(requestedKelvin());
   state.materialKey = key;
@@ -816,10 +856,10 @@ async function currentSchedule(solver) {
 /// resolves the name itself -- so this stays synchronous except where the
 /// spectrum tab makes it otherwise.
 async function currentSetup() {
-  const materialPanel = $("material-panel");
+  const tab = activeTab($("material-panel"));
   const volume = Number($("volume").value);
-  const material = activeTab(materialPanel) === "pnnl"
-    ? { kind: "pnnl", name: $("pnnl-select").value, volume }
+  const material = LIBRARY_TABS.includes(tab)
+    ? { ...libraryChoice(tab), volume }
     : {
       kind: "custom",
       composition: Object.fromEntries(
@@ -829,7 +869,6 @@ async function currentSetup() {
       fractionType: $("fraction-type").value,
       volume,
     };
-  if (material.kind === "pnnl" && !material.name) throw new Error("choose a material");
   if (material.kind === "custom" && !Object.keys(material.composition).length) {
     throw new Error("the composition is empty");
   }
@@ -958,7 +997,7 @@ async function refreshBudget() {
 ///
 /// The chart is the consequence of the form that cannot be read off it: an
 /// element expands over its natural abundance and a formula parses to its
-/// atoms, and a compendium material is thirty nuclides behind one name. The
+/// atoms, and a library material is thirty nuclides behind one name. The
 /// line under it is the material's totals, which the form gives in parts and
 /// never adds up.
 function showMaterial(material, problem = null) {
@@ -973,14 +1012,15 @@ function showMaterial(material, problem = null) {
   const total = densities.reduce((n, v) => n + v, 0);
   const parts = [
     `${densities.length} nuclide${densities.length === 1 ? "" : "s"}`,
-    `${material.density} ${material.density_units}`,
+    `${Number(material.density.toPrecision(6))} ${material.density_units}`,
     `${total.toPrecision(4)} atom/barn-cm in all`,
   ];
   if (material.volume) {
     parts.push(`${material.volume} cm3`);
     if (material.density_units === "g/cm3") parts.push(`${(material.density * material.volume).toPrecision(4)} g`);
   }
-  status.textContent = parts.join(", ") + (material.name ? `, ${material.name}` : "");
+  status.textContent = parts.join(", ") + (material.name ? `, ${material.name}` : "")
+    + (state.materialWarning ? `. Warning: ${state.materialWarning}` : "");
 }
 
 /// The nuclides held for the library and temperature currently on the form.
@@ -1182,17 +1222,13 @@ async function restoreSession(session) {
   $("temperature").value = String(setup.temperature ?? 294);
 
   const materialPanel = $("material-panel");
-  if (setup.material.kind === "pnnl") {
-    materialPanel.querySelector('[role="tab"][data-tab="pnnl"]').click();
-    const select = $("pnnl-select");
-    if (![...select.options].some((o) => o.value === setup.material.name)) {
-      // The picker shows the first four hundred names; a saved one past them
-      // is added so the selection can be made at all.
-      const option = document.createElement("option");
-      option.value = option.textContent = setup.material.name;
-      select.prepend(option);
-    }
-    select.value = setup.material.name;
+  if (setup.material.kind === "library") {
+    const { library, name, pressure, enrichment } = setup.material;
+    materialPanel.querySelector(`[role="tab"][data-tab="${library}"]`).click();
+    $(`${library}-select`).value = name;
+    if (pressure !== null) $("pressure").value = String(pressure / 1e6);
+    if (enrichment !== null) $("enrichment").value = String(enrichment);
+    refreshEntry();
   } else {
     materialPanel.querySelector('[role="tab"][data-tab="custom"]').click();
     state.composition = Object.entries(setup.material.composition).map(([name, fraction]) => ({ name, fraction }));
@@ -1618,29 +1654,30 @@ async function main() {
   state.caps = await state.solver.capabilities();
   setStatus("Ready. Choose a material, then download the data it needs.");
 
-  // The compendium is compiled into the wasm, so the picker works before a
+  // The libraries are compiled into the wasm, so the pickers work before a
   // single byte is fetched.
-  const names = await state.solver.pnnlNames();
-  const fill = (list) => {
-    const select = $("pnnl-select");
-    select.innerHTML = "";
-    for (const name of list.slice(0, 400)) {
-      const option = document.createElement("option");
-      option.value = option.textContent = name;
-      select.append(option);
-    }
-  };
-  fill(names);
-  // Searching is a round trip now, so a fast typist can outrun the answers.
-  // Only the newest is drawn, for the same reason the budget drops stale ones.
-  let searchToken = 0;
-  $("pnnl-search").addEventListener("input", async (e) => {
-    const q = e.target.value.trim();
-    const token = ++searchToken;
-    const list = q ? await state.solver.pnnlSearch(q) : names;
-    if (token === searchToken) fill(list);
-  });
-  $("pnnl-select").addEventListener("change", refreshBudget);
+  for (const library of LIBRARY_TABS) {
+    state.entries[library] = await state.solver.libraryEntries(library);
+    const select = $(`${library}-select`);
+    const picked = () => {
+      refreshEntry();
+      refreshBudget();
+    };
+    const fill = () => {
+      const query = $(`${library}-search`).value.trim().toLowerCase();
+      const before = select.value;
+      select.replaceChildren(...state.entries[library]
+        .filter(({ name }) => name.toLowerCase().includes(query))
+        .map(({ name }) => new Option(name)));
+      // A pick stays for as long as the search still finds it.
+      select.value = before;
+      if (select.value !== before) picked();
+    };
+    fill();
+    $(`${library}-search`).addEventListener("input", fill);
+    select.addEventListener("change", picked);
+  }
+  for (const id of ["pressure", "enrichment"]) $(id).addEventListener("change", refreshBudget);
   $("volume").addEventListener("change", refreshBudget);
   // The library and the temperature decide what is fetched, so a change of
   // either turns "all held" back into a download, and a chain library turns it

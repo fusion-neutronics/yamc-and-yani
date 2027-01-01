@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
-use yamc_materials::collections::{to_material, Conditions, PNNL};
+use yamc_materials::collections::{libraries, to_material, Conditions, Density, Library};
 use yamc_materials::Material;
 use yamc_nuclide::storage::in_memory_storage::InMemoryStorage;
 use yani::{BranchTable, ChainNuclide, ChainSections};
@@ -34,6 +34,17 @@ use yani_transmute::{MultigroupSpectrum, TransmuteStep};
 #[wasm_bindgen(start)]
 pub fn wasm_start() {
     console_error_panic_hook::set_once();
+}
+
+/// The bundled material library with this name.
+fn find_library(name: &str) -> Result<&'static Library, String> {
+    libraries()
+        .into_iter()
+        .find(|library| library.name == name)
+        .ok_or_else(|| {
+            let names = libraries().map(|library| library.name).join(", ");
+            format!("no material library named '{name}', the libraries are {names}")
+        })
 }
 
 /// A parsed chain plus its branching overlay.
@@ -186,7 +197,7 @@ impl YaniSession {
         let material = self
             .material
             .as_ref()
-            .ok_or("no material set; call pnnlMaterial or buildMaterial first")?;
+            .ok_or("no material set; call libraryMaterial or buildMaterial first")?;
         let seeds: Vec<String> = material.nuclides.keys().cloned().collect();
         let seed_refs: Vec<&str> = seeds.iter().map(String::as_str).collect();
         let reachable = yani::reachable_nuclides(&loaded.chain, &seed_refs);
@@ -260,39 +271,62 @@ impl YaniSession {
 
     // ---- materials -------------------------------------------------------
 
-    /// Every material name in the PNNL compendium, as a JSON array.
+    /// Every material of a bundled library, `"nmm"` or `"pnnl"`, in its own
+    /// order, as a JSON array of objects:
     ///
-    /// The compendium is compiled in, so this needs no data and works offline.
+    /// * `name`
+    /// * `source`, where its values are from, or `null` if that is the
+    ///   library's own document
+    /// * `needs_pressure`, whether its density depends on the pressure
+    /// * `enrichment_target`, the isotope it can be enriched in, or `null`
     ///
-    /// JSON rather than a joined string because the report's own names contain
-    /// commas -- "Steel, Stainless 316" is one name, not two -- so any
-    /// separator cheap enough to be worth using is already taken.
-    #[wasm_bindgen(js_name = pnnlNames)]
-    pub fn pnnl_names() -> String {
-        PNNL.search("")
-            .into_iter()
-            .collect::<serde_json::Value>()
-            .to_string()
+    /// The libraries are compiled in, so this needs no data and works offline.
+    #[wasm_bindgen(js_name = libraryEntries)]
+    pub fn library_entries(library: &str) -> Result<String, String> {
+        let library = find_library(library)?;
+        let entries: serde_json::Value = library
+            .entries()
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "name": entry.name,
+                    "source": (entry.comment != library.url).then_some(&entry.comment),
+                    "needs_pressure": matches!(entry.density, Density::EquationOfState { .. }),
+                    "enrichment_target": entry.enrichment_target,
+                })
+            })
+            .collect();
+        Ok(entries.to_string())
     }
 
-    /// PNNL names matching `query`, case-insensitively, as a JSON array.
-    #[wasm_bindgen(js_name = pnnlSearch)]
-    pub fn pnnl_search(query: &str) -> String {
-        PNNL.search(query)
-            .into_iter()
-            .collect::<serde_json::Value>()
-            .to_string()
-    }
-
-    /// Set the current material from the PNNL compendium.
-    #[wasm_bindgen(js_name = pnnlMaterial)]
-    pub fn pnnl_material(&mut self, name: &str, volume: f64) -> Result<(), String> {
-        let entry = PNNL.lookup(name).map_err(|e| e.to_string())?;
-        let (mut material, _) = to_material(entry, &Conditions::default())?;
+    /// Set the current material from a bundled library.
+    ///
+    /// The temperature is in K, the pressure in Pa and the enrichment in atom
+    /// percent, and they set the density where it depends on them, as in the
+    /// Python API. Returns a warning if the density is extrapolated.
+    #[wasm_bindgen(js_name = libraryMaterial)]
+    pub fn library_material(
+        &mut self,
+        library: &str,
+        name: &str,
+        volume: f64,
+        temperature: Option<f64>,
+        pressure: Option<f64>,
+        enrichment: Option<f64>,
+    ) -> Result<Option<String>, String> {
+        let entry = find_library(library)?
+            .lookup(name)
+            .map_err(|e| e.to_string())?;
+        let conditions = Conditions {
+            temperature,
+            pressure,
+            enrichment,
+        };
+        let (mut material, warning) = to_material(entry, &conditions)?;
         material.volume(Some(volume))?;
         self.material = Some(material);
         self.screening = None;
-        Ok(())
+        Ok(warning)
     }
 
     /// Set the current material from an explicit composition.

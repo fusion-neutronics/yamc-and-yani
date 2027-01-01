@@ -458,6 +458,7 @@
       <h2>Material</h2>
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected="true" data-tab="pnnl">PNNL compendium</button>
+        <button role="tab" aria-selected="false" data-tab="nmm">NMM library</button>
         <button role="tab" aria-selected="false" data-tab="custom">Build one</button>
       </div>
 
@@ -470,6 +471,35 @@
         <label>
           <span>Material</span>
           <select id="pnnl-select" size="8"></select>
+        </label>
+      </div>
+
+      <div data-panel="nmm" hidden>
+        <p class="note" style="margin:0 0 .75rem">
+          The materials of
+          <a href="https://github.com/fusion-energy/neutronics_material_maker">neutronics_material_maker</a>.
+          Impurities decide much of the activation, so use the
+          <b>-with-impurities</b> version of a material where there is one.
+          Ceramics are at full density.
+        </p>
+        <label>
+          <span>Search 65 materials</span>
+          <input id="nmm-search" type="search" placeholder="eurofer, tungsten, Li4SiO4&hellip;"
+                 autocomplete="off">
+        </label>
+        <label>
+          <span>Material</span>
+          <select id="nmm-select" size="8"></select>
+        </label>
+        <p class="note" id="nmm-source" style="margin:0 0 .65rem; overflow-wrap:anywhere" hidden></p>
+        <!-- Each on show only for a material whose density depends on it. -->
+        <label id="pressure-field" hidden>
+          <span>Pressure (MPa): with the temperature below, sets the density</span>
+          <input id="pressure" type="number" step="any" min="0">
+        </label>
+        <label id="enrichment-field" hidden>
+          <span><span id="enrichment-target"></span> enrichment (atom %): natural if left empty</span>
+          <input id="enrichment" type="number" step="any" min="0" max="100">
         </label>
       </div>
 
@@ -516,7 +546,7 @@
       <!-- With the material rather than the data: it is the material's
            temperature, the way the wheel keeps it. -->
       <label>
-        <span>Temperature (K): cross sections are read at this temperature, between two that the library publishes if need be</span>
+        <span>Temperature (K) of the cross sections, and of the density of a coolant or liquid breeder</span>
         <input id="temperature" type="number" value="294" step="any" min="0">
       </label>
     </section>

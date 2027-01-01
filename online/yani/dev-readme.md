@@ -864,7 +864,8 @@ each one, and to come back exactly on the way back.
 ## Status
 
 Working: the page builds, boots from `file://` with no console errors, and the
-PNNL compendium (411 materials) is available before a byte is fetched. The solve
+two bundled material libraries (`pnnl` with 411 materials and `nmm` with 65) are
+available before a byte is fetched. The solve
 runs in a Worker and the page keeps painting while it does. The neutron spectrum
 is plotted from the moment the page loads -- it is an input, and the only one
 whose consequences cannot be read off the form. Every chart carries log/linear
@@ -953,7 +954,8 @@ fraction, log by default because a make-up spans decades, with the atom
 density on hover and a line under it adding the material up (nuclides,
 density, total atom density, volume, mass). It is the consequence of the form
 that cannot be read off it: an element expands over its natural abundance, a
-formula parses to its atoms, and a compendium name stands for thirty nuclides.
+formula parses to its atoms, and a library name stands for thirty nuclides.
+A density that the solver extrapolated is warned of in the same line.
 Every nuclide is drawn and the chart grows with the count rather than folding
 a tail into "Other", since a trace isotope is exactly what a reader checking an
 activation wants to know is there. The expansion is asked of the solver

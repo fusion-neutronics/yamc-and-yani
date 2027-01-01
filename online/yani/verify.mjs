@@ -25,6 +25,7 @@ import { chromium } from "playwright";
 import { readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import {
   COALESCE_GAP, assembleNuclideData, energyRanges, kelvin, neededTemperatures, planEnergyFetch,
@@ -824,7 +825,7 @@ function checkUnits() {
     return;
   }
   const session = new glue.YaniSession();
-  session.pnnlMaterial("Iron", 1000);
+  session.libraryMaterial("pnnl", "Iron", 1000);
   const factorOf = ({ native, kind, units }) =>
     (kind === "rate" ? glue.convertUnits(native, units) : session.totalToUnits(native, units));
   const refused = wanted.filter((w) => {
@@ -1594,18 +1595,14 @@ async function main() {
     () => ok("a compendium material draws its many nuclides"),
     () => fail("the material chart did not follow the compendium pick"),
   );
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.click("#download-python"),
-  ]);
-  const script = await new Promise((resolve, reject) => {
-    download.createReadStream().then((stream) => {
-      let text = "";
-      stream.on("data", (chunk) => { text += chunk; });
-      stream.on("end", () => resolve(text));
-      stream.on("error", reject);
-    }, reject);
-  });
+  const exportScript = async () => {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.click("#download-python"),
+    ]);
+    return { download, script: await readFile(await download.path(), "utf8") };
+  };
+  const { download, script } = await exportScript();
   const rows = await page.$$eval("#schedule tr", (trs) => trs.length);
   const wants = [
     ["import yani", /^import yani$/m],
@@ -1623,7 +1620,7 @@ async function main() {
     // The temperature the page fetched at, so the script reads the same one
     // rather than the library's lowest, which is what the wheel settles on when
     // a material names none.
-    ["the temperature", /^material\.temperature = 294\b/m],
+    ["the temperature", /^ {4}temperature=294,/m],
     ["plotly", /^import plotly\.graph_objects as go$/m],
   ];
   const missing = wants.filter(([, pattern]) => !pattern.test(script)).map(([name]) => name);
@@ -1637,6 +1634,56 @@ async function main() {
   } else {
     ok(`the Python export describes the setup (${steps} schedule steps)`);
   }
+
+  // The nmm materials, and the conditions that the density of some of them
+  // depends on. Read off the line under the chart, which is the solver's own
+  // answer, and off the export, which has to ask the wheel for the same.
+  const options = (id) => page.$$eval(`#${id} option`, (els) => els.map((el) => el.value));
+  eq((await options("pnnl-select")).length, 411, "the compendium tab lists every material its label counts");
+  await page.click('[data-tab="nmm"]');
+  eq((await options("nmm-select")).length, 65, "and so does the nmm tab");
+  const statusSays = (pattern, what) => page.waitForFunction(
+    ([source]) => new RegExp(source).test(document.getElementById("material-status").textContent),
+    [pattern.source], { timeout: 10000 },
+  ).then(() => ok(what), async () => fail(`${what}: the line reads ${await page.textContent("#material-status")}`));
+  const conditionFields = () => page.evaluate(() => ["pressure-field", "enrichment-field"]
+    .filter((id) => !document.getElementById(id).hidden).join(","));
+
+  await page.fill("#nmm-search", "EUROFER97");
+  eq((await options("nmm-select")).join(","), "Eurofer97,Eurofer97-with-impurities", "a search finds names in any case");
+  await page.selectOption("#nmm-select", "Eurofer97-with-impurities");
+  await statusSays(/ 7\.75 g\/cm3, .*, Eurofer97-with-impurities$/, "a fusion steel is built at its density");
+  eq(await conditionFields(), "", "and asks for no pressure or enrichment");
+  if (/^Source: \S/.test(await page.textContent("#nmm-source"))) ok("and says where its values are from");
+  else fail("the steel shows no source");
+
+  await page.fill("#nmm-search", "");
+  eq(await page.$eval("#nmm-select", (el) => el.value), "Eurofer97-with-impurities", "a pick survives a search that still finds it");
+  await page.selectOption("#nmm-select", "He");
+  eq(await conditionFields(), "pressure-field", "helium asks for a pressure");
+  await statusSays(/No material to show: .*pressure is needed/, "and is not built without one");
+  await page.fill("#temperature", "673");
+  await page.fill("#pressure", "8.2");
+  await page.dispatchEvent("#pressure", "change");
+  // 5.77 kg/m3 by the ideal gas law with helium's second virial coefficient.
+  await statusSays(/ 0\.0057\d* g\/cm3, .*, He$/, "helium at 673 K and 8.2 MPa has its density");
+  const helium = (await exportScript()).script;
+  if (/yani\.materials\.nmm\.material\(\n {4}"He",[^)]*^ {4}temperature=673,[^)]*^ {4}pressure=8\.2e\+6,/m.test(helium)
+      && !/enrichment=/.test(helium)) ok("and the export gives both, in K and Pa");
+  else fail(`the helium export reads: ${helium.match(/^material = [^)]*\)/m)}`);
+
+  await page.fill("#temperature", "294");
+  await page.selectOption("#nmm-select", "Li4SiO4");
+  eq(await conditionFields(), "enrichment-field", "a lithium ceramic asks for an enrichment");
+  await statusSays(/ 2\.39\d* g\/cm3, .*, Li4SiO4$/, "and is natural without one");
+  await page.fill("#enrichment", "90");
+  await page.dispatchEvent("#enrichment", "change");
+  await statusSays(/ 2\.3[2-5]\d* g\/cm3, .*, Li4SiO4$/, "and lighter with more Li6");
+  const ceramic = (await exportScript()).script;
+  if (/^ {4}enrichment=90,/m.test(ceramic) && !/pressure=/.test(ceramic)) ok("and the export gives that and not helium's pressure");
+  else fail(`the ceramic export reads: ${ceramic.match(/^material = [^)]*\)/m)}`);
+  await page.selectOption("#nmm-select", "Pb");
+  await statusSays(/, Pb\. Warning: .* extrapolated to 294 K$/, "a density outside its fit is warned of");
 
   // Refusing is part of the contract: an export written from an empty form
   // would be a script that cannot run, handed over as though it could.
@@ -2505,6 +2552,31 @@ async function main() {
   eq(fetchedOffline, 0, "with nothing fetched from the data origin");
   if (restoredErrors.length) fail(`the exported file raised: ${restoredErrors.slice(0, 3).join(" | ")}`);
   else ok("and no errors in the exported file");
+
+  // The same file with an nmm material in its setup, for the fields that the
+  // steel above has no use for.
+  const sessionHtml = await readFile(sessionPath, "utf8");
+  const carried = /(<script[^>]*id="yani-session"[^>]*>)([^<]*)/;
+  const session = JSON.parse(gunzipSync(Buffer.from(sessionHtml.match(carried)[2].trim(), "base64")));
+  session.setup.material = {
+    kind: "library", library: "nmm", name: "Pb-17Li", pressure: null, enrichment: 90, volume: 5,
+  };
+  await writeFile(sessionPath, sessionHtml.replace(carried,
+    (_, tag) => tag + gzipSync(JSON.stringify(session)).toString("base64")));
+  await sessionPage.goto(`file://${sessionPath}`);
+  await sessionPage.waitForFunction(
+    () => /5 cm3, .*, Pb-17Li/.test(document.getElementById("material-status").textContent),
+    null, { timeout: 60000 },
+  ).then(
+    () => ok("an nmm material is restored from a saved session"),
+    () => fail("a saved session did not restore its nmm material"),
+  );
+  eq(await sessionPage.evaluate(() => [
+    document.querySelector('#material-panel [aria-selected="true"]').dataset.tab,
+    document.getElementById("nmm-select").value,
+    document.getElementById("enrichment-field").hidden,
+    document.getElementById("enrichment").value,
+  ].join(",")), "nmm,Pb-17Li,false,90", "with its tab, name and enrichment on the form");
   await sessionPage.close();
 
   await page.screenshot({ path: "verify-light.png", fullPage: true });
