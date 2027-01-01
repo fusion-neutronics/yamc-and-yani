@@ -473,7 +473,7 @@ impl ReichMooreRange {
                 what: "reconstruction of a resolved range other than Reich-Moore",
             });
         };
-        if range.nro != 0 {
+        if range.ape.is_some() {
             return Err(Error::Unsupported {
                 what: "an energy-dependent scattering radius (NRO/=0)",
             });
@@ -1450,8 +1450,9 @@ impl RMatrixRange {
     pub fn radius_derivative(&self, energy: f64, group: usize, channel: usize) -> Result<Gradient> {
         let shifted = |h: f64| -> Result<CrossSections> {
             let mut rml = self.source.clone();
-            if let Some(sg) = rml.spin_groups.get_mut(group) {
-                shift_channel_radius(&mut sg.channels, channel, h);
+            let group = rml.spin_groups.get_mut(group);
+            if let Some(channel) = group.and_then(|sg| sg.channels.get_mut(channel)) {
+                shift_channel_radius(channel, h);
             }
             let (groups, others) = rml_groups(&rml)?;
             Ok(RMatrixRange {
@@ -1469,31 +1470,18 @@ impl RMatrixRange {
     }
 }
 
-/// Move channel `channel`'s radii by `delta` (1e-12 cm): the radius its
+/// Move a channel's radii by `delta` (1e-12 cm): the radius its
 /// penetrability is taken at and the one its phase is, which are APT and APE
 /// where each is given and the other where it is not (see [`RMatrixRange`]).
 /// A radius that is zero stands for the other and stays zero; where both are,
-/// both take `delta`. Returns whether the channel exists.
-pub(crate) fn shift_channel_radius(
-    channels: &mut crate::mf::mf2::Channels,
-    channel: usize,
-    delta: f64,
-) -> bool {
-    let (Some(&ape), Some(&apt)) = (channels.ape.get(channel), channels.apt.get(channel)) else {
-        return false;
-    };
-    if ape == 0.0 && apt == 0.0 {
-        channels.ape[channel] = delta;
-        channels.apt[channel] = delta;
-    } else {
-        if ape != 0.0 {
-            channels.ape[channel] = ape + delta;
-        }
-        if apt != 0.0 {
-            channels.apt[channel] = apt + delta;
+/// both take `delta`.
+pub(crate) fn shift_channel_radius(channel: &mut crate::mf::mf2::Channel, delta: f64) {
+    let neither = channel.ape == 0.0 && channel.apt == 0.0;
+    for radius in [&mut channel.ape, &mut channel.apt] {
+        if neither || *radius != 0.0 {
+            *radius += delta;
         }
     }
-    true
 }
 
 /// The spin groups of an R-matrix limited range, with their explicit
@@ -1510,15 +1498,14 @@ fn rml_groups(rml: &crate::mf::mf2::RMatrixLimited) -> Result<(Vec<RmlGroup>, [O
             what: "R-matrix limited reduced width amplitudes (IFG=1)",
         });
     }
-    let pp = &rml.particle_pairs;
     // The entrance pair: the neutron's, MT=2.
-    let Some(entrance) = (0..pp.mt.len()).find(|&p| pp.mt[p] as i64 == 2) else {
+    let Some(entrance) = rml.particle_pairs.iter().find(|pair| pair.mt == 2) else {
         return Err(Error::Unsupported {
             what: "an R-matrix limited range without a neutron particle pair",
         });
     };
-    let mass_ratio = pp.mb[entrance] / (pp.ma[entrance] + pp.mb[entrance]);
-    let spins = (pp.ia[entrance].abs(), pp.ib[entrance].abs());
+    let mass_ratio = entrance.mb / (entrance.ma + entrance.mb);
+    let spins = (entrance.ia.abs(), entrance.ib.abs());
     let mut others: [Option<i32>; 2] = [None, None];
     let mut out = Vec::with_capacity(rml.spin_groups.len());
     for sg in &rml.spin_groups {
@@ -1529,17 +1516,16 @@ fn rml_groups(rml: &crate::mf::mf2::RMatrixLimited) -> Result<(Vec<RmlGroup>, [O
         }
         let mut photon = None;
         let mut channels = Vec::new();
-        for c in 0..sg.nch as usize {
-            let p = sg.channels.ppi[c] as usize - 1;
-            let mt = pp.mt[p] as i32;
-            if mt == 102 {
-                photon = Some(c);
-                continue;
-            }
-            let kind = match mt {
+        for (index, channel) in sg.channels.iter().enumerate() {
+            let pair = &rml.particle_pairs[channel.pair];
+            let kind = match pair.mt {
+                102 => {
+                    photon = Some(index);
+                    continue;
+                }
                 2 => ChannelKind::Neutron,
                 18 => ChannelKind::Fission,
-                _ => {
+                mt => {
                     let k = match others.iter().position(|o| *o == Some(mt)) {
                         Some(k) => k,
                         None => {
@@ -1555,32 +1541,31 @@ fn rml_groups(rml: &crate::mf::mf2::RMatrixLimited) -> Result<(Vec<RmlGroup>, [O
                     ChannelKind::Other(k)
                 }
             };
-            if kind != ChannelKind::Neutron && pp.shf[p] == 1.0 {
+            if kind != ChannelKind::Neutron && pair.shf == 1.0 {
                 return Err(Error::Unsupported {
                     what: "an R-matrix limited shift factor on a channel other than a neutron one",
                 });
             }
-            let (ma, mb) = (pp.ma[p], pp.mb[p]);
+            let (ma, mb) = (pair.ma, pair.mb);
             let mu = if ma + mb > 0.0 {
                 ma * mb / (ma + mb)
             } else {
                 0.0
             };
-            let ape = sg.channels.ape[c];
-            let apt = sg.channels.apt[c];
+            let (ape, apt) = (channel.ape, channel.apt);
             channels.push(RmlChannel {
-                index: c,
+                index,
                 kind,
-                l: sg.channels.l[c] as i64,
+                l: channel.l,
                 penetrability_radius: if apt != 0.0 { apt } else { ape },
                 phase_radius: if ape != 0.0 { ape } else { apt },
-                shift: pp.shf[p] == 1.0,
-                boundary: sg.channels.bnd[c],
-                penetrable: kind == ChannelKind::Neutron || pp.pnt[p] > 0.0,
-                threshold: -pp.q[p] / mass_ratio,
+                shift: pair.shf == 1.0,
+                boundary: channel.bnd,
+                penetrable: kind == ChannelKind::Neutron || pair.pnt > 0.0,
+                threshold: -pair.q / mass_ratio,
                 root_mu: mu.sqrt(),
-                eta_scale: pp.za[p]
-                    * pp.zb[p]
+                eta_scale: pair.za
+                    * pair.zb
                     * FINE_STRUCTURE
                     * (NEUTRON_REST_ENERGY * mu / 2.0).sqrt(),
             });
@@ -1599,9 +1584,9 @@ fn rml_groups(rml: &crate::mf::mf2::RMatrixLimited) -> Result<(Vec<RmlGroup>, [O
             });
         }
         let g = (2.0 * sg.aj.abs() + 1.0) / ((2.0 * spins.0 + 1.0) * (2.0 * spins.1 + 1.0));
-        let resonances = (0..sg.er.len())
-            .map(|index| {
-                let energy = sg.er[index];
+        let resonances = (sg.resonances.iter().enumerate())
+            .map(|(index, resonance)| {
+                let energy = resonance.er;
                 // Where P(E_r) is zero it is taken as 1, with no slope.
                 let (penetrability, penetrability_slope) = channels
                     .iter()
@@ -1616,11 +1601,11 @@ fn rml_groups(rml: &crate::mf::mf2::RMatrixLimited) -> Result<(Vec<RmlGroup>, [O
                         }
                     })
                     .unzip();
-                let widths: Vec<f64> = channels.iter().map(|c| sg.gam[c.index][index]).collect();
+                let widths: Vec<f64> = channels.iter().map(|c| resonance.gam[c.index]).collect();
                 RmlResonance {
                     index,
                     energy,
-                    capture: sg.gam[photon][index],
+                    capture: resonance.gam[photon],
                     roots: widths
                         .iter()
                         .zip(&penetrability)
@@ -1845,18 +1830,17 @@ fn urr_column(q: crate::resonance_covariance::Quantity) -> Option<usize> {
 impl UnresolvedAverages {
     /// Prepare `range` (LRU=2) for reconstruction.
     pub fn new(range: &ResonanceRange) -> Result<Self> {
-        use crate::mf::mf2::UnresolvedParameters;
         let ResonanceParameters::Unresolved(u) = &range.parameters else {
             return Err(Error::Unsupported {
                 what: "average cross sections of a range other than an unresolved one",
             });
         };
-        if range.nro != 0 {
+        if range.ape.is_some() {
             return Err(Error::Unsupported {
                 what: "an energy-dependent scattering radius (NRO/=0)",
             });
         }
-        let awri = u.ranges.first().map_or(1.0, |r| r.awri);
+        let awri = u.sections.first().map_or(1.0, |r| r.awri);
         // NAPS=2 takes the channel radius from an energy-dependent radius,
         // which NRO=0 does not give (refused above when it does), so here it
         // is illegal, as NJOY's csunr2 says.
@@ -1870,93 +1854,38 @@ impl UnresolvedAverages {
                 });
             }
         };
-        let mut orbitals = Vec::with_capacity(u.ranges.len());
+        let mut orbitals = Vec::with_capacity(u.sections.len());
         // NJOY interpolates on the first (l, J)'s energies, by the law of the
         // last (case C), or linearly on ES (case B).
         let mut grid: Vec<f64> = Vec::new();
         let mut law = 2;
-        for r in &u.ranges {
+        for r in &u.sections {
             if r.l > 2 {
                 return Err(Error::Unsupported {
                     what: "an unresolved section with l > 2",
                 });
             }
-            let mut spins = Vec::new();
-            if r.parameters.is_empty() {
-                // Case A: energy independent, no fission or competition.
-                for j in 0..r.aj.len() {
-                    spins.push(UrrSpin {
-                        aj: r.aj[j],
-                        mux: 1,
-                        // Truncated, as NJOY's csunr1 takes cases A and B;
-                        // csunr2 rounds case C's.
-                        mun: r.amun[j] as usize,
-                        muf: 1,
-                        energies: vec![range.el],
-                        rows: vec![[r.d[j], 0.0, r.gno[j], r.gg[j], 0.0]],
-                    });
-                }
-            }
-            for p in &r.parameters {
-                match p {
-                    UnresolvedParameters::CaseB {
-                        muf,
-                        d,
-                        aj,
-                        amun,
-                        gn0,
-                        gg,
-                        gf,
-                    } => {
-                        let energies: Vec<f64> = u.es.clone();
-                        if grid.is_empty() {
-                            grid = energies.clone();
-                        }
-                        let rows = energies
-                            .iter()
-                            .enumerate()
-                            .map(|(i, _)| [*d, 0.0, *gn0, *gg, gf.get(i).copied().unwrap_or(0.0)])
-                            .collect();
-                        spins.push(UrrSpin {
-                            aj: *aj,
-                            mux: 1,
-                            mun: *amun as usize,
-                            muf: *muf as usize,
-                            energies,
-                            rows,
-                        });
+            let spins = (r.spins.iter())
+                .map(|spin| {
+                    let energies: Vec<f64> = spin.rows.iter().map(|row| row.e).collect();
+                    if grid.is_empty() {
+                        grid = energies.clone();
                     }
-                    UnresolvedParameters::CaseC {
-                        aj,
-                        interpolation,
-                        amux,
-                        amun,
-                        amuf,
-                        e,
-                        d,
-                        gx,
-                        gn0,
-                        gg,
-                        gf,
-                        ..
-                    } => {
-                        if grid.is_empty() {
-                            grid = e.clone();
-                        }
-                        law = *interpolation;
-                        spins.push(UrrSpin {
-                            aj: *aj,
-                            mux: amux.round() as usize,
-                            mun: amun.round() as usize,
-                            muf: amuf.round() as usize,
-                            energies: e.clone(),
-                            rows: (0..e.len())
-                                .map(|i| [d[i], gx[i], gn0[i], gg[i], gf[i]])
-                                .collect(),
-                        });
+                    law = spin.int;
+                    // Truncated with LRF=1, as NJOY's csunr1 does; csunr2 rounds.
+                    let freedom = |n: f64| if range.lrf == 1 { n } else { n.round() } as usize;
+                    UrrSpin {
+                        aj: spin.aj,
+                        mux: freedom(spin.amux),
+                        mun: freedom(spin.amun),
+                        muf: freedom(spin.amuf),
+                        energies,
+                        rows: (spin.rows.iter())
+                            .map(|row| [row.d, row.gx, row.gn0, row.gg, row.gf])
+                            .collect(),
                     }
-                }
-            }
+                })
+                .collect();
             orbitals.push(UrrOrbital {
                 l: r.l,
                 awri: r.awri,
@@ -2206,7 +2135,7 @@ impl BreitWignerRange {
                 what: "single-level Breit-Wigner reconstruction (LRF=1)",
             });
         }
-        if range.nro != 0 {
+        if range.ape.is_some() {
             return Err(Error::Unsupported {
                 what: "an energy-dependent scattering radius (NRO/=0)",
             });
@@ -2244,10 +2173,10 @@ impl BreitWignerRange {
                 2 => 0,
                 other => other,
             };
-            let mut resonances = Vec::with_capacity(s.er.len());
-            for index in 0..s.er.len() {
-                let er = s.er[index];
-                let j = (s.aj[index].abs() - ajmin).round();
+            let mut resonances = Vec::with_capacity(s.resonances.len());
+            for index in 0..s.resonances.len() {
+                let er = s.resonances[index].er;
+                let j = (s.resonances[index].aj.abs() - ajmin).round();
                 // A J this l and the target spin cannot make has no place in
                 // the formula; it is an error in the evaluation, refused
                 // rather than dropped (none of ENDF/B-VIII.1's 386 or
@@ -2265,15 +2194,24 @@ impl BreitWignerRange {
                     let rhoc =
                         WAVE_NUMBER * ratio * (er + s.qx / ratio).abs().sqrt() * channel_radius;
                     pex = penetration_shift(lp, rhoc).0;
-                    gc = s.gt[index] - s.gn[index] - s.gg[index] - s.gf[index];
-                    if gc < 1e-5 * s.gt[index] || er < -s.qx / ratio {
+                    gc = s.resonances[index].gt
+                        - s.resonances[index].gn
+                        - s.resonances[index].gg
+                        - s.resonances[index].gf;
+                    if gc < 1e-5 * s.resonances[index].gt || er < -s.qx / ratio {
                         gc = 0.0;
                     }
                 }
                 resonances.push(BwResonance {
                     section,
                     index,
-                    p: [er, s.gn[index], s.gg[index], s.gf[index], gc],
+                    p: [
+                        er,
+                        s.resonances[index].gn,
+                        s.resonances[index].gg,
+                        s.resonances[index].gf,
+                        gc,
+                    ],
                     j: j as usize,
                     ser,
                     per,
@@ -2595,8 +2533,8 @@ fn orbitals(rm: &ReichMoore, naps: i64) -> Result<Vec<RmOrbital>> {
                 j += 1.0;
             }
         }
-        for index in 0..s.er.len() {
-            let j = s.aj[index].abs();
+        for index in 0..s.resonances.len() {
+            let j = s.resonances[index].aj.abs();
             let candidates: Vec<usize> = channels
                 .iter()
                 .enumerate()
@@ -2607,24 +2545,24 @@ fn orbitals(rm: &ReichMoore, naps: i64) -> Result<Vec<RmOrbital>> {
                 [] => continue,
                 [only] => *only,
                 [low, high, ..] => {
-                    if s.aj[index] < 0.0 {
+                    if s.resonances[index].aj < 0.0 {
                         *low
                     } else {
                         *high
                     }
                 }
             };
-            let energy = s.er[index];
+            let energy = s.resonances[index].er;
             let (penetrability, _) =
                 penetration_shift(s.l, wave_number(s.awri, energy) * channel_radius);
             let res = RmResonance {
                 section,
                 index,
                 energy,
-                gn: s.gn[index],
-                gg: s.gg[index],
-                gfa: s.gfa[index],
-                gfb: s.gfb[index],
+                gn: s.resonances[index].gn,
+                gg: s.resonances[index].gg,
+                gfa: s.resonances[index].gfa,
+                gfb: s.resonances[index].gfb,
                 penetrability,
             };
             let ch = &mut channels[k].2;
@@ -2865,15 +2803,14 @@ mod derivative_tests {
         let ResonanceParameters::ReichMoore(rm) = &mut r.parameters else {
             unreachable!()
         };
-        let s = &mut rm.sections[section];
-        let field = match q {
-            0 => &mut s.er,
-            1 => &mut s.gn,
-            2 => &mut s.gg,
-            3 => &mut s.gfa,
-            _ => &mut s.gfb,
-        };
-        field[index] += delta;
+        let resonance = &mut rm.sections[section].resonances[index];
+        *match q {
+            0 => &mut resonance.er,
+            1 => &mut resonance.gn,
+            2 => &mut resonance.gg,
+            3 => &mut resonance.gfa,
+            _ => &mut resonance.gfb,
+        } += delta;
         r
     }
 
@@ -2891,13 +2828,14 @@ mod derivative_tests {
             };
             // A spread of resonances, and energies on them and beside them.
             for (section, s) in params.sections.iter().enumerate() {
-                let step = (s.er.len() / 4).max(1);
-                for index in (0..s.er.len()).step_by(step) {
-                    let er = s.er[index];
+                let step = (s.resonances.len() / 4).max(1);
+                for index in (0..s.resonances.len()).step_by(step) {
+                    let er = s.resonances[index].er;
                     if er <= range.el || er >= range.eh {
                         continue;
                     }
-                    let width = (s.gn[index].abs() + s.gg[index].abs()).max(1e-3);
+                    let width =
+                        (s.resonances[index].gn.abs() + s.resonances[index].gg.abs()).max(1e-3);
                     for e in [er, er + 0.7 * width, er * 1.3, 0.0253] {
                         if e <= range.el || e >= range.eh {
                             continue;
@@ -2907,7 +2845,13 @@ mod derivative_tests {
                             .into_iter()
                             .find(|g| g.section == section && g.index == index)
                             .expect("every resonance has a gradient");
-                        let values = [er, s.gn[index], s.gg[index], s.gfa[index], s.gfb[index]];
+                        let values = [
+                            er,
+                            s.resonances[index].gn,
+                            s.resonances[index].gg,
+                            s.resonances[index].gfa,
+                            s.resonances[index].gfb,
+                        ];
                         for (q, &value_q) in values.iter().enumerate() {
                             if q >= 3 && value_q == 0.0 {
                                 continue;
@@ -3128,9 +3072,9 @@ mod r_matrix_tests {
                 unreachable!()
             };
             for sg in &mut rml.spin_groups {
-                for (e, g) in sg.er.iter_mut().zip(&mut sg.gam[0]) {
-                    *e *= 1.0003;
-                    *g *= 0.97;
+                for resonance in &mut sg.resonances {
+                    resonance.er *= 1.0003;
+                    resonance.gam[0] *= 0.97;
                 }
             }
             let mut radius = moved.clone();
@@ -3152,9 +3096,8 @@ mod r_matrix_tests {
             let ResonanceParameters::RMatrixLimited(rml) = &mut radius.parameters else {
                 unreachable!()
             };
-            let sg = &mut rml.spin_groups[0];
-            for c in 0..sg.channels.apt.len() {
-                shift_channel_radius(&mut sg.channels, c, 0.01);
+            for channel in &mut rml.spin_groups[0].channels {
+                shift_channel_radius(channel, 0.01);
             }
             assert!(!nominal.same_channels(&RMatrixRange::new(&radius).unwrap()));
         }
@@ -3354,18 +3297,13 @@ mod r_matrix_tests {
                 unreachable!()
             };
             for (group, sg) in params.spin_groups.iter().enumerate() {
-                let step = (sg.er.len() / 3).max(1);
-                for index in (0..sg.er.len()).step_by(step) {
-                    let er = sg.er[index];
+                let step = (sg.resonances.len() / 3).max(1);
+                for (index, resonance) in sg.resonances.iter().enumerate().step_by(step) {
+                    let er = resonance.er;
                     if er >= base.eh {
                         continue;
                     }
-                    let width: f64 = sg
-                        .gam
-                        .iter()
-                        .map(|row| row[index].abs())
-                        .sum::<f64>()
-                        .max(1e-3);
+                    let width = resonance.gam.iter().map(|g| g.abs()).sum::<f64>().max(1e-3);
                     for e in [er, er + 0.7 * width, er * 1.3, 0.0253] {
                         if e <= base.el || e >= base.eh {
                             continue;
@@ -3377,11 +3315,12 @@ mod r_matrix_tests {
                             .expect("every resonance has a gradient")
                             .2;
                         let x = rm.cross_sections(e);
-                        for (slot, grad) in analytic.iter().enumerate().take(sg.nch as usize + 1) {
+                        for (slot, grad) in analytic.iter().enumerate().take(sg.channels.len() + 1)
+                        {
                             let value = if slot == 0 {
                                 er
                             } else {
-                                sg.gam[slot - 1][index]
+                                resonance.gam[slot - 1]
                             };
                             if slot > 0 && value == 0.0 {
                                 continue;
@@ -3400,10 +3339,11 @@ mod r_matrix_tests {
                                 else {
                                     unreachable!()
                                 };
+                                let resonance = &mut p.spin_groups[group].resonances[index];
                                 if slot == 0 {
-                                    p.spin_groups[group].er[index] += delta;
+                                    resonance.er += delta;
                                 } else {
-                                    p.spin_groups[group].gam[slot - 1][index] += delta;
+                                    resonance.gam[slot - 1] += delta;
                                 }
                                 RMatrixRange::new(&r).unwrap().cross_sections(e)
                             };
@@ -3519,7 +3459,6 @@ mod r_matrix_tests {
 mod unresolved_tests {
     use super::*;
     use crate::material::Material;
-    use crate::mf::mf2::UnresolvedParameters;
     use crate::mf::mf32::Covariance;
     use crate::resonance_covariance::{group_covariance, range_covariances};
 
@@ -3645,24 +3584,11 @@ mod unresolved_tests {
             })
             .unwrap();
         if let ResonanceParameters::Unresolved(u) = &mut range.parameters {
-            for (section, lv) in u.ranges.iter_mut().zip(&mf32.l_values) {
-                for (p, par) in section.parameters.iter_mut().zip(&lv.parameters) {
-                    if let UnresolvedParameters::CaseC {
-                        e,
-                        d,
-                        gx,
-                        gn0,
-                        gg,
-                        gf,
-                        ..
-                    } = p
-                    {
-                        let n = e.len();
-                        *d = vec![par[0]; n];
-                        *gn0 = vec![par[2]; n];
-                        *gg = vec![par[3]; n];
-                        *gf = vec![par[4]; n];
-                        *gx = vec![par[5]; n];
+            for (section, lv) in u.sections.iter_mut().zip(&mf32.l_values) {
+                for (spin, par) in section.spins.iter_mut().zip(&lv.parameters) {
+                    for row in &mut spin.rows {
+                        [row.d, row.gn0, row.gg, row.gf, row.gx] =
+                            [par[0], par[2], par[3], par[4], par[5]];
                     }
                 }
             }
@@ -3797,9 +3723,9 @@ mod breit_wigner_tests {
         };
         let mut checked = 0;
         for (section, s) in params.sections.iter().enumerate() {
-            for index in 0..s.er.len() {
-                let er = s.er[index];
-                let width = s.gt[index].abs().max(1e-3);
+            for index in 0..s.resonances.len() {
+                let er = s.resonances[index].er;
+                let width = s.resonances[index].gt.abs().max(1e-3);
                 for e in [er, er + 0.7 * width, er * 1.3] {
                     if e <= base.el || e >= base.eh {
                         continue;
@@ -3812,7 +3738,7 @@ mod breit_wigner_tests {
                         .2;
                     let x = bw.cross_sections(e);
                     for q in 0..3 {
-                        let value = [er, s.gn[index], s.gg[index]][q];
+                        let value = [er, s.resonances[index].gn, s.resonances[index].gg][q];
                         let h = if q == 0 {
                             1e-4 * width
                         } else {
@@ -3828,14 +3754,14 @@ mod breit_wigner_tests {
                             };
                             let sec = &mut p.sections[section];
                             match q {
-                                0 => sec.er[index] += delta,
+                                0 => sec.resonances[index].er += delta,
                                 1 => {
-                                    sec.gn[index] += delta;
-                                    sec.gt[index] += delta;
+                                    sec.resonances[index].gn += delta;
+                                    sec.resonances[index].gt += delta;
                                 }
                                 _ => {
-                                    sec.gg[index] += delta;
-                                    sec.gt[index] += delta;
+                                    sec.resonances[index].gg += delta;
+                                    sec.resonances[index].gt += delta;
                                 }
                             }
                             BreitWignerRange::new(&r).unwrap().cross_sections(e)

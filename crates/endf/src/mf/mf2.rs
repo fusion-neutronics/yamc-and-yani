@@ -1,72 +1,66 @@
-//! MF=2 MT=151, resonance parameters.
+//! File 2: resonance parameters.
+//!
+//! ENDF-102 (2023), chapter 2. The names of the fields are the manual's. A list of the
+//! manual that has a row for each resonance, channel or energy is a list of rows here.
 
+use super::rows;
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::records::Reader;
 
-/// MF=2 MT=151.
+/// MT=151, which is all of the file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf2 {
     pub za: i64,
     pub awr: f64,
-    pub nis: i64,
     pub isotopes: Vec<Isotope>,
 }
 
-/// One isotope of the material, with its energy ranges.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Isotope {
     pub zai: f64,
+    /// The share of the atoms of the material.
     pub abn: f64,
+    /// 1 if fission widths are given in the unresolved range.
     pub lfw: i64,
-    pub ner: i64,
     pub ranges: Vec<ResonanceRange>,
 }
 
-/// One energy range, and the parameters given over it.
+/// The parameters over a range of energies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResonanceRange {
     pub el: f64,
     pub eh: f64,
-    /// 1 resolved, 2 unresolved, 0 neither.
+    /// 0 for a scattering radius only, 1 for resolved and 2 for unresolved resonances.
     pub lru: i64,
-    /// Which representation the parameters use.
     pub lrf: i64,
-    pub nro: i64,
+    /// How the channel radius and the scattering radius are used.
     pub naps: i64,
+    /// The scattering radius against energy, if NRO is not 0.
+    pub ape: Option<Tabulated1D>,
     pub parameters: ResonanceParameters,
 }
 
-/// The parameters of a range, in whichever representation it uses.
+/// SPI is the spin of the target and AP the scattering radius, in 1e-12 cm.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResonanceParameters {
-    /// LRF=0: the scattering radius and nothing else.
-    ScatteringRadius { spi: f64, ap: f64, nls: i64 },
-    /// LRF=1 single-level or LRF=2 multi-level Breit-Wigner. The two are read
-    /// identically; only the reconstruction differs.
+    /// LRU=0
+    ScatteringRadius { spi: f64, ap: f64 },
+    /// LRU=1 with LRF=1, single-level, or LRF=2, multilevel.
     BreitWigner(BreitWigner),
-    /// LRF=3.
+    /// LRU=1 with LRF=3.
     ReichMoore(ReichMoore),
-    /// LRF=7.
+    /// LRU=1 with LRF=7.
     RMatrixLimited(Box<RMatrixLimited>),
-    /// LRU=2.
-    Unresolved(Box<Unresolved>),
-    /// Nothing was read for this range.
-    ///
-    /// Reached for an unresolved range with LRF=1: the dispatch tests LRF where
-    /// the format uses LRU. [`Unresolved`] below implements those cases
-    /// already, so correcting the dispatch is a one-line change.
-    Absent,
+    /// LRU=2
+    Unresolved(Unresolved),
 }
 
-/// LRF=1 and LRF=2: Breit-Wigner parameters.
+/// Section 2.2.1.1.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BreitWigner {
-    /// NRO/=0: energy-dependent scattering radius.
-    pub ape: Option<Tabulated1D>,
     pub spi: f64,
     pub ap: f64,
-    pub nls: i64,
     pub sections: Vec<BreitWignerSection>,
 }
 
@@ -76,31 +70,27 @@ pub struct BreitWignerSection {
     pub awri: f64,
     pub qx: f64,
     pub l: i64,
+    /// 1 if there is a competitive width, which is what GT has besides the others.
     pub lrx: i64,
-    pub nrs: i64,
-    /// Resonance energy.
-    pub er: Vec<f64>,
-    /// Spin.
-    pub aj: Vec<f64>,
-    /// Total width.
-    pub gt: Vec<f64>,
-    /// Neutron width.
-    pub gn: Vec<f64>,
-    /// Radiation width.
-    pub gg: Vec<f64>,
-    /// Fission width.
-    pub gf: Vec<f64>,
+    pub resonances: Vec<BreitWignerResonance>,
 }
 
-/// LRF=3: Reich-Moore parameters.
+/// The energy, the spin and the total, neutron, radiation and fission widths.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BreitWignerResonance {
+    pub er: f64,
+    pub aj: f64,
+    pub gt: f64,
+    pub gn: f64,
+    pub gg: f64,
+    pub gf: f64,
+}
+
+/// Section 2.2.1.2.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReichMoore {
-    pub ape: Option<Tabulated1D>,
     pub spi: f64,
     pub ap: f64,
-    pub lad: i64,
-    pub nls: i64,
-    pub nlsc: i64,
     pub sections: Vec<ReichMooreSection>,
 }
 
@@ -108,513 +98,497 @@ pub struct ReichMoore {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReichMooreSection {
     pub awri: f64,
+    /// The scattering radius for this angular momentum, or 0 if it is AP.
     pub apl: f64,
     pub l: i64,
-    pub nrs: i64,
-    pub er: Vec<f64>,
-    pub aj: Vec<f64>,
-    pub gn: Vec<f64>,
-    pub gg: Vec<f64>,
-    /// First fission width.
-    pub gfa: Vec<f64>,
-    /// Second fission width.
-    pub gfb: Vec<f64>,
+    pub resonances: Vec<ReichMooreResonance>,
 }
 
-/// The particle pairs of an R-matrix limited evaluation, column-wise.
+/// The energy, the spin and the neutron, radiation and two fission widths. The sign of
+/// the spin gives the channel spin, and that of a fission width the sign of its amplitude.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ReichMooreResonance {
+    pub er: f64,
+    pub aj: f64,
+    pub gn: f64,
+    pub gg: f64,
+    pub gfa: f64,
+    pub gfb: f64,
+}
+
+/// Section 2.2.1.6.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ParticlePairs {
-    pub ma: Vec<f64>,
-    pub mb: Vec<f64>,
-    pub za: Vec<f64>,
-    pub zb: Vec<f64>,
-    pub ia: Vec<f64>,
-    pub ib: Vec<f64>,
-    pub q: Vec<f64>,
-    pub pnt: Vec<f64>,
-    pub shf: Vec<f64>,
-    pub mt: Vec<f64>,
-    pub pa: Vec<f64>,
-    pub pb: Vec<f64>,
+pub struct RMatrixLimited {
+    /// 1 if GAM are amplitudes and not widths.
+    pub ifg: i64,
+    /// Which R-matrix formula to use: 3 is Reich-Moore.
+    pub krm: i64,
+    /// 1 for relativistic kinematics.
+    pub krl: i64,
+    pub particle_pairs: Vec<ParticlePair>,
+    pub spin_groups: Vec<SpinGroup>,
 }
 
-/// The channels of one spin group, column-wise.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Channels {
-    pub ppi: Vec<f64>,
-    pub l: Vec<f64>,
-    pub sch: Vec<f64>,
-    pub bnd: Vec<f64>,
-    pub ape: Vec<f64>,
-    pub apt: Vec<f64>,
+/// The masses, charges and spins of two particles, and the reaction they come from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ParticlePair {
+    pub ma: f64,
+    pub mb: f64,
+    pub za: f64,
+    pub zb: f64,
+    pub ia: f64,
+    pub ib: f64,
+    pub q: f64,
+    /// Whether a penetrability is calculated: 1 yes, -1 no and 0 as usual for MT.
+    pub pnt: f64,
+    /// 1 if a shift factor is calculated.
+    pub shf: f64,
+    pub mt: i32,
+    pub pa: f64,
+    pub pb: f64,
 }
 
-/// One spin group of an R-matrix limited evaluation.
+/// The channels and resonances of one spin and parity.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SpinGroup {
     pub aj: f64,
     pub pj: f64,
+    /// The number of channels with a background R-matrix, which is not kept.
     pub kbk: i64,
+    /// Not 0 if phase shifts are tabulated, which are not kept either.
     pub kps: i64,
-    pub nch: i64,
-    pub channels: Channels,
-    pub nrs: i64,
-    pub nx: i64,
-    /// Resonance energies.
-    pub er: Vec<f64>,
-    /// Widths, `nch` rows of `nrs`, the transpose of how the file stores them.
-    pub gam: Vec<Vec<f64>>,
-    // Background R-matrix, present when KBK > 0.
-    pub lch: Option<i64>,
-    pub lbk: Option<i64>,
-    pub rbr: Option<Tabulated1D>,
-    pub rbi: Option<Tabulated1D>,
-    pub ed: Option<f64>,
-    pub eu: Option<f64>,
-    // Tabulated phase shifts, present when KPS > 0.
-    pub lps: Option<i64>,
-    pub psr: Option<Tabulated1D>,
-    pub psi: Option<Tabulated1D>,
+    pub channels: Vec<Channel>,
+    pub resonances: Vec<RMatrixResonance>,
 }
 
-/// LRF=7: R-matrix limited parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Channel {
+    /// The place of its two particles in [`RMatrixLimited::particle_pairs`], PPI - 1.
+    pub pair: usize,
+    pub l: i64,
+    /// The channel spin.
+    pub sch: f64,
+    /// The boundary condition.
+    pub bnd: f64,
+    /// The radius for the phase shift.
+    pub ape: f64,
+    /// The radius for the penetrability and the shift factor.
+    pub apt: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct RMatrixLimited {
-    pub ifg: i64,
-    pub krm: i64,
-    pub njs: i64,
-    pub krl: i64,
-    pub npp: i64,
-    pub particle_pairs: ParticlePairs,
-    pub spin_groups: Vec<SpinGroup>,
+pub struct RMatrixResonance {
+    pub er: f64,
+    /// The width of each channel.
+    pub gam: Vec<f64>,
 }
 
-/// LRU=2: unresolved resonance parameters.
+/// Section 2.3.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Unresolved {
-    pub ape: Option<Tabulated1D>,
     pub spi: f64,
     pub ap: f64,
+    /// 1 if file 3 has the whole cross section, and this is only for self-shielding.
     pub lssf: i64,
-    pub nls: i64,
-    /// Case B only: the energies the fission widths are given on.
-    pub ne: Option<i64>,
-    pub es: Vec<f64>,
-    pub ranges: Vec<UnresolvedRange>,
+    pub sections: Vec<UnresolvedSection>,
 }
 
-/// The unresolved parameters of one orbital angular momentum.
+/// The mean parameters for one orbital angular momentum.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct UnresolvedRange {
+pub struct UnresolvedSection {
     pub awri: f64,
     pub l: i64,
-    pub njs: i64,
-    /// Case A: energy-independent parameters, one entry per J.
-    pub d: Vec<f64>,
-    pub aj: Vec<f64>,
-    pub amun: Vec<f64>,
-    pub gno: Vec<f64>,
-    pub gg: Vec<f64>,
-    /// Cases B and C: one entry per J.
-    pub parameters: Vec<UnresolvedParameters>,
+    pub spins: Vec<UnresolvedSpin>,
 }
 
-/// The unresolved parameters of one spin, in Case B or Case C form.
-#[derive(Debug, Clone, PartialEq)]
-pub enum UnresolvedParameters {
-    /// LFW=1, LRF=1: only the fission widths are energy dependent.
-    CaseB {
-        muf: i64,
-        d: f64,
-        aj: f64,
-        amun: f64,
-        gn0: f64,
-        gg: f64,
-        gf: Vec<f64>,
-    },
-    /// LRF=2: every parameter is energy dependent.
-    CaseC {
-        aj: f64,
-        interpolation: i64,
-        ne: i64,
-        amux: f64,
-        amun: f64,
-        amuf: f64,
-        e: Vec<f64>,
-        d: Vec<f64>,
-        gx: Vec<f64>,
-        gn0: Vec<f64>,
-        gg: Vec<f64>,
-        gf: Vec<f64>,
-    },
+/// Those of one spin. The manual has three layouts, which are read into this one.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UnresolvedSpin {
+    pub aj: f64,
+    /// The interpolation law, which is 2, linear, where the layout has none.
+    pub int: i64,
+    /// The degrees of freedom of the competitive, neutron and fission widths: 1 where
+    /// the layout has none, because it has no such width either.
+    pub amux: f64,
+    pub amun: f64,
+    pub amuf: f64,
+    /// One for each energy. Parameters that do not depend on energy are repeated, and if
+    /// none do there is one row, at the bottom of the range.
+    pub rows: Vec<UnresolvedRow>,
 }
 
-/// Take every `stride`-th value starting at `offset`.
-fn column(values: &[f64], offset: usize, stride: usize) -> Vec<f64> {
-    values
-        .iter()
-        .skip(offset)
-        .step_by(stride)
-        .copied()
-        .collect()
+/// The mean spacing, and the mean competitive, reduced neutron, radiation and fission
+/// widths at an energy.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct UnresolvedRow {
+    pub e: f64,
+    pub d: f64,
+    pub gx: f64,
+    pub gn0: f64,
+    pub gg: f64,
+    pub gf: f64,
 }
 
-/// Read the energy-dependent scattering radius that NRO/=0 puts first.
-fn parse_ape(reader: &mut Reader, nro: i64) -> Result<Option<Tabulated1D>> {
-    if nro != 0 {
-        Ok(Some(reader.tab1_record()?.table))
-    } else {
-        Ok(None)
+fn malformed(what: String) -> Error {
+    Error::MalformedEndf { what }
+}
+
+pub fn parse_mf2(reader: &mut Reader) -> Result<Mf2> {
+    let head = reader.head_record()?;
+    let mut isotopes = Vec::new();
+    for _ in 0..head.n1 {
+        let isotope = reader.cont_record()?;
+        let mut ranges = Vec::new();
+        for _ in 0..isotope.n1 {
+            ranges.push(range(reader, isotope.l2)?);
+        }
+        isotopes.push(Isotope {
+            zai: isotope.c1,
+            abn: isotope.c2,
+            lfw: isotope.l2,
+            ranges,
+        });
     }
+    Ok(Mf2 {
+        za: head.za,
+        awr: head.awr,
+        isotopes,
+    })
 }
 
-fn parse_breit_wigner(reader: &mut Reader, nro: i64) -> Result<BreitWigner> {
-    let ape = parse_ape(reader, nro)?;
-    let c = reader.cont_record()?;
-    let mut data = BreitWigner {
-        ape,
-        spi: c.c1,
-        ap: c.c2,
-        nls: c.n1,
-        sections: Vec::new(),
+fn range(reader: &mut Reader, lfw: i64) -> Result<ResonanceRange> {
+    let range = reader.cont_record()?;
+    let (lru, lrf) = (range.l1, range.l2);
+    let ape = match range.n1 {
+        0 => None,
+        _ => Some(reader.tab1_record()?.table),
     };
-    for _ in 0..data.nls.max(0) {
+    let parameters = match (lru, lrf) {
+        (0, _) => {
+            let radius = reader.cont_record()?;
+            ResonanceParameters::ScatteringRadius {
+                spi: radius.c1,
+                ap: radius.c2,
+            }
+        }
+        (1, 1 | 2) => ResonanceParameters::BreitWigner(breit_wigner(reader)?),
+        (1, 3) => ResonanceParameters::ReichMoore(reich_moore(reader)?),
+        (1, 4) => {
+            return Err(Error::Unsupported {
+                what: "the Adler-Adler resonance formalism (MF=2, LRF=4)",
+            });
+        }
+        (1, 7) => ResonanceParameters::RMatrixLimited(Box::new(r_matrix_limited(reader)?)),
+        (2, 1) if lfw == 1 => ResonanceParameters::Unresolved(fission_by_energy(reader)?),
+        (2, 1) => ResonanceParameters::Unresolved(constant(reader, range.c1)?),
+        (2, 2) => ResonanceParameters::Unresolved(all_by_energy(reader)?),
+        _ => {
+            return Err(malformed(format!(
+                "a resonance range with LRU={lru} and LRF={lrf}"
+            )));
+        }
+    };
+    Ok(ResonanceRange {
+        el: range.c1,
+        eh: range.c2,
+        lru,
+        lrf,
+        naps: range.n2,
+        ape,
+        parameters,
+    })
+}
+
+fn breit_wigner(reader: &mut Reader) -> Result<BreitWigner> {
+    let target = reader.cont_record()?;
+    let mut sections = Vec::new();
+    for _ in 0..target.n1 {
         let list = reader.list_record()?;
-        let v = &list.values;
-        data.sections.push(BreitWignerSection {
+        let resonance = |[er, aj, gt, gn, gg, gf]: [f64; 6]| BreitWignerResonance {
+            er,
+            aj,
+            gt,
+            gn,
+            gg,
+            gf,
+        };
+        sections.push(BreitWignerSection {
             awri: list.cont.c1,
             qx: list.cont.c2,
             l: list.cont.l1,
             lrx: list.cont.l2,
-            nrs: list.cont.n2,
-            er: column(v, 0, 6),
-            aj: column(v, 1, 6),
-            gt: column(v, 2, 6),
-            gn: column(v, 3, 6),
-            gg: column(v, 4, 6),
-            gf: column(v, 5, 6),
+            resonances: rows(&list.values).into_iter().map(resonance).collect(),
         });
     }
-    Ok(data)
+    Ok(BreitWigner {
+        spi: target.c1,
+        ap: target.c2,
+        sections,
+    })
 }
 
-fn parse_reich_moore(reader: &mut Reader, nro: i64) -> Result<ReichMoore> {
-    let ape = parse_ape(reader, nro)?;
-    let c = reader.cont_record()?;
-    let mut data = ReichMoore {
-        ape,
-        spi: c.c1,
-        ap: c.c2,
-        lad: c.l1,
-        nls: c.n1,
-        nlsc: c.n2,
-        sections: Vec::new(),
-    };
-    for _ in 0..data.nls.max(0) {
+fn reich_moore(reader: &mut Reader) -> Result<ReichMoore> {
+    let target = reader.cont_record()?;
+    let mut sections = Vec::new();
+    for _ in 0..target.n1 {
         let list = reader.list_record()?;
-        let v = &list.values;
-        data.sections.push(ReichMooreSection {
+        let resonance = |[er, aj, gn, gg, gfa, gfb]: [f64; 6]| ReichMooreResonance {
+            er,
+            aj,
+            gn,
+            gg,
+            gfa,
+            gfb,
+        };
+        sections.push(ReichMooreSection {
             awri: list.cont.c1,
             apl: list.cont.c2,
             l: list.cont.l1,
-            nrs: list.cont.n2,
-            er: column(v, 0, 6),
-            aj: column(v, 1, 6),
-            gn: column(v, 2, 6),
-            gg: column(v, 3, 6),
-            gfa: column(v, 4, 6),
-            gfb: column(v, 5, 6),
+            resonances: rows(&list.values).into_iter().map(resonance).collect(),
         });
     }
-    Ok(data)
+    Ok(ReichMoore {
+        spi: target.c1,
+        ap: target.c2,
+        sections,
+    })
 }
 
-fn parse_r_matrix_limited(reader: &mut Reader) -> Result<RMatrixLimited> {
-    let c = reader.cont_record()?;
-    let mut data = RMatrixLimited {
-        ifg: c.l1,
-        krm: c.l2,
-        njs: c.n1,
-        krl: c.n2,
-        ..Default::default()
+fn r_matrix_limited(reader: &mut Reader) -> Result<RMatrixLimited> {
+    let flags = reader.cont_record()?;
+    let pair = |[ma, mb, za, zb, ia, ib, q, pnt, shf, mt, pa, pb]: [f64; 12]| ParticlePair {
+        ma,
+        mb,
+        za,
+        zb,
+        ia,
+        ib,
+        q,
+        pnt,
+        shf,
+        mt: mt as i32,
+        pa,
+        pb,
     };
+    let list = reader.list_record()?.values;
+    let particle_pairs: Vec<_> = rows(&list).into_iter().map(pair).collect();
+    let mut spin_groups = Vec::new();
+    for _ in 0..flags.n1 {
+        spin_groups.push(spin_group(reader, particle_pairs.len())?);
+    }
+    Ok(RMatrixLimited {
+        ifg: flags.l1,
+        krm: flags.l2,
+        krl: flags.n2,
+        particle_pairs,
+        spin_groups,
+    })
+}
 
+fn spin_group(reader: &mut Reader, pairs: usize) -> Result<SpinGroup> {
+    let group = reader.list_record()?;
+    let mut channels = Vec::new();
+    for [ppi, l, sch, bnd, ape, apt] in rows(&group.values) {
+        if !(1.0..=pairs as f64).contains(&ppi) {
+            return Err(malformed(format!(
+                "a channel of particle pair {ppi}, of {pairs}"
+            )));
+        }
+        channels.push(Channel {
+            pair: ppi as usize - 1,
+            l: l as i64,
+            sch,
+            bnd,
+            ape,
+            apt,
+        });
+    }
+
+    // A resonance starts on a new line, so what is left of its last one is not data. With
+    // no resonances there is still a line.
     let list = reader.list_record()?;
-    let v = &list.values;
-    data.npp = list.cont.l1;
-    data.particle_pairs = ParticlePairs {
-        ma: column(v, 0, 12),
-        mb: column(v, 1, 12),
-        za: column(v, 2, 12),
-        zb: column(v, 3, 12),
-        ia: column(v, 4, 12),
-        ib: column(v, 5, 12),
-        q: column(v, 6, 12),
-        pnt: column(v, 7, 12),
-        shf: column(v, 8, 12),
-        mt: column(v, 9, 12),
-        pa: column(v, 10, 12),
-        pb: column(v, 11, 12),
-    };
-
-    for _ in 0..data.njs.max(0) {
-        let list = reader.list_record()?;
-        let v = &list.values;
-        let nch = list.cont.n2;
-        let mut group = SpinGroup {
-            aj: list.cont.c1,
-            pj: list.cont.c2,
-            kbk: list.cont.l1,
-            kps: list.cont.l2,
-            nch,
-            channels: Channels {
-                ppi: column(v, 0, 6),
-                l: column(v, 1, 6),
-                sch: column(v, 2, 6),
-                bnd: column(v, 3, 6),
-                ape: column(v, 4, 6),
-                apt: column(v, 5, 6),
-            },
-            ..Default::default()
-        };
-
-        // Resonance energies and widths: each resonance is one energy followed
-        // by `nch` widths, padded to a whole number of six-value lines
-        // (ENDF-102 section 2.2.1.6: NX lines in all, `NX / NRS` per
-        // resonance). Stepping `nch + 1` values instead reads the padding of a
-        // two-channel spin group as a second resonance.
-        let list = reader.list_record()?;
-        let v = &list.values;
-        group.nrs = list.cont.l2;
-        group.nx = list.cont.n2;
-        let width = (nch.max(0) as usize + 1).div_ceil(6) * 6;
-        group.er = column(v, 0, width);
-        group.er.truncate(group.nrs.max(0) as usize);
-        // Stored resonance-major; transposed to channel-major here.
-        let nrs = group.nrs.max(0) as usize;
-        let nch_u = nch.max(0) as usize;
-        let mut gam = vec![Vec::with_capacity(nrs); nch_u];
-        for j in 0..nrs {
-            for (c, row) in gam.iter_mut().enumerate() {
-                row.push(v.get(1 + width * j + c).copied().unwrap_or(0.0));
-            }
-        }
-        group.gam = gam;
-
-        // Background R-matrix.
-        if group.kbk > 0 {
-            let list = reader.list_record()?;
-            group.lch = Some(list.cont.l1);
-            group.lbk = Some(list.cont.l2);
-            match list.cont.l2 {
-                1 => {
-                    group.rbr = Some(reader.tab1_record()?.table);
-                    group.rbi = Some(reader.tab1_record()?.table);
-                }
-                2 | 3 => {
-                    let list = reader.list_record()?;
-                    group.ed = Some(list.cont.c1);
-                    group.eu = Some(list.cont.c2);
-                }
-                _ => {}
-            }
-        }
-
-        // Tabulated phase shifts.
-        if group.kps > 0 {
-            let list = reader.list_record()?;
-            let lps = list.cont.n1;
-            group.lps = Some(lps);
-            if lps == 1 {
-                group.psr = Some(reader.tab1_record()?.table);
-                group.psi = Some(reader.tab1_record()?.table);
-            }
-        }
-
-        data.spin_groups.push(group);
+    let on_lines = (1 + channels.len()).next_multiple_of(6);
+    let resonances: Vec<_> = (list.values.chunks_exact(on_lines))
+        .take(usize::try_from(list.cont.l2).unwrap_or(0))
+        .map(|line| RMatrixResonance {
+            er: line[0],
+            gam: line[1..=channels.len()].to_vec(),
+        })
+        .collect();
+    if resonances.len() as i64 != list.cont.l2 {
+        return Err(malformed(format!(
+            "{} numbers for {} resonances of {} channels",
+            list.values.len(),
+            list.cont.l2,
+            channels.len()
+        )));
     }
 
-    Ok(data)
+    let (kbk, kps) = (group.cont.l1, group.cont.l2);
+    for _ in 0..kbk {
+        match reader.cont_record()?.l2 {
+            0 => {}
+            1 => {
+                reader.tab1_record()?;
+                reader.tab1_record()?;
+            }
+            2 | 3 => {
+                reader.list_record()?;
+            }
+            lbk => {
+                return Err(malformed(format!("a background R-matrix with LBK={lbk}")));
+            }
+        }
+    }
+    if kps > 0 {
+        for _ in &channels {
+            // A LIST record in all but N1, which is LPS and not the length of the list.
+            // That is N2, in lines.
+            let shift = reader.cont_record()?;
+            for _ in 0..shift.n2 {
+                reader.text_record()?;
+            }
+            if shift.n1 == 1 {
+                reader.tab1_record()?;
+                reader.tab1_record()?;
+            }
+        }
+    }
+    Ok(SpinGroup {
+        aj: group.cont.c1,
+        pj: group.cont.c2,
+        kbk,
+        kps,
+        channels,
+        resonances,
+    })
 }
 
-fn parse_unresolved(reader: &mut Reader, lfw: i64, lrf: i64, nro: i64) -> Result<Unresolved> {
-    let mut data = Unresolved {
-        ape: parse_ape(reader, nro)?,
-        ..Default::default()
-    };
-
-    // Case B carries these in its own LIST record instead of a CONT.
-    if !(lfw == 1 && lrf == 1) {
-        let c = reader.cont_record()?;
-        data.spi = c.c1;
-        data.ap = c.c2;
-        data.lssf = c.l1;
-        data.nls = c.n1;
-    }
-
-    if lfw == 0 && lrf == 1 {
-        // Case A: no fission widths, everything energy independent.
-        for _ in 0..data.nls.max(0) {
-            let list = reader.list_record()?;
-            let v = &list.values;
-            data.ranges.push(UnresolvedRange {
-                awri: list.cont.c1,
-                l: list.cont.l1,
-                njs: list.cont.n2,
-                d: column(v, 0, 6),
-                aj: column(v, 1, 6),
-                amun: column(v, 2, 6),
-                gno: column(v, 3, 6),
-                gg: column(v, 4, 6),
-                parameters: Vec::new(),
-            });
-        }
-    } else if lfw == 1 && lrf == 1 {
-        // Case B: only the fission widths are energy dependent.
+/// The manual's case A: nothing depends on energy, and there is no fission. `el` is the
+/// bottom of the range.
+fn constant(reader: &mut Reader, el: f64) -> Result<Unresolved> {
+    let target = reader.cont_record()?;
+    let mut sections = Vec::new();
+    for _ in 0..target.n1 {
         let list = reader.list_record()?;
-        data.spi = list.cont.c1;
-        data.ap = list.cont.c2;
-        data.lssf = list.cont.l1;
-        data.ne = Some(list.cont.n1);
-        data.nls = list.cont.n2;
-        data.es = list.values;
-
-        for _ in 0..data.nls.max(0) {
-            let c = reader.cont_record()?;
-            let mut range = UnresolvedRange {
-                awri: c.c1,
-                l: c.l1,
-                njs: c.n1,
+        let spin = |[d, aj, amun, gn0, gg, _]: [f64; 6]| UnresolvedSpin {
+            aj,
+            int: 2,
+            amux: 1.0,
+            amun,
+            amuf: 1.0,
+            rows: vec![UnresolvedRow {
+                e: el,
+                d,
+                gn0,
+                gg,
                 ..Default::default()
-            };
-            for _ in 0..range.njs.max(0) {
-                let list = reader.list_record()?;
-                let v = &list.values;
-                range.parameters.push(UnresolvedParameters::CaseB {
-                    muf: list.cont.l2,
-                    d: v.first().copied().unwrap_or(0.0),
-                    aj: v.get(1).copied().unwrap_or(0.0),
-                    amun: v.get(2).copied().unwrap_or(0.0),
-                    gn0: v.get(3).copied().unwrap_or(0.0),
-                    gg: v.get(4).copied().unwrap_or(0.0),
-                    // v[5] is unused by the format.
-                    gf: v.get(6..).unwrap_or(&[]).to_vec(),
-                });
-            }
-            data.ranges.push(range);
-        }
-    } else if lrf == 2 {
-        // Case C: every parameter is energy dependent.
-        for _ in 0..data.nls.max(0) {
-            let c = reader.cont_record()?;
-            let mut range = UnresolvedRange {
-                awri: c.c1,
-                l: c.l1,
-                njs: c.n1,
-                ..Default::default()
-            };
-            for _ in 0..range.njs.max(0) {
-                let list = reader.list_record()?;
-                let v = &list.values;
-                range.parameters.push(UnresolvedParameters::CaseC {
-                    aj: list.cont.c1,
-                    interpolation: list.cont.l1,
-                    ne: list.cont.n2,
-                    amux: v.get(2).copied().unwrap_or(0.0),
-                    amun: v.get(3).copied().unwrap_or(0.0),
-                    amuf: v.get(5).copied().unwrap_or(0.0),
-                    e: column(v, 6, 6),
-                    d: column(v, 7, 6),
-                    gx: column(v, 8, 6),
-                    gn0: column(v, 9, 6),
-                    gg: column(v, 10, 6),
-                    gf: column(v, 11, 6),
-                });
-            }
-            data.ranges.push(range);
-        }
+            }],
+        };
+        sections.push(UnresolvedSection {
+            awri: list.cont.c1,
+            l: list.cont.l1,
+            spins: rows(&list.values).into_iter().map(spin).collect(),
+        });
     }
-
-    Ok(data)
+    Ok(Unresolved {
+        spi: target.c1,
+        ap: target.c2,
+        lssf: target.l1,
+        sections,
+    })
 }
 
-/// Parse MF=2 MT=151.
-pub fn parse_mf2(reader: &mut Reader) -> Result<Mf2> {
-    let head = reader.head_record()?;
-    let mut data = Mf2 {
-        za: head.za,
-        awr: head.awr,
-        nis: head.n1,
-        isotopes: Vec::new(),
-    };
-
-    for _ in 0..data.nis.max(0) {
-        let c = reader.cont_record()?;
-        let mut iso = Isotope {
-            zai: c.c1,
-            abn: c.c2,
-            lfw: c.l2,
-            ner: c.n1,
-            ranges: Vec::new(),
-        };
-
-        for _ in 0..iso.ner.max(0) {
-            let c = reader.cont_record()?;
-            let (lru, lrf, nro) = (c.l1, c.l2, c.n1);
-
-            let parameters = if lrf == 0 {
-                let c = reader.cont_record()?;
-                ResonanceParameters::ScatteringRadius {
-                    spi: c.c1,
-                    ap: c.c2,
-                    nls: c.n1,
-                }
-            } else if lru == 0 || lru == 1 {
-                match lrf {
-                    1 | 2 => ResonanceParameters::BreitWigner(parse_breit_wigner(reader, nro)?),
-                    3 => ResonanceParameters::ReichMoore(parse_reich_moore(reader, nro)?),
-                    4 => {
-                        return Err(Error::Unsupported {
-                            what: "the Adler-Adler resonance formalism (MF=2, LRF=4)",
-                        });
-                    }
-                    7 => ResonanceParameters::RMatrixLimited(Box::new(parse_r_matrix_limited(
-                        reader,
-                    )?)),
-                    _ => {
-                        return Err(Error::Unsupported {
-                            what: "an unrecognised MF=2 resonance formalism",
-                        });
-                    }
-                }
-            } else if lru == 2 {
-                // `lru`, because LRU is what says resolved or unresolved; LRF
-                // only selects the formalism within the range. Both readers
-                // tested LRF here, which skipped Cases A and B (LRU=2 with
-                // LRF=1) and left their records unread, so the next range was
-                // parsed from the middle of this one.
-                ResonanceParameters::Unresolved(Box::new(parse_unresolved(
-                    reader, iso.lfw, lrf, nro,
-                )?))
-            } else {
-                ResonanceParameters::Absent
+/// Case B: only the fission widths depend on energy.
+fn fission_by_energy(reader: &mut Reader) -> Result<Unresolved> {
+    let target = reader.list_record()?;
+    let energies = &target.values;
+    let mut sections = Vec::new();
+    for _ in 0..target.cont.n2 {
+        let section = reader.cont_record()?;
+        let mut spins = Vec::new();
+        for _ in 0..section.n1 {
+            let list = reader.list_record()?;
+            let (&[d, aj, amun, gn0, gg, _], widths) = (list.values.split_first_chunk())
+                .filter(|(_, widths)| widths.len() == energies.len())
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "{} numbers for the fission widths at {} energies",
+                        list.values.len(),
+                        energies.len()
+                    ))
+                })?;
+            let row = |(&e, &gf)| UnresolvedRow {
+                e,
+                d,
+                gx: 0.0,
+                gn0,
+                gg,
+                gf,
             };
-
-            iso.ranges.push(ResonanceRange {
-                el: c.c1,
-                eh: c.c2,
-                lru,
-                lrf,
-                nro,
-                naps: c.n2,
-                parameters,
+            spins.push(UnresolvedSpin {
+                aj,
+                int: 2,
+                amux: 1.0,
+                amun,
+                amuf: list.cont.l2 as f64,
+                rows: energies.iter().zip(widths).map(row).collect(),
             });
         }
-
-        data.isotopes.push(iso);
+        sections.push(UnresolvedSection {
+            awri: section.c1,
+            l: section.l1,
+            spins,
+        });
     }
+    Ok(Unresolved {
+        spi: target.cont.c1,
+        ap: target.cont.c2,
+        lssf: target.cont.l1,
+        sections,
+    })
+}
 
-    Ok(data)
+/// Case C: every parameter depends on energy.
+fn all_by_energy(reader: &mut Reader) -> Result<Unresolved> {
+    let target = reader.cont_record()?;
+    let mut sections = Vec::new();
+    for _ in 0..target.n1 {
+        let section = reader.cont_record()?;
+        let mut spins = Vec::new();
+        for _ in 0..section.n1 {
+            let list = reader.list_record()?;
+            let mut lines = rows(&list.values).into_iter();
+            let [_, _, amux, amun, _, amuf] = lines.next().unwrap_or_default();
+            let row = |[e, d, gx, gn0, gg, gf]: [f64; 6]| UnresolvedRow {
+                e,
+                d,
+                gx,
+                gn0,
+                gg,
+                gf,
+            };
+            spins.push(UnresolvedSpin {
+                aj: list.cont.c1,
+                int: list.cont.l1,
+                amux,
+                amun,
+                amuf,
+                rows: lines.map(row).collect(),
+            });
+        }
+        sections.push(UnresolvedSection {
+            awri: section.c1,
+            l: section.l1,
+            spins,
+        });
+    }
+    Ok(Unresolved {
+        spi: target.c1,
+        ap: target.c2,
+        lssf: target.l1,
+        sections,
+    })
 }
 
 #[cfg(test)]
@@ -625,86 +599,320 @@ mod tests {
     const FIXTURE: &[u8] = include_bytes!("../../fixtures/n-095_Am_244.endf.xz");
 
     #[test]
-    fn reads_a_scattering_radius_only_range() {
-        let m = Material::from_str(&crate::testdata::text(FIXTURE)).unwrap();
-        let d = m.mf2().expect("MF=2 MT=151 is present");
-        assert_eq!(d.za, 95244);
-        assert_eq!(d.isotopes.len(), 1);
-        let iso = &d.isotopes[0];
-        assert_eq!(iso.ranges.len(), iso.ner as usize);
+    fn a_range_can_have_only_a_scattering_radius() {
+        let material = Material::from_str(&crate::testdata::text(FIXTURE)).unwrap();
+        let read = material.mf2().expect("MF=2 MT=151 is present");
+        assert_eq!((read.za, read.isotopes.len()), (95244, 1));
+        let [range] = &read.isotopes[0].ranges[..] else {
+            panic!("one range: {:?}", read.isotopes[0].ranges);
+        };
+        assert_eq!((range.lru, range.lrf), (0, 0));
+        assert!(
+            matches!(range.parameters, ResonanceParameters::ScatteringRadius { ap, .. } if ap > 0.0)
+        );
+    }
 
-        // This evaluation gives no resonance parameters, only the radius.
-        let range = &iso.ranges[0];
-        assert_eq!(range.lru, 0);
-        assert_eq!(range.lrf, 0);
-        match &range.parameters {
-            ResonanceParameters::ScatteringRadius { ap, .. } => assert!(*ap > 0.0),
-            other => panic!("expected a scattering radius, got {other:?}"),
+    fn numbers(values: &[f64]) -> String {
+        let line = |six: &[f64]| six.iter().map(|v| format!("{v:>11}")).collect::<String>() + "\n";
+        values.chunks(6).map(line).collect()
+    }
+
+    /// What is read from the records of one range, and from those of a Breit-Wigner range
+    /// after it, which is only right if the first took all its records and no more.
+    fn read(lfw: f64, kind: [f64; 4], records: &[&[f64]]) -> Result<ResonanceRange> {
+        let [lru, lrf, nro, naps] = kind;
+        let mut text = numbers(&[92235.0, 233.0, 0.0, 0.0, 1.0, 0.0]);
+        text += &numbers(&[92235.0, 1.0, 0.0, lfw, 2.0, 0.0]);
+        text += &numbers(&[1.0, 100.0, lru, lrf, nro, naps]);
+        for record in records {
+            text += &numbers(record);
+        }
+        text += &numbers(&[100.0, 900.0, 1.0, 2.0, 0.0, 0.0]);
+        text += &numbers(&[2.5, 0.9, 0.0, 0.0, 1.0, 0.0]);
+        text += &numbers(&[233.0, -0.1, 1.0, 1.0, 6.0, 1.0]);
+        text += &numbers(&[500.0, 3.0, 1.5, 1.0, 0.25, 0.125]);
+        let mut reader = Reader::new(&text);
+        let mut isotopes = parse_mf2(&mut reader)?.isotopes;
+        assert_eq!(reader.remaining(), 0);
+        let after = isotopes[0].ranges.pop().unwrap();
+        assert_eq!((after.el, after.eh, after.ape), (100.0, 900.0, None));
+        let ResonanceParameters::BreitWigner(after) = after.parameters else {
+            panic!("the second range: {:?}", after.parameters);
+        };
+        let section = BreitWignerSection {
+            awri: 233.0,
+            qx: -0.1,
+            l: 1,
+            lrx: 1,
+            resonances: vec![BreitWignerResonance {
+                er: 500.0,
+                aj: 3.0,
+                gt: 1.5,
+                gn: 1.0,
+                gg: 0.25,
+                gf: 0.125,
+            }],
+        };
+        assert_eq!((after.spi, after.ap), (2.5, 0.9));
+        assert_eq!(after.sections, [section]);
+        Ok(isotopes[0].ranges.pop().unwrap())
+    }
+
+    #[test]
+    fn a_scattering_radius_can_depend_on_energy() {
+        let range = read(
+            0.0,
+            [1.0, 3.0, 1.0, 2.0],
+            &[
+                &[0.0, 0.0, 0.0, 0.0, 1.0, 2.0],
+                &[2.0, 2.0],
+                &[1.0, 0.8, 100.0, 0.9],
+                &[2.5, 0.7, 0.0, 0.0, 2.0, 2.0],
+                &[233.0, 0.0, 0.0, 0.0, 12.0, 2.0],
+                &[3.0, -2.0, 0.1, 0.2, 0.3, -0.4],
+                &[9.0, 3.0, 0.5, 0.6, 0.7, 0.8],
+                &[233.0, 0.6, 1.0, 0.0, 0.0, 0.0],
+            ],
+        )
+        .unwrap();
+        assert_eq!((range.lru, range.lrf, range.naps), (1, 3, 2));
+        assert_eq!(range.ape.unwrap().y, [0.8, 0.9]);
+        let ResonanceParameters::ReichMoore(read) = range.parameters else {
+            panic!("{:?}", range.parameters);
+        };
+        assert_eq!((read.spi, read.ap), (2.5, 0.7));
+        let [first, second] = &read.sections[..] else {
+            panic!("two sections: {:?}", read.sections);
+        };
+        assert_eq!((first.l, first.apl, first.resonances.len()), (0, 0.0, 2));
+        let resonance = ReichMooreResonance {
+            er: 3.0,
+            aj: -2.0,
+            gn: 0.1,
+            gg: 0.2,
+            gfa: 0.3,
+            gfb: -0.4,
+        };
+        assert_eq!(first.resonances[0], resonance);
+        assert_eq!((second.l, second.apl, second.resonances.len()), (1, 0.6, 0));
+    }
+
+    /// Two particle pairs, and a group with the given flags of six channels, so that a
+    /// resonance takes two lines, and a group of one channel without resonances.
+    fn r_matrix(kbk: f64, kps: f64, extra: &[&[f64]]) -> Result<RMatrixLimited> {
+        let channels: Vec<f64> = (0..6)
+            .flat_map(|c| [if c == 0 { 1.0 } else { 2.0 }, 1.0, 0.5, 0.0, 0.8, 0.9])
+            .collect();
+        let widths: Vec<f64> = (0..24).map(f64::from).collect();
+        let mut records: Vec<&[f64]> = vec![
+            &[0.0, 0.0, 0.0, 3.0, 2.0, 0.0],
+            &[0.0, 0.0, 2.0, 0.0, 24.0, 4.0],
+            &[0.0, 236.0, 0.0, 92.0, 1.0, 0.0],
+            &[6.5, 0.0, 0.0, 102.0, 0.0, 0.0],
+            &[1.0, 235.0, 0.0, 92.0, 0.5, 2.5],
+            &[0.0, 1.0, 0.0, 2.0, 0.0, 1.0],
+        ];
+        let group = [3.0, 0.0, kbk, kps, 36.0, 6.0];
+        records.extend([&group[..], &channels]);
+        records.extend([&[0.0, 0.0, 0.0, 2.0, 24.0, 4.0][..], &widths]);
+        records.extend(extra);
+        records.extend([
+            &[-2.0, 0.0, 0.0, 0.0, 6.0, 1.0][..],
+            &[2.0, 0.0, 0.5, 0.0, 0.8, 0.9],
+            &[0.0, 0.0, 0.0, 0.0, 6.0, 1.0],
+            &[0.0; 6],
+        ]);
+        match read(0.0, [1.0, 7.0, 0.0, 0.0], &records)?.parameters {
+            ResonanceParameters::RMatrixLimited(read) => Ok(*read),
+            other => panic!("{other:?}"),
         }
     }
 
-    /// An unresolved range with LRF=1 (Case A) is read, and its records are
-    /// consumed so a following range stays aligned.
-    ///
-    /// The format dispatches on LRU here. Dispatching on LRF would match no
-    /// branch for this range, dropping its parameters and leaving its records
-    /// on the stream.
     #[test]
-    fn an_unresolved_range_with_lrf_1_is_read() {
-        // Plain decimals, right-justified in the format's 11-column fields.
-        // `records::real` reads these as readily as the e-less exponential form.
-        fn f(v: f64) -> String {
-            format!("{v:>11}")
-        }
-        fn i(v: i64) -> String {
-            format!("{v:>11}")
-        }
-        fn line(fields: [String; 6]) -> String {
-            format!("{:<66}9999 2151\n", fields.concat())
-        }
+    fn an_r_matrix_has_groups_of_channels_and_resonances() {
+        let read = r_matrix(0.0, 0.0, &[]).unwrap();
+        assert_eq!((read.ifg, read.krm, read.krl), (0, 3, 0));
+        let [capture, elastic] = read.particle_pairs[..] else {
+            panic!("two pairs: {:?}", read.particle_pairs);
+        };
+        assert_eq!((capture.mt, capture.q, capture.mb), (102, 6.5, 236.0));
+        assert_eq!((elastic.mt, elastic.pnt, elastic.ib), (2, 1.0, 2.5));
+        let [full, empty] = &read.spin_groups[..] else {
+            panic!("two groups: {:?}", read.spin_groups);
+        };
+        let channel = Channel {
+            pair: 1,
+            l: 1,
+            sch: 0.5,
+            bnd: 0.0,
+            ape: 0.8,
+            apt: 0.9,
+        };
+        assert_eq!((full.aj, full.channels.len()), (3.0, 6));
+        assert_eq!((full.channels[0].pair, full.channels[5]), (0, channel));
+        // The last five numbers of each resonance's second line are not data.
+        let resonance = |first: f64| RMatrixResonance {
+            er: first,
+            gam: (1..=6).map(|c| first + f64::from(c)).collect(),
+        };
+        assert_eq!(full.resonances, [resonance(0.0), resonance(12.0)]);
+        assert_eq!((empty.aj, empty.channels.len()), (-2.0, 1));
+        assert!(empty.resonances.is_empty());
+    }
 
-        // NIS=1; LFW=0 and NER=2, so a Case A range and then a resolved one.
-        let text = line([f(95244.0), f(241.968), i(0), i(0), i(1), i(0)])
-            + &line([f(95244.0), f(1.0), i(0), i(0), i(2), i(0)])
-            // Range 1: LRU=2, LRF=1.
-            + &line([f(100.0), f(1000.0), i(2), i(1), i(0), i(0)])
-            + &line([f(2.5), f(0.9), i(0), i(0), i(1), i(0)])
-            + &line([f(241.968), f(0.0), i(0), i(0), i(6), i(1)])
-            + &line([f(10.0), f(3.0), f(1.0), f(0.5), f(0.04), f(0.0)])
-            // Range 2: LRU=1, LRF=2, one resonance. Only reachable if the
-            // range above consumed exactly its own two records.
-            + &line([f(1000.0), f(9000.0), i(1), i(2), i(0), i(0)])
-            + &line([f(2.5), f(0.9), i(0), i(0), i(1), i(0)])
-            + &line([f(241.968), f(0.0), i(0), i(0), i(6), i(1)])
-            + &line([f(500.0), f(3.0), f(1.2), f(1.0), f(0.2), f(0.0)]);
-
-        let d = parse_mf2(&mut Reader::new(&text)).unwrap();
-        assert_eq!(d.isotopes[0].ranges.len(), 2);
-
-        let range = &d.isotopes[0].ranges[0];
-        assert_eq!((range.lru, range.lrf), (2, 1));
-        match &range.parameters {
-            ResonanceParameters::Unresolved(u) => {
-                assert_eq!(u.spi, 2.5);
-                assert_eq!(u.ap, 0.9);
-                assert_eq!(u.nls, 1);
-                // Case A: energy-independent parameters, not a `parameters`
-                // list, which is what Cases B and C build.
-                assert_eq!(u.ranges[0].d, [10.0]);
-                assert_eq!(u.ranges[0].gno, [0.5]);
-                assert!(u.ranges[0].parameters.is_empty());
+    #[test]
+    fn a_background_and_phase_shifts_are_passed_over() {
+        let table: [&[f64]; 3] = [
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 2.0],
+            &[2.0, 2.0],
+            &[1.0, 0.1, 100.0, 0.2],
+        ];
+        let mut background: Vec<&[f64]> = vec![&[0.0, 0.0, 2.0, 1.0, 0.0, 0.0]];
+        background.extend(table);
+        background.extend(table);
+        background.extend([
+            &[0.0, 0.0, 3.0, 2.0, 0.0, 0.0][..],
+            &[1.0, 9.0, 0.0, 0.0, 5.0, 0.0],
+            &[0.1, 0.2, 0.3, 0.4, 0.5],
+            &[0.0, 0.0, 4.0, 0.0, 0.0, 0.0],
+            &[0.0, 0.0, 5.0, 3.0, 0.0, 0.0],
+            &[1.0, 9.0, 0.0, 0.0, 3.0, 0.0],
+            &[0.1, 0.2, 0.3],
+        ]);
+        let mut phases: Vec<&[f64]> = Vec::new();
+        for channel in 0..6 {
+            if channel == 2 {
+                phases.extend([&[0.0, 0.0, 0.0, 0.0, 1.0, 1.0], &[0.0; 6][..]]);
+                phases.extend(table);
+                phases.extend(table);
+            } else {
+                phases.extend([&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0], &[0.0; 6][..]]);
             }
-            other => panic!("expected unresolved Case A parameters, got {other:?}"),
         }
+        let plain = r_matrix(0.0, 0.0, &[]).unwrap();
+        let both = [background.clone(), phases.clone()].concat();
+        for (kbk, kps, extra) in [(4.0, 0.0, background), (0.0, 1.0, phases), (4.0, 1.0, both)] {
+            let read = r_matrix(kbk, kps, &extra).unwrap();
+            let group = &read.spin_groups[0];
+            assert_eq!((group.kbk as f64, group.kps as f64), (kbk, kps));
+            assert_eq!(group.resonances, plain.spin_groups[0].resonances);
+            assert_eq!(read.spin_groups[1], plain.spin_groups[1]);
+        }
+        let unknown = r_matrix(1.0, 0.0, &[&[0.0, 0.0, 1.0, 4.0, 0.0, 0.0]]);
+        assert!(unknown.unwrap_err().to_string().contains("LBK=4"));
+    }
 
-        // The dangerous half: before the fix this came back as the leftovers
-        // of the range above rather than as its own header.
-        let after = &d.isotopes[0].ranges[1];
-        assert_eq!((after.lru, after.lrf), (1, 2));
-        assert_eq!((after.el, after.eh), (1000.0, 9000.0));
-        match &after.parameters {
-            ResonanceParameters::BreitWigner(b) => assert_eq!(b.sections[0].er, [500.0]),
-            other => panic!("expected Breit-Wigner parameters, got {other:?}"),
+    fn unresolved(lfw: f64, lrf: f64, records: &[&[f64]]) -> Result<Unresolved> {
+        match read(lfw, [2.0, lrf, 0.0, 0.0], records)?.parameters {
+            ResonanceParameters::Unresolved(read) => Ok(read),
+            other => panic!("{other:?}"),
         }
+    }
+
+    fn row([e, d, gx, gn0, gg, gf]: [f64; 6]) -> UnresolvedRow {
+        UnresolvedRow {
+            e,
+            d,
+            gx,
+            gn0,
+            gg,
+            gf,
+        }
+    }
+
+    #[test]
+    fn unresolved_parameters_have_three_layouts() {
+        let nothing_by_energy = unresolved(
+            0.0,
+            1.0,
+            &[
+                &[2.5, 0.9, 1.0, 0.0, 1.0, 0.0],
+                &[233.0, 0.0, 2.0, 0.0, 12.0, 2.0],
+                &[10.0, 3.0, 1.0, 0.5, 0.04, 0.0],
+                &[20.0, 4.0, 2.0, 0.6, 0.05, 0.0],
+            ],
+        )
+        .unwrap();
+        assert_eq!((nothing_by_energy.spi, nothing_by_energy.ap), (2.5, 0.9));
+        assert_eq!(nothing_by_energy.lssf, 1);
+        let [section] = &nothing_by_energy.sections[..] else {
+            panic!("one section: {nothing_by_energy:?}");
+        };
+        assert_eq!((section.awri, section.l), (233.0, 2));
+        let spin = UnresolvedSpin {
+            aj: 4.0,
+            int: 2,
+            amux: 1.0,
+            amun: 2.0,
+            amuf: 1.0,
+            rows: vec![row([1.0, 20.0, 0.0, 0.6, 0.05, 0.0])],
+        };
+        assert_eq!((section.spins.len(), &section.spins[1]), (2, &spin));
+
+        let fission: [&[f64]; 6] = [
+            &[2.5, 0.9, 1.0, 0.0, 2.0, 1.0],
+            &[1.0, 100.0],
+            &[233.0, 0.0, 2.0, 0.0, 1.0, 0.0],
+            &[0.0, 0.0, 2.0, 3.0, 8.0, 0.0],
+            &[20.0, 4.0, 2.0, 0.6, 0.05, 0.0],
+            &[0.7, 0.8],
+        ];
+        let read = unresolved(1.0, 1.0, &fission).unwrap();
+        let spin = UnresolvedSpin {
+            amuf: 3.0,
+            rows: vec![
+                row([1.0, 20.0, 0.0, 0.6, 0.05, 0.7]),
+                row([100.0, 20.0, 0.0, 0.6, 0.05, 0.8]),
+            ],
+            ..spin
+        };
+        assert_eq!((read.spi, read.ap, read.lssf), (2.5, 0.9, 1));
+        assert_eq!(
+            (read.sections[0].l, &read.sections[0].spins[..]),
+            (2, &[spin][..])
+        );
+        let mut short = fission;
+        short[3] = &[0.0, 0.0, 2.0, 3.0, 7.0, 0.0];
+        assert!(unresolved(1.0, 1.0, &short).is_err());
+
+        for lfw in [0.0, 1.0] {
+            let all_by_energy = unresolved(
+                lfw,
+                2.0,
+                &[
+                    &[2.5, 0.9, 0.0, 0.0, 1.0, 0.0],
+                    &[233.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+                    &[3.0, 0.0, 5.0, 0.0, 18.0, 2.0],
+                    &[0.0, 0.0, 1.0, 2.0, 0.0, 3.0],
+                    &[1.0, 10.0, 0.1, 0.2, 0.3, 0.4],
+                    &[100.0, 9.0, 0.5, 0.6, 0.7, 0.8],
+                ],
+            )
+            .unwrap();
+            let spin = UnresolvedSpin {
+                aj: 3.0,
+                int: 5,
+                amux: 1.0,
+                amun: 2.0,
+                amuf: 3.0,
+                rows: vec![
+                    row([1.0, 10.0, 0.1, 0.2, 0.3, 0.4]),
+                    row([100.0, 9.0, 0.5, 0.6, 0.7, 0.8]),
+                ],
+            };
+            assert_eq!(all_by_energy.sections[0].spins, [spin]);
+        }
+    }
+
+    #[test]
+    fn unknown_resonance_formats_are_refused() {
+        let error = |lru, lrf| {
+            read(0.0, [lru, lrf, 0.0, 0.0], &[])
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(error(1.0, 4.0).contains("Adler-Adler"));
+        assert!(error(1.0, 5.0).contains("LRF=5"));
+        assert!(error(3.0, 1.0).contains("LRU=3"));
     }
 }

@@ -21,13 +21,8 @@ fn material() -> Material {
 /// directories apart, since they run at once.
 fn photon_sources(tag: &str) -> Vec<DecaySourceDistribution> {
     let decay = [material()];
-    let chain = Chain::from_endf(
-        &decay,
-        &[],
-        &endf::chain::q_values(&[]),
-        &endf::chain::DEFAULT_REACTIONS,
-    )
-    .expect("chain builds");
+    let chain =
+        Chain::from_endf(&decay, &[], &endf::chain::q_values(&[]), &[]).expect("chain builds");
     let sources = yani_convert::decay_sources(&decay).expect("sources read");
     let dir = std::env::temp_dir().join(format!("yani-convert-cf252-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
