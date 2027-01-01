@@ -19,6 +19,14 @@ fn in_name_order(nuclides: &HashMap<String, f64>) -> Vec<(&str, f64)> {
     entries
 }
 
+/// What [`Material::mix_materials`] needs of each material: its nuclides and
+/// their total in atoms/barn-cm, and its density in g/cm3.
+struct Component {
+    nuclides: HashMap<String, f64>,
+    atom_density: f64,
+    mass_density: f64,
+}
+
 impl Material {
     /// Convert material to 'sum' mode (absolute atom densities).
     ///
@@ -338,11 +346,11 @@ impl Material {
         fraction_type: &str,
         name: Option<String>,
     ) -> Result<Material, String> {
-        // Validate fraction_type
-        let fraction_type = match fraction_type {
-            "atom" => "atom",
-            "mass" => "mass",
-            "volume" => "volume",
+        // What a unit volume of a component counts for in the fractions' terms.
+        let content: fn(&Component) -> f64 = match fraction_type {
+            "atom" => |c| c.atom_density,
+            "mass" => |c| c.mass_density,
+            "volume" => |_| 1.0,
             other => {
                 return Err(format!(
                     "fraction must be 'atom', 'mass', or 'volume', got '{other}'"
@@ -350,7 +358,6 @@ impl Material {
             }
         };
 
-        // --- validation ---
         if materials.len() != fractions.len() {
             return Err(format!(
                 "Number of materials ({}) must match number of fractions ({})",
@@ -398,100 +405,58 @@ impl Material {
             _ => unreachable!(),
         }
 
-        // --- gather per-material properties ---
-        let n = materials.len();
-        let mut atoms_per_bcm_vec: Vec<HashMap<String, f64>> = Vec::with_capacity(n);
-        let mut amm_vec: Vec<f64> = Vec::with_capacity(n);
-        let mut rho_vec: Vec<f64> = Vec::with_capacity(n);
+        let components = materials
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let nuclides = m.get_atoms_per_barn_cm()?;
+                if nuclides.is_empty() {
+                    return Err(format!("Material at index {i} has no nuclides or density"));
+                }
+                Ok(Component {
+                    atom_density: in_name_order(&nuclides).iter().map(|(_, n)| n).sum(),
+                    mass_density: m.get_mass_density()?,
+                    nuclides,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
 
-        for (i, mat) in materials.iter().enumerate() {
-            let abcm = mat.get_atoms_per_barn_cm()?;
-            if abcm.is_empty() {
-                return Err(format!("Material at index {i} has no nuclides or density"));
-            }
-            let amm = mat.average_molar_mass()?;
-            let rho = mat.get_mass_density()?;
-            atoms_per_bcm_vec.push(abcm);
-            amm_vec.push(amm);
-            rho_vec.push(rho);
-        }
-
-        // --- compute volume-based weights ---
-        let mut wgts: Vec<f64> = match fraction_type {
-            "atom" => {
-                // w_i = frac_i * amm_i / rho_i, then normalize
-                fractions
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &f)| f * amm_vec[i] / rho_vec[i])
-                    .collect()
-            }
-            "mass" => {
-                // w_i = frac_i / rho_i, then normalize
-                fractions
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &f)| f / rho_vec[i])
-                    .collect()
-            }
-            "volume" => {
-                // Direct volume fractions
-                fractions.to_vec()
-            }
-            _ => unreachable!(),
-        };
-
-        // Normalize for atom/mass
+        // The volume each component takes up, on the assumption that volumes
+        // add. Volume fractions are that already, and what they leave over is
+        // void; the others fill the mixture.
+        let mut volumes: Vec<f64> = fractions
+            .iter()
+            .zip(&components)
+            .map(|(f, c)| f / content(c))
+            .collect();
         if fraction_type != "volume" {
-            let wgt_sum: f64 = wgts.iter().sum();
-            if wgt_sum > 0.0 {
-                for w in &mut wgts {
-                    *w /= wgt_sum;
-                }
-            }
+            let filled: f64 = volumes.iter().sum();
+            volumes.iter_mut().for_each(|v| *v /= filled);
         }
 
-        // --- accumulate nuclide densities ---
-        const AVOGADRO: f64 = 6.02214076e23;
-        let mut nuclides_per_cc: HashMap<String, f64> = HashMap::new();
-        let mut mass_per_cc: HashMap<String, f64> = HashMap::new();
-
-        for (i, abcm) in atoms_per_bcm_vec.iter().enumerate() {
-            let wgt = wgts[i];
-            for (nuc, &n_bcm) in abcm {
-                let nuc_per_cc = wgt * 1.0e24 * n_bcm;
-                *nuclides_per_cc.entry(nuc.clone()).or_insert(0.0) += nuc_per_cc;
-                let m = yamc_nuclide::composition::atomic_mass(nuc)?;
-                *mass_per_cc.entry(nuc.clone()).or_insert(0.0) += nuc_per_cc * m / AVOGADRO;
-            }
-        }
-
-        // --- build result material ---
-        // In name order, like every other sum in this file: these two totals
-        // normalize every nuclide fraction below and become the mixed
-        // material's density, so summing them in `HashMap` order would leave a
-        // mix of the same inputs slightly different on each run.
-        let total_atoms_per_cc: f64 = in_name_order(&nuclides_per_cc).iter().map(|(_, v)| v).sum();
-        let total_mass_per_cc: f64 = in_name_order(&mass_per_cc).iter().map(|(_, v)| v).sum();
-
-        // Build nuclide atom fractions map
-        let mut nuclide_fracs: HashMap<String, f64> = HashMap::new();
-        if total_atoms_per_cc > 0.0 {
-            for (nuc, &n_cc) in &nuclides_per_cc {
-                let atom_frac = n_cc / total_atoms_per_cc;
-                if atom_frac > 0.0 {
-                    nuclide_fracs.insert(nuc.clone(), atom_frac);
-                }
-            }
-        }
-
-        let density = if total_mass_per_cc > 0.0 {
-            Some(total_mass_per_cc)
-        } else {
-            None
+        // Both densities of the mixture are the components', by volume.
+        let averaged = |density: fn(&Component) -> f64| -> f64 {
+            volumes
+                .iter()
+                .zip(&components)
+                .map(|(v, c)| v * density(c))
+                .sum()
         };
+        let atom_density = averaged(|c| c.atom_density);
+        let mass_density = averaged(|c| c.mass_density);
 
-        let mut result = Material::new(nuclide_fracs, "atom", "g/cm3", density)?;
+        let mut shares: HashMap<String, f64> = HashMap::new();
+        for (volume, component) in volumes.iter().zip(&components) {
+            for (nuclide, n) in &component.nuclides {
+                let share = volume * n / atom_density;
+                if share > 0.0 {
+                    *shares.entry(nuclide.clone()).or_default() += share;
+                }
+            }
+        }
+
+        let density = (mass_density > 0.0).then_some(mass_density);
+        let mut result = Material::new(shares, "atom", "g/cm3", density)?;
 
         // Propagate transmutable flag
         if materials.iter().any(|m| m.transmutable) {
