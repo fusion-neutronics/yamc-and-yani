@@ -1,18 +1,18 @@
-//! Shared outgoing-energy rejection samplers for the
+//! Shared outgoing-energy samplers for the
 //! Evaporation (ENDF File 5, Law 9), Maxwell (Law 7), and Watt (Law 11)
 //! continuum laws.
 //!
-//! Each law's E_out is drawn by rejection: a fixed number of PCG-32 uniforms
-//! per attempt, fed through the f64 `ln`/`exp`/`cos` polyfills, then tested
-//! against a cap. Three layers:
+//! Evaporation is inverted from one uniform. The other two are drawn by
+//! rejection: a fixed number of PCG-32 uniforms per attempt, fed through the f64
+//! `ln`/`cos` polyfills, then tested against a cap. Three layers:
 //!
-//! - `*_rejection_draw`: ONE attempt (evaporation 2 uniforms, Maxwell 3,
-//!   Watt 4), returning the candidate, an `accepted` flag and the state.
+//! - `*_rejection_draw`: ONE attempt (Maxwell 3 uniforms, Watt 4), returning the
+//!   candidate, an `accepted` flag and the state.
 //! - `*_rejection`: the cap check and up to 32 attempts at a known `theta`
 //!   (or Watt `a`, `b`). The fission chi sampler calls these after its own
 //!   interpolation.
 //! - `sample_*_law`: `theta(E_in)` (or `a`, `b`) interpolated on the slot's
-//!   grid, then the rejection loop. The transport kernel's inelastic
+//!   grid, then the above. The transport kernel's inelastic
 //!   Evaporation / Maxwell / Watt branches call these; they are the GPU form
 //!   of `yamc_physics::gpu::flat::{evaporation, maxwell, watt}`, which the CPU
 //!   transport uses, and `gpu_rejection_laws_match_flat` holds them to it.
@@ -29,7 +29,7 @@ use crate::common::launch::Buffer;
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64};
 use cubecl::prelude::*;
 
-/// Result of a single Evaporation / Maxwell / Watt rejection attempt: the
+/// Result of a single Maxwell / Watt rejection attempt: the
 /// candidate outgoing energy (only meaningful when `accepted == 1`), the
 /// acceptance flag, and the advanced PCG-32 state.
 #[derive(CubeType)]
@@ -37,49 +37,6 @@ pub struct RejectionDraw {
     pub e_out: f64,
     pub accepted: u32,
     pub state: u64,
-}
-
-/// One Evaporation rejection attempt (`p(E) proportional to E * exp(-E/theta)`,
-/// capped at `theta * y = E_in - U`). Draws two PCG uniforms `xi1, xi2`,
-/// forms `x = -ln(1 - v*xi1) - ln(1 - v*xi2)` (where `v = 1 - exp(-y)`), and
-/// accepts when `x <= y`; the accepted energy is `x * theta`. `v` and `y` are
-/// precomputed at the call site from the interpolated `theta`. Returns
-/// `accepted == 0` (with `e_out == 0`) when the attempt is rejected.
-#[cube]
-pub fn evaporation_rejection_draw(
-    v_e: f64,
-    y: f64,
-    theta_val: f64,
-    state_in: u64,
-) -> RejectionDraw {
-    let mut state = state_in;
-
-    let d_e1 = crate::common::pcg32::draw_uniform(state);
-    state = d_e1.state;
-    let xi_e1 = d_e1.xi;
-
-    let d_e2 = crate::common::pcg32::draw_uniform(state);
-    state = d_e2.state;
-    let xi_e2 = d_e2.xi;
-
-    // x = -ln((1 - v*xi1)(1 - v*xi2)) = -ln(1 - v*xi1) - ln(1 - v*xi2)
-    let arg_a = 1.0 - v_e * xi_e1;
-    let arg_b = 1.0 - v_e * xi_e2;
-    let mut x_e = 0.0_f64;
-    if arg_a > 0.0 && arg_b > 0.0 {
-        x_e = -ln_f64(arg_a) - ln_f64(arg_b);
-    }
-    let mut accepted = 0u32;
-    let mut e_out = 0.0_f64;
-    if x_e <= y {
-        accepted = 1u32;
-        e_out = x_e * theta_val;
-    }
-    RejectionDraw {
-        e_out,
-        accepted,
-        state,
-    }
 }
 
 /// One Maxwell rejection attempt (`p(E) proportional to sqrt(E) * exp(-E/theta)`,
@@ -279,31 +236,52 @@ pub fn interp_on_grid(
     out
 }
 
-/// Evaporation (Law 9) at a known `theta`: up to `MAX_ATTEMPTS`
-/// [`evaporation_rejection_draw`](evaporation_rejection_draw())s below the cap `E_in - u`. No draws when
-/// `theta <= 0` or `e_in <= u`.
+/// `-ln(1 - q)`, by its series where `1 - q` would round `q` away.
 #[cube]
-pub fn evaporation_rejection(theta_val: f64, e_in: f64, u: f64, state_in: u64) -> LawSample {
+fn neg_ln_one_minus(q: f64) -> f64 {
+    let mut l = q * (1.0 + q * (0.5 + q * (1.0f64 / 3.0 + q * (0.25 + q * 0.2))));
+    if q > 1e-3 {
+        l = -ln_f64(1.0 - q);
+    }
+    l
+}
+
+/// An energy of the evaporation spectrum (Law 9) at a known `theta` from one
+/// draw (CPU: `yamc_nuclide::sampling::evaporation_energy`, which says how the
+/// distribution is inverted). No draw when `theta <= 0` or `e_in <= u`.
+#[cube]
+pub fn evaporation_energy(theta_val: f64, e_in: f64, u: f64, state_in: u64) -> LawSample {
     let mut state = state_in;
     let mut e_out = e_in * 0.0;
     let mut valid = 0u32;
     if theta_val > 0.0 && e_in > u {
-        let y = (e_in - u) / theta_val;
-        let v_e = 1.0 - exp_f64(-y);
-        let mut accepted = 0u32;
-        let mut iter = 0u32;
-        while iter < MAX_ATTEMPTS && accepted == 0u32 {
-            let rj = evaporation_rejection_draw(v_e, y, theta_val, state);
-            state = rj.state;
-            if rj.accepted == 1u32 {
-                accepted = 1u32;
-                if rj.e_out > 0.0 {
-                    e_out = rj.e_out;
-                    valid = 1u32;
-                }
-            }
-            iter += 1u32;
+        let d = crate::common::pcg32::draw_uniform(state);
+        state = d.state;
+        let cap = e_in - u;
+        let y = cap / theta_val;
+        // The cumulative distribution at the cap, not normalized.
+        let mut to_cap = 1.0 - (1.0 + y) * exp_f64(-y);
+        if y < 0.01 {
+            to_cap = y
+                * y
+                * (0.5 + y * (-1.0f64 / 3.0 + y * (0.125 + y * (-1.0f64 / 30.0 + y / 144.0))));
         }
+        let l = neg_ln_one_minus(d.xi * to_cap);
+        let s = (2.0 * l).sqrt();
+        let mut x = s
+            * (1.0 + s * (1.0f64 / 3.0 + s * (1.0f64 / 36.0 + s * (-1.0f64 / 270.0 + s / 4320.0))));
+        if s > 0.02 {
+            let p = 1.0 + x;
+            let miss = x - ln_f64(p) - l;
+            let r = 1.0 / x;
+            let curve = miss * r * r;
+            x -= miss * p * r * (1.0 - 0.5 * curve) / (1.0 - curve * (1.0 + miss * r / 3.0));
+        }
+        e_out = x * theta_val;
+        if e_out > cap {
+            e_out = cap;
+        }
+        valid = 1u32;
     }
     LawSample {
         e_out,
@@ -379,7 +357,7 @@ pub fn watt_rejection(a_val: f64, b_val: f64, e_in: f64, u: f64, state_in: u64) 
 
 /// `yamc_physics::gpu::flat::evaporation::sample_evaporation` on the GPU:
 /// `theta(E_in)` from the `n`-point grid at `grid[g_off]` and the theta row at
-/// `theta[theta_off]`, then [`evaporation_rejection()`]. Requires `n >= 1`.
+/// `theta[theta_off]`, then [`evaporation_energy()`]. Requires `n >= 1`.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 pub fn sample_evaporation_law(
@@ -393,7 +371,7 @@ pub fn sample_evaporation_law(
     state: u64,
 ) -> LawSample {
     let theta_val = interp_on_grid(e_in, grid, g_off, n, theta, theta_off, 1u32, 0u32);
-    evaporation_rejection(theta_val, e_in, u, state)
+    evaporation_energy(theta_val, e_in, u, state)
 }
 
 /// `yamc_physics::gpu::flat::maxwell::sample_maxwell` on the GPU: `theta(E_in)`

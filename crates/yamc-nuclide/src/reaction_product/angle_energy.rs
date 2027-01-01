@@ -63,25 +63,10 @@ impl AngleEnergyDistribution {
                 correlated.sample(incoming_energy, rng)
             }
             AngleEnergyDistribution::Evaporation { theta, u } => {
-                // Sample outgoing energy from evaporation spectrum
-                // p(E) ~ E * exp(-E/theta), 0 < E_out < E_in - u
-                // Rejection method with two random numbers
-                let e_in = incoming_energy;
-                let theta_val = if let Some(tab) = theta {
-                    tab.evaluate(e_in)
-                } else {
-                    1.0 // fallback, should not happen
-                };
-                let y = (e_in - *u) / theta_val;
-                let v = 1.0 - (-y).exp();
-                let e_out = loop {
-                    let xi1 = rng.random::<f64>();
-                    let xi2 = rng.random::<f64>();
-                    let x = -((1.0 - v * xi1) * (1.0 - v * xi2)).ln();
-                    if x <= y {
-                        break x * theta_val;
-                    }
-                };
+                // The temperature is always there in practice.
+                let theta = theta.as_ref().map_or(1.0, |t| t.evaluate(incoming_energy));
+                let e_out =
+                    crate::sampling::evaporation_energy(theta, incoming_energy - u, rng.random());
                 // Isotropic emission
                 let mu = 2.0 * rng.random::<f64>() - 1.0;
                 (e_out, mu)

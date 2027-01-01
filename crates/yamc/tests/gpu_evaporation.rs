@@ -6,9 +6,8 @@
 //! would give a single fixed E_out per E_in instead of the actual continuum
 //! spectrum. C12 is a common moderator, so the gap matters in real workloads.
 //!
-//! The kernel samples E_out via the standard rejection algorithm (`E = -ln((1 -
-//! v·xi1)·(1 - v·xi2))`, accept when `E ≤ y = (E_in - u) / θ`, `E_out = E · θ`)
-//! using the slot's tabulated `θ(E_in)` and restriction energy `u`. mu_sampled
+//! The kernel inverts the spectrum from one uniform number, using the slot's
+//! tabulated `θ(E_in)` and restriction energy `u`. mu_sampled
 //! comes from the angular table (UAE) or the isotropic fallback (top-level
 //! Evaporation).
 //!
@@ -52,7 +51,7 @@ fn gpu_evaporation_c12_matches_cpu() {
     }
     // C12 sphere, 14 MeV source. MT 91 (continuum) and MT 28
     // ((n,n'p)) both use Evaporation. Closed-form Q-value energy for these
-    // would bias the spectrum; the rejection sampler matches CPU within
+    // would bias the spectrum; the sampler matches CPU within
     // statistical noise.
     let (mut cpu_m, cpu_t, settings) = c12_sphere(42, 10.0, 14.06e6);
     cpu_m.simulate_transport(&settings).unwrap();
