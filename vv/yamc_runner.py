@@ -94,8 +94,38 @@ def _source(src):
     )
 
 
+def _plasma_sources(src):
+    """The sources of a plasma, whose strengths sum to that of the spec's source."""
+    plasma, shape = src.plasma, dict(src.plasma.shape)
+    arguments = {
+        "mode": plasma.mode,
+        "fuel": plasma.fuel,
+        **{f"ion_density_{k}": v for k, v in plasma.ion_density.items()},
+        **{f"ion_temperature_{k}": v for k, v in plasma.ion_temperature.items()},
+    }
+    if shape.pop("kind") == "tokamak":
+        sources = mc.sources.tokamak_source(
+            shape=mc.sources.TokamakShape(
+                shafranov_factor=shape.pop("shafranov_shift"), **shape
+            ),
+            pedestal_radius=plasma.pedestal_rho * shape["minor_radius"],
+            **arguments,
+        )
+    else:
+        sources = mc.sources.stellarator_source(
+            shape=mc.sources.StellaratorShape(**shape),
+            pedestal_rho=plasma.pedestal_rho,
+            **arguments,
+        )
+    for source in sources:
+        source.strength *= src.strength
+    return sources
+
+
 def _sources(problem):
-    sources = [_source(s) for s in problem.sources]
+    sources = []
+    for s in problem.sources:
+        sources += _plasma_sources(s) if s.plasma else [_source(s)]
     return sources[0] if len(sources) == 1 else sources
 
 
