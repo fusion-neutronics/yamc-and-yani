@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn an_unresolved_range_with_lrf_1_is_read() {
         // Plain decimals, right-justified in the format's 11-column fields.
-        // `float_endf` reads these as readily as the e-less exponential form.
+        // `records::real` reads these as readily as the e-less exponential form.
         fn f(v: f64) -> String {
             format!("{v:>11}")
         }

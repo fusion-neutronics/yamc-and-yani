@@ -135,7 +135,7 @@ fn regenerate_njoy_reference() {
         .map(|m| (m, 1.05 * REFERENCE_TOP, 1))
         .chain(hot.iter().map(|m| (m, REFERENCE_TOP, 3)))
     {
-        let temperature = material.mf1_mt451().unwrap().temp;
+        let temperature = material.header().unwrap().temp;
         for mt in [2, 102] {
             let sigma = &material.mf3(mt).unwrap().sigma;
             let points: Vec<(f64, f64)> = sigma

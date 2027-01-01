@@ -558,7 +558,7 @@ pub struct FissionProductYields {
 impl FissionProductYields {
     /// Read the fission product yields of a material.
     pub fn from_material(material: &Material) -> Result<FissionProductYields> {
-        let nuclide = material.mf1_mt451().map(|info| {
+        let nuclide = material.header().map(|info| {
             let (z, a) = (info.za / 1000, info.za % 1000);
             FissioningNuclide {
                 name: gnds_name(z as u32, a as u32, info.liso as u32),

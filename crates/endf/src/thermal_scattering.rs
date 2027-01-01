@@ -16,10 +16,10 @@
 
 use crate::data::K_BOLTZMANN;
 use crate::error::{Error, Result};
-use crate::function::{Tabulated1D, Tabulated2D};
+use crate::function::Tabulated1D;
 use crate::material::Material;
-use crate::mf::mf7::{Mf7Mt2, Mf7Mt4, ThermalElement};
-use crate::records::{field, int_endf};
+use crate::mf::mf7::{AtTemperatures, Mf7Mt2, Mf7Mt4};
+use crate::records::{field, integer, real};
 
 /// How a secondary (non-principal) atom of the material scatters, from its
 /// analytic-model flag B(6i+1) in MT=4.
@@ -192,8 +192,6 @@ pub struct ThermalScattering {
     pub effective_temperature: Vec<Tabulated1D>,
     /// The elastic part, absent when the evaluation has no MT=2.
     pub elastic: Option<ThermalElastic>,
-    /// The atoms MF=7 MT=451 names, when the evaluation has that section.
-    pub atoms: Option<Vec<ThermalElement>>,
 }
 
 fn unsupported(what: &'static str) -> Error {
@@ -206,16 +204,15 @@ impl ThermalScattering {
         let mt4 = material.mf7_mt4().ok_or(unsupported(
             "a thermal scattering material with no MF=7 MT=4",
         ))?;
-        let b = &mt4.b;
-        let get = |i: usize| -> Result<f64> {
-            b.get(i).copied().ok_or(unsupported(
-                "an MF=7 MT=4 B list shorter than the format requires",
-            ))
+        let Some((&[free_atom_xs, epsilon, awr, energy_max, _, principal_count], others)) =
+            mt4.b.split_first()
+        else {
+            return Err(unsupported("an MF=7 MT=4 section with no constants"));
         };
-        let secondary = (0..mt4.ns.max(0) as usize)
-            .map(|i| {
-                let base = 6 * (i + 1);
-                let model = match get(base)? {
+        let secondary = others
+            .iter()
+            .map(|&[flag, free_atom_xs, awr, _, _, count]| {
+                let model = match flag {
                     0.0 => SecondaryModel::ShortCollisionTime,
                     1.0 => SecondaryModel::FreeGas,
                     2.0 => SecondaryModel::Diffusive,
@@ -227,21 +224,15 @@ impl ThermalScattering {
                 };
                 Ok(SecondaryAtom {
                     model,
-                    free_atom_xs: get(base + 1)?,
-                    awr: get(base + 2)?,
-                    count: get(base + 5)?,
+                    free_atom_xs,
+                    awr,
+                    count,
                 })
-            })
-            .collect::<Result<Vec<_>>>()?;
+            });
+        let secondary = secondary.collect::<Result<Vec<_>>>()?;
 
-        let inelastic = inelastic_law(mt4)?;
-        let temperatures = match &inelastic {
-            Some(_) => {
-                let first = &mt4.beta_data[0];
-                std::iter::once(first.t)
-                    .chain(first.others.iter().map(|o| o.t))
-                    .collect()
-            }
+        let temperatures = match mt4.betas.first() {
+            Some((_, first)) => first.temperatures(),
             None => mt4.teff.first().map(|t| t.x.clone()).unwrap_or_default(),
         };
 
@@ -252,20 +243,19 @@ impl ThermalScattering {
             mat: material.mat,
             za: mt4.za,
             zsymam: header.and_then(|h| h.zsymam.as_ref().map(|s| s.trim().to_string())),
-            awr: get(2)?,
-            free_atom_xs: get(0)?,
-            energy_max: get(3)?,
-            epsilon: get(1)?,
-            principal_count: get(5)?,
+            awr,
+            free_atom_xs,
+            energy_max,
+            epsilon,
+            principal_count,
             lat: mt4.lat,
             symmetric: mt4.lasym == 0,
             lln: mt4.lln,
             secondary,
             temperatures,
-            inelastic,
+            inelastic: inelastic_law(mt4)?,
             effective_temperature: mt4.teff.clone(),
             elastic,
-            atoms: material.mf7_mt451().map(|s| s.elements.clone()),
         })
     }
 
@@ -275,21 +265,17 @@ impl ThermalScattering {
     }
 }
 
-fn tab2_regions(t: &Tabulated2D) -> (Vec<i32>, Vec<i32>) {
-    (t.breakpoints.clone(), t.interpolation.clone())
-}
-
 fn inelastic_law(mt4: &Mf7Mt4) -> Result<Option<InelasticLaw>> {
-    let Some(first) = mt4.beta_data.first() else {
+    let Some((_, first)) = mt4.betas.first() else {
         return Ok(None);
     };
     let alpha = first.s.x.clone();
     let n_alpha = alpha.len();
     let n_temps = 1 + first.others.len();
-    let n_beta = mt4.beta_data.len();
+    let n_beta = mt4.betas.len();
     let mut s = vec![vec![0.0; n_alpha * n_beta]; n_temps];
     let mut beta = Vec::with_capacity(n_beta);
-    for (i, law) in mt4.beta_data.iter().enumerate() {
+    for (i, (at, law)) in mt4.betas.iter().enumerate() {
         if law.s.x != alpha || law.others.len() + 1 != n_temps {
             return Err(unsupported(
                 "an MF=7 MT=4 law whose betas do not share one alpha grid and one set of temperatures",
@@ -301,7 +287,7 @@ fn inelastic_law(mt4: &Mf7Mt4) -> Result<Option<InelasticLaw>> {
                 "an MF=7 MT=4 law whose betas interpolate in alpha differently",
             ));
         }
-        beta.push(law.beta);
+        beta.push(*at);
         s[0][i * n_alpha..(i + 1) * n_alpha].copy_from_slice(&law.s.y);
         for (t, other) in law.others.iter().enumerate() {
             if other.s.len() != n_alpha {
@@ -315,37 +301,29 @@ fn inelastic_law(mt4: &Mf7Mt4) -> Result<Option<InelasticLaw>> {
     let temperature_interpolation = std::iter::once(0)
         .chain(first.others.iter().map(|o| o.li))
         .collect();
-    let (beta_breakpoints, beta_interpolation) =
-        mt4.beta_int.as_ref().map(tab2_regions).unwrap_or_default();
     Ok(Some(InelasticLaw {
         alpha,
         beta,
         alpha_breakpoints: first.s.breakpoints.clone(),
         alpha_interpolation: first.s.interpolation.clone(),
-        beta_breakpoints,
-        beta_interpolation,
+        beta_breakpoints: mt4.beta_int.breakpoints.clone(),
+        beta_interpolation: mt4.beta_int.interpolation.clone(),
         s,
         temperature_interpolation,
     }))
 }
 
-fn coherent(c: &crate::mf::mf7::CoherentElastic) -> Result<CoherentElastic> {
-    let bragg_edges = c.s.x.clone();
-    let mut factors = vec![c.s.y.clone()];
-    let mut temperatures = vec![c.t];
-    for o in &c.others {
-        if o.s.len() != bragg_edges.len() {
-            return Err(unsupported(
-                "an MF=7 MT=2 coherent temperature whose factors are not one per Bragg edge",
-            ));
-        }
-        temperatures.push(o.t);
-        factors.push(o.s.clone());
+fn coherent(c: &AtTemperatures) -> Result<CoherentElastic> {
+    if c.others.iter().any(|other| other.s.len() != c.s.x.len()) {
+        return Err(unsupported(
+            "an MF=7 MT=2 coherent temperature whose factors are not one per Bragg edge",
+        ));
     }
+    let others = c.others.iter().map(|other| other.s.clone());
     Ok(CoherentElastic {
-        temperatures,
-        bragg_edges,
-        factors,
+        temperatures: c.temperatures(),
+        bragg_edges: c.s.x.clone(),
+        factors: std::iter::once(c.s.y.clone()).chain(others).collect(),
     })
 }
 
@@ -430,10 +408,10 @@ pub fn first_temperature_only(text: &str) -> Result<Option<FirstTemperatureCut>>
     let material = Material::from_str(text)?;
     let coherent = material.mf7_mt2().and_then(|m| m.coherent.as_ref());
     let mt4 = material.mf7_mt4();
-    let first = match (mt4.and_then(|m| m.beta_data.first()), coherent) {
-        (Some(law), _) => law.t,
-        (None, Some(c)) => c.t,
-        (None, None) => return Ok(None),
+    let betas = mt4.map_or(&[][..], |m| &m.betas);
+    let laws = || betas.iter().map(|(_, law)| law);
+    let Some(first) = laws().next().or(coherent).map(|function| function.t) else {
+        return Ok(None);
     };
     if coherent.is_some_and(|c| c.t != first) {
         return Ok(None);
@@ -448,7 +426,7 @@ pub fn first_temperature_only(text: &str) -> Result<Option<FirstTemperatureCut>>
             }
         }
     }
-    for law in mt4.map(|m| m.beta_data.as_slice()).unwrap_or_default() {
+    for law in laws() {
         if law.t != first {
             return Ok(None);
         }
@@ -483,7 +461,7 @@ pub fn first_temperature_only(text: &str) -> Result<Option<FirstTemperatureCut>>
                 let mut walk = SectionWalk::new(&lines, i, 4, &mut out);
                 walk.keep(1)?;
                 let npl = walk.int_at(0, 4)?;
-                let b1 = crate::records::float_endf(field(walk.line(1)?, 0, 11));
+                let b1 = real(field(walk.line(1)?, 0, 11)).unwrap_or(0.0);
                 walk.keep(1 + lines_for(npl, 6))?;
                 if b1 > 0.0 {
                     let nr = walk.int_at(0, 4)?;
@@ -513,18 +491,11 @@ pub fn first_temperature_only(text: &str) -> Result<Option<FirstTemperatureCut>>
         (None, None) => true,
         _ => false,
     };
-    let same_mt4 = match (mt4, check.mf7_mt4()) {
-        (Some(a), Some(b)) => {
-            a.beta_data.len() == b.beta_data.len()
-                && a.beta_data
-                    .iter()
-                    .zip(&b.beta_data)
-                    .all(|(x, y)| y.others.is_empty() && x.s == y.s && x.beta == y.beta)
-                && a.teff == b.teff
-        }
-        (None, None) => true,
-        _ => false,
-    };
+    let mut expected = mt4.cloned();
+    for (_, law) in expected.iter_mut().flat_map(|m| &mut m.betas) {
+        law.others.clear();
+    }
+    let same_mt4 = expected.as_ref() == check.mf7_mt4();
     if !same_coherent || !same_mt4 {
         return Err(Error::Unsupported {
             what: "an MF=7 section that does not cut cleanly to its first temperature",
@@ -541,7 +512,8 @@ pub fn first_temperature_only(text: &str) -> Result<Option<FirstTemperatureCut>>
 }
 
 fn mf_mt(line: &str) -> (i64, i64) {
-    (int_endf(field(line, 70, 72)), int_endf(field(line, 72, 75)))
+    let number = |start, end| integer(field(line, start, end)).unwrap_or(0);
+    (number(70, 72), number(72, 75))
 }
 
 /// Lines holding `n` values at `per_line` to a line.
@@ -574,7 +546,7 @@ impl<'a> SectionWalk<'a> {
 
     /// Integer field `n` (0 to 5) of the line `offset` lines on.
     fn int_at(&self, offset: usize, n: usize) -> Result<i64> {
-        Ok(int_endf(field(self.line(offset)?, 11 * n, 11 * n + 11)))
+        Ok(integer(field(self.line(offset)?, 11 * n, 11 * n + 11)).unwrap_or(0))
     }
 
     fn keep(&mut self, n: usize) -> Result<()> {
@@ -756,7 +728,7 @@ mod tests {
         let law = t.inelastic.as_ref().unwrap();
         assert_eq!(law.s.len(), 1);
         assert_eq!(law.beta.len(), 3);
-        let first_beta = &whole.mf7_mt4().unwrap().beta_data[0].s;
+        let first_beta = &whole.mf7_mt4().unwrap().betas[0].1.s;
         assert_eq!(law.s[0][..law.alpha.len()], first_beta.y[..]);
         // The effective temperature is a function of temperature, kept whole.
         assert_eq!(

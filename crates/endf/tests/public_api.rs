@@ -191,7 +191,7 @@ fn photoatomic_data_is_reachable() {
     let material = Material::from_str(&read_text("photoat-001_H_000.endf.xz")).unwrap();
     let photon = IncidentPhoton::from_endf(&material, None).unwrap();
     assert_eq!(photon.atomic_number, 1);
-    assert!(!photon.reactions.is_empty());
+    assert!(!photon.cross_sections.is_empty());
 }
 
 /// A fissioning chain nuclide keeps the yield evaluation its yields were

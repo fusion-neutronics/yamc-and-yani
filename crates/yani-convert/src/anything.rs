@@ -177,7 +177,7 @@ pub struct Named {
 /// Read an evaluation's MT=5, or `None` when its MF=3 has no MT=5 or one that
 /// is zero at every energy, which makes nothing to model.
 pub fn read(material: &Material) -> Option<Evaluation> {
-    let meta = material.mf1_mt451()?;
+    let meta = material.header()?;
     let (z, a) = (meta.za / 1000, meta.za % 1000);
     let parent = endf::gnds_name(z as u32, a as u32, meta.liso as u32);
     let mf3 = material.mf3(5)?;

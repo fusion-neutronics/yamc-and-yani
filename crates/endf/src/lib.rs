@@ -78,7 +78,7 @@ pub use fission_energy::FissionEnergyRelease;
 pub use function::{Polynomial, Tabulated1D, Tabulated2D};
 pub use header::{get_headers, headers_from_str, Header};
 pub use incident_neutron::IncidentNeutron;
-pub use incident_photon::{AtomicRelaxation, IncidentPhoton, PhotonReaction};
+pub use incident_photon::IncidentPhoton;
 pub use material::{get_materials, materials_from_str, Material, Section};
 pub use photon_data::{ComptonProfile, PhotonData};
 pub use product::{EmissionMode, Product, Yield};
@@ -87,7 +87,7 @@ pub use radionuclide_production::{
     EvaluatedLevel, Isomer, IsomerTable, LevelPlacement, RadionuclideProduction,
 };
 pub use reaction::{reaction_name, Reaction, FISSION_MTS};
-pub use records::{float_endf, int_endf, Cont, Head, ListRecord, Matrix, Reader, Tab1, Tab2};
+pub use records::{Cont, Head, ListRecord, Reader, Tab1, Tab2};
 pub use spline::CubicSpline;
 pub use thermal_ace::ThermalAce;
 pub use thermal_scattering::{ThermalElastic, ThermalScattering};

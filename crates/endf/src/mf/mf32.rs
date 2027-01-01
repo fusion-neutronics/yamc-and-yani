@@ -925,7 +925,7 @@ mod tests {
     use crate::material::{Material, Section};
 
     /// Writes MF=32 records in the format's fixed columns. Values are plain
-    /// decimals, right-justified in 11 columns, which `float_endf` reads as
+    /// decimals, right-justified in 11 columns, which `records::real` reads as
     /// readily as the e-less exponential form.
     #[derive(Default)]
     struct Tape {

@@ -106,7 +106,7 @@ pub fn endf_material(compressed: &[u8]) -> Material {
 /// data that lacks them.
 pub fn unprocessed_nuclide(compressed: &[u8]) -> IncidentNeutron {
     let material = endf_material(compressed);
-    let head = material.mf1_mt451().expect("the header is read");
+    let head = material.header().expect("the header is read");
     let mut data = IncidentNeutron::new(
         (head.za / 1000) as u32,
         (head.za % 1000) as u32,

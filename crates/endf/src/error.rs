@@ -15,6 +15,11 @@ pub enum Error {
     BadControlField {
         line: String,
     },
+    /// A field that should hold a number holds something else.
+    BadNumber {
+        field: String,
+        line: String,
+    },
     /// An INTG record used an NDIGIT value the format does not define.
     BadNdigit {
         ndigit: i64,
@@ -76,6 +81,9 @@ impl fmt::Display for Error {
                     f,
                     "could not read MAT/MF/MT control fields from line: {line:?}"
                 )
+            }
+            Error::BadNumber { field, line } => {
+                write!(f, "{field:?} is not a number, in the ENDF line {line:?}")
             }
             Error::BadNdigit { ndigit } => {
                 write!(f, "INTG record has NDIGIT={ndigit}, expected 2 through 6")

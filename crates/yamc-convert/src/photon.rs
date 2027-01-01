@@ -17,25 +17,14 @@
 //! than to negative infinity, which keeps an interpolation across a threshold
 //! finite.
 
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::Path;
 
 use endf::function::Tabulated1D;
-use endf::incident_photon::{compton_profile_cdfs, compton_subshell_map, SUBSHELLS};
+use endf::incident_photon::{compton_profile_cdfs, compton_subshell_map, Transition, SUBSHELLS};
 use endf::IncidentPhoton;
 
 use crate::sections::*;
-
-/// The MTs that are whole-atom cross sections rather than per-subshell ones.
-///
-/// MT 501 is the photoatomic total and is deliberately absent: no column is
-/// built from it, so evaluating it onto the union grid was work thrown away on
-/// every element.
-const ELEMENT_MTS: [i32; 5] = [502, 504, 515, 517, 522];
-
-/// The per-subshell photoionization range, MT 534 (K) to MT 572.
-const SUBSHELL_MTS: std::ops::RangeInclusive<i32> = 534..=572;
 
 /// `ln`, with non-positive values floored rather than sent to negative
 /// infinity. An infinity here propagates through the sampler's interpolation
@@ -66,85 +55,61 @@ fn eval_above(f: &Tabulated1D, e: f64) -> f64 {
     }
 }
 
-/// The union of every reaction's energy grid, sorted and deduplicated.
+/// Every energy at which some cross section has a point, once.
 fn union_grid(data: &IncidentPhoton) -> Vec<f64> {
-    let mut grid: Vec<f64> = data
-        .reactions
-        .values()
-        .filter_map(|rx| rx.xs.as_ref())
-        .flat_map(|xs| xs.x.iter().copied())
-        .collect();
-    grid.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mut grid = Vec::new();
+    for xs in data.cross_sections.values() {
+        grid.extend_from_slice(&xs.x);
+    }
+    grid.sort_unstable_by(f64::total_cmp);
     grid.dedup();
     grid
 }
 
-/// The relaxation cascade for one subshell as a flat `(n, 4)` row-major table.
-///
-/// Columns are secondary subshell, tertiary subshell, energy and probability.
-/// The two subshell columns are indices into [`SUBSHELLS`] rather than names so
-/// the whole table is one `f64` array; a radiative transition has no tertiary
-/// subshell and is written as index 0, which is the empty name.
-fn transitions_table(t: &endf::incident_photon::Transitions) -> (Vec<f64>, Vec<i32>) {
-    let index = |s: &str| SUBSHELLS.iter().position(|&x| x == s).unwrap_or(0) as f64;
-    let n = t.energy.len();
-    let mut data = Vec::with_capacity(4 * n);
-    for i in 0..n {
-        data.push(index(t.secondary_subshell.get(i).copied().unwrap_or("")));
-        data.push(index(t.tertiary_subshell.get(i).copied().unwrap_or("")));
-        data.push(t.energy[i]);
-        data.push(t.probability.get(i).copied().unwrap_or(0.0));
+/// The transitions of a subshell as an `(n, 4)` table, row by row: the subshell the
+/// electron comes from, the one a second electron leaves (0 for an X-ray), energy and
+/// probability. The subshells are given by their designator, an index of
+/// [`SUBSHELLS`]. Both are empty for a subshell without transitions.
+fn transitions_table(transitions: &[Transition]) -> (Vec<f64>, Vec<i32>) {
+    if transitions.is_empty() {
+        return Default::default();
     }
-    (data, vec![n as i32, 4])
-}
-
-/// x and y of a tabulated function, or two empty columns when it is absent.
-fn xy(f: Option<&Tabulated1D>) -> (Vec<f64>, Vec<f64>) {
-    match f {
-        Some(t) => (t.x.clone(), t.y.clone()),
-        None => (Vec::new(), Vec::new()),
-    }
+    let row = |t: &Transition| [t.subj as f64, t.subk as f64, t.etr, t.ftr];
+    let table = transitions.iter().flat_map(row).collect();
+    (table, vec![transitions.len() as i32, 4])
 }
 
 /// Write `element.arrow`.
 fn write_element(data: &IncidentPhoton, grid: &[f64], dir: &Path) -> Result<(), Box<dyn Error>> {
     let z = data.atomic_number;
 
-    // Each whole-atom cross section on the union grid, by name.
-    let mut xs: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-    for (&mt, rx) in &data.reactions {
-        if !ELEMENT_MTS.contains(&mt) {
-            continue;
-        }
-        let (Some(name), Some(f)) = (rx.name(), rx.xs.as_ref()) else {
-            continue;
-        };
-        xs.insert(name, grid.iter().map(|&e| f.eval(e)).collect());
-    }
-    let take = |k: &str| xs.get(k).cloned().unwrap_or_default();
-
-    let coherent = data.reactions.get(&502);
-    let incoherent = data.reactions.get(&504);
-
-    // The coherent form factor, and its cumulative integral against the SQUARE
-    // of the momentum transfer with the factor of Z^2 divided out. That is the
-    // form the sampler rejects against, and building it here keeps a
-    // per-collision integral out of the hot path.
-    let (int_ff_x, int_ff_y) = match coherent.and_then(|rx| rx.scattering_factor.as_ref()) {
-        Some(ff) => {
-            let squared = Tabulated1D {
-                x: ff.x.iter().map(|v| v * v).collect(),
-                y: ff.y.iter().map(|v| v * v / (z as f64).powi(2)).collect(),
-                ..ff.clone()
-            };
-            (squared.x.clone(), squared.integral())
-        }
-        None => (Vec::new(), Vec::new()),
+    // A column is empty for what the evaluation does not have.
+    let cross_section = |mt: i32| {
+        let xs = data.cross_sections.get(&mt);
+        float_list(&xs.map_or(Vec::new(), |xs| grid.iter().map(|&e| xs.eval(e)).collect()))
     };
-    let (ff_x, ff_y) = xy(coherent.and_then(|rx| rx.scattering_factor.as_ref()));
-    let (ar_x, ar_y) = xy(coherent.and_then(|rx| rx.anomalous_real.as_ref()));
-    let (ai_x, ai_y) = xy(coherent.and_then(|rx| rx.anomalous_imag.as_ref()));
-    let (iff_x, iff_y) = xy(incoherent.and_then(|rx| rx.scattering_factor.as_ref()));
+    let form_factor = |mt: i32| {
+        let table = data.form_factors.get(&mt);
+        table.map_or(Default::default(), |table| {
+            (table.x.clone(), table.y.clone())
+        })
+    };
+    let (coherent_x, coherent_y) = form_factor(502);
+    let (incoherent_x, incoherent_y) = form_factor(504);
+    let (imaginary_x, imaginary_y) = form_factor(505);
+    let (real_x, real_y) = form_factor(506);
+
+    // Coherent scattering is sampled from the integral of (F / Z)^2 over the square of
+    // the momentum transfer.
+    let squared = data.form_factors.get(&502).map(|f| Tabulated1D {
+        x: f.x.iter().map(|x| x * x).collect(),
+        y: f.y.iter().map(|y| y * y / (z * z) as f64).collect(),
+        ..f.clone()
+    });
+    let (integral_x, integral_y) = squared.map_or(Default::default(), |squared| {
+        let integral = squared.integral();
+        (squared.x, integral)
+    });
 
     write_section(
         &dir.join("element.arrow"),
@@ -153,21 +118,21 @@ fn write_element(data: &IncidentPhoton, grid: &[f64], dir: &Path) -> Result<(), 
             strings(&[data.name().to_string()]),
             ints(&[z as i32]),
             float_list(&safe_log(grid)),
-            float_list(&take("coherent")),
-            float_list(&take("incoherent")),
-            float_list(&take("photoelectric")),
-            float_list(&take("pair_production_nuclear")),
-            float_list(&take("pair_production_electron")),
-            float_list(&int_ff_x),
-            float_list(&int_ff_y),
-            float_list(&ff_x),
-            float_list(&ff_y),
-            float_list(&ar_x),
-            float_list(&ar_y),
-            float_list(&ai_x),
-            float_list(&ai_y),
-            float_list(&iff_x),
-            float_list(&iff_y),
+            cross_section(502),
+            cross_section(504),
+            cross_section(522),
+            cross_section(517),
+            cross_section(515),
+            float_list(&integral_x),
+            float_list(&integral_y),
+            float_list(&coherent_x),
+            float_list(&coherent_y),
+            float_list(&real_x),
+            float_list(&real_y),
+            float_list(&imaginary_x),
+            float_list(&imaginary_y),
+            float_list(&incoherent_x),
+            float_list(&incoherent_y),
         ],
     )
 }
@@ -197,51 +162,32 @@ fn write_subshells(
     let mut transitions_shape = Vec::new();
     let mut rows = Vec::new();
 
-    for (&mt, rx) in &data.reactions {
-        if !SUBSHELL_MTS.contains(&mt) {
-            continue;
-        }
-        let (Some(name), Some(f)) = (rx.name(), rx.xs.as_ref()) else {
+    let unknown = endf::mf::atomic::Subshell::default();
+    for (subi, xs) in data.photoelectric() {
+        let Some(&threshold) = xs.x.first() else {
             continue;
         };
-        let Some(&threshold) = f.x.first() else {
-            continue;
-        };
+        // The union grid has the edge itself, and the stored curve starts there at the
+        // value above the edge.
+        let edge = grid.partition_point(|&e| e < threshold);
+        let values: Vec<f64> = grid[edge..].iter().map(|&e| eval_above(xs, e)).collect();
 
-        // The last grid point at or below the threshold. The subshell's own
-        // abscissa feeds the union grid, so this is the edge itself, and the
-        // stored curve starts there at the value above the edge.
-        let idx = grid.partition_point(|&e| e <= threshold).saturating_sub(1);
-        let values: Vec<f64> = grid[idx..].iter().map(|&e| eval_above(f, e)).collect();
-
-        let (mut be, mut ne) = (0.0, 0.0);
-        let (mut tdata, mut tshape) = (Vec::new(), Vec::new());
-        if let Some(ar) = &data.atomic_relaxation {
-            if let Some(&b) = ar.binding_energy.get(name) {
-                be = b;
-            }
-            if let Some(&n) = ar.num_electrons.get(name) {
-                ne = n;
-            }
-            if let Some(t) = ar.transitions.get(name) {
-                let (d, s) = transitions_table(t);
-                tdata = d;
-                tshape = s;
-            }
-        }
+        let subshell = data.subshells.iter().find(|subshell| subshell.subi == subi);
+        let subshell = subshell.unwrap_or(&unknown);
+        let (table, shape) = transitions_table(&subshell.transitions);
 
         rows.push(Subshell {
-            designator: name.to_string(),
-            num_electrons: ne,
+            designator: SUBSHELLS[subi].to_string(),
+            num_electrons: subshell.eln,
         });
-        designator.push(name.to_string());
-        binding_energy.push(be);
-        num_electrons.push(ne);
+        designator.push(SUBSHELLS[subi].to_string());
+        binding_energy.push(subshell.ebi);
+        num_electrons.push(subshell.eln);
         ln_xs_col.push(safe_log(&values));
         xs_col.push(values);
-        threshold_idx.push(idx as i32);
-        transitions_data.push(tdata);
-        transitions_shape.push(tshape);
+        threshold_idx.push(edge as i32);
+        transitions_data.push(table);
+        transitions_shape.push(shape);
     }
 
     if rows.is_empty() {

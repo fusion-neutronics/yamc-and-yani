@@ -26,7 +26,7 @@ pub fn convert_photonuclear(
 ) -> Result<PathBuf, Box<dyn Error>> {
     let material = Material::from_file(input)?;
     let metadata = material
-        .mf1_mt451()
+        .header()
         .ok_or("photonuclear evaluation has no MF=1 MT=451")?;
     if metadata.nsub != 0 {
         return Err(format!(
@@ -191,7 +191,9 @@ pub fn inspect_photonuclear(dir: &Path) -> Result<PhotonuclearSummary, Box<dyn E
     let header = sections
         .get(&(1, 451))
         .ok_or("missing preserved MF=1 MT=451")?;
-    let metadata = endf::mf::mf1::parse_mf1_mt451(&mut endf::Reader::new(header))?;
+    // The section's text does not hold the material number, and nothing here needs it.
+    let mut header = endf::Reader::new(header);
+    let metadata = endf::mf::mf1::parse_mf1_mt451(&mut header, 0)?.header;
     if metadata.nsub != 0 {
         return Err("preserved evaluation is not photonuclear (NSUB=0)".into());
     }

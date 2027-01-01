@@ -87,7 +87,7 @@ impl FissionEnergyRelease {
     /// prompt or total neutron yield from the fission reaction; the delayed
     /// fraction is small enough that ENDF-102 does not distinguish them.
     pub fn from_material(material: &Material, nu: Option<&Nu>) -> Result<FissionEnergyRelease> {
-        let metadata = material.mf1_mt451().ok_or(Error::Unsupported {
+        let metadata = material.header().ok_or(Error::Unsupported {
             what: "an evaluation with no MF=1 MT=451 section",
         })?;
         if metadata.lfi != 1 {
@@ -198,11 +198,6 @@ fn sher_beck_prompt_neutrons(zeroth: f64, nu: Option<&Nu>) -> Result<Component> 
                 out.extend(coef[2..].iter().map(|&c| -8.07e6 * c));
             }
             Component::Polynomial(Polynomial::new(out))
-        }
-        Nu::Absent => {
-            return Err(Error::Unsupported {
-                what: "the Sher-Beck fission energy release without a nu-bar to build it from",
-            });
         }
     })
 }

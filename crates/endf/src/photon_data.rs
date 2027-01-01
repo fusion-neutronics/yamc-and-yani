@@ -25,7 +25,7 @@ use std::path::Path;
 
 use crate::data::EV_PER_MEV;
 use crate::error::{Error, Result};
-use crate::incident_photon::SUBSHELLS;
+use crate::mf::atomic::SUBSHELLS;
 use crate::spline::CubicSpline;
 
 /// The highest atomic number the tabulations cover.
