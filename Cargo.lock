@@ -1573,7 +1573,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1956,7 +1956,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link 0.2.1",
+ "windows-link 0.1.3",
  "windows-result 0.4.1",
 ]
 
@@ -2146,8 +2146,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17c4cea6016e75bc4cd357f887fb74ea7a7b6c81053ea9b5d59c909b8a6d7ff1"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
  "hdf5-pure-data",
@@ -2162,14 +2161,12 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-core"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b194abe5f974730e57506df64c70700b66bf92b5a321307dd0af23c395557367"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 
 [[package]]
 name = "hdf5-pure-data"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60eb02c06235925c887aaf75079225d706ee2828c491f44e54bb74f5b1d5cc18"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
  "hdf5-pure-filter",
@@ -2180,8 +2177,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-engine"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "644af357752bced7e4eb674e7ca05f62d7cf1a6caae6e985dc0069a6a8bb6c8f"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
  "hdf5-pure-data",
@@ -2196,8 +2192,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-filter"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e74526cda78563d82e3b5237c8439656b588e8d1e282a07eaa7f9e01eae2fae"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
 ]
@@ -2205,8 +2200,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-format"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97946e9cac365f207c432c4dcc73558e38b24c741dcd75aee227ed0788590601"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "byteorder",
  "hdf5-pure-core",
@@ -2215,8 +2209,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-fs"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "258c3d88eee219a8a41694e7c2ae135ca25bc04cb03eacd5c4b1190e7867e33e"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
  "hdf5-pure-io",
@@ -2226,8 +2219,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-io"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7079476f7b0bbdae2a6d7b6003d2bfbcc6008e258d971980ab7d09de131db766"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
 ]
@@ -2235,8 +2227,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-mat"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad46ff3ae105be451384c65b4650d871d5eca8ea127f688a0172cfaa6605adac"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
  "hdf5-pure-engine",
@@ -2246,8 +2237,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-metadata"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "017a4e62c811240346009d1a0be8c9655406c2a9c7153af5ec922da5fd019293"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
  "hdf5-pure-filter",
@@ -2257,8 +2247,7 @@ dependencies = [
 [[package]]
 name = "hdf5-pure-space"
 version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "597b586256cd6348812c57973e0adcbe3b9cd79d67195f36c41491dbec015538"
+source = "git+https://github.com/hdf5-pure/hdf5-pure?rev=41db5ad564403c9cec12abfecbab5875067f6d29#41db5ad564403c9cec12abfecbab5875067f6d29"
 dependencies = [
  "hdf5-pure-core",
 ]
@@ -2605,7 +2594,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4186,7 +4175,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4723,7 +4712,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5655,7 +5644,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

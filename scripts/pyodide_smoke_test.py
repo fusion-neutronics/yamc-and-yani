@@ -29,8 +29,8 @@ bytes alone, several as `multipart/byteranges`.
 
 The same model is then written with `to_vtkhdf`. The HDF5 writer is part of
 the wheel (pure Rust, no HDF5 C library), so this is the check that it also
-runs on Emscripten's filesystem, including the two-block file, whose
-`Assembly` group is copied into it in place from a skeleton.
+runs on Emscripten's filesystem, including the two-block file with
+its `Assembly` group of soft links.
 
 `fresh_cache`, `publish`, `origin` and `check_release_requests` are shared
 with `pyodide_smoke_test_yani.py`, which serves the yani wheel the same

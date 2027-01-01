@@ -1,22 +1,12 @@
 //! Voxelized geometries and sampled sources, apart or in one file.
 //!
-//! A file with both is a VTK-HDF `PartitionedDataSetCollection`. That needs
-//! groups that track link creation order, and an `Assembly` group with a soft
-//! link to each block. `hdf5-pure` creates the first ([`CreationOrder`]) but
-//! not yet the second (<https://github.com/hdf5-pure/hdf5-pure/issues/1541>). It
-//! can copy a group holding soft links from another file, though, so
-//! `Assembly` is copied in from a skeleton made once with h5py and embedded
-//! below.
-//!
-//! Once soft links can be created, `Assembly` can be written with the rest of
-//! the file, and `templates/` and
-//! `scripts/make_vtkhdf_collection_templates.py` can go.
+//! A file with both is a VTK-HDF `PartitionedDataSetCollection`: a group for
+//! each block, and an `Assembly` group with a soft link to each. All of them
+//! track the order their links were made in, which is the order of the blocks.
 
 use std::path::Path;
 
-use hdf5_pure::{
-    AttrValue, CreationOrder, File, FileAccessProperties, FileLocking, GroupBuilder, SyncPolicy,
-};
+use hdf5_pure::{AttrValue, CreationOrder, GroupBuilder, SoftLink};
 use yamc_geo::{BoundingBox, VoxelGrid};
 use yamc_source::source::ParticleSource;
 
@@ -119,11 +109,10 @@ impl Block {
             Block::Voxels { grid, arrays } => {
                 image_data(group, grid.lower_left, grid.spacing, grid.shape, unit);
                 let [nx, ny, nz] = grid.shape;
-                let mut cell_data = group.create_group("CellData");
+                let cell_data = group.create_group("CellData");
                 for (name, values) in arrays {
-                    dataset(&mut cell_data, name, &[nz, ny, nx], values)?;
+                    dataset(cell_data, name, &[nz, ny, nx], values)?;
                 }
-                group.add_group(cell_data.finish());
             }
             Block::Points {
                 points,
@@ -133,32 +122,27 @@ impl Block {
                 let n = points.len();
                 let connectivity = (0..n as i64).collect();
                 unstructured_grid(group, &points, connectivity, &[(VTK_VERTEX, n)], unit)?;
-                let mut point_data = group.create_group("PointData");
-                dataset(&mut point_data, "energy", &[n], energies)?;
-                dataset(&mut point_data, "source_id", &[n], source_ids)?;
-                group.add_group(point_data.finish());
+                let point_data = group.create_group("PointData");
+                dataset(point_data, "energy", &[n], energies)?;
+                dataset(point_data, "source_id", &[n], source_ids)?;
             }
         }
         Ok(())
     }
 }
 
-/// Write one block as a plain data set, or a geometry and a source, in either
-/// order, as a collection of two.
+/// Write one block as a plain data set, or several, in the order given, as a
+/// collection.
 pub fn write_blocks(path: &Path, blocks: Vec<Block>, length_unit: &str) -> Result<()> {
     let names: Vec<&str> = blocks.iter().map(Block::name).collect();
-    let assembly: &[u8] = match names[..] {
-        [_] => &[],
-        ["geometry", "source"] => include_bytes!("templates/geometry_source.h5"),
-        ["source", "geometry"] => include_bytes!("templates/source_geometry.h5"),
-        _ => {
-            return Err(Error::Invalid(format!(
-                "a file holds a geometry, a source, or one of each, got {names:?}"
-            )));
-        }
-    };
+    let repeated = (1..names.len()).any(|i| names[..i].contains(&names[i]));
+    if names.is_empty() || repeated {
+        return Err(Error::Invalid(format!(
+            "a file holds one block or more, each of another kind, got {names:?}"
+        )));
+    }
     write(path, length_unit, |root, unit| {
-        if assembly.is_empty() {
+        if names.len() == 1 {
             return blocks
                 .into_iter()
                 .try_for_each(|block| block.fill(root, unit));
@@ -166,38 +150,16 @@ pub fn write_blocks(path: &Path, blocks: Vec<Block>, length_unit: &str) -> Resul
         vtk_type(root, "PartitionedDataSetCollection", [2, 2], unit);
         root.with_link_creation_order(CreationOrder::Indexed);
         for (index, block) in blocks.into_iter().enumerate() {
-            let mut group = root.create_group(block.name());
+            let group = root.create_group(names[index]);
             group.with_link_creation_order(CreationOrder::Indexed);
             group.set_attr("Index", AttrValue::I64(index as i64));
-            block.fill(&mut group, unit)?;
-            root.add_group(group.finish());
+            block.fill(group, unit)?;
+        }
+        let assembly = root.create_group("Assembly");
+        assembly.with_link_creation_order(CreationOrder::Indexed);
+        for name in names {
+            assembly.create_soft_link(name, SoftLink::new(&format!("/VTKHDF/{name}"))?);
         }
         Ok(())
-    })?;
-    if !assembly.is_empty()
-        && let Err(error) = add_assembly(path, assembly)
-    {
-        // Not left looking like a finished file.
-        let _ = std::fs::remove_file(path);
-        return Err(error.into());
-    }
-    Ok(())
-}
-
-/// Copy a collection's `Assembly` group, soft links and all, from `skeleton`
-/// into the file at `path`.
-fn add_assembly(path: &Path, skeleton: &[u8]) -> std::result::Result<(), hdf5_pure::Error> {
-    let source = File::from_bytes(skeleton.to_vec())?;
-    // The file has just been created and nothing else knows it yet, so there
-    // is no one to lock it against. Skipping the lock also keeps this working
-    // on filesystems that have none.
-    let access = FileAccessProperties::new()
-        .with_locking(FileLocking::Disabled)
-        .with_sync_policy(SyncPolicy::OnClose);
-    let file = File::open_rw_with_options(path, access)?;
-    file.copy_from(&source, "/VTKHDF/Assembly", "/VTKHDF/Assembly")?;
-    file.commit()?;
-    // Closing synchronizes the file to disk, so a write the system had only
-    // buffered can still fail here.
-    file.close()
+    })
 }

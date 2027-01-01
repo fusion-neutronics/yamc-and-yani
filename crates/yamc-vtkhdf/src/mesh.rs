@@ -30,11 +30,10 @@ fn write_mesh(
         let cells = [(VTK_TRIANGLE, triangles.len()), (VTK_TETRA, tets.len())];
         let connectivity = corners(triangles).chain(corners(tets)).collect();
         unstructured_grid(root, &topology.vertices, connectivity, &cells, unit)?;
-        let mut group = root.create_group("CellData");
+        let group = root.create_group("CellData");
         for (name, values) in cell_data {
-            dataset(&mut group, name, &[values.len()], values)?;
+            dataset(group, name, &[values.len()], values)?;
         }
-        root.add_group(group.finish());
         Ok(())
     })
 }
