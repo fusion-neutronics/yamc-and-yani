@@ -1,12 +1,17 @@
 use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use rand::RngExt;
+use std::collections::HashMap;
 use std::sync::Arc;
 use yamc_source::distribution::energy::{Discrete, Histogram, Normal, Uniform};
-use yamc_source::plasma::{fusion_neutron_spectrum, TabulatedEnergy};
+use yamc_source::plasma::{
+    fusion_neutron_fractions, fusion_neutron_mean_energy, fusion_neutron_rate,
+    fusion_neutron_spectrum, TabulatedEnergy,
+};
 
 use super::source::source_energy_distribution_into_py;
-use super::tokamak::{parse_reaction, value_error};
+use super::tokamak::{parse_fuel, parse_reaction, reactants, value_error};
 
 /// Resolve a `boundaries` argument into explicit energy edges (eV).
 ///
@@ -496,4 +501,111 @@ pub fn py_fusion_neutron_spectrum(
     let reaction = parse_reaction(reactants)?;
     let energy = fusion_neutron_spectrum(ion_temp, reaction).map_err(value_error)?;
     source_energy_distribution_into_py(py, energy)
+}
+
+/// Neutrons per second from a plasma that makes a given fusion power.
+///
+/// The power is shared between D-T, D-D and T-T reactions as the fuel and the
+/// ion temperature have it, so this also counts the power of the D-D branch
+/// without a neutron. Pass the result to ``with_source_strength`` to turn a
+/// tally into a rate.
+///
+/// Args:
+///     fusion_power: Fusion power of the plasma in W, alpha particles included.
+///     ion_temp: Ion temperature of the plasma in eV.
+///     fuel: Atom fraction of each fuel isotope, "D" and "T", which must sum to
+///             1 (default: half of each).
+///
+/// Returns:
+///     float: Neutrons per second.
+///
+/// Raises:
+///     ValueError: If fusion_power is negative, ion_temp is not above 0 and at
+///             most 100 keV, or the fuel fractions do not sum to 1.
+///
+/// Examples:
+///     >>> import yamc
+///     >>> # A 500 MW D-T plasma at 20 keV
+///     >>> rate = yamc.sources.fusion_neutron_rate(500e6, 20000.0)
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(name = "fusion_neutron_rate", signature = (fusion_power, ion_temp, fuel=None))]
+pub fn py_fusion_neutron_rate(
+    fusion_power: f64,
+    ion_temp: f64,
+    fuel: Option<HashMap<String, f64>>,
+) -> PyResult<f64> {
+    fusion_neutron_rate(fusion_power, ion_temp, parse_fuel(fuel)?).map_err(value_error)
+}
+
+/// Mean energy of all the neutrons from a plasma.
+///
+/// Args:
+///     ion_temp: Ion temperature of the plasma in eV.
+///     fuel: Atom fraction of each fuel isotope, "D" and "T", which must sum to
+///             1 (default: half of each).
+///
+/// Returns:
+///     float: The mean energy in eV, over the neutrons of D-T, D-D and T-T.
+///
+/// Raises:
+///     ValueError: If ion_temp is not above 0 and at most 100 keV, or the fuel
+///             fractions do not sum to 1.
+///
+/// Examples:
+///     >>> import yamc
+///     >>> energy = yamc.sources.fusion_neutron_mean_energy(20000.0)
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(name = "fusion_neutron_mean_energy", signature = (ion_temp, fuel=None))]
+pub fn py_fusion_neutron_mean_energy(
+    ion_temp: f64,
+    fuel: Option<HashMap<String, f64>>,
+) -> PyResult<f64> {
+    fusion_neutron_mean_energy(ion_temp, parse_fuel(fuel)?).map_err(value_error)
+}
+
+/// The share of the neutrons from a plasma that each fusion reaction makes.
+///
+/// These are the strengths to give sources of ``fusion_neutron_spectrum``. They
+/// count neutrons rather than reactions: T-T makes two.
+///
+/// Args:
+///     ion_temp: Ion temperature of the plasma in eV.
+///     fuel: Atom fraction of each fuel isotope, "D" and "T", which must sum to
+///             1 (default: half of each).
+///
+/// Returns:
+///     dict[str, float]: The share of 'DT', 'DD' and 'TT' neutrons, which sum
+///             to 1.
+///
+/// Raises:
+///     ValueError: If ion_temp is not above 0 and at most 100 keV, or the fuel
+///             fractions do not sum to 1.
+///
+/// Examples:
+///     >>> import yamc
+///     >>> sources = [
+///     ...     yamc.NeutronSource(
+///     ...         energy=yamc.sources.fusion_neutron_spectrum(20000.0, reactants),
+///     ...         strength=fraction,
+///     ...     )
+///     ...     for reactants, fraction in yamc.sources.fusion_neutron_fractions(20000.0).items()
+///     ... ]
+#[gen_stub_pyfunction]
+#[pyfunction]
+#[pyo3(name = "fusion_neutron_fractions", signature = (ion_temp, fuel=None))]
+#[gen_stub(override_return_type(type_repr = "dict[str, float]"))]
+pub fn py_fusion_neutron_fractions<'py>(
+    py: Python<'py>,
+    ion_temp: f64,
+    fuel: Option<HashMap<String, f64>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let fractions = PyDict::new(py);
+    for (reaction, fraction) in
+        fusion_neutron_fractions(ion_temp, parse_fuel(fuel)?).map_err(value_error)?
+    {
+        fractions.set_item(reactants(reaction), fraction)?;
+    }
+    Ok(fractions)
 }

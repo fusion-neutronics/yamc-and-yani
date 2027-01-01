@@ -6,6 +6,7 @@ use std::f64::consts::{PI, TAU};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 use yamc_source::plasma::{
+    fusion_neutron_fractions, fusion_neutron_mean_energy, fusion_neutron_rate,
     fusion_neutron_spectrum, neutron_source_density, Plasma, PlasmaShape, Profile, Reaction,
     StellaratorShape, TokamakShape,
 };
@@ -171,4 +172,33 @@ fn plasmas_outside_the_fits_are_refused() {
         ..plasma(tokamak())
     };
     assert!(cold.sources().unwrap_err().contains("emits no neutrons"));
+}
+
+/// The rate, mean energy and shares of a fuel agree with the plasma source made of
+/// that fuel at one temperature.
+#[test]
+fn rates_of_a_fuel_match_a_uniform_plasma() {
+    let fuel = [0.4, 0.6];
+    let ion_temperature = 20.0e3;
+    let fractions = fusion_neutron_fractions(ion_temperature, fuel).unwrap();
+    assert!((fractions.iter().map(|(_, f)| f).sum::<f64>() - 1.0).abs() < 1e-14);
+
+    // Neutrons over all reactions, and the share of each
+    let pairs = |reaction| match reaction {
+        Reaction::DT => fuel[0] * fuel[1],
+        Reaction::TT => fuel[1] * fuel[1] / 2.0,
+        _ => fuel[0] * fuel[0] / 2.0,
+    };
+    let density = |reaction| {
+        neutron_source_density(1e40 * pairs(reaction), ion_temperature, reaction).unwrap()
+    };
+    let total: f64 = fractions.iter().map(|(r, _)| density(*r)).sum();
+    for (reaction, fraction) in fractions {
+        assert!((density(reaction) / total - fraction).abs() < 1e-12);
+    }
+
+    let mean = fusion_neutron_mean_energy(ion_temperature, fuel).unwrap();
+    assert!(mean > 13.9e6 && mean < 14.07e6, "{mean}");
+    let rate = fusion_neutron_rate(1.0e6, ion_temperature, fuel).unwrap();
+    assert!((rate * 17.59e6 * 1.602176634e-19 / 1.0e6 - 1.0).abs() < 0.02);
 }

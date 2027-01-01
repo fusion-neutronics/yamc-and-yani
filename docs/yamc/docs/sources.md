@@ -270,6 +270,33 @@ fig.savefig("point_source_energy.png", dpi=100)
 
 ![Energy of D-T neutrons from a 20 keV plasma](sources/point_source_energy.png)
 
+A plasma of deuterium and tritium makes D-D and T-T neutrons as well. The share of
+each, the mean energy and the neutrons per second all follow from the fuel and the
+ion temperature:
+
+```python
+fuel = {"D": 0.5, "T": 0.5}
+fractions = yamc.sources.fusion_neutron_fractions(ion_temp=20e3, fuel=fuel)
+sources = [
+    yamc.NeutronSource(
+        energy=yamc.sources.fusion_neutron_spectrum(ion_temp=20e3, reactants=reactants),
+        strength=fraction,
+    )
+    for reactants, fraction in fractions.items()
+]
+print({reactants: round(fraction, 4) for reactants, fraction in fractions.items()})
+
+energy = yamc.sources.fusion_neutron_mean_energy(ion_temp=20e3, fuel=fuel)
+# Neutrons per second of a 500 MW plasma, for with_source_strength
+rate = yamc.sources.fusion_neutron_rate(fusion_power=500e6, ion_temp=20e3, fuel=fuel)
+print(f"{energy / 1e6:.3f} MeV, {rate:.3e} neutrons/s")
+```
+
+```text
+{'DT': 0.9926, 'DD': 0.003, 'TT': 0.0044}
+14.004 MeV, 1.783e+20 neutrons/s
+```
+
 The lines of a decay are in the decay data, so a radionuclide's gamma source can
 come from a material of it rather than from a table typed in:
 

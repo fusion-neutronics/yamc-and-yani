@@ -110,6 +110,15 @@ pub(crate) fn parse_reaction(reaction: &str) -> PyResult<Reaction> {
     }
 }
 
+/// The name of the fusing pair of a reaction, as [`parse_reaction`] reads it.
+pub(crate) fn reactants(reaction: Reaction) -> &'static str {
+    match reaction {
+        Reaction::DT => "DT",
+        Reaction::DDn | Reaction::DDp => "DD",
+        Reaction::TT => "TT",
+    }
+}
+
 /// The fractions of the fuel ions that are deuterium and tritium.
 pub(crate) fn parse_fuel(fuel: Option<HashMap<String, f64>>) -> PyResult<[f64; 2]> {
     let Some(fuel) = fuel else {

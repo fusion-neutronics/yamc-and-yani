@@ -6083,6 +6083,86 @@ def enriched(fraction: builtins.float, *, target: builtins.str, percent: builtin
         Enriched: An enrichment specification.
     """
 
+def fusion_neutron_fractions(ion_temp: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> dict[str, float]:
+    r"""
+    The share of the neutrons from a plasma that each fusion reaction makes.
+    
+    These are the strengths to give sources of ``fusion_neutron_spectrum``. They
+    count neutrons rather than reactions: T-T makes two.
+    
+    Args:
+        ion_temp: Ion temperature of the plasma in eV.
+        fuel: Atom fraction of each fuel isotope, "D" and "T", which must sum to
+                1 (default: half of each).
+    
+    Returns:
+        dict[str, float]: The share of 'DT', 'DD' and 'TT' neutrons, which sum
+                to 1.
+    
+    Raises:
+        ValueError: If ion_temp is not above 0 and at most 100 keV, or the fuel
+                fractions do not sum to 1.
+    
+    Examples:
+        >>> import yani
+        >>> sources = [
+        ...     yani.NeutronSource(
+        ...         energy=yani.sources.fusion_neutron_spectrum(20000.0, reactants),
+        ...         strength=fraction,
+        ...     )
+        ...     for reactants, fraction in yani.sources.fusion_neutron_fractions(20000.0).items()
+        ... ]
+    """
+
+def fusion_neutron_mean_energy(ion_temp: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.float:
+    r"""
+    Mean energy of all the neutrons from a plasma.
+    
+    Args:
+        ion_temp: Ion temperature of the plasma in eV.
+        fuel: Atom fraction of each fuel isotope, "D" and "T", which must sum to
+                1 (default: half of each).
+    
+    Returns:
+        float: The mean energy in eV, over the neutrons of D-T, D-D and T-T.
+    
+    Raises:
+        ValueError: If ion_temp is not above 0 and at most 100 keV, or the fuel
+                fractions do not sum to 1.
+    
+    Examples:
+        >>> import yani
+        >>> energy = yani.sources.fusion_neutron_mean_energy(20000.0)
+    """
+
+def fusion_neutron_rate(fusion_power: builtins.float, ion_temp: builtins.float, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.float:
+    r"""
+    Neutrons per second from a plasma that makes a given fusion power.
+    
+    The power is shared between D-T, D-D and T-T reactions as the fuel and the
+    ion temperature have it, so this also counts the power of the D-D branch
+    without a neutron. Pass the result to ``with_source_strength`` to turn a
+    tally into a rate.
+    
+    Args:
+        fusion_power: Fusion power of the plasma in W, alpha particles included.
+        ion_temp: Ion temperature of the plasma in eV.
+        fuel: Atom fraction of each fuel isotope, "D" and "T", which must sum to
+                1 (default: half of each).
+    
+    Returns:
+        float: Neutrons per second.
+    
+    Raises:
+        ValueError: If fusion_power is negative, ion_temp is not above 0 and at
+                most 100 keV, or the fuel fractions do not sum to 1.
+    
+    Examples:
+        >>> import yani
+        >>> # A 500 MW D-T plasma at 20 keV
+        >>> rate = yani.sources.fusion_neutron_rate(500e6, 20000.0)
+    """
+
 def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 'DT') -> Normal | Tabular:
     r"""
     The energies of the neutrons from a fusion reaction in a plasma.
