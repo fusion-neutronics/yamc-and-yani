@@ -22,10 +22,10 @@ println!("{} barns at 0.0253 eV", capture.sigma.eval(0.0253));
 An ACE table gives a nuclide with its reactions and their products:
 
 ```rust
-use endf::{get_tables, IncidentNeutron, MetastableScheme};
+use endf::{get_tables, IncidentNeutron};
 
 let tables = get_tables("Li6.ace")?;
-let nuclide = IncidentNeutron::from_ace(&tables[0], MetastableScheme::default())?;
+let nuclide = IncidentNeutron::from_ace(&tables[0])?;
 println!("{} has {} reactions", nuclide.name(), nuclide.reactions.len());
 # Ok::<(), endf::Error>(())
 ```

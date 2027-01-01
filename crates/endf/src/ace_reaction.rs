@@ -3,6 +3,8 @@
 //! The blocks are named as in the format's specification, which
 //! [`crate::ace_blocks`] cites with the rest of what is read here.
 
+use std::collections::BTreeSet;
+
 use crate::ace::Table;
 use crate::ace_blocks::{bad, in_ev, isotropic, Cursor, Law};
 use crate::angle_energy::{AngleAtEnergy, AngleDistribution, AngleEnergy, UncorrelatedAngleEnergy};
@@ -13,7 +15,7 @@ use crate::product::{EmissionMode, Product, Yield};
 use crate::reaction::Reaction;
 
 // Where JXS has the start of each block.
-const ESZ: usize = 1;
+pub(crate) const ESZ: usize = 1;
 const NU: usize = 2;
 const MTR: usize = 3;
 const LQR: usize = 4;
@@ -37,12 +39,12 @@ const DNEDL: usize = 26;
 const DNED: usize = 27;
 
 /// Entry `i`, counted from one, of a block that has one for each reaction.
-fn entry(table: &Table, block: usize, i: i64) -> Result<Cursor<'_>> {
+pub(crate) fn entry(table: &Table, block: usize, i: i64) -> Result<Cursor<'_>> {
     Cursor::new(table, table.jxs[block], i)
 }
 
 /// NXS(`i`), the length of a list.
-fn length(table: &Table, i: usize) -> Result<usize> {
+pub(crate) fn length(table: &Table, i: usize) -> Result<usize> {
     let n = table.nxs[i];
     usize::try_from(n).map_err(|_| bad(format!("NXS({i}) is {n}")))
 }
@@ -275,6 +277,12 @@ fn group_yields(all: &Tabulated1D, shares: &[Tabulated1D]) -> Vec<Tabulated1D> {
         Tabulated1D::new(energy.clone(), y.collect())
     };
     shares.iter().map(part).collect()
+}
+
+/// The reactions that the table has photons for.
+pub(crate) fn photon_reactions(table: &Table) -> Result<BTreeSet<i32>> {
+    let photons = entry(table, MTRP, 1)?.integers(length(table, 6)?)?;
+    Ok(photons.iter().map(|mt| (mt / 1000) as i32).collect())
 }
 
 /// The photons that the table has for a reaction. Photon `n` of reaction MT is

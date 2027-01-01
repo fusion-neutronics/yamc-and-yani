@@ -17,8 +17,8 @@ use yamc_test_cache::unxz_text;
 const LI6_ACE: &[u8] = include_bytes!("../../endf/fixtures/Li6.ace.xz");
 
 fn li6() -> IncidentNeutron {
-    let tables = endf::ace::tables_from_str(&unxz_text(LI6_ACE), None).expect("ACE parses");
-    IncidentNeutron::from_ace(&tables[0], endf::ace::MetastableScheme::Mcnp).expect("Li6 reads")
+    let tables = endf::ace::tables_from_str(&unxz_text(LI6_ACE)).expect("ACE parses");
+    IncidentNeutron::from_ace(&tables[0]).expect("Li6 reads")
 }
 
 /// A whole ENDF/B-VIII.1 evaluation from `tests/fixtures` (see its README),

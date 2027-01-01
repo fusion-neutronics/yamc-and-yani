@@ -35,7 +35,7 @@ const NAME: &str = "c_Test";
 /// the converter publishes it.
 fn table(tmp: &Path) -> PathBuf {
     let law = ThermalScattering::from_endf(&Material::from_str(&unxz_text(SIO2)).unwrap()).unwrap();
-    let ace = endf::ace::tables_from_str(&unxz_text(SYNTHETIC), None).unwrap();
+    let ace = endf::ace::tables_from_str(&unxz_text(SYNTHETIC)).unwrap();
     let aces = law
         .temperatures
         .iter()

@@ -1,55 +1,45 @@
-//! Continuous-energy neutron interaction data for one nuclide.
+//! A nuclide's data for neutrons, from the ACE tables NJOY makes of its evaluation.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ace::{self, MetastableScheme, Table};
-use crate::ace_reaction::photon_products_ace;
-use crate::data::{
-    gnds_name, sum_components, sum_rule, temperature_str, ATOMIC_SYMBOL, EV_PER_MEV, K_BOLTZMANN,
-};
+use crate::ace::{Table, TableType};
+use crate::ace_blocks::{bad, in_ev};
+use crate::ace_reaction::{entry, length, photon_products_ace, photon_reactions, ESZ};
+use crate::data::{gnds_name, sum_components, temperature_str, EV_PER_MEV, K_BOLTZMANN};
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
 use crate::material::Material;
 use crate::reaction::Reaction;
 use crate::urr::ProbabilityTables;
 
-/// Reactions whose cross sections are sums of others even where the sum rules
-/// do not say so.
-///
-/// The first five are the particle production cross sections, which count
-/// every reaction that emits that particle; MT=444 is damage energy, which is
-/// a weighted sum rather than a channel.
-const ALWAYS_REDUNDANT: [i32; 6] = [203, 204, 205, 206, 207, 444];
+/// The reactions that count what others do, and are not in the sum rules: the production of
+/// each light particle, and the energy that damages a material.
+const COUNT_OTHERS: [i32; 6] = [203, 204, 205, 206, 207, 444];
 
-/// The transmutation reactions an ACE file may give only as separate levels.
-const SUMMED_IF_ABSENT: [i32; 6] = [16, 103, 104, 105, 106, 107];
+/// The reactions that a table can have by level only, and are given as sums as well: those
+/// that turn the nuclide into another.
+const TRANSMUTATIONS: [i32; 6] = [16, 103, 104, 105, 106, 107];
 
-/// Continuous-energy neutron interaction data for one nuclide.
-///
-/// Built from one or more ACE tables, which carry one temperature each and are
-/// merged with [`IncidentNeutron::add_temperature_from_ace`].
+/// What neutrons do to one nuclide.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct IncidentNeutron {
     pub atomic_number: u32,
     pub mass_number: u32,
-    /// Zero for the ground state.
+    /// Which isomer it is, 0 for the ground state.
     pub metastable: u32,
     pub atomic_weight_ratio: Option<f64>,
-    /// Temperatures as kT in eV.
+    /// The temperatures of the data, as kT in eV.
     pub k_ts: Vec<f64>,
-    /// The reactions, by MT.
+    /// The reactions by MT.
     pub reactions: BTreeMap<i32, Reaction>,
-    /// The nuclide's energy grid at each temperature, in eV.
+    /// The energies in eV that all cross sections are given at, by temperature.
     pub energy: BTreeMap<String, Vec<f64>>,
-    /// Unresolved resonance probability tables, by temperature.
+    /// The probability tables by temperature, for a nuclide with unresolved resonances.
     pub urr: BTreeMap<String, ProbabilityTables>,
-    /// A name given explicitly, overriding the one the Z, A and metastable
-    /// state imply.
-    pub name_override: Option<String>,
 }
 
 impl IncidentNeutron {
-    /// An empty nuclide.
+    /// A nuclide without any data.
     pub fn new(atomic_number: u32, mass_number: u32, metastable: u32) -> IncidentNeutron {
         IncidentNeutron {
             atomic_number,
@@ -59,156 +49,95 @@ impl IncidentNeutron {
         }
     }
 
-    /// The nuclide's name in GNDS convention, e.g. `"Am242_m1"`.
+    /// The nuclide's name, e.g. `"Am242_m1"`.
     pub fn name(&self) -> String {
-        self.name_override
-            .clone()
-            .unwrap_or_else(|| gnds_name(self.atomic_number, self.mass_number, self.metastable))
+        gnds_name(self.atomic_number, self.mass_number, self.metastable)
     }
 
-    /// The atomic symbol, e.g. `"Zr"`.
-    pub fn atomic_symbol(&self) -> &'static str {
-        ATOMIC_SYMBOL
-            .get(self.atomic_number as usize)
-            .copied()
-            .unwrap_or("?")
-    }
-
-    /// The temperatures data exists at, as the strings that key the cross
-    /// sections: `"294K"` and the like.
+    /// The labels of its temperatures, e.g. `"294K"`, which the data is by.
     pub fn temperatures(&self) -> Vec<String> {
-        self.k_ts
-            .iter()
-            .map(|&k_t| temperature_str(k_t / K_BOLTZMANN))
-            .collect()
+        let label = |k_t: &f64| temperature_str(k_t / K_BOLTZMANN);
+        self.k_ts.iter().map(label).collect()
     }
 
-    /// Whether the nuclide has a reaction with this MT.
+    /// Whether there is a reaction with this MT.
     pub fn contains(&self, mt: i32) -> bool {
         self.reactions.contains_key(&mt)
     }
 
-    /// One reaction, by MT.
+    /// The reaction with this MT.
     pub fn get(&self, mt: i32) -> Option<&Reaction> {
         self.reactions.get(&mt)
     }
 
-    /// Read a nuclide from a continuous-energy neutron ACE table.
-    pub fn from_ace(table: &Table, scheme: MetastableScheme) -> Result<IncidentNeutron> {
-        if table.data_type()? != ace::TableType::NeutronContinuous {
-            return Err(Error::BadAceTable {
-                what: format!("{} is not a continuous-energy neutron table", table.name),
-            });
+    /// Read a table, which is for one temperature.
+    pub fn from_ace(table: &Table) -> Result<IncidentNeutron> {
+        if table.data_type()? != TableType::NeutronContinuous {
+            return Err(bad(format!(
+                "{} is not for neutrons of any energy",
+                table.name
+            )));
         }
-        let meta = ace::get_metadata(table.zaid()?, scheme)?;
+        let (z, a, state) = table.nuclide()?;
+        let mut nuclide = IncidentNeutron::new(z, a, state);
+        nuclide.atomic_weight_ratio = Some(table.atomic_weight_ratio);
+        nuclide.k_ts.push(table.kt * EV_PER_MEV);
+        let temperature = temperature_str(table.temperature());
 
-        // `Table::kt` is the raw value from the file, in MeV; kTs is in eV.
-        let mut data = IncidentNeutron {
-            atomic_number: meta.z,
-            mass_number: meta.mass_number,
-            metastable: meta.metastable,
-            atomic_weight_ratio: Some(table.atomic_weight_ratio),
-            k_ts: vec![table.kt * EV_PER_MEV],
-            ..Default::default()
-        };
-        let t = data.temperatures().remove(0);
-
-        // The energy grid, and the summed cross sections stored beside it.
-        let n = table.nxs[3].max(0) as usize;
-        let i = table.jxs[1].max(0) as usize;
-        let at = |k: usize| table.xss.get(k).copied().unwrap_or(0.0);
-        let column = |c: usize| -> Vec<f64> { (0..n).map(|k| at(i + c * n + k)).collect() };
-
-        let energy: Vec<f64> = column(0).into_iter().map(|e| e * EV_PER_MEV).collect();
-        let total_xs = column(1);
-        let absorption_xs = column(2);
-        let heating: Vec<f64> = column(4).into_iter().map(|h| h * EV_PER_MEV).collect();
-        data.energy.insert(t.clone(), energy.clone());
-
-        // Three redundant reactions the table gives outright rather than as
-        // channels: the total, the absorption, and the heating number, which
-        // becomes a heating "cross section" once multiplied by the total.
-        let redundant = |mt: i32, y: Vec<f64>| {
-            let mut rx = Reaction::new(mt);
-            let mut xs = Tabulated1D::new(energy.clone(), y);
+        // The energies, then what there is for all of them.
+        let n = length(table, 3)?;
+        let mut columns = entry(table, ESZ, 1)?;
+        let energy = in_ev(columns.values(n)?);
+        let (total, disappearance) = (columns.values(n)?, columns.values(n)?);
+        let _elastic = columns.values(n)?;
+        let heating = in_ev(columns.values(n)?);
+        // The heating of the table is per collision.
+        let heating = heating.iter().zip(total).map(|(h, total)| h * total);
+        let mut sums = vec![(1, total.to_vec()), (301, heating.collect())];
+        if disappearance.iter().any(|&xs| xs != 0.0) {
+            sums.push((101, disappearance.to_vec()));
+        }
+        for (mt, xs) in sums {
+            let mut xs = Tabulated1D::new(energy.clone(), xs);
             xs.threshold_idx = Some(0);
-            rx.xs.insert(t.clone(), xs);
-            rx.redundant = true;
-            rx
-        };
-        data.reactions.insert(1, redundant(1, total_xs.clone()));
-        if absorption_xs.iter().any(|&v| v != 0.0) {
-            data.reactions.insert(101, redundant(101, absorption_xs));
+            let mut reaction = Reaction::new(mt);
+            reaction.xs.insert(temperature.clone(), xs);
+            nuclide.reactions.insert(mt, reaction);
         }
-        let heating_xs: Vec<f64> = heating
-            .iter()
-            .zip(&total_xs)
-            .map(|(&h, &s)| h * s)
-            .collect();
-        data.reactions.insert(301, redundant(301, heating_xs));
+        nuclide.energy.insert(temperature.clone(), energy);
 
-        for i_reaction in 0..=table.nxs[4] {
-            let rx = Reaction::from_ace(table, i_reaction)?;
-            data.reactions.insert(rx.mt, rx);
+        for i in 0..=length(table, 4)? {
+            let reaction = Reaction::from_ace(table, i as i64)?;
+            nuclide.reactions.insert(reaction.mt, reaction);
         }
 
-        data.complete_inelastic();
+        nuclide.complete_inelastic();
 
-        // Some photon production is assigned to an MT with no cross section of
-        // its own, usually MT=4. A redundant reaction is built from the
-        // components so the photons have somewhere to live.
-        let n_photon = table.nxs[6].max(0);
-        let photon_mts: BTreeSet<i32> = (0..n_photon)
-            .map(|k| (table.xss[(table.jxs[13] + k) as usize] as i64 / 1000) as i32)
-            .collect();
-        for mt in photon_mts {
-            if data.contains(mt) || sum_rule(mt).is_none() {
-                // Photon production for a reaction with neither a cross
-                // section nor a sum rule has nowhere to go.
-                continue;
-            }
-            let mts = data.reaction_components(mt);
-            if mts.is_empty() {
-                continue;
-            }
-            let mut rx = data.redundant_reaction(mt, &mts);
-            rx.products.extend(photon_products_ace(table, &rx)?);
-            data.reactions.insert(mt, rx);
-        }
-
-        // An ACE file sometimes gives only the individual levels of a
-        // transmutation reaction, e.g. MT=600-649 rather than MT=103. The
-        // summation is built explicitly so it can be tallied.
-        for mt in SUMMED_IF_ABSENT {
-            if data.contains(mt) {
-                continue;
-            }
-            let mts = data.reaction_components(mt);
-            if mts.is_empty() {
-                continue;
-            }
-            let rx = data.redundant_reaction(mt, &mts);
-            data.reactions.insert(mt, rx);
-        }
-
-        // Mark what is a sum of other channels rather than a channel.
-        let redundant: Vec<i32> = data
-            .reactions
-            .keys()
-            .copied()
-            .filter(|&mt| ALWAYS_REDUNDANT.contains(&mt) || data.reaction_components(mt) != [mt])
-            .collect();
-        for mt in redundant {
-            if let Some(rx) = data.reactions.get_mut(&mt) {
-                rx.redundant = true;
+        // The sums that are not in the table but are wanted. Photons are often listed under
+        // one, such as all of inelastic scattering (MT=4).
+        let mut wanted: BTreeSet<i32> = photon_reactions(table)?;
+        wanted.extend(TRANSMUTATIONS);
+        for mt in wanted {
+            let parts = nuclide.reaction_components(mt);
+            if !nuclide.contains(mt) && !parts.is_empty() {
+                let mut sum = nuclide.redundant_reaction(mt, &parts);
+                sum.products = photon_products_ace(table, &sum)?;
+                nuclide.reactions.insert(mt, sum);
             }
         }
 
-        if let Some(urr) = ProbabilityTables::from_ace(table) {
-            data.urr.insert(t, urr);
+        let counts_others =
+            |mt| COUNT_OTHERS.contains(&mt) || nuclide.reaction_components(mt) != [mt];
+        let (mut redundant, given) = (BTreeSet::from([1, 101, 301]), nuclide.reactions.keys());
+        redundant.extend(given.copied().filter(|&mt| counts_others(mt)));
+        for (mt, reaction) in &mut nuclide.reactions {
+            reaction.redundant = redundant.contains(mt);
         }
 
-        Ok(data)
+        if let Some(tables) = ProbabilityTables::from_ace(table)? {
+            nuclide.urr.insert(temperature, tables);
+        }
+        Ok(nuclide)
     }
 
     /// Take MT=4 from its levels where it starts later than they do.
@@ -235,98 +164,77 @@ impl IncidentNeutron {
         }
     }
 
-    /// Sum the inelastic levels that break up into the reactions their `LR`
-    /// flags name, where the evaluation gives that reaction no section of its
-    /// own (see [`crate::chain::breakup_levels`]), so a rate of e.g. Li7's
-    /// (n,nt) can be tallied. Redundant, so transport still samples the
-    /// levels. An ACE table carries no `LR`, which is why this takes the
-    /// evaluation.
+    /// Add the reactions that some inelastic levels are part of, by the LR flags of the
+    /// evaluation, where it has no section for them
+    /// ([`crate::chain::breakup_levels`]): Li-7's `(n,nt)`, for one. They are sums, so
+    /// that their rates can be tallied, and a neutron still scatters from the levels. An ACE
+    /// table does not have the flags.
     pub fn add_breakup_reactions(&mut self, material: &Material) {
-        for (mt, levels) in crate::chain::breakup_levels(material) {
-            let present: Vec<i32> = levels.into_iter().filter(|&l| self.contains(l)).collect();
-            if self.contains(mt) || present.is_empty() {
-                continue;
+        for (mt, mut levels) in crate::chain::breakup_levels(material) {
+            levels.retain(|&level| self.contains(level));
+            if !self.contains(mt) && !levels.is_empty() {
+                let sum = self.redundant_reaction(mt, &levels);
+                self.reactions.insert(mt, sum);
             }
-            let rx = self.redundant_reaction(mt, &present);
-            self.reactions.insert(mt, rx);
         }
     }
 
-    /// Add the cross sections of the same nuclide at another temperature.
-    ///
-    /// The reactions must already exist: a table that brings a reaction this
-    /// one does not have is a different evaluation, and the extra reaction is
-    /// dropped rather than half-added.
-    pub fn add_temperature_from_ace(
-        &mut self,
-        table: &Table,
-        scheme: MetastableScheme,
-    ) -> Result<()> {
-        let data = IncidentNeutron::from_ace(table, scheme)?;
-        let t = data.temperatures().remove(0);
-        if self.temperatures().contains(&t) {
-            // Already present.
-            return Ok(());
-        }
-        if data.name() != self.name() {
+    /// Add the data of a table for another temperature. One that is there already stays as
+    /// it is.
+    pub fn add_temperature_from_ace(&mut self, table: &Table) -> Result<()> {
+        let other = IncidentNeutron::from_ace(table)?;
+        if other.name() != self.name() {
             return Err(Error::Mismatched {
                 what: "the nuclide of an added temperature and of the data it is added to",
             });
         }
-
-        self.k_ts.extend(data.k_ts);
-        self.energy.insert(t.clone(), data.energy[&t].clone());
-        for (mt, rx) in data.reactions {
-            if let Some(existing) = self.reactions.get_mut(&mt) {
-                existing.xs.insert(t.clone(), rx.xs[&t].clone());
-            }
+        if self
+            .energy
+            .contains_key(&temperature_str(table.temperature()))
+        {
+            return Ok(());
         }
-        if let Some(urr) = data.urr.get(&t) {
-            self.urr.insert(t, urr.clone());
+        self.k_ts.extend(other.k_ts);
+        self.energy.extend(other.energy);
+        self.urr.extend(other.urr);
+        // NJOY gives every temperature the same reactions.
+        for (mt, reaction) in other.reactions {
+            if let Some(ours) = self.reactions.get_mut(&mt) {
+                ours.xs.extend(reaction.xs);
+            }
         }
         Ok(())
     }
 
-    /// Which reactions make up a redundant one.
-    ///
-    /// The sum rules are applied recursively, and only reactions the nuclide
-    /// actually has are returned. An MT that is not a sum, or whose components
-    /// are all absent, gives itself back, or nothing if it is absent too.
+    /// The reactions to add up for MT, of those the nuclide has: see
+    /// [`crate::data::sum_rule`]. MT alone if it is not a sum, or its parts are not there.
     pub fn reaction_components(&self, mt: i32) -> Vec<i32> {
         sum_components(mt, &|mt| self.contains(mt))
     }
 
-    /// Build a redundant reaction by summing its components.
-    ///
-    /// The sum starts at the lowest threshold of any component, since below
-    /// that every one of them is zero.
-    pub fn redundant_reaction(&self, mt: i32, mts: &[i32]) -> Reaction {
-        let mut rx = Reaction::new(mt);
-        for t in self.temperatures() {
-            let Some(grid) = self.energy.get(&t) else {
+    /// A reaction that is the sum of others, from the lowest of their thresholds up. All
+    /// cross sections of a temperature are at the same energies, so it is one of values.
+    pub fn redundant_reaction(&self, mt: i32, parts: &[i32]) -> Reaction {
+        let mut sum = Reaction::new(mt);
+        sum.redundant = true;
+        for temperature in self.temperatures() {
+            let Some(energy) = self.energy.get(&temperature) else {
                 continue;
             };
-            let parts: Vec<&Tabulated1D> = mts
-                .iter()
-                .filter_map(|m| self.reactions.get(m).and_then(|r| r.xs.get(&t)))
-                .collect();
-            let idx = parts
-                .iter()
-                .map(|xs| xs.threshold_idx.unwrap_or(0))
-                .min()
-                .unwrap_or(0)
-                .min(grid.len());
-            let energy = grid[idx..].to_vec();
-            let y: Vec<f64> = energy
-                .iter()
-                .map(|&e| parts.iter().map(|xs| xs.eval(e)).sum())
-                .collect();
-            let mut xs = Tabulated1D::new(energy, y);
-            xs.threshold_idx = Some(idx);
-            rx.xs.insert(t, xs);
+            let (mut total, mut threshold) = (vec![0.0; energy.len()], energy.len());
+            let parts = parts.iter().filter_map(|part| self.reactions.get(part));
+            for xs in parts.filter_map(|part| part.xs.get(&temperature)) {
+                let first = xs.threshold_idx.unwrap_or(0);
+                debug_assert_eq!(first + xs.y.len(), energy.len(), "MT={mt} at {temperature}");
+                threshold = threshold.min(first);
+                let values = total.iter_mut().skip(first);
+                values.zip(&xs.y).for_each(|(total, xs)| *total += xs);
+            }
+            let mut xs = Tabulated1D::new(energy[threshold..].to_vec(), total.split_off(threshold));
+            xs.threshold_idx = Some(threshold);
+            sum.xs.insert(temperature, xs);
         }
-        rx.redundant = true;
-        rx
+        sum
     }
 }
 
@@ -347,7 +255,14 @@ mod tests {
         let grid = vec![1.0e-5, 5.3e6, 7.6e6, 1.4e7, 2.0e7];
         for (_, mt) in m.sections().into_iter().filter(|&(mf, _)| mf == 3) {
             let mut rx = Reaction::new(mt);
-            rx.xs.insert(t.clone(), m.mf3(mt).unwrap().sigma.clone());
+            // From its threshold up, as an ACE table has it.
+            let sigma = &m.mf3(mt).unwrap().sigma;
+            let first = grid.partition_point(|&e| e < sigma.x[0]);
+            let energy = grid[first..].to_vec();
+            let values = energy.iter().map(|&e| sigma.eval(e)).collect();
+            let mut xs = Tabulated1D::new(energy, values);
+            xs.threshold_idx = Some(first);
+            rx.xs.insert(t.clone(), xs);
             n.reactions.insert(mt, rx);
         }
         n.energy.insert(t.clone(), grid.clone());
@@ -357,22 +272,29 @@ mod tests {
         assert!(nt.redundant);
         assert!(!n.get(52).unwrap().redundant);
         assert!(!n.contains(39));
-        for &e in &grid {
-            let parts = [52, 53].map(|mt| n.get(mt).unwrap().xs[&t].eval(e));
-            assert_eq!(nt.xs[&t].eval(e), parts[0] + parts[1], "at {e} eV");
+        let first = |mt| n.get(mt).unwrap().xs[&t].threshold_idx.unwrap();
+        assert_eq!(first(33), first(52));
+        assert!(
+            first(53) > first(52),
+            "the levels have different thresholds"
+        );
+        for &e in &grid[first(33)..] {
+            let above = |mt: &i32| e >= n.get(*mt).unwrap().xs[&t].x[0];
+            let parts = [52, 53].into_iter().filter(above);
+            let parts = parts.map(|mt| n.get(mt).unwrap().xs[&t].eval(e));
+            assert_eq!(nt.xs[&t].eval(e), parts.sum::<f64>(), "at {e} eV");
         }
     }
 
     fn li6() -> IncidentNeutron {
         let table = crate::testdata::ace_tables(crate::testdata::LI6_ACE).remove(0);
-        IncidentNeutron::from_ace(&table, MetastableScheme::Mcnp).unwrap()
+        IncidentNeutron::from_ace(&table).unwrap()
     }
 
     #[test]
     fn an_ace_table_brings_its_temperature_and_its_grid() {
         let n = li6();
         assert_eq!(n.name(), "Li6");
-        assert_eq!(n.atomic_symbol(), "Li");
         assert_eq!(n.temperatures(), ["294K"]);
         assert_eq!(n.k_ts.len(), 1);
         assert!(n.atomic_weight_ratio.is_some());
@@ -487,7 +409,7 @@ mod tests {
     #[test]
     fn the_particle_production_cross_sections_are_marked_redundant() {
         let n = li6();
-        for mt in ALWAYS_REDUNDANT {
+        for mt in COUNT_OTHERS {
             if let Some(rx) = n.get(mt) {
                 assert!(rx.redundant, "MT={mt} counts other reactions");
             }
@@ -497,10 +419,43 @@ mod tests {
     #[test]
     fn adding_a_temperature_that_is_already_there_changes_nothing() {
         let table = crate::testdata::ace_tables(crate::testdata::LI6_ACE).remove(0);
-        let mut n = IncidentNeutron::from_ace(&table, MetastableScheme::Mcnp).unwrap();
+        let mut n = IncidentNeutron::from_ace(&table).unwrap();
         let before = n.clone();
-        n.add_temperature_from_ace(&table, MetastableScheme::Mcnp)
-            .unwrap();
+        n.add_temperature_from_ace(&table).unwrap();
         assert_eq!(n, before);
+    }
+
+    /// Only the reactions that count what others do are redundant.
+    #[test]
+    fn a_channel_is_not_redundant() {
+        let n = li6();
+        for (&mt, reaction) in &n.reactions {
+            let sum = matches!(mt, 1 | 4 | 101 | 203..=207 | 301 | 444);
+            assert_eq!(reaction.redundant, sum, "MT={mt}");
+        }
+    }
+
+    #[test]
+    fn another_temperature_goes_next_to_the_first() {
+        let table = crate::testdata::ace_tables(crate::testdata::LI6_ACE).remove(0);
+        let mut hot = table.clone();
+        hot.kt *= 2.0;
+        // Elastic scattering at the hot temperature, twice that of the other.
+        let (start, n) = (table.jxs[1] as usize, table.nxs[3] as usize);
+        hot.xss[start + 3 * n..start + 4 * n]
+            .iter_mut()
+            .for_each(|xs| *xs *= 2.0);
+        let mut nuclide = IncidentNeutron::from_ace(&table).unwrap();
+        nuclide.add_temperature_from_ace(&hot).unwrap();
+        assert_eq!(nuclide.temperatures(), ["294K", "587K"]);
+        assert_eq!(nuclide.energy["294K"], nuclide.energy["587K"]);
+        let elastic = &nuclide.reactions[&2].xs;
+        for (cold, hot) in elastic["294K"].y.iter().zip(&elastic["587K"].y) {
+            assert_eq!(2.0 * cold, *hot);
+        }
+
+        let mut other = table;
+        other.name = "3007.00c".to_string();
+        assert!(nuclide.add_temperature_from_ace(&other).is_err());
     }
 }

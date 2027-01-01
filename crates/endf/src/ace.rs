@@ -1,472 +1,362 @@
-//! Reading ACE cross section tables.
+//! The tables of an ACE file, as its specification describes them (LA-UR-19-29016,
+//! chapter 2).
 //!
-//! ACE is not ENDF: it is the processed, ready-to-sample form that NJOY writes
-//! and transport codes read. The two meet here because several of the package's
-//! higher-level types can be built from either.
-//!
-//! Only Type 1 (ASCII) tables are read. Type 2 (binary) tables are a different
-//! on-disk layout and are reported as unsupported rather than misparsed.
+//! NJOY writes a nuclide's processed data as an ACE table: a header, which gives the
+//! places of its parts, and one long array that holds them. This reads the text form
+//! (type 1). [`crate::IncidentNeutron`] and [`crate::ThermalScattering`] are what the two
+//! kinds of table this crate knows mean.
 
 use std::path::Path;
+use std::str::{FromStr, Lines};
 
-use crate::data::{gnds_name, ATOMIC_SYMBOL, EV_PER_MEV, K_BOLTZMANN};
-use crate::error::{Error, Result};
+use crate::ace_blocks::bad;
+use crate::data::{EV_PER_MEV, K_BOLTZMANN};
+use crate::error::Result;
 
-/// Lines of header before the XSS array begins.
-const ACE_HEADER_SIZE: usize = 12;
-
-/// How a library encodes the metastable state in a ZAID.
-///
-/// The plain ZAID, 1000*Z + A, has nowhere to put it, so libraries disagree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MetastableScheme {
-    /// ZAID is 1000*Z + A + 100*m.
-    #[default]
-    Nndc,
-    /// 400 is added for a metastable nuclide, except that 95242 is Am242m and
-    /// 95642 is the ground state. Newer libraries use an SZA form above
-    /// 1000000.
-    Mcnp,
-}
-
-/// What a ZAID identifies.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Metadata {
-    /// GNDS name, e.g. `"Am242_m1"`.
-    pub name: String,
-    /// Atomic symbol, e.g. `"Am"`.
-    pub element: String,
-    pub z: u32,
-    pub mass_number: u32,
-    pub metastable: u32,
-}
-
-/// Identify the nuclide a ZAID refers to.
-pub fn get_metadata(zaid: i64, scheme: MetastableScheme) -> Result<Metadata> {
-    let mut z = zaid / 1000;
-    let mut mass_number = zaid % 1000;
-
-    let metastable = match scheme {
-        MetastableScheme::Mcnp => {
-            if zaid > 1_000_000 {
-                // Newer SZA form: the leading digits carry the state.
-                z %= 1000;
-                if zaid == 1_095_242 {
-                    0
-                } else {
-                    zaid / 1_000_000
-                }
-            } else if zaid == 95242 {
-                1
-            } else if zaid == 95642 {
-                0
-            } else {
-                i64::from(mass_number > 300)
-            }
-        }
-        MetastableScheme::Nndc => i64::from(mass_number > 300),
-    };
-
-    // Undo the offset the state was encoded with, until the mass number is
-    // physically possible.
-    while mass_number > 3 * z {
-        mass_number -= 100;
-    }
-
-    let element = ATOMIC_SYMBOL
-        .get(z as usize)
-        .copied()
-        .ok_or_else(|| Error::UnknownElement {
-            symbol: format!("Z={z}"),
-        })?;
-
-    Ok(Metadata {
-        name: gnds_name(z as u32, mass_number as u32, metastable as u32),
-        element: element.to_string(),
-        z: z as u32,
-        mass_number: mass_number as u32,
-        metastable: metastable as u32,
-    })
-}
-
-/// The kind of data an ACE table holds, from the letter its suffix ends with.
+/// The class of a table, which the last letter of its name gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableType {
+    /// `c`: neutrons of any energy on a nuclide.
     NeutronContinuous,
-    NeutronDiscrete,
+    /// `t`: thermal neutrons on a material.
     ThermalScattering,
-    Dosimetry,
-    Photoatomic,
-    Photonuclear,
-    Proton,
-    Deuteron,
-    Triton,
-    Helium3,
-    Alpha,
+    /// Any other, which this crate does not read.
+    Other(char),
 }
 
-impl TableType {
-    /// The letter the format uses for this type.
-    pub fn suffix(self) -> char {
-        match self {
-            TableType::NeutronContinuous => 'c',
-            TableType::NeutronDiscrete => 'd',
-            TableType::ThermalScattering => 't',
-            TableType::Dosimetry => 'y',
-            TableType::Photoatomic => 'p',
-            TableType::Photonuclear => 'u',
-            TableType::Proton => 'h',
-            TableType::Deuteron => 'o',
-            TableType::Triton => 'r',
-            TableType::Helium3 => 's',
-            TableType::Alpha => 'a',
-        }
-    }
-
-    /// The type a suffix denotes, e.g. `"70c"` is a continuous neutron table.
-    pub fn from_suffix(suffix: &str) -> Result<TableType> {
-        const ALL: [TableType; 11] = [
-            TableType::NeutronContinuous,
-            TableType::NeutronDiscrete,
-            TableType::ThermalScattering,
-            TableType::Dosimetry,
-            TableType::Photoatomic,
-            TableType::Photonuclear,
-            TableType::Proton,
-            TableType::Deuteron,
-            TableType::Triton,
-            TableType::Helium3,
-            TableType::Alpha,
-        ];
-        ALL.into_iter()
-            .find(|t| suffix.ends_with(t.suffix()))
-            .ok_or_else(|| Error::BadAceTable {
-                what: format!("suffix {suffix:?} has no corresponding ACE table type"),
-            })
-    }
-}
-
-/// One ACE cross section table.
+/// One table.
 ///
-/// `nxs`, `jxs` and `xss` each carry an unused element at index 0, so that the
-/// one-based indices the ACE specification uses can be written directly.
+/// The specification counts the elements of NXS, JXS and XSS from one, so each of them has
+/// a zero in front here, and can be indexed as the specification does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
-    /// Full identifier, e.g. `"92235.70c"`.
+    /// The identifier, e.g. `"92235.70c"`.
     pub name: String,
     pub atomic_weight_ratio: f64,
-    /// Temperature in MeV, as the file stores it.
+    /// Temperature in MeV, as the file has it.
     pub kt: f64,
-    /// The (IZ, AW) pairs of the header.
+    /// The 16 pairs of a ZA and an atomic weight ratio (IZAW). Thermal tables have the
+    /// nuclides they are for here.
     pub pairs: Vec<(i64, f64)>,
+    /// How much there is of each part.
     pub nxs: Vec<i64>,
+    /// Where in XSS each part is.
     pub jxs: Vec<i64>,
     pub xss: Vec<f64>,
 }
 
 impl Table {
-    /// The ZAID, the part of the name before the dot.
-    pub fn zaid(&self) -> Result<i64> {
-        self.name
-            .split('.')
-            .next()
-            .and_then(|s| s.parse().ok())
-            .ok_or_else(|| Error::BadAceTable {
-                what: format!("table name {:?} has no ZAID", self.name),
-            })
+    /// The class of the table.
+    pub fn data_type(&self) -> Result<TableType> {
+        match self.name.chars().last() {
+            Some('c') => Ok(TableType::NeutronContinuous),
+            Some('t') => Ok(TableType::ThermalScattering),
+            Some(class) if class.is_ascii_alphabetic() => Ok(TableType::Other(class)),
+            _ => Err(bad(format!(
+                "a table named {:?}, without a class",
+                self.name
+            ))),
+        }
     }
 
-    /// What kind of data this table holds.
-    pub fn data_type(&self) -> Result<TableType> {
-        let suffix = self
-            .name
-            .split('.')
-            .nth(1)
-            .ok_or_else(|| Error::BadAceTable {
-                what: format!("table name {:?} has no suffix", self.name),
-            })?;
-        TableType::from_suffix(suffix)
+    /// The nuclide the table is for: Z, A and the isomeric state.
+    ///
+    /// The name starts with 1000 Z + A. An isomeric state is given in one of three ways,
+    /// all of which are read:
+    /// - 1000000 S is added (the SZAID of newer tables).
+    /// - 300 + 100 S is added to A (MCNP).
+    /// - 100 S is added to A (NNDC).
+    ///
+    /// No nuclide has more than 3 Z nucleons once Z is above 1, which tells how many
+    /// hundreds were added. In MCNP's tables the numbers of Am-242 and its first isomeric
+    /// state are swapped, in both of the first two ways.
+    pub fn nuclide(&self) -> Result<(u32, u32, u32)> {
+        let unknown = || bad(format!("a table named {:?}, not for a nuclide", self.name));
+        let number = self.name.split('.').next().unwrap_or_default();
+        let number: u32 = number.parse().map_err(|_| unknown())?;
+        let (state, za) = (number / 1_000_000, number % 1_000_000);
+        let (z, a) = (za / 1000, za % 1000);
+        let added = a.saturating_sub((3 * z).max(3)).div_ceil(100);
+        if z == 0 || a < 100 * added {
+            return Err(unknown());
+        }
+        let state = state + if added > 3 { added - 3 } else { added };
+        Ok(match (z, a - 100 * added, state, number) {
+            (95, 242, 0, 95242) => (95, 242, 1),
+            (95, 242, 1, 95642 | 1_095_242) => (95, 242, 0),
+            (z, a, state, _) => (z, a, state),
+        })
     }
 
     /// Temperature in kelvin.
-    ///
-    /// [`Table::kt`] is the raw value in MeV; the two differ by more than ten
-    /// orders of magnitude.
     pub fn temperature(&self) -> f64 {
         self.kt * EV_PER_MEV / K_BOLTZMANN
     }
 }
 
-/// Parse a float as an ACE file writes it.
-///
-/// Mostly ordinary, but NJOY drops the `e` from values below 1e-100, writing
-/// `1.234567-120`. Unlike an ENDF field this is not fixed-width, so the
-/// eleven-character rule of [`crate::records::real`] does not apply.
-fn parse_float(s: &str) -> Result<f64> {
-    if let Ok(v) = s.parse::<f64>() {
-        return Ok(v);
+/// The number a word is. A number with an exponent of three digits has no room for the
+/// letter in front of it, so `1.234567-120` is one too.
+fn real(word: &str) -> Option<f64> {
+    word.parse().ok().or_else(|| {
+        let (number, exponent) = word.split_at(word.rfind(['+', '-'])?);
+        format!("{number}e{exponent}").parse().ok()
+    })
+}
+
+/// The number a word is, or an error that says which one is not.
+fn number<T>(word: Option<&str>, read: impl Fn(&str) -> Option<T>) -> Result<T> {
+    let word = word.unwrap_or_default();
+    read(word).ok_or_else(|| bad(format!("{word:?} where a number should be")))
+}
+
+/// The lines of an ACE file, from which its tables are taken one after the other.
+struct AceFile<'a> {
+    lines: Lines<'a>,
+}
+
+impl<'a> AceFile<'a> {
+    fn line(&mut self) -> Result<&'a str> {
+        self.lines
+            .next()
+            .ok_or_else(|| bad("the file ends in the middle of a table"))
     }
-    // Put the exponent marker back: the sign that follows a digit or a point,
-    // with no marker already present.
-    let bytes = s.as_bytes();
-    for i in 1..bytes.len() {
-        if (bytes[i] == b'+' || bytes[i] == b'-')
-            && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')
-        {
-            let patched = format!("{}e{}", &s[..i], &s[i..]);
-            if let Ok(v) = patched.parse::<f64>() {
-                return Ok(v);
-            }
+
+    /// The words of the next `n` lines, of which there have to be `count`.
+    fn words(&mut self, n: usize, count: usize, what: &str) -> Result<Vec<&'a str>> {
+        let mut words = Vec::with_capacity(count);
+        for _ in 0..n {
+            words.extend(self.line()?.split_whitespace());
         }
+        if words.len() != count {
+            let found = words.len();
+            return Err(bad(format!("{found} numbers in {what}, which has {count}")));
+        }
+        Ok(words)
     }
-    Err(Error::BadAceTable {
-        what: format!("{s:?} is not a number"),
-    })
-}
 
-fn parse_int(s: &str) -> Result<i64> {
-    s.parse().map_err(|_| Error::BadAceTable {
-        what: format!("{s:?} is not an integer"),
-    })
-}
+    /// An array of whole numbers, eight to a line, with a zero in front.
+    fn integers(&mut self, count: usize, what: &str) -> Result<Vec<i64>> {
+        let words = self.words(count / 8, count, what)?.into_iter();
+        let numbers = words.map(|word| number(Some(word), |w| i64::from_str(w).ok()));
+        [Ok(0)].into_iter().chain(numbers).collect()
+    }
 
-/// Read every table in an ASCII ACE file.
-pub fn get_tables(path: impl AsRef<Path>) -> Result<Vec<Table>> {
-    let text = std::fs::read_to_string(path)?;
-    tables_from_str(&text, None)
-}
-
-/// Read one named table, e.g. `"3006.01c"`.
-pub fn get_table(path: impl AsRef<Path>, name: &str) -> Result<Table> {
-    let text = std::fs::read_to_string(path)?;
-    let wanted = [name.to_string()];
-    tables_from_str(&text, Some(&wanted))?
-        .into_iter()
-        .next()
-        .ok_or_else(|| Error::BadAceTable {
-            what: format!("no table named {name:?} in the file"),
-        })
-}
-
-/// Whether the first word of a header is a 2.0-style version such as
-/// `2.0.1`, rather than the table name a 1.0-style header opens with.
-///
-/// A version is only digits and dots. Testing for a dot as the second
-/// character would also match a one-letter thermal table name
-/// such as `k.01t`, `v.01t` or `w.01t` (JEFF-4.0 potassium, vanadium and
-/// tungsten), and the comment line would then be read
-/// as numbers.
-fn is_ace_version(word: &str) -> bool {
-    word.as_bytes().get(1) == Some(&b'.') && word.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-}
-
-/// Read tables from the text of an ASCII ACE file.
-///
-/// `wanted` restricts which tables are read; `None` reads all of them.
-pub fn tables_from_str(text: &str, wanted: Option<&[String]>) -> Result<Vec<Table>> {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut tables = Vec::new();
-    let mut at = 0usize;
-
-    while at < lines.len() && !lines[at].trim().is_empty() {
-        let header = lines[at];
-        let first_word = header.split_whitespace().next().unwrap_or("");
-
-        let two_point_zero = is_ace_version(first_word);
-
-        let (name, atomic_weight_ratio, kt, body) = if two_point_zero {
-            let words: Vec<&str> = header.split_whitespace().collect();
-            let name = words.get(1).copied().unwrap_or("").to_string();
-            let second: Vec<&str> = lines
-                .get(at + 1)
-                .copied()
-                .unwrap_or("")
-                .split_whitespace()
-                .collect();
-            let awr = parse_float(second.first().copied().unwrap_or("0"))?;
-            let kt = parse_float(second.get(1).copied().unwrap_or("0"))?;
-            let comment_lines: usize = parse_int(second.get(3).copied().unwrap_or("0"))? as usize;
-            // The comment lines sit between the 2.0 header and the body that
-            // is otherwise laid out exactly as the 1.0 form.
-            (name, awr, kt, at + comment_lines)
-        } else {
-            let words: Vec<&str> = header.split_whitespace().collect();
-            let name = words.first().copied().unwrap_or("").to_string();
-            let awr = parse_float(words.get(1).copied().unwrap_or("0"))?;
-            let kt = parse_float(words.get(2).copied().unwrap_or("0"))?;
-            (name, awr, kt, at)
+    /// The next table, or `None` at the end of the file.
+    fn table(&mut self) -> Result<Option<Table>> {
+        let Some(first) = self.lines.by_ref().find(|line| !line.trim().is_empty()) else {
+            return Ok(None);
         };
-
-        let line = |i: usize| lines.get(body + i).copied().unwrap_or("");
-
-        // The (IZ, AW) pairs occupy four lines of four pairs each.
-        let pair_words: Vec<&str> = (2..6).flat_map(|i| line(i).split_whitespace()).collect();
-        let mut pairs = Vec::with_capacity(pair_words.len() / 2);
-        for chunk in pair_words.chunks(2) {
-            if chunk.len() == 2 {
-                pairs.push((parse_int(chunk[0])?, parse_float(chunk[1])?));
-            }
+        let mut words = first.split_whitespace();
+        let mut name = words.next().unwrap_or_default();
+        // The older of the two openings starts with the name of the table, which ends with
+        // the letter of its class. The newer one has a version there, and the name after it.
+        let versioned = name.ends_with(|c: char| c.is_ascii_digit());
+        if versioned {
+            name = words.next().unwrap_or_default();
+            words = self.line()?.split_whitespace();
+        }
+        let atomic_weight_ratio = number(words.next(), real)?;
+        let kt = number(words.next(), real)?;
+        // The date, if there is one, and then the number of lines of comment, which can
+        // hold an opening of the older kind. That kind always has one line of comment.
+        let comment = if versioned {
+            number(words.last(), |word| usize::from_str(word).ok())?
+        } else {
+            1
+        };
+        for _ in 0..comment {
+            self.line()?;
         }
 
-        // NXS and JXS each get a leading zero so the format's one-based
-        // indices can be used directly.
-        let mut nxs = vec![0i64];
-        for w in (6..8).flat_map(|i| line(i).split_whitespace()) {
-            nxs.push(parse_int(w)?);
-        }
-        let mut jxs = vec![0i64];
-        for w in (8..ACE_HEADER_SIZE).flat_map(|i| line(i).split_whitespace()) {
-            jxs.push(parse_int(w)?);
-        }
+        let words = self.words(4, 32, "IZAW")?;
+        let pair = |pair: &[&str]| {
+            let za = number(Some(pair[0]), |word| i64::from_str(word).ok())?;
+            Ok((za, number(Some(pair[1]), real)?))
+        };
+        let pairs = words.chunks(2).map(pair).collect::<Result<_>>()?;
+        let nxs = self.integers(16, "NXS")?;
+        let jxs = self.integers(32, "JXS")?;
 
-        let length = nxs.get(1).copied().unwrap_or(0).max(0) as usize;
-        // Four values to a line.
-        let n_lines = length.div_ceil(4);
-
-        let skip_this = wanted.is_some_and(|names| !names.iter().any(|n| n == &name));
-        if skip_this {
-            at = body + ACE_HEADER_SIZE + n_lines;
-            continue;
-        }
-
+        let length = usize::try_from(nxs[1]).map_err(|_| bad("an XSS of negative length"))?;
         let mut xss = Vec::with_capacity(length + 1);
         xss.push(0.0);
-        for i in 0..n_lines {
-            for w in line(ACE_HEADER_SIZE + i).split_whitespace() {
-                xss.push(parse_float(w)?);
+        for _ in 0..length.div_ceil(4) {
+            for word in self.line()?.split_whitespace() {
+                xss.push(number(Some(word), real)?);
             }
         }
         if xss.len() != length + 1 {
-            return Err(Error::BadAceTable {
-                what: format!(
-                    "table {name:?} declares {length} values in XSS but {} were read",
-                    xss.len() - 1
-                ),
-            });
+            let found = xss.len() - 1;
+            return Err(bad(format!(
+                "{found} numbers in the XSS of {name}, which has {length}"
+            )));
         }
-
-        tables.push(Table {
-            name,
+        Ok(Some(Table {
+            name: name.to_string(),
             atomic_weight_ratio,
             kt,
             pairs,
             nxs,
             jxs,
             xss,
-        });
-
-        at = body + ACE_HEADER_SIZE + n_lines;
-
-        // Stop once every requested table has been found.
-        if let Some(names) = wanted
-            && tables.len() == names.len()
-        {
-            break;
-        }
+        }))
     }
+}
 
-    Ok(tables)
+/// Every table in the text of an ACE file.
+pub fn tables_from_str(text: &str) -> Result<Vec<Table>> {
+    let lines = text.lines();
+    let mut file = AceFile { lines };
+    std::iter::from_fn(|| file.table().transpose()).collect()
+}
+
+/// Every table in an ACE file.
+pub fn get_tables(path: impl AsRef<Path>) -> Result<Vec<Table>> {
+    tables_from_str(&std::fs::read_to_string(path)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn zaids_are_read_the_way_each_library_encodes_them() {
-        // Ordinary nuclide, both schemes agree.
-        let m = get_metadata(3006, MetastableScheme::Nndc).unwrap();
-        assert_eq!(
-            (m.name.as_str(), m.z, m.mass_number, m.metastable),
-            ("Li6", 3, 6, 0)
-        );
-        assert_eq!(m.element, "Li");
+    const THERMAL: &[u8] = include_bytes!("../fixtures/synthetic-thermal.ace.xz");
 
-        // NNDC puts the state in the hundreds digit of A.
-        let m = get_metadata(95342, MetastableScheme::Nndc).unwrap();
-        assert_eq!(
-            (m.name.as_str(), m.mass_number, m.metastable),
-            ("Am242_m1", 242, 1)
-        );
-
-        // MCNP's two exceptions: 95242 is the metastable one, 95642 the ground
-        // state, which is the reverse of what the digits suggest.
-        let m = get_metadata(95242, MetastableScheme::Mcnp).unwrap();
-        assert_eq!((m.name.as_str(), m.metastable), ("Am242_m1", 1));
-        let m = get_metadata(95642, MetastableScheme::Mcnp).unwrap();
-        assert_eq!((m.name.as_str(), m.metastable), ("Am242", 0));
-        // And the newer SZA form, where the ground state is spelled out.
-        let m = get_metadata(1_095_242, MetastableScheme::Mcnp).unwrap();
-        assert_eq!((m.name.as_str(), m.metastable), ("Am242", 0));
+    /// A table with nothing but a name.
+    fn named(name: &str) -> Table {
+        Table {
+            name: name.to_string(),
+            atomic_weight_ratio: 1.0,
+            kt: 0.0,
+            pairs: Vec::new(),
+            nxs: Vec::new(),
+            jxs: Vec::new(),
+            xss: Vec::new(),
+        }
     }
 
     #[test]
-    fn a_one_letter_table_name_is_not_a_version() {
-        assert!(is_ace_version("2.0.1"));
-        assert!(is_ace_version("2.0.0"));
-        for name in [
-            "K.00t",
-            "V.00t",
-            "W.00t",
-            "cont.10t",
-            "92235.80c",
-            "1001.00c",
+    fn a_name_gives_the_nuclide_in_every_scheme() {
+        for (name, nuclide) in [
+            ("1001.00c", (1, 1, 0)),
+            ("1003.00c", (1, 3, 0)),
+            ("2006.00c", (2, 6, 0)),
+            ("3006.01c", (3, 6, 0)),
+            ("92235.710nc", (92, 235, 0)),
+            ("94238.70c", (94, 238, 0)),
+            // MCNP's isomers: Co-58m, Ag-110m, U-235m and Hf-178m2.
+            ("27458.80c", (27, 58, 1)),
+            ("47510.80c", (47, 110, 1)),
+            ("92635.80c", (92, 235, 1)),
+            ("72678.80c", (72, 178, 2)),
+            // NNDC's.
+            ("47210.00c", (47, 110, 1)),
+            ("95342.00c", (95, 242, 1)),
+            // By SZAID.
+            ("1047110.800nc", (47, 110, 1)),
+            ("2072178.800nc", (72, 178, 2)),
+            // The two that are swapped, and one that is not.
+            ("95242.80c", (95, 242, 1)),
+            ("95642.80c", (95, 242, 0)),
+            ("1095242.800nc", (95, 242, 0)),
+            ("95644.80c", (95, 244, 1)),
         ] {
-            assert!(!is_ace_version(name), "{name}");
+            assert_eq!(named(name).nuclide().unwrap(), nuclide, "{name}");
         }
+        for name in ["lwtr.10t", "", "242.00c", "1.00c"] {
+            assert!(named(name).nuclide().is_err(), "{name}");
+        }
+    }
 
-        // A whole table named k.01t, with the comment NJOY's deck gives a
-        // JEFF-4.0 table, reads as the same table under its own name.
-        let text = crate::testdata::text(include_bytes!("../fixtures/synthetic-thermal.ace.xz"));
+    #[test]
+    fn a_name_ends_with_the_class_of_the_table() {
+        let class = |name| named(name).data_type();
+        assert_eq!(class("92235.70c").unwrap(), TableType::NeutronContinuous);
+        assert_eq!(class("1001.710nc").unwrap(), TableType::NeutronContinuous);
+        assert_eq!(class("k.01t").unwrap(), TableType::ThermalScattering);
+        assert_eq!(class("1000.12p").unwrap(), TableType::Other('p'));
+        assert!(class("92235.70").is_err());
+    }
+
+    #[test]
+    fn a_number_can_have_an_exponent_without_its_letter() {
+        for (word, value) in [
+            ("1.5", 1.5),
+            ("-2.5E-3", -2.5e-3),
+            ("1.234567-120", 1.234567e-120),
+            ("-9.8+100", -9.8e100),
+            // Below what a normal f64 can hold, which some TENDL-2025 tables have.
+            ("6.10562372605-318", 6.10562372605e-318),
+            ("-6.10562372605-318", -6.10562372605e-318),
+            ("9.99999999999-323", 1.0e-322),
+        ] {
+            assert_eq!(real(word), Some(value), "{word}");
+        }
+        for word in ["banana", "", "-", "1.5-", "1-2-3"] {
+            assert_eq!(real(word), None, "{word}");
+        }
+    }
+
+    /// The lines of a file with one table, with some of them changed.
+    fn with_lines(change: impl Fn(&mut Vec<String>)) -> Result<Vec<Table>> {
+        let text = crate::testdata::text(THERMAL);
         let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-        assert!(lines[0].starts_with("  cont.10t"));
-        lines[0] = lines[0].replacen("  cont.10t", "     k.01t", 1);
-        lines[1] = format!("{:<70}{}", "JEFF-4.0: K processed by NJOY", &lines[1][70..]);
-        let renamed = tables_from_str(&(lines.join("\n") + "\n"), None).unwrap();
-        let original = tables_from_str(&text, None).unwrap();
+        change(&mut lines);
+        tables_from_str(&lines.join("\n"))
+    }
+
+    /// The names of some thermal tables are one letter and a dot, like a version starts.
+    #[test]
+    fn a_table_can_be_named_for_one_letter() {
+        let original = with_lines(|_| {}).unwrap();
+        let renamed = with_lines(|lines| {
+            assert!(lines[0].starts_with("  cont.10t"));
+            lines[0] = lines[0].replacen("  cont.10t", "     k.01t", 1);
+        })
+        .unwrap();
         assert_eq!(renamed[0].name, "k.01t");
         assert_eq!(renamed[0].xss, original[0].xss);
-        assert_eq!(renamed.len(), original.len());
+    }
+
+    /// The newer opening goes before all of the older table, whose first two lines are then
+    /// its comment, or in place of those two lines.
+    #[test]
+    fn both_openings_give_the_same_table() {
+        let original = with_lines(|_| {}).unwrap();
+        for old_opening in [2, 0] {
+            let versioned = with_lines(|lines| {
+                let words: Vec<String> = lines[0].split_whitespace().map(str::to_string).collect();
+                lines.drain(..2 - old_opening);
+                let first = format!("2.0.1 {:>24} a library", words[0]);
+                let second = format!("{} {} 2018-05-02 {old_opening:4}", words[1], words[2]);
+                lines.splice(..0, [first, second]);
+            })
+            .unwrap();
+            assert_eq!(versioned, original);
+        }
     }
 
     #[test]
-    fn suffixes_map_to_table_types() {
-        assert_eq!(
-            TableType::from_suffix("70c").unwrap(),
-            TableType::NeutronContinuous
-        );
-        assert_eq!(
-            TableType::from_suffix("12p").unwrap(),
-            TableType::Photoatomic
-        );
-        assert_eq!(
-            TableType::from_suffix("00t").unwrap(),
-            TableType::ThermalScattering
-        );
-        assert!(TableType::from_suffix("70z").is_err());
+    fn a_file_has_its_tables_in_order() {
+        let text = crate::testdata::text(THERMAL);
+        // A second file at the end of the first, and empty lines after both.
+        let tables = tables_from_str(&format!("{text}\n{text}\n\n")).unwrap();
+        let names: Vec<&str> = tables.iter().map(|t| t.name.as_str()).collect();
+        let once = ["cont.10t", "disc.10t", "mixd.10t"];
+        assert_eq!(names, [once, once].concat());
+        assert_eq!(tables[..3], tables[3..]);
+        assert_eq!(tables_from_str("").unwrap(), []);
     }
 
     #[test]
-    fn floats_parse_including_the_form_njoy_writes_below_1e_100() {
-        assert_eq!(parse_float("1.5").unwrap(), 1.5);
-        assert_eq!(parse_float("-2.5E-3").unwrap(), -2.5e-3);
-        // NJOY drops the 'e' when the exponent needs three digits.
-        assert_eq!(parse_float("1.234567-120").unwrap(), 1.234567e-120);
-        // The exact tokens that made TENDL-2025's Db262 and its neighbours
-        // unreadable: a three-digit exponent overflows the field NJOY has to
-        // write it in, so the `e` goes. `tests/synthetic-denormal.ace.xz`
-        // pins both readers on a whole file.
-        assert_eq!(
-            parse_float("6.10562372605-318").unwrap(),
-            6.10562372605e-318
-        );
-        assert_eq!(
-            parse_float("-6.10562372605-318").unwrap(),
-            -6.10562372605e-318
-        );
-        // Rounded to the nearest subnormal, as any correct parser does.
-        assert_eq!(parse_float("9.99999999999-323").unwrap(), 1.0e-322);
-        assert_eq!(parse_float("-9.8+100").unwrap(), -9.8e100);
-        assert!(parse_float("banana").is_err());
+    fn a_table_that_is_not_whole_is_refused() {
+        let error = |change: &dyn Fn(&mut Vec<String>)| with_lines(change).unwrap_err().to_string();
+        let short = error(&|lines| {
+            lines.pop();
+        });
+        assert!(short.contains("ends in the middle"), "{short}");
+        let missing = error(&|lines| lines[7].truncate(63));
+        assert!(missing.contains("15 numbers in NXS"), "{missing}");
+        let bad = error(&|lines| lines[12] = lines[12].replacen('.', "?", 1));
+        assert!(bad.contains("where a number should be"), "{bad}");
     }
 }

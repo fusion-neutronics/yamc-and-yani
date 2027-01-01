@@ -824,7 +824,7 @@ fn dump_incident_neutron_ace(d: &mut Dump, path: &str, t: &ace::Table) {
     if t.jxs[1] <= 0 || t.jxs[3] <= 0 {
         return;
     }
-    let n = endf::IncidentNeutron::from_ace(t, endf::ace::MetastableScheme::Mcnp).unwrap();
+    let n = endf::IncidentNeutron::from_ace(t).unwrap();
 
     d.text(format!("{path}/name"), &n.name());
     d.int(format!("{path}/atomic_number"), n.atomic_number as i64);
@@ -1101,80 +1101,29 @@ fn ace_xss_indices(n: usize, jxs: &[i64]) -> Vec<usize> {
 }
 
 fn dump_thermal_ace(d: &mut Dump, path: &str, t: &ace::Table) {
-    use endf::thermal_ace::{AceElastic, InelasticDistribution};
-    let th = endf::ThermalAce::from_ace(t).unwrap();
-    d.float(format!("{path}/kT"), th.kt);
-    d.ints(format!("{path}/zaids"), th.zaids.clone());
-    d.floats(
-        format!("{path}/inelastic/energy"),
-        th.inelastic_energy.clone(),
-    );
-    d.floats(format!("{path}/inelastic/xs"), th.inelastic_xs.clone());
-    match &th.inelastic {
-        InelasticDistribution::Continuous(dist) => {
-            for (i, o) in dist.iter().enumerate() {
-                let p = format!("{path}/inelastic/continuous/{i}");
-                d.floats(format!("{p}/energy_out"), o.energy_out.clone());
-                d.floats(format!("{p}/pdf"), o.pdf.clone());
-                d.floats(format!("{p}/cdf"), o.cdf.clone());
-                d.floats(format!("{p}/mu"), o.mu.clone());
-                d.int(format!("{p}/n_mu"), o.n_mu as i64);
-            }
-        }
-        InelasticDistribution::Discrete {
-            energy_out,
-            mu,
-            n_mu,
-            skewed,
-        } => {
-            d.int(format!("{path}/inelastic/discrete/n_mu"), *n_mu as i64);
-            d.int(format!("{path}/inelastic/discrete/skewed"), *skewed as i64);
-            for (i, (e, m)) in energy_out.iter().zip(mu).enumerate() {
-                let p = format!("{path}/inelastic/discrete/{i}");
-                d.floats(format!("{p}/energy_out"), e.clone());
-                d.floats(format!("{p}/mu"), m.clone());
-            }
-        }
-    }
-    let incoherent = |d: &mut Dump, energy: &[f64], xs: &[f64], mu: &[f64], n_mu: usize| {
-        d.floats(format!("{path}/elastic/incoherent/energy"), energy.to_vec());
-        d.floats(format!("{path}/elastic/incoherent/xs"), xs.to_vec());
-        d.floats(format!("{path}/elastic/incoherent/mu"), mu.to_vec());
-        d.int(format!("{path}/elastic/incoherent/n_mu"), n_mu as i64);
+    // One of the fixture's tables is of a kind that is refused.
+    let Ok(th) = endf::ThermalAce::from_ace(t) else {
+        return;
     };
-    match &th.elastic {
-        None => {}
-        Some(AceElastic::Coherent {
-            bragg_edges,
-            factors,
-        }) => {
-            d.floats(
-                format!("{path}/elastic/coherent/bragg_edges"),
-                bragg_edges.clone(),
-            );
-            d.floats(format!("{path}/elastic/coherent/factors"), factors.clone());
-        }
-        Some(AceElastic::Incoherent {
-            energy,
-            xs,
-            mu,
-            n_mu,
-        }) => incoherent(d, energy, xs, mu, *n_mu),
-        Some(AceElastic::Mixed {
-            bragg_edges,
-            factors,
-            energy,
-            xs,
-            mu,
-            n_mu,
-        }) => {
-            d.floats(
-                format!("{path}/elastic/coherent/bragg_edges"),
-                bragg_edges.clone(),
-            );
-            d.floats(format!("{path}/elastic/coherent/factors"), factors.clone());
-            incoherent(d, energy, xs, mu, *n_mu);
-        }
+    d.float(format!("{path}/kT"), th.kt);
+    d.ints(format!("{path}/zaids"), th.zaids);
+    d.floats(format!("{path}/inelastic/energy"), th.inelastic_energy);
+    d.floats(format!("{path}/inelastic/xs"), th.inelastic_xs);
+    for (i, out) in th.outgoing.into_iter().enumerate() {
+        let p = format!("{path}/inelastic/continuous/{i}");
+        d.floats(format!("{p}/energy_out"), out.energy_out);
+        d.floats(format!("{p}/pdf"), out.pdf);
+        d.floats(format!("{p}/cdf"), out.cdf);
+        d.floats(format!("{p}/mu"), out.mu);
+        d.int(format!("{p}/n_mu"), th.cosines as i64);
+    }
+    if let Some((edges, factors)) = th.coherent {
+        d.floats(format!("{path}/elastic/coherent/bragg_edges"), edges);
+        d.floats(format!("{path}/elastic/coherent/factors"), factors);
+    }
+    if let Some((energy, xs)) = th.incoherent {
+        d.floats(format!("{path}/elastic/incoherent/energy"), energy);
+        d.floats(format!("{path}/elastic/incoherent/xs"), xs);
     }
 }
 
@@ -1185,12 +1134,12 @@ fn dump_ace_table(d: &mut Dump, path: &str, t: &ace::Table) {
     d.float(format!("{path}/temperature"), t.temperature());
     // A thermal table is named for its material (`lwtr.10t`), not a ZAID.
     if t.data_type().ok() != Some(ace::TableType::ThermalScattering) {
-        d.int(format!("{path}/zaid"), t.zaid().unwrap());
+        d.int(
+            format!("{path}/zaid"),
+            t.name.split('.').next().unwrap().parse().unwrap(),
+        );
     }
-    d.text(
-        format!("{path}/data_type"),
-        &t.data_type().unwrap().suffix().to_string(),
-    );
+    d.text(format!("{path}/data_type"), &t.name[t.name.len() - 1..]);
     d.ints(
         format!("{path}/pairs_iz"),
         t.pairs.iter().map(|p| p.0).collect(),
@@ -1221,7 +1170,7 @@ fn dump_ace_table(d: &mut Dump, path: &str, t: &ace::Table) {
     dump_incident_neutron_ace(d, &format!("{path}/nuclide"), t);
 
     // The unresolved resonance block, when the table has one.
-    if let Some(urr) = endf::urr::ProbabilityTables::from_ace(t) {
+    if let Some(urr) = endf::urr::ProbabilityTables::from_ace(t).unwrap() {
         d.floats(format!("{path}/urr/energy"), urr.energy.clone());
         d.ints(
             format!("{path}/urr/shape"),
@@ -2009,7 +1958,7 @@ fn build(header: &Golden) -> Golden {
     let text = read_text(&repo_root().join(&g.source));
 
     if g.kind == "ace" {
-        let tables = ace::tables_from_str(&text, None)
+        let tables = ace::tables_from_str(&text)
             .unwrap_or_else(|e| panic!("the Rust reader failed on {}: {e}", g.source));
         g.n_tables = tables.len();
         for (i, table) in tables.iter().enumerate() {

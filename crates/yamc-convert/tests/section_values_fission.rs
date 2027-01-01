@@ -283,7 +283,7 @@ fn fission_photon_carries_both_release_terms_in_their_own_forms() {
 
     // `kind` is per row rather than per file, and U235 is the case that proves
     // it: LFC=1 puts an IFC=4 TAB1 on the prompt term while NPLY=0 sends the
-    // delayed one down the Sher-Beck branch at `fission_energy.rs:146-149`.
+    // delayed one down the Sher-Beck branch of `fission_energy.rs`.
     let raw = material.mf1_mt458().expect("U235 carries MF=1/MT=458");
     assert_eq!(raw.lfc, 1);
     assert_eq!(raw.nply, 0);
@@ -348,7 +348,7 @@ fn fission_photon_carries_both_release_terms_in_their_own_forms() {
     assert_eq!(coefficients[0], 6.33e6);
     assert_eq!(
         coefficients[1], -0.075,
-        "the Sher-Beck slope from fission_energy.rs:149"
+        "the Sher-Beck slope of the delayed photons"
     );
     let Component::Polynomial(delayed) = &release.delayed_photons else {
         unreachable!("checked above");
@@ -391,7 +391,7 @@ fn fission_photon_carries_both_release_terms_in_their_own_forms() {
             panic!("Am244's {name} component is a polynomial");
         };
         // The (coefficient, uncertainty) pairs with the uncertainties dropped.
-        // The NPLY=2 unit correction at `fission_energy.rs:132-138` only fires
+        // The NPLY=2 unit correction of `fission_energy.rs` only fires
         // when the second-order term is large enough to be the ENDF/B-VII.1
         // MeV mistake, and Am244's is exactly zero, so the raw coefficients
         // are an independent oracle here rather than a partial one.

@@ -1,42 +1,27 @@
-//! Reactions: a cross section, its Q values, and what comes out of them.
-//!
-//! An ACE table keeps these in separate blocks, and [`Reaction`] is one
-//! reaction's share of them gathered into one place.
+//! The reactions of a nuclide, and what their MT numbers mean.
 
 use std::collections::BTreeMap;
 
+use crate::chain::reaction_particles;
 use crate::function::Tabulated1D;
 use crate::product::Product;
 
 /// The MT numbers that mean fission.
 pub const FISSION_MTS: [i32; 5] = [18, 19, 20, 21, 38];
 
-/// The reactions whose names the format states outright, for an incident
-/// neutron. ENDF gives some MTs another meaning for an incident charged
-/// particle (MT=50 to 91 are then `(z,n)` to discrete levels), so another
-/// projectile needs a table of its own, as the photon has
-/// (`incident_photon::PHOTON_REACTION_NAME_BASE`).
+/// The neutron reactions that are named for the particles they emit (ENDF-102 appendix B).
+/// [`crate::chain::reaction_particles`] reads such a name.
 ///
-/// The level reactions are not here: their names follow from the MT number by
-/// the rules in [`NEUTRON_LEVEL_FAMILIES`].
-pub(crate) const NEUTRON_REACTION_NAME_BASE: [(i32, &str); 111] = [
-    (1, "(n,total)"),
-    (2, "(n,elastic)"),
-    (3, "(n,nonelastic)"),
-    (4, "(n,level)"),
-    (5, "(n,misc)"),
+/// The MT numbers of another projectile's reactions can mean something else. Photons have
+/// a list of their own.
+pub(crate) const NEUTRON_REACTIONS: [(i32, &str); 84] = [
     (11, "(n,2nd)"),
     (16, "(n,2n)"),
     (17, "(n,3n)"),
-    (18, "(n,fission)"),
-    (19, "(n,f)"),
-    (20, "(n,nf)"),
-    (21, "(n,2nf)"),
     (22, "(n,na)"),
     (23, "(n,n3a)"),
     (24, "(n,2na)"),
     (25, "(n,3na)"),
-    (27, "(n,absorption)"),
     (28, "(n,np)"),
     (29, "(n,n2a)"),
     (30, "(n,2n2a)"),
@@ -46,13 +31,10 @@ pub(crate) const NEUTRON_REACTION_NAME_BASE: [(i32, &str); 111] = [
     (35, "(n,nd2a)"),
     (36, "(n,nt2a)"),
     (37, "(n,4n)"),
-    (38, "(n,3nf)"),
     (41, "(n,2np)"),
     (42, "(n,3np)"),
     (44, "(n,n2p)"),
     (45, "(n,npa)"),
-    (91, "(n,nc)"),
-    (101, "(n,disappear)"),
     (102, "(n,gamma)"),
     (103, "(n,p)"),
     (104, "(n,d)"),
@@ -117,6 +99,22 @@ pub(crate) const NEUTRON_REACTION_NAME_BASE: [(i32, &str); 111] = [
     (198, "(n,n3p)"),
     (199, "(n,3n2pa)"),
     (200, "(n,5n2p)"),
+];
+
+/// The names of the reactions that are not: sums, fissions and energies released.
+const OTHER_NAMES: [(i32, &str); 20] = [
+    (1, "(n,total)"),
+    (2, "(n,elastic)"),
+    (3, "(n,nonelastic)"),
+    (4, "(n,level)"),
+    (5, "(n,misc)"),
+    (18, "(n,fission)"),
+    (19, "(n,f)"),
+    (20, "(n,nf)"),
+    (21, "(n,2nf)"),
+    (27, "(n,absorption)"),
+    (38, "(n,3nf)"),
+    (101, "(n,disappear)"),
     (203, "(n,Xp)"),
     (204, "(n,Xd)"),
     (205, "(n,Xt)"),
@@ -124,29 +122,47 @@ pub(crate) const NEUTRON_REACTION_NAME_BASE: [(i32, &str); 111] = [
     (207, "(n,Xa)"),
     (301, "heating"),
     (444, "damage-energy"),
-    (649, "(n,pc)"),
-    (699, "(n,dc)"),
-    (749, "(n,tc)"),
-    (799, "(n,3Hec)"),
-    (849, "(n,ac)"),
-    (891, "(n,2nc)"),
     (901, "heating-local"),
 ];
 
-/// The runs of MT numbers that count the excited level of the residual, for an
-/// incident neutron, as `(first, last + 1, emitted particle, offset)`. The
-/// `last + 1` MT closes the run as its continuum (`(n,pc)` for 600 to 648).
-///
-/// MT=51 is the first inelastic level and is named `(n,n1)`, so the name is
-/// the particle followed by `MT - offset`.
-pub(crate) const NEUTRON_LEVEL_FAMILIES: [(i32, i32, &str, i32); 7] = [
-    (51, 91, "n", 50),
-    (600, 649, "p", 600),
-    (650, 699, "d", 650),
-    (700, 749, "t", 700),
-    (750, 799, "3He", 750),
-    (800, 849, "a", 800),
-    (875, 891, "2n", 875),
+/// A run of MT numbers for one reaction, each of which leaves the nucleus at another level.
+pub(crate) struct Levels {
+    pub first: i32,
+    /// All the levels above the last that has a number of its own.
+    pub continuum: i32,
+    /// The particles emitted, as in the name of the reaction.
+    pub emitted: &'static str,
+    /// Which level `first` is. Inelastic scattering starts at 1, as it is elastic at the
+    /// ground state.
+    lowest: i32,
+}
+
+impl Levels {
+    const fn new(first: i32, continuum: i32, emitted: &'static str, lowest: i32) -> Levels {
+        Levels {
+            first,
+            continuum,
+            emitted,
+            lowest,
+        }
+    }
+
+    /// The run that has MT.
+    fn of(mt: i32) -> Option<&'static Levels> {
+        LEVELS
+            .iter()
+            .find(|run| (run.first..=run.continuum).contains(&mt))
+    }
+}
+
+pub(crate) const LEVELS: [Levels; 7] = [
+    Levels::new(51, 91, "n", 1),
+    Levels::new(600, 649, "p", 0),
+    Levels::new(650, 699, "d", 0),
+    Levels::new(700, 749, "t", 0),
+    Levels::new(750, 799, "3He", 0),
+    Levels::new(800, 849, "a", 0),
+    Levels::new(875, 891, "2n", 0),
 ];
 
 /// How many protons, deuterons, tritons, helions and alphas reaction `mt`
@@ -159,23 +175,11 @@ pub(crate) const NEUTRON_LEVEL_FAMILIES: [(i32, i32, &str, i32); 7] = [
 /// reaction's share of a production cross section is its count times its
 /// cross section.
 pub fn light_particles(mt: i32) -> Option<[u32; 5]> {
-    // A level family emits what its parent reaction does, the continuum
-    // that closes the run included: 600 to 649 one proton each.
-    let emitted = match NEUTRON_LEVEL_FAMILIES
-        .iter()
-        .find(|&&(first, end, _, _)| (first..=end).contains(&mt))
-    {
-        Some(&(_, _, particle, _)) => {
-            crate::chain::reaction_particles(&format!("(n,{particle})"))?.emitted
-        }
-        None => {
-            let name = NEUTRON_REACTION_NAME_BASE
-                .iter()
-                .find(|&&(m, _)| m == mt)?
-                .1;
-            crate::chain::reaction_particles(name)?.emitted
-        }
-    };
+    let emitted = match Levels::of(mt) {
+        Some(run) => reaction_particles(&format!("(n,{})", run.emitted)),
+        None => reaction_particles(named(&NEUTRON_REACTIONS, mt)?),
+    }?
+    .emitted;
     let mut counts = [0; 5];
     for (nuclide, _, _) in emitted {
         match nuclide {
@@ -190,47 +194,50 @@ pub fn light_particles(mt: i32) -> Option<[u32; 5]> {
     Some(counts)
 }
 
-/// The name of a reaction, e.g. `"(n,2n)"` for MT=16 or `"(n,n3)"` for MT=53.
-///
-/// `None` for an MT the format does not name, which includes every MT a
-/// particular evaluation may have invented.
-pub fn reaction_name(mt: i32) -> Option<String> {
-    for &(first, end, particle, offset) in &NEUTRON_LEVEL_FAMILIES {
-        if (first..end).contains(&mt) {
-            return Some(format!("(n,{particle}{})", mt - offset));
-        }
-    }
-    NEUTRON_REACTION_NAME_BASE
-        .iter()
-        .find(|&&(m, _)| m == mt)
-        .map(|&(_, name)| name.to_string())
+fn named(names: &[(i32, &'static str)], mt: i32) -> Option<&'static str> {
+    let found = names.iter().find(|(number, _)| *number == mt);
+    found.map(|(_, name)| *name)
 }
 
-/// One reaction channel of a nuclide.
+/// The name of a reaction: `"(n,2n)"` for MT=16, `"(n,n3)"` for MT=53, which leaves the
+/// nucleus at its third level. `None` if the format has no such reaction.
+pub fn reaction_name(mt: i32) -> Option<String> {
+    if let Some(run) = Levels::of(mt) {
+        let emitted = run.emitted;
+        return Some(if mt == run.continuum {
+            format!("(n,{emitted}c)")
+        } else {
+            format!("(n,{emitted}{})", mt - run.first + run.lowest)
+        });
+    }
+    let name = named(&NEUTRON_REACTIONS, mt).or_else(|| named(&OTHER_NAMES, mt));
+    name.map(str::to_string)
+}
+
+/// One reaction of a nuclide: how likely it is, and what comes out of it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reaction {
     pub mt: i32,
-    /// The cross section in barns, by temperature. The key is the temperature
-    /// as [`crate::data::temperature_str`] writes it, `"294K"` and the like.
+    /// The cross section in barns at each temperature, by its label
+    /// ([`crate::data::temperature_str`]).
     pub xs: BTreeMap<String, Tabulated1D>,
+    /// The particles it emits.
     pub products: Vec<Product>,
-    /// Products the evaluation gives but which duplicate others, such as the
-    /// total fission neutron where prompt and delayed are both present.
-    ///
-    /// Kept for a consumer that wants the total nu-bar.
+    /// Products that are others put together: the neutrons of a fission, prompt and delayed,
+    /// next to each of the two.
     pub derived_products: Vec<Product>,
-    /// Q value of the reaction in eV.
+    /// The energy it releases, in eV (QI).
     pub q_reaction: f64,
-    /// Mass-difference Q value in eV.
+    /// The same by the masses alone, in eV (QM).
     pub q_massdiff: f64,
-    /// True when the cross section is the sum of others rather than evaluated.
+    /// Whether it counts what other reactions of the nuclide do too.
     pub redundant: bool,
-    /// Whether the secondary distributions are in the centre-of-mass frame.
+    /// Whether its products are described in the center of mass.
     pub center_of_mass: bool,
 }
 
 impl Reaction {
-    /// An empty reaction with the given MT.
+    /// A reaction without a cross section or products.
     pub fn new(mt: i32) -> Reaction {
         Reaction {
             mt,
@@ -239,7 +246,7 @@ impl Reaction {
         }
     }
 
-    /// The reaction's name, where the format gives it one.
+    /// The name of the reaction, if the format has one.
     pub fn name(&self) -> Option<String> {
         reaction_name(self.mt)
     }

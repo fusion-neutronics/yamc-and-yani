@@ -18,7 +18,7 @@ pub fn text(compressed: &[u8]) -> String {
 
 /// The ACE tables of an embedded fixture.
 pub fn ace_tables(compressed: &[u8]) -> Vec<crate::ace::Table> {
-    crate::ace::tables_from_str(&text(compressed), None).expect("fixture parses")
+    crate::ace::tables_from_str(&text(compressed)).expect("fixture parses")
 }
 
 /// The Li6 ACE table, which several modules test against.

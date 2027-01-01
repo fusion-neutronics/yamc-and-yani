@@ -24,7 +24,6 @@ use arrow_array::builder::{Float32Builder, ListBuilder};
 use arrow_array::ArrayRef;
 use endf::data::temperature_str;
 use endf::njoy::{Tape, ThermalRun, ThermrIncoherentGrid};
-use endf::thermal_ace::InelasticDistribution;
 use endf::thermal_scattering::{first_temperature_only, FirstTemperatureCut, SecondaryModel};
 use endf::{Material, ThermalAce, ThermalElastic, ThermalScattering};
 
@@ -435,20 +434,7 @@ impl Prepared {
     fn write_inelastic(&self, dir: &Path) -> Result<(), Box<dyn Error>> {
         let mut rows = Vec::with_capacity(self.temperatures.len());
         for t in &self.temperatures {
-            let InelasticDistribution::Continuous(dist) = &t.ace.inelastic else {
-                return Err(format!(
-                    "{}: the {} table has equally probable outgoing energies; the \
-                     continuous form (ACER iwt=2) is the one this format stores",
-                    self.name, t.label
-                )
-                .into());
-            };
-            let n_mu = dist.first().map_or(0, |d| d.n_mu);
-            if dist.iter().any(|d| d.n_mu != n_mu) {
-                return Err(
-                    format!("{}: {} has a varying cosine count", self.name, t.label).into(),
-                );
-            }
+            let dist = &t.ace.outgoing;
             rows.push(vec![
                 strings(std::slice::from_ref(&t.label)),
                 floats(&[t.ace.kt]),
@@ -458,7 +444,7 @@ impl Prepared {
                 float_list_lists(&[dist.iter().map(|d| d.pdf.clone()).collect()]),
                 float_list_lists(&[dist.iter().map(|d| d.cdf.clone()).collect()]),
                 f32_list_list(dist.iter().map(|d| d.mu.as_slice())),
-                ints(&[n_mu as i32]),
+                ints(&[t.ace.cosines as i32]),
             ]);
         }
         write_section_per_row(&dir.join("inelastic.arrow"), "inelastic.arrow", rows)
@@ -530,7 +516,6 @@ impl Prepared {
     /// closed form at the evaluation's own temperature, which those
     /// approximations of NJOY's do not touch.
     pub fn check_against_njoy(&self) -> Result<(), Box<dyn Error>> {
-        use endf::thermal_ace::AceElastic;
         let off = |what: &str, e: f64, ours: f64, njoy: f64| -> Result<(), String> {
             if (ours - njoy).abs() > NJOY_TOLERANCE * njoy.abs().max(ours.abs()) {
                 return Err(format!(
@@ -545,7 +530,7 @@ impl Prepared {
             // Many evaluations have no MF=7 MT=2 (D in D2O, H in HF, Al in
             // Al2O3): nothing to compare, as long as NJOY made none up either.
             if law.elastic.is_none() {
-                if t.ace.elastic.is_some() {
+                if t.ace.coherent.is_some() || t.ace.incoherent.is_some() {
                     return Err(format!(
                         "{}: the evaluation has no elastic part, but NJOY wrote one at {} K",
                         self.name, t.kelvin
@@ -556,22 +541,10 @@ impl Prepared {
             }
             let emax = law.energy_max;
             let (_, bragg, inc) = self.elastic_row(t)?;
-            let (ace_bragg, ace_inc) = match &t.ace.elastic {
-                None if bragg.is_none() && inc.is_none() => continue,
-                None => return Err(format!("{}: NJOY wrote no elastic part", self.name).into()),
-                Some(AceElastic::Coherent {
-                    bragg_edges,
-                    factors,
-                }) => (Some((bragg_edges, factors)), None),
-                Some(AceElastic::Incoherent { energy, xs, .. }) => (None, Some((energy, xs))),
-                Some(AceElastic::Mixed {
-                    bragg_edges,
-                    factors,
-                    energy,
-                    xs,
-                    ..
-                }) => (Some((bragg_edges, factors)), Some((energy, xs))),
-            };
+            let (ace_bragg, ace_inc) = (&t.ace.coherent, &t.ace.incoherent);
+            if ace_bragg.is_none() && ace_inc.is_none() && (bragg.is_some() || inc.is_some()) {
+                return Err(format!("{}: NJOY wrote no elastic part", self.name).into());
+            }
             if bragg.is_some() != ace_bragg.is_some() || inc.is_some() != ace_inc.is_some() {
                 return Err(format!(
                     "{}: NJOY wrote a different kind of elastic part at {} K",
@@ -835,7 +808,7 @@ fn run_njoy(
         };
         let mut tables = Vec::new();
         for ace in &tapes.ace {
-            for table in endf::ace::tables_from_str(&endf::njoy::tape_text(ace), None)? {
+            for table in endf::ace::tables_from_str(&endf::njoy::tape_text(ace))? {
                 tables.push(ThermalAce::from_ace(&table)?);
             }
         }
@@ -1056,6 +1029,7 @@ pub fn inspect_thermal(dir: &Path) -> Result<ThermalSummary, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use endf::thermal_ace::AtEnergies;
 
     #[test]
     fn njoy_runs_split_temperatures_in_order_and_never_across_files() {
@@ -1090,8 +1064,7 @@ mod tests {
     /// The synthetic continuous table, given each of `law`'s temperatures in
     /// turn, standing in for what NJOY would write.
     fn aces_for(law: &ThermalScattering) -> Vec<ThermalAce> {
-        let tables =
-            endf::ace::tables_from_str(&yamc_test_cache::unxz_text(SYNTHETIC), None).unwrap();
+        let tables = endf::ace::tables_from_str(&yamc_test_cache::unxz_text(SYNTHETIC)).unwrap();
         law.temperatures
             .iter()
             .map(|&t| {
@@ -1312,12 +1285,11 @@ mod tests {
     /// `c1 = sb/(2 natom)`; aceth.f90 `thrlod`: every cross section `/nmix`;
     /// Bragg factors `e * sigma`, kept only where they grow).
     fn prepared_against_njoy(fixture: &[u8], njoy_nmix: f64, nmix: u32) -> Prepared {
-        use endf::thermal_ace::AceElastic;
         let l = law(fixture);
         let mut aces = aces_for(&l);
         for (i, ace) in aces.iter_mut().enumerate() {
             let kelvin = l.temperatures[i];
-            ace.elastic = Some(match l.elastic.as_ref().unwrap() {
+            (ace.coherent, ace.incoherent) = match l.elastic.as_ref().unwrap() {
                 ThermalElastic::Coherent(c) => {
                     let (mut edges, mut factors) = (vec![], vec![]);
                     let mut last = 0.0;
@@ -1328,10 +1300,7 @@ mod tests {
                             last = f;
                         }
                     }
-                    AceElastic::Coherent {
-                        bragg_edges: edges,
-                        factors,
-                    }
+                    (Some((edges, factors)), None)
                 }
                 ThermalElastic::Incoherent(inc) => {
                     let energy: Vec<f64> = (0..40).map(|k| 1e-5 * 1.3f64.powi(k)).collect();
@@ -1340,15 +1309,10 @@ mod tests {
                         .iter()
                         .map(|&e| inc.xs(kelvin, e) * sb / inc.bound_xs)
                         .collect();
-                    AceElastic::Incoherent {
-                        energy,
-                        xs,
-                        mu: vec![],
-                        n_mu: 0,
-                    }
+                    (None, Some((energy, xs)))
                 }
                 ThermalElastic::Mixed { .. } => unreachable!(),
-            });
+            };
         }
         let grids = grids_for(&l);
         Prepared::new(
@@ -1386,7 +1350,7 @@ mod tests {
         l.elastic = None;
         let mut aces = aces_for(&l);
         for a in &mut aces {
-            a.elastic = None;
+            (a.coherent, a.incoherent) = (None, None);
         }
         let p = Prepared::new(
             "c_Test",
@@ -1408,14 +1372,12 @@ mod tests {
         let mut aces: Vec<ThermalAce> = aces_for(&l)
             .into_iter()
             .map(|mut a| {
-                a.elastic = None;
+                (a.coherent, a.incoherent) = (None, None);
                 a
             })
             .collect();
-        aces[0].elastic = prepared_against_njoy(S_CH4, 1.0, 1).temperatures[0]
-            .ace
-            .elastic
-            .clone();
+        let with = prepared_against_njoy(S_CH4, 1.0, 1);
+        aces[0].incoherent = with.temperatures[0].ace.incoherent.clone();
         let err = Prepared::new(
             "c_Test",
             &[],
@@ -1467,13 +1429,13 @@ mod tests {
     /// wrote it.
     fn at_20_k(
         mut l: ThermalScattering,
-        elastic: endf::thermal_ace::AceElastic,
+        (coherent, incoherent): (Option<AtEnergies>, Option<AtEnergies>),
         grids: Vec<ThermrIncoherentGrid>,
     ) -> Prepared {
         l.temperatures = vec![20.0];
         l.energy_max = 5.000001;
         let mut ace = aces_for(&l).remove(0);
-        ace.elastic = Some(elastic);
+        (ace.coherent, ace.incoherent) = (coherent, incoherent);
         Prepared::new(
             "c_Test",
             &[],
@@ -1488,7 +1450,6 @@ mod tests {
 
     #[test]
     fn bragg_factors_are_compared_where_njoy_puts_the_edges() {
-        use endf::thermal_ace::AceElastic;
         // Slices of the 20 K Bragg edges of JEFF-4.0 SrH2 and Ge3Bi4O12, and
         // what NJOY 2016.80 wrote for them. The step at 0.05240225 eV (and at
         // 0.126302 eV) is below ACER's (previous + 1) / 10^6, so it is not
@@ -1519,12 +1480,12 @@ mod tests {
                 0.1985853, 0.1987971,
             ],
         );
-        let sr_njoy = AceElastic::Coherent {
-            bragg_edges: vec![
+        let sr_njoy = (
+            vec![
                 0.05235598, 0.05251176, 0.05251178, 0.05256382, 0.1017869, 0.1019425, 0.1019738,
                 0.1019794,
             ],
-            factors: vec![
+            vec![
                 0.121041790162,
                 0.121042915041,
                 0.121562722741,
@@ -1534,22 +1495,26 @@ mod tests {
                 0.198585307727,
                 0.198797112669,
             ],
-        };
-        at_20_k(sr, sr_njoy, vec![]).check_against_njoy().unwrap();
+        );
+        at_20_k(sr, (Some(sr_njoy), None), vec![])
+            .check_against_njoy()
+            .unwrap();
         let ge = coherent(
             vec![0.1259327, 0.126302, 0.1266713, 0.1270406],
             vec![0.5420752, 0.5420768, 0.5469641, 0.5475611],
         );
-        let ge_njoy = AceElastic::Coherent {
-            bragg_edges: vec![0.1259328, 0.1266712, 0.1266714, 0.1270407],
-            factors: vec![
+        let ge_njoy = (
+            vec![0.1259328, 0.1266712, 0.1266714, 0.1270407],
+            vec![
                 0.542075218944,
                 0.542076859951,
                 0.546964065086,
                 0.547561043006,
             ],
-        };
-        at_20_k(ge, ge_njoy, vec![]).check_against_njoy().unwrap();
+        );
+        at_20_k(ge, (Some(ge_njoy), None), vec![])
+            .check_against_njoy()
+            .unwrap();
         // The edges each ACE edge sums: the one a part in 10^7 below it, not
         // the one a part in 10^7 above it.
         let edges = [0.05240225, 0.05251177];
@@ -1560,7 +1525,6 @@ mod tests {
 
     #[test]
     fn bragg_factors_are_compared_at_the_temperature_njoy_took_them_from() {
-        use endf::thermal_ace::AceElastic;
         // JEFF-4.0 C in CH2 gives factors at 300 and 303 K, among others.
         // THERMR takes the last temperature within T/1000 + 5 K, so its
         // 300 K table has the 303 K factors; the 300 K ones are written.
@@ -1582,10 +1546,8 @@ mod tests {
         ));
         l.temperatures = vec![300.0];
         let mut ace = aces_for(&l).remove(0);
-        ace.elastic = Some(AceElastic::Coherent {
-            bragg_edges: vec![0.1000001, 0.2000001],
-            factors: vec![0.0970, 0.0980],
-        });
+        ace.coherent = Some((vec![0.1000001, 0.2000001], vec![0.0970, 0.0980]));
+        ace.incoherent = None;
         let p = Prepared::new("c", &[], "t", 1, vec![l], vec![vec![ace]], vec![vec![]]).unwrap();
         p.check_against_njoy().unwrap();
         let (_, bragg, _) = p.elastic_row(&p.temperatures[0]).unwrap();
@@ -1594,7 +1556,6 @@ mod tests {
 
     #[test]
     fn the_incoherent_part_is_compared_as_njoy_interpolates_it() {
-        use endf::thermal_ace::AceElastic;
         // H in MgH2 (JEFF-4.0) at 20 K: SB = 80.26 b, M0 = 1, W' = 9.908219
         // per eV. Above its last Bragg edge (1.64433 eV) the PENDF grid is
         // H-1's, and NJOY 2016.80 wrote 1.1926471723 b at 1.7 eV, the chord
@@ -1640,18 +1601,13 @@ mod tests {
         }
         let closed_form = 80.26 / (4.0 * 1.7 * 9.908219);
         assert!((njoy[0] / closed_form - 1.0 - 1.19e-3).abs() < 1e-5);
-        let elastic = AceElastic::Incoherent {
-            energy,
-            xs: njoy,
-            mu: vec![],
-            n_mu: 0,
-        };
+        let elastic = (None, Some((energy, njoy)));
         at_20_k(l.clone(), elastic.clone(), vec![grid])
             .check_against_njoy()
             .unwrap();
         // Without THERMR's grid there is nothing to model NJOY by.
         let mut ace = aces_for(&law(ZR_ZRH)).remove(0);
-        ace.elastic = Some(elastic);
+        (ace.coherent, ace.incoherent) = elastic;
         l.temperatures = vec![20.0];
         assert!(Prepared::new("c", &[], "t", 1, vec![l], vec![vec![ace]], vec![vec![]]).is_err());
     }

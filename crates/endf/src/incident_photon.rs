@@ -51,8 +51,7 @@ pub struct Bremsstrahlung {
 /// The Compton profiles of an element, by shell.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ComptonProfiles {
-    /// The subshells each profile covers. Empty from an ACE table, which does
-    /// not name them.
+    /// The subshells each profile covers.
     pub subshells: Vec<Vec<&'static str>>,
     pub num_electrons: Vec<f64>,
     /// Binding energy in eV.
@@ -116,14 +115,8 @@ impl IncidentPhoton {
 
     /// Attach the auxiliary Compton profile and bremsstrahlung data.
     ///
-    /// None of it is in the evaluation: it is looked up by atomic number in
-    /// tabulations that ship alongside, which is what the Python package does
-    /// at the end of `from_endf`. Kept as a separate call here because the
-    /// data lives in files the caller has to find; see
-    /// [`crate::PhotonData`].
-    ///
-    /// Compton profiles already read from an ACE table are left alone, since
-    /// those came from the file being read and are specific to it.
+    /// None of it is in the evaluation. It is looked up by atomic number in
+    /// tabulations that the caller has to find: see [`crate::PhotonData`].
     ///
     /// The binding energies are the evaluation's own, so an electron is bound
     /// the same whether Compton scattering or photoabsorption removes it.
