@@ -53,9 +53,8 @@ pub struct ThermalSource<'a> {
     pub neutron: &'a Path,
     /// The nuclides of the neutron library the table applies to.
     pub bound_nuclides: &'a [String],
-    /// The ZA values ACER records, and its six-character table name.
+    /// The ZA values ACER records.
     pub zaids: &'a [i64],
-    pub ace_name: &'a str,
     /// ACER's number of atom types in a mixed moderator.
     pub nmix: u32,
     /// Threads each NJOY run may use. The table does not depend on it.
@@ -822,7 +821,6 @@ fn run_njoy(
         thermal: &evaluation.material,
         thermal_tape: &evaluation.tape,
         temperatures,
-        table_name: source.ace_name,
         zaids: source.zaids,
         nmix: source.nmix,
         threads: source.threads,

@@ -227,6 +227,10 @@ mod run {
         Ok(NeutronTapes { pendf, heatr, ace })
     }
 
+    /// The name ACER gives every thermal table, which has to have one. What the
+    /// table is for is known to whoever asked for it, and is not read back.
+    const TABLE_NAME: &str = "law";
+
     /// A thermal scattering law to process, and the table to make of it.
     #[derive(Debug, Clone, Copy)]
     pub struct ThermalRun<'a> {
@@ -240,8 +244,6 @@ mod run {
         pub thermal_tape: &'a Tape,
         /// Temperatures in kelvin, from those the law has.
         pub temperatures: &'a [f64],
-        /// The name ACER writes, one to six characters.
-        pub table_name: &'a str,
         /// The ZA values of the nuclides the table applies to, one to sixteen.
         pub zaids: &'a [i64],
         /// The number of atom types in a mixed moderator.
@@ -270,11 +272,6 @@ mod run {
         if run.thermal.mf1_mt451().is_none_or(|m| m.nsub != 12) {
             return Err(Error::Unsupported {
                 what: "a thermal scattering law whose NSUB is not 12",
-            });
-        }
-        if run.table_name.is_empty() || run.table_name.len() > 6 {
-            return Err(Error::Unsupported {
-                what: "a thermal table name that is empty or longer than six characters",
             });
         }
         if run.zaids.is_empty() || run.zaids.len() > 16 {
@@ -333,7 +330,7 @@ mod run {
         let mut table = AcerThermal {
             mat,
             temp: None,
-            tname: Some(run.table_name.to_string()),
+            tname: Some(TABLE_NAME.to_string()),
             iza: run.zaids.iter().map(|&za| za as i32).collect(),
             mti: BOUND_MT,
             nbint: THERMAL_ELASTIC_BINS,
@@ -796,12 +793,7 @@ mod run_tests {
 
     /// Run a law on Am-244's cross sections: what THERMR and ACER are asked
     /// for depends on the law alone, and that evaluation is small.
-    fn thermal(
-        fixture: &[u8],
-        temperatures: &[f64],
-        table_name: &str,
-        zaids: &[i64],
-    ) -> Result<ThermalTapes> {
+    fn thermal(fixture: &[u8], temperatures: &[f64], zaids: &[i64]) -> Result<ThermalTapes> {
         let (neutron, neutron_tape) = evaluation(AM244);
         let (thermal, thermal_tape) = evaluation(fixture);
         let law = ThermalScattering::from_endf(&thermal).unwrap();
@@ -812,7 +804,6 @@ mod run_tests {
             thermal: &thermal,
             thermal_tape: &thermal_tape,
             temperatures,
-            table_name,
             zaids,
             nmix: 1,
             threads: 1,
@@ -824,7 +815,7 @@ mod run_tests {
         let (material, _) = evaluation(SIO2);
         let law = ThermalScattering::from_endf(&material).unwrap();
         let temperatures = &law.temperatures[..2];
-        let out = thermal(SIO2, temperatures, "sio2-b", &[8016, 14028]).unwrap();
+        let out = thermal(SIO2, temperatures, &[8016, 14028]).unwrap();
         // The free gas, the bound law and its coherent elastic part, at each
         // temperature.
         assert_eq!(
@@ -834,7 +825,7 @@ mod run_tests {
         assert_eq!(out.ace.len(), 2);
         for (i, ace) in out.ace.iter().enumerate() {
             let table = table(ace);
-            assert_eq!(table.name, format!("sio2-b.0{}t", i + 1));
+            assert_eq!(table.name, format!("law.0{}t", i + 1));
             assert!((kelvin(&table) - temperatures[i]).abs() < 0.01);
             let read = crate::ThermalAce::from_ace(&table).unwrap();
             assert_eq!(read.zaids, [8016, 14028]);
@@ -845,7 +836,7 @@ mod run_tests {
 
     #[test]
     fn an_incoherent_elastic_part_goes_to_the_table() {
-        let out = thermal(CH4, &[22.0], "sch4", &[1001]).unwrap();
+        let out = thermal(CH4, &[22.0], &[1001]).unwrap();
         assert_eq!(
             reactions(&out.pendf, &[221, 222, 223, 224]),
             [[221, 222, 223]]
@@ -853,14 +844,12 @@ mod run_tests {
         let grids = read_thermr_incoherent(&out.pendf, 223).unwrap();
         assert_eq!(grids.len(), 1);
         assert_eq!(grids[0].temperature, 22.0);
-        assert_eq!(table(&out.ace[0]).name, "sch4.01t");
+        assert_eq!(table(&out.ace[0]).name, "law.01t");
     }
 
     #[test]
-    fn a_thermal_run_refuses_a_bad_table_name_or_no_zaids() {
-        assert!(thermal(CH4, &[22.0], "", &[1001]).is_err());
-        assert!(thermal(CH4, &[22.0], "toolongname", &[1001]).is_err());
-        assert!(thermal(CH4, &[22.0], "sch4", &[]).is_err());
-        assert!(thermal(CH4, &[22.0], "sch4", &[1001; 17]).is_err());
+    fn a_thermal_run_refuses_no_zaids_or_too_many() {
+        assert!(thermal(CH4, &[22.0], &[]).is_err());
+        assert!(thermal(CH4, &[22.0], &[1001; 17]).is_err());
     }
 }
