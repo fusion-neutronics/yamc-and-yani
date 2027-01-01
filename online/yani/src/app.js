@@ -225,6 +225,7 @@ class Solver {
   materialJson() { return this.call("materialJson"); }
   unitFactors(wanted) { return this.call("unitFactors", [wanted]); }
   buildMaterial(...args) { return this.call("buildMaterial", args); }
+  setTemperature(kelvin) { return this.call("setTemperature", [kelvin]); }
   loadChain() { return this.call("loadChain"); }
   reset() { return this.call("reset"); }
   run(spectraJson, scheduleJson) { return this.call("run", [spectraJson, scheduleJson]); }
@@ -509,12 +510,9 @@ const shortKey = (subsection) =>
 /// section, where one raised here would name a fetch and send the reader
 /// looking in the wrong place.
 ///
-/// Which temperature to read at is decided here, per nuclide, as the published
-/// label nearest the one on the form. The solver is not told: it reads the
-/// spliced stream, finds one temperature carrying reactions, and settles on it,
-/// which is the same rule it applies to a whole file with every temperature in
-/// it, where it settles on the lowest. Fetching one temperature is what makes
-/// that rule land on the one asked for.
+/// Which temperatures to fetch is decided here, per nuclide, by the rule the
+/// solver reads them with: the one on the form if it is published, and the two
+/// either side of it if not.
 function nuclidePlan(versionBytes, wantedMts, kelvin) {
   let version;
   try {
@@ -569,8 +567,8 @@ const XS_CONCURRENCY = 48;
 /// it says decides how the two big files are fetched:
 ///
 ///   - an index, and a solver that can say which MTs it needs and read a
-///     spliced stream: the wanted MTs at the one published temperature nearest
-///     the form's, and the grid at that temperature, as range requests.
+///     spliced stream: the wanted MTs at the form's temperature, or the two
+///     published ones either side of it, and the grids there, as range requests.
 ///     Measured on the 462-nuclide closure of Fe56 against ENDF/B-8.1, that is
 ///     a fifth of the bytes that every temperature of the wanted MTs takes, and
 ///     a thirtieth of the whole files.
@@ -617,10 +615,9 @@ async function loadCrossSections(solver, nuclides) {
   // Nuclide to file to the plan its range requests were issued from.
   const plans = new Map();
   const jobs = [];
-  // How many nuclides were planned at each temperature label, for the status:
-  // the label chosen is the nearest published one, which is usually the one
-  // asked for and is worth saying when it is not.
-  const temperatures = new Map();
+  // Every temperature label planned for, for the status: usually the one asked
+  // for, and worth saying when it is not.
+  const temperatures = new Set();
   for (const [i, nuclide] of nuclides.entries()) {
     if (failed.has(nuclide)) continue;
     if (!versions[i]) {
@@ -633,9 +630,7 @@ async function loadCrossSections(solver, nuclides) {
     jobs.push({ url: url(nuclide, "nuclide.arrow"), entry: entry(nuclide, "nuclide.arrow"), optional: true, nuclide, file: "nuclide.arrow" });
 
     const plan = state.wantedMts && nuclidePlan(versions[i], state.wantedMts, kelvin);
-    if (plan && plan.temperature !== null) {
-      temperatures.set(plan.temperature, (temperatures.get(plan.temperature) || 0) + 1);
-    }
+    for (const label of plan ? plan.temperatures : []) temperatures.add(label);
     // The union energy grids, their own object
     // rather than part of nuclide.arrow. Every cross section is interpolated
     // against them, so a nuclide without this one cannot activate: the solver refuses
@@ -668,7 +663,7 @@ async function loadCrossSections(solver, nuclides) {
     }
   }
   const count = nuclides.length - missing.size;
-  const labels = [...temperatures.keys()].sort((a, b) => Number.parseFloat(a) - Number.parseFloat(b));
+  const labels = [...temperatures].sort((a, b) => Number.parseFloat(a) - Number.parseFloat(b));
   setStatus(
     `Fetching cross sections for ${count} nuclides` +
     (labels.length ? ` at ${labels.join(", ")}` : "") +
@@ -772,6 +767,7 @@ async function applyMaterial(solver) {
   await (spec.kind === "pnnl"
     ? solver.pnnlMaterial(...spec.args)
     : solver.buildMaterial(...spec.args));
+  await solver.setTemperature(requestedKelvin());
   state.materialKey = key;
 }
 
