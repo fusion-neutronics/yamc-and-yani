@@ -70,7 +70,7 @@ fn each_shell_is_a_source_for_each_reaction() {
 #[test]
 fn neutrons_have_the_spectrum_of_their_reaction() {
     let mean = |source: &Source| match &source.energy {
-        SourceEnergyDistribution::Normal(n) => n.mean_val(),
+        SourceEnergyDistribution::NeutronPeak(p) => p.mean(),
         SourceEnergyDistribution::Tabular(t) => {
             // T-T neutrons share their energy, so they are spread up to 9.4 MeV and more
             assert!(t.energies()[t.energies().len() - 1] > 9.4e6);
@@ -145,6 +145,29 @@ fn a_tabulated_energy_has_a_group_between_each_two_energies() {
     assert_eq!(boundaries.len(), values.len() + 1);
     assert!((values.iter().sum::<f64>() - 1.0).abs() < 1e-12);
     assert_eq!(energy.max_energy(), boundaries[boundaries.len() - 1]);
+    assert!(energy.check().is_ok());
+}
+
+#[test]
+fn a_neutron_peak_has_groups_with_its_mean_and_width() {
+    let energy = fusion_neutron_spectrum(20.0e3, Reaction::DT).unwrap();
+    let SourceEnergyDistribution::NeutronPeak(peak) = &energy else {
+        panic!("{energy:?}")
+    };
+    let (boundaries, values) = energy.groups();
+    assert_eq!(boundaries.len(), values.len() + 1);
+    let moment = |f: &dyn Fn(f64) -> f64| -> f64 {
+        let groups = boundaries.windows(2).zip(&values);
+        let sum: f64 = groups.map(|(w, v)| v * f(0.5 * (w[0] + w[1]))).sum();
+        sum / values.iter().sum::<f64>()
+    };
+    let (mean, sd) = (peak.mean(), peak.std_dev());
+    assert!((moment(&|e| e) - mean).abs() < 1e-6 * sd);
+    assert!((moment(&|e| ((e - mean) / sd).powi(2)) - 1.0).abs() < 1e-5);
+    // A Gaussian has none of this skewness
+    let skewness = moment(&|e| ((e - mean) / sd).powi(3));
+    assert!((skewness / (1.5 * sd / mean) - 1.0).abs() < 0.01);
+    assert_eq!(energy.max_energy(), mean);
     assert!(energy.check().is_ok());
 }
 

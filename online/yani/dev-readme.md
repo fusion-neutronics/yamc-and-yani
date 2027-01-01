@@ -413,9 +413,9 @@ structure, one value per group, summing to one:
   DEMO with each of four blankets, HCPB, HCLL, WCLL and WCCB. Each also carries
   `flux`, its total at the model's full power in n/cm2/s, and the file's
   `SOURCE` says what that power is (2037 MW, 7.228e20 n/s).
-- **Two unmoderated emissions**, D-T and D-D, the Gaussian of Ballabio et al.
-  at 20 keV ion temperature as `yamc.sources.fusion_neutron_spectrum` gives it,
-  integrated over the groups. They have no magnitude (`flux: null`).
+- **Two unmoderated emissions**, D-T and D-D, the slightly lopsided peak
+  with the mean and width of Ballabio et al. at 20 keV ion temperature as
+  `yamc.sources.fusion_neutron_spectrum` gives it, integrated over the groups. They have no magnitude (`flux: null`).
 
 The dropdown groups them by blanket, in the file's order; the first, the HCPB
 first wall, is the default. The line under it gives the selected preset's

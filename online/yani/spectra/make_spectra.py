@@ -673,9 +673,14 @@ def location_stats(mean: list[float], error: list[float], edges: list[float]) ->
 
 # --- the emissions ---------------------------------------------------------------
 
-def gaussian_groups(edges: list[float], mean: float, standard_deviation: float) -> list[float]:
-    """A normal distribution integrated over the groups, normalised to one."""
-    cdf = [0.5 * (1.0 + math.erf((e - mean) / (standard_deviation * math.sqrt(2.0)))) for e in edges]
+def peak_groups(edges: list[float], mean: float, standard_deviation: float) -> list[float]:
+    """A ``yamc.sources.NeutronPeak`` integrated over the groups, normalised to one.
+
+    The square root of its energies is a normal distribution.
+    """
+    root_squared = math.sqrt(mean**2 - standard_deviation**2 / 2.0)
+    root, width = math.sqrt(root_squared), math.sqrt(mean - root_squared)
+    cdf = [0.5 * (1.0 + math.erf((math.sqrt(e) - root) / (width * math.sqrt(2.0)))) for e in edges]
     values = [max(0.0, hi - lo) for lo, hi in zip(cdf, cdf[1:])]
     total = sum(values)
     return [v / total for v in values]
@@ -1005,12 +1010,12 @@ def main() -> None:
             "label": label,
             "description": (
                 f"The {reactants[0]}-{reactants[1]} fusion neutron emission of a plasma at 20 keV ion temperature, "
-                f"a Gaussian of {dist.mean / 1e6:.3f} MeV mean and {dist.standard_deviation / 1e3:.0f} keV standard deviation "
+                f"a slightly lopsided peak of {dist.mean / 1e6:.3f} MeV mean and {dist.standard_deviation / 1e3:.0f} keV standard deviation "
                 f"(Ballabio et al., 1998), with no material between it and the point of use."),
             "flux": None,
             "flux_rel_err": None,
             "short_of_gate": None,
-            "values": gaussian_groups(edges[PAGE_STRUCTURE], dist.mean, dist.standard_deviation),
+            "values": peak_groups(edges[PAGE_STRUCTURE], dist.mean, dist.standard_deviation),
             "dist": dist,
         })
 
@@ -1022,7 +1027,7 @@ def main() -> None:
         columns = [(p["key"], *flux[structure][p["key"]]) for p in presets if p["flux"] is not None]
         for p in presets:
             if p["flux"] is None:
-                columns.append((p["key"], gaussian_groups(edges[structure], p["dist"].mean, p["dist"].standard_deviation), None))
+                columns.append((p["key"], peak_groups(edges[structure], p["dist"].mean, p["dist"].standard_deviation), None))
         path = args.data / f"{structure}.csv"
         write_csv(path, structure, edges[structure], columns, provenance + totals_lines)
     size = sum((args.data / f"{s}.csv").stat().st_size for s in STRUCTURES)

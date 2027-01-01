@@ -2301,6 +2301,57 @@ class Monodirectional:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
+class NeutronPeak:
+    r"""
+    The energies of D-T or D-D neutrons from a plasma.
+    
+    The speed that the reaction gives a neutron adds to the thermal speed of the
+    ions, so the speed of these neutrons is a Gaussian and not their energy. That
+    makes the peak slightly lopsided: more neutrons are far above the mean than far
+    below it. `fusion_neutron_spectrum` gives the peak for an ion temperature.
+    """
+    @property
+    def mean(self) -> builtins.float:
+        r"""
+        Mean energy in eV.
+        """
+    @property
+    def standard_deviation(self) -> builtins.float:
+        r"""
+        Standard deviation in eV.
+        """
+    def __new__(cls, mean: builtins.float, standard_deviation: builtins.float) -> NeutronPeak:
+        r"""
+        Create the peak with a mean and standard deviation.
+        
+        Args:
+            mean: Mean energy in eV.
+            standard_deviation: Standard deviation in eV, above 0 and less than the mean.
+        
+        Raises:
+            ValueError: If the standard deviation is not above 0 and less than the mean.
+        
+        Examples:
+            >>> import yani
+            >>> energy_dist = yani.sources.NeutronPeak(14.1e6, 0.3e6)
+        """
+    def sample(self) -> builtins.float:
+        r"""
+        Sample an energy value from the distribution.
+        
+        Returns:
+            float: Sampled energy in eV.
+        """
+    def density(self, energy: builtins.float) -> builtins.float:
+        r"""
+        Probability density (1/eV) at an energy, which integrates to 1.
+        
+        Args:
+            energy: Energy in eV.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class NeutronSource:
     r"""
     A neutron particle source with spatial, energy, and angular distributions.
@@ -6163,11 +6214,11 @@ def fusion_neutron_rate(fusion_power: builtins.float, ion_temp: builtins.float, 
         >>> rate = yani.sources.fusion_neutron_rate(500e6, 20000.0)
     """
 
-def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 'DT') -> Normal | Tabular:
+def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 'DT') -> NeutronPeak | Tabular:
     r"""
     The energies of the neutrons from a fusion reaction in a plasma.
     
-    D-T and D-D neutrons have a Gaussian peak, with the mean and width of
+    D-T and D-D neutrons have a slightly lopsided peak, with the mean and width of
     Ballabio et al. (Nucl. Fusion 38, 1998). T-T makes two neutrons that share
     its energy with the alpha particle, so theirs is a continuum up to about
     9.4 MeV.
@@ -6177,8 +6228,8 @@ def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 
         reactants: Fusion reactants, 'DD', 'DT' or 'TT' (default: 'DT').
     
     Returns:
-        Normal | Tabular: The neutron energy distribution (in eV), a Normal
-                for 'DD' and 'DT' and a Tabular for 'TT'.
+        NeutronPeak | Tabular: The neutron energy distribution (in eV), a
+                NeutronPeak for 'DD' and 'DT' and a Tabular for 'TT'.
     
     Raises:
         ValueError: If ion_temp is not above 0 and at most 100 keV, or reactants

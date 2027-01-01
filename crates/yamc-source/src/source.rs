@@ -1,6 +1,6 @@
 use crate::distribution::energy::{Discrete, Histogram, Normal, Uniform};
 use crate::distribution::spatial::{CylindricalRing, Point};
-use crate::plasma::{FluxShell, TabulatedEnergy};
+use crate::plasma::{FluxShell, NeutronPeak, TabulatedEnergy};
 use crate::surface_source::SurfaceSource;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,8 @@ pub enum SourceEnergyDistribution {
     Uniform(Uniform),
     /// Normal (Gaussian) energy distribution with mean and standard deviation
     Normal(Normal),
+    /// The slightly lopsided peak of D-T or D-D neutrons
+    NeutronPeak(NeutronPeak),
     /// Probability density linear between tabulated energies, as of T-T neutrons
     Tabular(Arc<TabulatedEnergy>),
 }
@@ -60,16 +62,19 @@ impl SourceEnergyDistribution {
                 "Uniform low cannot be a negative energy (got {})",
                 u.a()
             )),
-            // A histogram or table, always of energy, checks its own.
-            Self::Uniform(_) | Self::Histogram(_) | Self::Tabular(_) => Ok(()),
+            // The others are always of energy, and check their own.
+            Self::Uniform(_) | Self::Histogram(_) | Self::Tabular(_) | Self::NeutronPeak(_) => {
+                Ok(())
+            }
         }
     }
 
     /// The distribution as energy groups: `(boundaries, values)`, one value per
     /// group, rising in energy. A histogram is its own groups and a uniform is
-    /// one. A table gets a group between each two of its energies. A line gets a group a millionth of its energy wide, over which no
-    /// cross section changes, and a Gaussian gets groups a twentieth of its
-    /// standard deviation wide out to six of them.
+    /// one. A table gets a group between each two of its energies. A line gets a
+    /// group a millionth of its energy wide, over which no cross section changes,
+    /// and a Gaussian or neutron peak gets groups a twentieth of its standard
+    /// deviation wide out to six of them.
     pub fn groups(&self) -> (Vec<f64>, Vec<f64>) {
         match self {
             Self::Histogram(h) => (h.boundaries().to_vec(), h.probabilities().to_vec()),
@@ -81,16 +86,9 @@ impl SourceEnergyDistribution {
             }
             Self::Normal(n) => {
                 let (mean, sd) = (n.mean_val(), n.standard_deviation());
-                let boundaries: Vec<f64> = (-120..=120)
-                    .map(|k| mean + sd * f64::from(k) / 20.0)
-                    .filter(|&e| e > 0.0)
-                    .collect();
-                let values = boundaries
-                    .windows(2)
-                    .map(|w| (-0.5 * ((0.5 * (w[0] + w[1]) - mean) / sd).powi(2)).exp())
-                    .collect();
-                (boundaries, values)
+                peak_groups(mean, sd, |e| (-0.5 * ((e - mean) / sd).powi(2)).exp())
             }
+            Self::NeutronPeak(p) => peak_groups(p.mean(), p.std_dev(), |e| p.density(e)),
             Self::Discrete(d) => {
                 let mut lines: Vec<(f64, f64)> = d
                     .energies()
@@ -129,6 +127,7 @@ impl SourceEnergyDistribution {
             SourceEnergyDistribution::Histogram(h) => h.sample(rng),
             SourceEnergyDistribution::Uniform(u) => u.sample(rng),
             SourceEnergyDistribution::Tabular(t) => t.sample(|| rng.random()),
+            SourceEnergyDistribution::NeutronPeak(p) => p.sample(|| rng.random()),
             // A wide one reaches below zero: draw again.
             SourceEnergyDistribution::Normal(n) => std::iter::repeat_with(|| n.sample(rng))
                 .take(64)
@@ -137,8 +136,8 @@ impl SourceEnergyDistribution {
         }
     }
 
-    /// The highest energy (eV) this emits, or the mean of a `Normal`, which
-    /// has none.
+    /// The highest energy (eV) this emits, or the mean of a `Normal` or a
+    /// `NeutronPeak`, which have none.
     pub fn max_energy(&self) -> f64 {
         match self {
             SourceEnergyDistribution::Discrete(d) => {
@@ -148,8 +147,21 @@ impl SourceEnergyDistribution {
             SourceEnergyDistribution::Uniform(u) => u.b(),
             SourceEnergyDistribution::Tabular(t) => t.energies()[t.energies().len() - 1],
             SourceEnergyDistribution::Normal(n) => n.mean_val(),
+            SourceEnergyDistribution::NeutronPeak(p) => p.mean(),
         }
     }
+}
+
+/// Groups of equal width around a peak: `(boundaries, values)`, with the value
+/// of each from the relative `density` at its middle.
+fn peak_groups(mean: f64, sd: f64, density: impl Fn(f64) -> f64) -> (Vec<f64>, Vec<f64>) {
+    let boundaries: Vec<f64> = (-120..=120)
+        .map(|k| mean + sd * f64::from(k) / 20.0)
+        .filter(|&e| e > 0.0)
+        .collect();
+    let middles = boundaries.windows(2).map(|w| 0.5 * (w[0] + w[1]));
+    let values = middles.map(density).collect();
+    (boundaries, values)
 }
 
 impl SourceSpatialDistribution {

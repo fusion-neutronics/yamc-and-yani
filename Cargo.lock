@@ -1751,9 +1751,9 @@ dependencies = [
 
 [[package]]
 name = "fusion-neutron-utils"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f24ab166e57e58b5b21e65003e6bfb60ba64288de22e9f225ff2e3357a12cd57"
+checksum = "645359dd6d9bcf343786fc5ecbda3d2e8d2d25bca5a533da0dc266e8e4a19bb1"
 dependencies = [
  "serde",
 ]

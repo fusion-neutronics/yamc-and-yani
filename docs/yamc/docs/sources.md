@@ -241,7 +241,8 @@ energy = yamc.sources.Normal(14.06e6, 3e5)
 # Density at a list of energies, linear in between
 energy = yamc.sources.Tabular([1e6, 2e6, 3e6], [0.0, 1.0, 0.0])
 
-# DT fusion neutron spectrum (Ballabio et al.)
+# DT fusion neutron spectrum: a slightly lopsided peak, a yamc.sources.NeutronPeak,
+# with the mean and width of Ballabio et al.
 energy = yamc.sources.fusion_neutron_spectrum(ion_temp=20000.0)
 # DD fusion neutron spectrum
 energy = yamc.sources.fusion_neutron_spectrum(ion_temp=20000.0, reactants='DD')

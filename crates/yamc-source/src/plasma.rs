@@ -8,11 +8,11 @@ use fusion_neutron_utils::{
     NeutronEnergy, PlasmaSource,
 };
 pub use fusion_neutron_utils::{
-    FluxShell, PlasmaShape, Profile, Reaction, StellaratorShape, TabulatedEnergy, TokamakShape,
+    FluxShell, NeutronPeak, PlasmaShape, Profile, Reaction, StellaratorShape, TabulatedEnergy,
+    TokamakShape,
 };
 
 use crate::distribution::angular::AngularDistribution;
-use crate::distribution::energy::Normal;
 use crate::source::{Source, SourceEnergyDistribution, SourceSpatialDistribution};
 
 /// Radial shells a plasma is split into, each one source per reaction.
@@ -140,9 +140,7 @@ pub fn fusion_neutron_fractions(
 
 fn energy_distribution(energy: NeutronEnergy) -> Result<SourceEnergyDistribution, String> {
     Ok(match energy {
-        NeutronEnergy::Normal { mean, std_dev } => {
-            SourceEnergyDistribution::Normal(Normal::new(mean, std_dev)?)
-        }
+        NeutronEnergy::Peak(peak) => SourceEnergyDistribution::NeutronPeak(peak),
         NeutronEnergy::Tabulated(table) => SourceEnergyDistribution::Tabular(table),
     })
 }

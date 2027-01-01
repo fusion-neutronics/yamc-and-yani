@@ -1,5 +1,5 @@
 use crate::distribution::PyCylindricalRing;
-use crate::distribution::{PyDiscrete, PyHistogram, PyNormal, PyTabular, PyUniform};
+use crate::distribution::{PyDiscrete, PyHistogram, PyNeutronPeak, PyNormal, PyTabular, PyUniform};
 use crate::distribution::{PyIsotropic, PyMonodirectional};
 use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::prelude::*;
@@ -57,6 +57,8 @@ pub(crate) fn extract_source_energy_distribution(
         SourceEnergyDistribution::Uniform(uniform.inner.clone())
     } else if let Ok(normal) = ob.extract::<PyNormal>() {
         SourceEnergyDistribution::Normal(normal.inner.clone())
+    } else if let Ok(peak) = ob.extract::<PyNeutronPeak>() {
+        SourceEnergyDistribution::NeutronPeak(peak.inner)
     } else if let Ok(tabular) = ob.extract::<PyTabular>() {
         SourceEnergyDistribution::Tabular(tabular.inner)
     } else if let Ok(energy_val) = ob.extract::<f64>() {
@@ -98,6 +100,10 @@ pub(crate) fn source_energy_distribution_into_py(
         }
         SourceEnergyDistribution::Normal(n) => {
             let obj = Py::new(py, PyNormal { inner: n })?;
+            Ok(obj.into_any())
+        }
+        SourceEnergyDistribution::NeutronPeak(p) => {
+            let obj = Py::new(py, PyNeutronPeak { inner: p })?;
             Ok(obj.into_any())
         }
         SourceEnergyDistribution::Tabular(t) => {
@@ -195,6 +201,7 @@ fn source_repr(name: &str, src: &Source, strength: f64) -> String {
             format!("Uniform(low={}, high={})", u.a(), u.b())
         }
         SourceEnergyDistribution::Tabular(t) => crate::distribution::tabular_repr(t),
+        SourceEnergyDistribution::NeutronPeak(p) => crate::distribution::neutron_peak_repr(p),
         SourceEnergyDistribution::Normal(n) => {
             format!(
                 "Normal(mean={}, standard_deviation={})",

@@ -507,7 +507,7 @@ function checkSpectra() {
   }
 
   // The groups ascend in energy, so the D-T emission peaks in a higher group
-  // than the D-D one, and both are narrow: a Gaussian a few hundred keV wide
+  // than the D-D one, and both are narrow: a peak a few hundred keV wide
   // covers a handful of the 709 groups. A first wall's spectrum is the same
   // source after the blanket behind it has scattered it back, so it is spread
   // over hundreds of groups and still carries the uncollided source: the group

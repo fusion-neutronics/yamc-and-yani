@@ -127,7 +127,7 @@ def test_sources_are_flux_shells_with_the_spectrum_of_their_reaction(sources, sh
     for i, source in enumerate(sources):
         assert isinstance(source, yamc.NeutronSource)
         assert isinstance(source.position, yamc.sources.FluxShell)
-        spectrum = yamc.sources.Normal if i < 100 else yamc.sources.Tabular
+        spectrum = yamc.sources.NeutronPeak if i < 100 else yamc.sources.Tabular
         assert isinstance(source.energy, spectrum)
         assert source.position.shape.num_field_periods == NFP
     inner, outer = sources[0].position.rho
