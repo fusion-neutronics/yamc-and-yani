@@ -17,8 +17,8 @@ use super::{PEND_SLOTS, PEND_SLOTS_U32};
 use crate::common::launch::Paused;
 use crate::common::particle_bank::{BANK_GEN_NXN_SPILL, PTYPE_NEUTRON};
 use crate::common::pcg32::secondary_seed;
+use crate::common::sampling::rotate_mu_phi::RotatedDir;
 use crate::common::walk::{set_off, turn, Walk};
-use crate::photon::sampling::rotate_mu_phi::RotatedDir;
 
 #[derive(CubeType)]
 pub(super) struct Pending {

@@ -24,9 +24,7 @@ fn gpu_rotate_mu_phi_matches_cpu() {
         }
     };
 
-    // Direction sweep: polar angles from exactly-axial through equatorial,
-    // azimuthally rotated; plus exact poles. Near-axial is the regime the
-    // broomstick scattered-flux deficit lives in.
+    // From one pole to the other, and both exactly.
     let mut dirs: Vec<[f64; 3]> = Vec::new();
     for &cz in &[
         1.0_f64, 0.999_999, 0.999, 0.99, 0.9, 0.7, 0.5, 0.2, 0.0, -0.2, -0.5, -0.9, -0.999,
@@ -60,49 +58,17 @@ fn gpu_rotate_mu_phi_matches_cpu() {
     let n = m_flat.len();
     let gpu = run_rotate_mu_phi(&ctx, &d_flat, &m_flat, &p_flat);
 
-    let mut max_abs = 0.0_f64;
-    let mut max_case = (0usize, [0.0; 3], [0.0; 3]);
-    let mut pole_mismatches = 0usize;
     for i in 0..n {
-        let d = [d_flat[3 * i], d_flat[3 * i + 1], d_flat[3 * i + 2]];
-        let cpu = rotate_direction_fast(d[0], d[1], d[2], m_flat[i], p_flat[i]);
-        let g = [gpu[3 * i], gpu[3 * i + 1], gpu[3 * i + 2]];
-        // GPU renormalizes; normalize the CPU result the same way for a
-        // like-for-like comparison.
-        let nrm = (cpu[0] * cpu[0] + cpu[1] * cpu[1] + cpu[2] * cpu[2]).sqrt();
-        let c = [cpu[0] / nrm, cpu[1] / nrm, cpu[2] / nrm];
-        let dev = (0..3).map(|k| (g[k] - c[k]).abs()).fold(0.0_f64, f64::max);
-        // The exact-pole degenerate branch differs by construction (CPU
-        // expands about y, GPU uses the simple pole form) -- both are valid
-        // uniform-φ rotations; count separately rather than failing.
-        let at_pole = d[2].abs() >= 1.0 - 1e-12;
-        if at_pole {
-            if dev > 1e-9 {
-                pole_mismatches += 1;
-            }
-            continue;
-        }
-        if dev > max_abs {
-            max_abs = dev;
-            max_case = (i, g, c);
+        let [x, y, z] = [0, 1, 2].map(|k| d_flat[3 * i + k]);
+        let cpu = rotate_direction_fast(x, y, z, m_flat[i], p_flat[i]);
+        for k in 0..3 {
+            assert!(
+                (gpu[3 * i + k] - cpu[k]).abs() < 1e-14,
+                "({x}, {y}, {z}) by {} and {}: {:?}, on the CPU {cpu:?}",
+                m_flat[i],
+                p_flat[i],
+                &gpu[3 * i..3 * i + 3]
+            );
         }
     }
-    println!(
-        "rotate_mu_phi: {n} cases, max |GPU-CPU| component dev (off-pole) = {max_abs:.3e}, pole-branch diffs = {pole_mismatches}"
-    );
-    if max_abs > 1e-10 {
-        let (i, g, c) = max_case;
-        println!(
-            "  worst case i={i}: dir=({:.6},{:.6},{:.6}) mu={} phi={}\n  GPU {g:?}\n  CPU {c:?}",
-            d_flat[3 * i],
-            d_flat[3 * i + 1],
-            d_flat[3 * i + 2],
-            m_flat[i],
-            p_flat[i]
-        );
-    }
-    assert!(
-        max_abs < 1e-10,
-        "GPU rotation deviates from CPU rotate_direction_fast by {max_abs:.3e}"
-    );
 }

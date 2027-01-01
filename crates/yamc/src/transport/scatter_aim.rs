@@ -76,7 +76,7 @@ use crate::geometry::neighbor_lists::NeighborLists;
 use crate::variance_reduction::WeightWindowBounds;
 use rand::RngExt;
 use yamc_particle::particle::{Particle, ParticleType};
-use yamc_physics::neutron::interaction::rotate_direction_fast;
+use yamc_physics::neutron::interaction::{axes_about, rotate_direction_fast};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::RegularRectangularMesh;
@@ -276,22 +276,8 @@ pub(crate) fn pick(worth: &[f64], importance: &[f64], u: f64) -> (usize, f64) {
 /// The azimuth `phi` with `rotate_direction_fast(u, mu, phi)` = `dir`, for
 /// `mu` the cosine between the unit vectors `u` and `dir`.
 fn azimuth_of(u: [f64; 3], mu: f64, dir: [f64; 3]) -> f64 {
-    let [ux, uy, uz] = u;
     let v = [0, 1, 2].map(|a| dir[a] - mu * u[a]);
-    // The frames rotate_direction_fast builds about u.
-    let b = (1.0 - uz * uz).max(0.0).sqrt();
-    let (e1, e2) = if b > 1e-10 {
-        ([ux * uz / b, uy * uz / b, -b], [-uy / b, ux / b, 0.0])
-    } else {
-        let by = (1.0 - uy * uy).max(0.0).sqrt();
-        if by > 1e-10 {
-            ([uz / by, 0.0, -ux / by], [-ux * uy / by, by, -uy * uz / by])
-        } else {
-            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
-        }
-    };
-    let c = v[0] * e1[0] + v[1] * e1[1] + v[2] * e1[2];
-    let s = v[0] * e2[0] + v[1] * e2[1] + v[2] * e2[2];
+    let [c, s] = axes_about(u).map(|e| v[0] * e[0] + v[1] * e[1] + v[2] * e[2]);
     s.atan2(c)
 }
 

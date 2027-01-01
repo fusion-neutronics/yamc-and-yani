@@ -12,6 +12,7 @@ use crate::neutron::xs::MT_INELASTIC_COUNT;
 use yamc_physics::gpu::flat::elastic_mu_cm::sample_elastic_mu_cm;
 use yamc_physics::gpu::flat::free_gas_elastic::sample_free_gas_elastic;
 use yamc_physics::gpu::flat::inelastic_dispatch::sample_inelastic_kinematics;
+use yamc_physics::neutron::interaction::rotate_direction_fast;
 
 /// The slot of MT 91, taken when rounding leaves the level sampling short.
 const CONTINUUM_SLOT: usize = 40;
@@ -19,21 +20,7 @@ const CONTINUUM_SLOT: usize = 40;
 /// `direction` turned by the angle whose cosine is `mu`, about the azimuth
 /// `xi_azimuth` picks.
 pub(super) fn deflect([u, v, w]: [f64; 3], mu: f64, xi_azimuth: f64) -> [f64; 3] {
-    let (sin_phi, cos_phi) = (std::f64::consts::TAU * xi_azimuth).sin_cos();
-    let sin_theta = (1.0 - mu * mu).max(0.0).sqrt();
-    let off_pole = 1.0 - w * w;
-    if off_pole > 1e-14 {
-        let r = off_pole.sqrt();
-        [
-            mu * u + sin_theta * (u * w * cos_phi - v * sin_phi) / r,
-            mu * v + sin_theta * (v * w * cos_phi + u * sin_phi) / r,
-            mu * w - sin_theta * r * cos_phi,
-        ]
-    } else if w < 0.0 {
-        [sin_theta * cos_phi, -(sin_theta * sin_phi), -mu]
-    } else {
-        [sin_theta * cos_phi, sin_theta * sin_phi, mu]
-    }
+    rotate_direction_fast(u, v, w, mu, std::f64::consts::TAU * xi_azimuth)
 }
 
 /// Scatter elastically and give the cosine to turn by, or `None` when the

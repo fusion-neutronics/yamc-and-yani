@@ -3,12 +3,12 @@
 
 use cubecl::prelude::*;
 
-use super::emission::deflect;
 use super::tables::*;
 use crate::common::pcg32::draw;
 use crate::common::polyfills::{cos_f64, ln_f64, sin_f64};
 use crate::common::sampling::angle_cdf_invert::invert_angle_cdf;
 use crate::common::sampling::energy_bracket::pick_energy_bracket;
+use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
 use crate::neutron::thermal_sab::sample_bound;
 
 /// Boltzmann's constant, eV/K.
@@ -206,7 +206,7 @@ fn scatter_off_moving(
     }
     let speed = (beta_vt_sq * kt / target_mass).sqrt();
     let phi = std::f64::consts::TAU * draw(rng);
-    let target = deflect(dx, dy, dz, mu_t, cos_f64(phi), sin_f64(phi));
+    let target = rotate_mu_phi(dx, dy, dz, mu_t, cos_f64(phi), sin_f64(phi));
 
     // The velocity of the centre of mass, and the neutron's in it.
     let vn = energy.sqrt();
@@ -239,7 +239,7 @@ fn scatter_off_moving(
     } else {
         let v = v_sq.sqrt();
         let per_v = 1.0 / v;
-        let turned = deflect(x * per_v, y * per_v, z * per_v, mu_cm, cos_phi, sin_phi);
+        let turned = rotate_mu_phi(x * per_v, y * per_v, z * per_v, mu_cm, cos_phi, sin_phi);
         let lab_x = v * turned.x + cm_x;
         let lab_y = v * turned.y + cm_y;
         let lab_z = v * turned.z + cm_z;

@@ -5,8 +5,8 @@ mod tests {
     use yamc_particle::particle::{Particle, ParticleType};
     use yamc_physics::neutron::interaction::*;
 
-    /// About a direction in general position, along z, and along y (which the
-    /// z special case expands about).
+    /// About a direction in general position, along each axis, and close to the
+    /// poles.
     #[test]
     fn rotating_keeps_unit_length_and_turns_by_mu() {
         let s = 1.0 / 3.0_f64.sqrt();
@@ -15,6 +15,9 @@ mod tests {
             [0.0, 0.0, 1.0],
             [0.0, 0.0, -1.0],
             [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1e-9, -1e-9, 1.0],
+            [1e-9, 1e-9, -1.0],
         ] {
             for mu in [-1.0, -0.3, 0.5, 1.0] {
                 for phi in [0.0, 1.0, 4.0] {
@@ -25,6 +28,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A quarter turn of azimuth is a quarter turn about the direction, the same
+    /// way round on both sides of the equator.
+    #[test]
+    fn the_axes_about_a_direction_are_right_handed() {
+        let mut rng = StdRng::seed_from_u64(8);
+        for _ in 0..1000 {
+            let z: f64 = rng.random_range(-1.0..1.0);
+            let r = (1.0 - z * z).sqrt();
+            let (s, c) = rng.random_range(0.0..std::f64::consts::TAU).sin_cos();
+            let u = [r * c, r * s, z];
+            let [a, b] = axes_about(u);
+            let cross = [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ];
+            for k in 0..3 {
+                assert!((cross[k] - u[k]).abs() < 1e-14, "{u:?}: {a:?} {b:?}");
+            }
+        }
+    }
+
+    /// A long history does not drift off unit length, though nothing sets it
+    /// back.
+    #[test]
+    fn a_million_turns_keep_unit_length() {
+        let mut rng = StdRng::seed_from_u64(9);
+        let mut u = [0.0, 0.0, 1.0];
+        for _ in 0..1_000_000 {
+            let mu = rng.random_range(-1.0..1.0);
+            let phi = rng.random_range(0.0..std::f64::consts::TAU);
+            u = rotate_direction_fast(u[0], u[1], u[2], mu, phi);
+        }
+        let norm = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+        assert!((norm - 1.0).abs() < 1e-13, "{norm}");
     }
 
     // =====================

@@ -13,6 +13,7 @@
 //! the predicate falls through (no free-gas treatment for this
 //! collision); callers fall back to their own kinematics path.
 
+use crate::neutron::interaction::rotate_direction_fast;
 use yamc_rng::next_xi;
 
 /// Boltzmann constant in eV/K. Matches the kernel literal exactly.
@@ -113,22 +114,7 @@ pub fn sample_free_gas_elastic(
     // Direction of v_t: rotate (dx_in, dy_in, dz_in) by (mu_t, phi_t).
     let xi_phi_t = next_xi(state);
     let phi_t = TWO_PI * xi_phi_t;
-    let sin_th_t = (1.0 - mu_t * mu_t).max(0.0).sqrt();
-    let cos_phi_t = phi_t.cos();
-    let sin_phi_t = phi_t.sin();
-    let b_t = (1.0 - dz_in * dz_in).max(0.0).sqrt();
-    let mut t_dx = sin_th_t * cos_phi_t;
-    let mut t_dy = sin_th_t * sin_phi_t;
-    let mut t_dz = mu_t;
-    if dz_in < 0.0 {
-        t_dy = -t_dy;
-        t_dz = -mu_t;
-    }
-    if b_t > 1e-10 {
-        t_dx = mu_t * dx_in + sin_th_t * (dx_in * dz_in * cos_phi_t - dy_in * sin_phi_t) / b_t;
-        t_dy = mu_t * dy_in + sin_th_t * (dy_in * dz_in * cos_phi_t + dx_in * sin_phi_t) / b_t;
-        t_dz = mu_t * dz_in - sin_th_t * b_t * cos_phi_t;
-    }
+    let [t_dx, t_dy, t_dz] = rotate_direction_fast(dx_in, dy_in, dz_in, mu_t, phi_t);
     let v_tx = vt_mag * t_dx;
     let v_ty = vt_mag * t_dy;
     let v_tz = vt_mag * t_dz;
@@ -169,22 +155,7 @@ pub fn sample_free_gas_elastic(
     let u_cmy = v_ncm_y * inv_vel_cm;
     let u_cmz = v_ncm_z * inv_vel_cm;
 
-    let sin_th_cm = (1.0 - mu_cm * mu_cm).max(0.0).sqrt();
-    let cphi_cm = phi_cm.cos();
-    let sphi_cm = phi_cm.sin();
-    let b_cm = (1.0 - u_cmz * u_cmz).max(0.0).sqrt();
-    let mut u_new_x = sin_th_cm * cphi_cm;
-    let mut u_new_y = sin_th_cm * sphi_cm;
-    let mut u_new_z = mu_cm;
-    if u_cmz < 0.0 {
-        u_new_y = -u_new_y;
-        u_new_z = -mu_cm;
-    }
-    if b_cm > 1e-10 {
-        u_new_x = mu_cm * u_cmx + sin_th_cm * (u_cmx * u_cmz * cphi_cm - u_cmy * sphi_cm) / b_cm;
-        u_new_y = mu_cm * u_cmy + sin_th_cm * (u_cmy * u_cmz * cphi_cm + u_cmx * sphi_cm) / b_cm;
-        u_new_z = mu_cm * u_cmz - sin_th_cm * b_cm * cphi_cm;
-    }
+    let [u_new_x, u_new_y, u_new_z] = rotate_direction_fast(u_cmx, u_cmy, u_cmz, mu_cm, phi_cm);
     let v_ncm_new_x = vel_cm * u_new_x;
     let v_ncm_new_y = vel_cm * u_new_y;
     let v_ncm_new_z = vel_cm * u_new_z;

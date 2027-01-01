@@ -167,10 +167,13 @@ fn each_replica_matches_its_rerun_on_a_thin_target() {
     let m = tungsten(&dir);
     let (replicas, rerun) = (16, 4);
     let geometry = (0.005, &FLANKS[..]);
+    // The same seed still gives a few different histories, which at this many
+    // particles move the ratio by 0.05% (one standard deviation).
+    let particles = 80_000;
     let weighted = run(
         m.clone(),
         geometry,
-        20_000,
+        particles,
         7,
         Some(TransportDataUncertainty {
             seed: SEED,
@@ -186,7 +189,7 @@ fn each_replica_matches_its_rerun_on_a_thin_target() {
         let y = run(
             rerun_material(&m, SEED, k as u64),
             geometry,
-            20_000,
+            particles,
             7,
             None,
         )[1]
