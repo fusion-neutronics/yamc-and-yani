@@ -552,16 +552,13 @@ pub struct PhotonInteraction {
     /// Scaled bremsstrahlung DCS: `dcs[i_e][i_k]` where i_e indexes electron
     /// energy and i_k indexes reduced photon energy (k = E_photon / E_electron).
     pub dcs: Vec<Vec<f64>>,
-    /// Radiative stopping power S_rad(E) for this element, one value per
-    /// TTB electron energy grid point.
-    pub stopping_power_radiative: Vec<f64>,
     /// Per-shell ionization energies in eV (from bremsstrahlung group).
     pub ionization_energy: Vec<f64>,
     /// Per-shell electron counts (negative values indicate conduction electrons).
     pub n_electrons: Vec<f64>,
     /// Mean excitation energy I in eV (attribute from bremsstrahlung group).
     pub mean_excitation_energy: f64,
-    /// TTB electron energy grid in LINEAR eV (from the Arrow data, same for all elements).
+    /// TTB electron energy grid in eV (from the Arrow data, same for all elements).
     pub ttb_electron_energy: Vec<f64>,
     /// TTB reduced photon energy grid k = E_photon / E_electron (same for all elements).
     pub ttb_photon_energy: Vec<f64>,
@@ -1398,20 +1395,9 @@ static ELEMENTS: Lazy<RwLock<Vec<Arc<PhotonInteraction>>>> = Lazy::new(|| RwLock
 /// Wrapped in Arc to allow cheap cloning from the hot path.
 static COMPTON_PROFILE_PZ: Lazy<RwLock<Option<Arc<Vec<f64>>>>> = Lazy::new(|| RwLock::new(None));
 
-/// Global TTB electron energy grid in LINEAR space (eV). Set once when
-/// the first element with bremsstrahlung data loads, then never mutated
-/// -- `init_bremsstrahlung` / `build_ttb_yields_table` read it in linear
-/// space at prep time.
+/// Global TTB electron energy grid (eV). Set once, when the first element with
+/// bremsstrahlung data loads.
 static TTB_E_GRID: Lazy<RwLock<Option<Vec<f64>>>> = Lazy::new(|| RwLock::new(None));
-
-/// Log-space (ln(E)) copy of [`TTB_E_GRID`], built once by
-/// [`ensure_ttb_e_grid_log`] and read at transport time by the
-/// bremsstrahlung sampling. Kept separate from the linear grid (rather
-/// than converting in place) so neither is ever mutated after first build:
-/// converting in place would let concurrent photon simulations in one
-/// process race, one sim's transport reading the grid while another sim's
-/// prep re-clears / re-converts it.
-static TTB_E_GRID_LOG: Lazy<RwLock<Option<Vec<f64>>>> = Lazy::new(|| RwLock::new(None));
 
 /// Global TTB reduced photon energy grid (k = E_photon / E_electron).
 /// Shared across all elements (same grid from bremsstrahlung/photon_energy).
@@ -1834,7 +1820,7 @@ pub fn compton_profile_pz() -> Arc<Vec<f64>> {
         .unwrap_or_else(|| Arc::new(Vec::new()))
 }
 
-/// Set the shared TTB electron energy grid (stored as ln(E)).
+/// Set the shared TTB electron energy grid (eV).
 /// Called once during the first element load that has bremsstrahlung data.
 pub fn set_ttb_e_grid(grid: Vec<f64>) {
     if shared_grids_suppressed() {
@@ -1847,7 +1833,7 @@ pub fn set_ttb_e_grid(grid: Vec<f64>) {
     }
 }
 
-/// Get a clone of the shared TTB electron energy grid (ln(E)).
+/// Get a clone of the shared TTB electron energy grid (eV).
 pub fn ttb_e_grid() -> Vec<f64> {
     TTB_E_GRID
         .read()
@@ -1878,55 +1864,9 @@ pub fn ttb_k_grid() -> Vec<f64> {
         .unwrap_or_default()
 }
 
-/// Build the log-space copy of the TTB electron energy grid, once.
-///
-/// Idempotent and non-destructive: the linear `TTB_E_GRID` is left
-/// untouched (prep-time readers still need it linear) and
-/// `TTB_E_GRID_LOG` is populated only if not already built. This is
-/// safe to call at the start of every simulation, including from
-/// concurrent simulations sharing the process -- it never mutates a grid
-/// that another simulation's transport may be reading.
-pub fn ensure_ttb_e_grid_log() {
-    // Fast path: already built.
-    if TTB_E_GRID_LOG
-        .read()
-        .ok()
-        .map(|g| g.is_some())
-        .unwrap_or(false)
-    {
-        return;
-    }
-    let linear = match TTB_E_GRID.read() {
-        Ok(g) => g.clone(),
-        Err(_) => return,
-    };
-    if let Some(grid) = linear {
-        let log_grid: Vec<f64> = grid.iter().map(|v| v.ln()).collect();
-        if let Ok(mut stored) = TTB_E_GRID_LOG.write() {
-            // Re-check under the write lock in case of a race.
-            if stored.is_none() {
-                *stored = Some(log_grid);
-            }
-        }
-    }
-}
-
-/// Get a clone of the log-space (ln(E)) TTB electron energy grid used at
-/// transport time. Empty until [`ensure_ttb_e_grid_log`] has run.
-pub fn ttb_e_grid_log() -> Vec<f64> {
-    TTB_E_GRID_LOG
-        .read()
-        .ok()
-        .and_then(|opt| opt.clone())
-        .unwrap_or_default()
-}
-
 /// Clear TTB grids (for testing).
 pub fn clear_ttb_grids() {
     if let Ok(mut g) = TTB_E_GRID.write() {
-        *g = None;
-    }
-    if let Ok(mut g) = TTB_E_GRID_LOG.write() {
         *g = None;
     }
     if let Ok(mut g) = TTB_K_GRID.write() {
@@ -2674,36 +2614,6 @@ mod tests {
                 pruned[i]
             );
         }
-    }
-
-    #[test]
-    fn ensure_ttb_e_grid_log_is_idempotent_and_nondestructive() {
-        // A photon simulation builds the log TTB grid at prep time; a
-        // second (or concurrent) simulation must not corrupt it. Converting
-        // in place would apply ln() on every call, so repeated prep would
-        // double-log the grid. ensure_ttb_e_grid_log must leave the linear
-        // grid untouched and produce the log grid exactly once, no matter
-        // how many times it runs.
-        clear_ttb_grids();
-        let linear = vec![1.0_f64, 10.0, 100.0, 1000.0];
-        set_ttb_e_grid(linear.clone());
-
-        for _ in 0..3 {
-            ensure_ttb_e_grid_log();
-            // Linear grid is never mutated.
-            assert_eq!(ttb_e_grid(), linear, "linear TTB grid was mutated");
-            // Log grid is exactly ln(linear) -- not ln(ln(...)).
-            let log_grid = ttb_e_grid_log();
-            assert_eq!(log_grid.len(), linear.len());
-            for (lg, lin) in log_grid.iter().zip(linear.iter()) {
-                assert!(
-                    (lg - lin.ln()).abs() < 1e-12,
-                    "log grid entry {lg} != ln({lin}) = {} (double-converted?)",
-                    lin.ln()
-                );
-            }
-        }
-        clear_ttb_grids();
     }
 
     /// The element's Compton transfer fraction at `e`, interpolated in ln(E)

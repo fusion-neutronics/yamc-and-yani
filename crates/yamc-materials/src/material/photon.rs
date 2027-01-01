@@ -87,17 +87,15 @@ impl Material {
         densities
     }
 
-    /// Initialize thick-target bremsstrahlung data for this material.
-    ///
-    /// Must be called after `init_photon_data()` and while the global TTB energy
-    /// grid is still in LINEAR space. Computes the PDF, CDF, and yield tables
-    /// for both electrons and positrons.
-    #[allow(clippy::type_complexity)]
+    /// Make this material's thick-target bremsstrahlung tables, after
+    /// `init_photon_data()`.
     pub fn init_bremsstrahlung(&mut self) {
-        let ttb_e_grid = yamc_element::photon::ttb_e_grid();
-        let ttb_k_grid = yamc_element::photon::ttb_k_grid();
+        use yamc_element::bremsstrahlung::{Bremsstrahlung, RadiatingElement};
+        use yamc_element::stopping_power::ElementElectrons;
 
-        if ttb_e_grid.is_empty() || ttb_k_grid.is_empty() {
+        let energy = yamc_element::photon::ttb_e_grid();
+        let share = yamc_element::photon::ttb_k_grid();
+        if energy.is_empty() || share.is_empty() {
             yamc_nuclide::output::warn(format!(
                 "TTB energy grids not loaded -- skipping bremsstrahlung init for material {:?}",
                 self.name
@@ -108,60 +106,23 @@ impl Material {
         let atoms_per_bcm = self.cached_atoms_per_barn_cm.as_ref().unwrap_or_else(|| {
             panic!("cached_atoms_per_barn_cm is None. Call calculate_macroscopic_xs first.")
         });
-
-        // Collect per-element data needed by init_bremsstrahlung.
-        // We need: (atom_density, Z, &dcs, &stopping_power_radiative, &n_electrons, &ionization_energy, mean_excitation_energy)
-
-        // Deduplicate elements (multiple nuclides may share the same element)
-        let mut seen: HashMap<usize, usize> = HashMap::new(); // element_index -> position in vecs
-        let mut elem_atom_densities: Vec<f64> = Vec::new();
-        let mut elem_indices: Vec<usize> = Vec::new();
-
-        for (nuclide_name, i_element) in &self.element_indices {
-            let i_element = *i_element;
-            let atom_density = atoms_per_bcm.get(nuclide_name).copied().unwrap_or(0.0);
-
-            if let Some(&pos) = seen.get(&i_element) {
-                // Accumulate atom density for same element
-                elem_atom_densities[pos] += atom_density;
-            } else {
-                let pos = elem_indices.len();
-                seen.insert(i_element, pos);
-                elem_atom_densities.push(atom_density);
-                elem_indices.push(i_element);
-            }
-        }
-
-        // Build element_data tuples referencing the photon interaction data
-        let elements: Vec<std::sync::Arc<yamc_element::photon::PhotonInteraction>> = elem_indices
+        let densities = self.photon_element_atom_densities(atoms_per_bcm);
+        let elements: Vec<RadiatingElement> = self
+            .cached_elements
             .iter()
-            .map(|&idx| {
-                yamc_element::photon::get_element_by_index(idx)
-                    .expect("Photon element not found in global cache")
+            .zip(densities)
+            .map(|((_, element), atom_density)| RadiatingElement {
+                electrons: ElementElectrons {
+                    atom_density,
+                    atomic_number: element.atomic_number,
+                    n_electrons: &element.n_electrons,
+                    ionization_energy: &element.ionization_energy,
+                    mean_excitation_energy: element.mean_excitation_energy,
+                },
+                spectrum: &element.dcs,
             })
             .collect();
-
-        let element_data: Vec<(f64, u32, &[Vec<f64>], &[f64], &[f64], &[f64], f64)> = elements
-            .iter()
-            .enumerate()
-            .map(|(pos, elem)| {
-                (
-                    elem_atom_densities[pos],
-                    elem.atomic_number,
-                    elem.dcs.as_slice(),
-                    elem.stopping_power_radiative.as_slice(),
-                    elem.n_electrons.as_slice(),
-                    elem.ionization_energy.as_slice(),
-                    elem.mean_excitation_energy,
-                )
-            })
-            .collect();
-
-        self.ttb = Some(yamc_element::bremsstrahlung::init_bremsstrahlung(
-            &ttb_e_grid,
-            &ttb_k_grid,
-            &element_data,
-        ));
+        self.ttb = Some(Bremsstrahlung::new(&energy, &share, &elements));
     }
 
     /// Each element's macroscopic total photon cross section (1/cm) at `energy`

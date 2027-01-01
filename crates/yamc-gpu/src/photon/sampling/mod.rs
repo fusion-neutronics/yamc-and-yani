@@ -12,3 +12,4 @@ pub mod photon_element_select;
 pub mod photon_select;
 pub mod rayleigh_scatter;
 pub mod sauter_direction;
+pub mod thick_target;

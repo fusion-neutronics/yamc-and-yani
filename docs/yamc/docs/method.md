@@ -387,7 +387,9 @@ as electrons, below.
 
 Electrons and positrons are not transported. By default their energy is
 converted to bremsstrahlung photons using thick-target bremsstrahlung (TTB)
-yields from [Seltzer and Berger 1986](#references); the photons start at the
+yields from [Seltzer and Berger 1986](#references). For each photon, the energy
+that the electron has slowed down to when it radiates is sampled first, and then
+the photon's energy from the cross section there. The photons start at the
 electron's position and direction and the rest of the energy is deposited
 locally. With `electron_treatment="local"` all of it is deposited locally.
 

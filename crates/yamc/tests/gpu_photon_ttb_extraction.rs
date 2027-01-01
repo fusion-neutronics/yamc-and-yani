@@ -2,15 +2,11 @@
 //!
 //! When `Model::ensure_photon_data_for_gpu` runs on a model with
 //! `electron_treatment = Ttb` and `transport_secondary_photons = true`, every
-//! material should end up with a populated `material.ttb` whose tables match
-//! the CPU's `init_bremsstrahlung` output.
+//! material should end up with a populated `material.ttb`.
 //!
 //! This test stands up an Fe broomstick (same shape as the verification
-//! notebook), runs the GPU photon prep, asserts the extracted
-//! `GpuBremsstrahlung` pack has `has_data[m] = 1` for the iron
-//! material, and that the per-material PDF/CDF/yield arrays match the
-//! values stored on `material.ttb` element-wise. Validates the flat-
-//! buffer layout and the dispatch wiring.
+//! notebook), runs the GPU photon prep, and asserts that the iron's tables are
+//! made and are what the photon kernel is given.
 //!
 //! No GPU kernel involved; the test passes on hosts without a Vulkan adapter
 //! (we don't call `run_on_gpu`).
@@ -103,13 +99,10 @@ fn gpu_prep_populates_material_ttb_when_enabled() {
         "material.ttb should be Some after ensure_photon_data_for_gpu with ttb=true"
     );
     let ttb = mat.ttb.as_ref().unwrap();
-    let n_e = ttb.electron.yield_.len();
-    assert!(n_e > 1, "yield grid must have > 1 point, got {}", n_e);
-    assert_eq!(ttb.positron.yield_.len(), n_e);
-    assert_eq!(ttb.electron.pdf.len(), n_e);
-    assert_eq!(ttb.electron.cdf.len(), n_e);
-    assert_eq!(ttb.positron.pdf.len(), n_e);
-    assert_eq!(ttb.positron.cdf.len(), n_e);
+    let last = ttb.energy.len() - 1;
+    assert!(ttb.electron.emitted[last] > ttb.electron.emitted[last / 2]);
+    // A positron radiates less than an electron.
+    assert!(ttb.positron.emitted[last / 2] < ttb.electron.emitted[last / 2]);
 }
 
 #[test]
@@ -134,53 +127,20 @@ fn translate_packs_ttb_into_inputs_when_enabled() {
     model.ensure_photon_data_for_gpu().unwrap();
 
     let inputs = translate_photon_for_gpu(&model).expect("translate ok");
-    let mat = &model.geometry.materials()[0];
-    let cpu_ttb = mat.ttb.as_ref().unwrap();
-    let n_e = cpu_ttb.electron.yield_.len();
-
-    // GpuBremsstrahlung's per-material flag should mark Fe as ready.
+    let ttb = model.geometry.materials()[0].ttb.as_ref().unwrap();
+    assert_eq!(inputs.ttb.energy, ttb.energy);
+    assert_eq!(inputs.ttb.share, ttb.share);
+    assert_eq!(inputs.ttb.spectrum, ttb.spectrum);
+    assert_eq!(inputs.ttb.peak, ttb.peak);
+    let both = |a: &[f64], b: &[f64]| [a, b].concat();
     assert_eq!(
-        inputs.ttb.has_data,
-        vec![1u32],
-        "Fe TTB should be populated"
+        inputs.ttb.rate,
+        both(&ttb.electron.rate, &ttb.positron.rate)
     );
-    assert_eq!(inputs.ttb.n_e as usize, n_e);
-    assert_eq!(inputs.ttb.e_grid_log.len(), n_e);
-
-    // Per-material yield arrays compared element-wise.
-    for j in 0..n_e {
-        assert_eq!(
-            inputs.ttb.electron_yield[j], cpu_ttb.electron.yield_[j],
-            "electron_yield[{}]",
-            j
-        );
-        assert_eq!(
-            inputs.ttb.positron_yield[j], cpu_ttb.positron.yield_[j],
-            "positron_yield[{}]",
-            j
-        );
-    }
-
-    // Spot-check one PDF row (j = n_e/2) -- the row is lower-triangular,
-    // so columns past j should be zero (matches CPU storage).
-    let j = n_e / 2;
-    let row_off = j * n_e;
-    for i in 0..n_e {
-        assert_eq!(
-            inputs.ttb.electron_pdf[row_off + i],
-            cpu_ttb.electron.pdf[j][i],
-            "electron_pdf[{}][{}]",
-            j,
-            i
-        );
-        assert_eq!(
-            inputs.ttb.electron_cdf[row_off + i],
-            cpu_ttb.electron.cdf[j][i],
-            "electron_cdf[{}][{}]",
-            j,
-            i
-        );
-    }
+    assert_eq!(
+        inputs.ttb.emitted,
+        both(&ttb.electron.emitted, &ttb.positron.emitted)
+    );
 }
 
 #[test]
@@ -189,7 +149,6 @@ fn translate_returns_empty_pack_when_ttb_disabled() {
     model.ensure_photon_data_for_gpu().unwrap();
 
     let inputs = translate_photon_for_gpu(&model).expect("translate ok");
-    // Degenerate single-grid-point pack with has_data = 0.
-    assert_eq!(inputs.ttb.has_data, vec![0u32]);
-    assert_eq!(inputs.ttb.n_e, 1);
+    // A single energy is how the kernel tells.
+    assert_eq!(inputs.ttb.energy.len(), 1);
 }

@@ -1,300 +1,121 @@
-//! GPU-side thick-target bremsstrahlung (TTB) tables.
-//!
-//! Plumbing: takes the per-material `Bremsstrahlung` tables that
-//! `yamc_element::bremsstrahlung::init_bremsstrahlung` pre-computes on
-//! the CPU and packs them into flat-buffer arrays the photon kernel can
-//! index.
-//!
-//! Why this lives here (yamc-gpu) and not in yamc: the kernel needs to
-//! read these tables on every Compton / photoelectric / pair event,
-//! same shape as `GpuPhotonXs`. Keeping the GPU representation next to
-//! the GPU kernel keeps shape changes local; the dispatch layer in
-//! yamc translates from the CPU representation into the flat-buffer
-//! form on every launch.
-//!
-//! Scope of this module: data plumbing only. The sampling logic, with the
-//! secondary-photon production and per-thread queue, is in the photon
-//! transport kernel.
+//! Every material's thick-target bremsstrahlung tables
+//! ([`yamc_element::bremsstrahlung`]) in flat arrays, for the photon kernel.
 
-/// Flat-buffer per-material bremsstrahlung tables ready for upload to
-/// the GPU photon kernel.
-///
-/// Layout for the lower-triangular PDF and CDF: for `n_e` grid points,
-/// each material owns a `n_e * n_e` slab in row-major order, indexed
-/// as `slab[j * n_e + i]` where `j` is the incident-electron-energy
-/// index (row) and `i` is the photon-energy index (column). The CPU's
-/// `BremsstrahlungData::pdf` is the same shape (`Vec<Vec<f64>>`) just
-/// nested rather than flat. Lower-triangular means entries with
-/// `i > j` are zero.
+use yamc_element::bremsstrahlung::Bremsstrahlung;
+
+/// The tables of all materials, one after another. With `n_e` electron energies and
+/// `n_k` shares, material `m` has its spectrum at `[(m * n_e + i) * n_k + j]` and its
+/// peaks at `[m * n_e + i]`. Its rates and photons made are at
+/// `[(2 * m + p) * n_e + i]`, `p` being 0 for electrons and 1 for positrons.
 #[derive(Clone, Debug)]
 pub struct GpuBremsstrahlung {
-    /// Log-space TTB electron-energy grid (`ln(E)` per point), shared
-    /// across all materials and both particle types. Length `n_e`.
-    pub e_grid_log: Vec<f64>,
-    /// Number of grid points (`= e_grid_log.len()`). Cached so the
-    /// kernel can index without a `len()` call.
-    pub n_e: u32,
-
-    /// Per-material electron bremsstrahlung PDF, flat
-    /// `[n_materials × n_e × n_e]` row-major (per slab, row = incident
-    /// energy index, column = photon energy index).
-    pub electron_pdf: Vec<f64>,
-    /// Per-material electron bremsstrahlung CDF, same shape as
-    /// `electron_pdf`.
-    pub electron_cdf: Vec<f64>,
-    /// Per-material electron photon-yield, flat `[n_materials × n_e]`.
-    /// Stored in log-space (matches the CPU's `BremsstrahlungData::yield_`).
-    pub electron_yield: Vec<f64>,
-
-    /// Per-material positron bremsstrahlung PDF / CDF / yield (same
-    /// shape as the electron arrays). Used by the kernel's pair-
-    /// production secondaries -- distinct from electron tables because
-    /// of the PENELOPE positron correction applied during CPU prep.
-    pub positron_pdf: Vec<f64>,
-    pub positron_cdf: Vec<f64>,
-    pub positron_yield: Vec<f64>,
-
-    /// Per-material flag: `1` when the material has populated TTB
-    /// tables, `0` when init_bremsstrahlung was skipped (e.g. missing
-    /// element data). The kernel will skip TTB sampling on materials
-    /// with `has_data[m] == 0` rather than reading zeros and producing
-    /// degenerate samples. Length `n_materials`.
-    pub has_data: Vec<u32>,
+    pub energy: Vec<f64>,
+    pub share: Vec<f64>,
+    pub spectrum: Vec<f64>,
+    pub peak: Vec<f64>,
+    pub rate: Vec<f64>,
+    pub emitted: Vec<f64>,
 }
 
 impl GpuBremsstrahlung {
-    /// A zero-material empty pack. Returned by the extractor when
-    /// TTB is disabled on the model so the kernel launcher can still
-    /// take a uniform argument shape without conditional binding.
-    /// Caller must hand this to the kernel with `n_e = 1, n_materials = 1`
-    /// padding (the kernel reads `has_data[m]` and skips sampling).
-    pub fn empty_for_materials(n_materials: usize) -> Self {
-        let n_materials = n_materials.max(1);
-        // Single-point grid with a sentinel ln(E) -- the kernel never
-        // reads it because `has_data[m] == 0` for every material. We
-        // still need at least one grid point + one PDF/CDF slot each
-        // so the GPU buffer length stays non-zero (cubecl rejects
-        // zero-length arrays).
+    /// The tables of `materials`. One without any gets zeros, so that it makes no
+    /// photons.
+    pub fn new(materials: &[Option<&Bremsstrahlung>]) -> Self {
+        let Some(first) = materials.iter().flatten().next() else {
+            return Self::none();
+        };
+        let (n_e, n_k) = (first.energy.len(), first.share.len());
+        let mut tables = Self {
+            energy: first.energy.clone(),
+            share: first.share.clone(),
+            spectrum: Vec::with_capacity(materials.len() * n_e * n_k),
+            peak: Vec::with_capacity(materials.len() * n_e),
+            rate: Vec::with_capacity(materials.len() * 2 * n_e),
+            emitted: Vec::with_capacity(materials.len() * 2 * n_e),
+        };
+        for (m, material) in materials.iter().enumerate() {
+            if let Some(material) = material {
+                assert_eq!(material.energy, tables.energy, "one energy grid for all");
+                assert_eq!(material.share, tables.share, "one grid of shares for all");
+                tables.spectrum.extend(&material.spectrum);
+                tables.peak.extend(&material.peak);
+                for slowing in [&material.electron, &material.positron] {
+                    tables.rate.extend(&slowing.rate);
+                    tables.emitted.extend(&slowing.emitted);
+                }
+            }
+            tables.spectrum.resize((m + 1) * n_e * n_k, 0.0);
+            tables.peak.resize((m + 1) * n_e, 0.0);
+            tables.rate.resize((m + 1) * 2 * n_e, 0.0);
+            tables.emitted.resize((m + 1) * 2 * n_e, 0.0);
+        }
+        tables
+    }
+
+    /// No bremsstrahlung in any material, which the kernel tells by the single
+    /// energy. The arrays have an element each because a GPU buffer cannot be empty.
+    pub fn none() -> Self {
         Self {
-            e_grid_log: vec![0.0],
-            n_e: 1,
-            electron_pdf: vec![0.0; n_materials],
-            electron_cdf: vec![0.0; n_materials],
-            electron_yield: vec![0.0; n_materials],
-            positron_pdf: vec![0.0; n_materials],
-            positron_cdf: vec![0.0; n_materials],
-            positron_yield: vec![0.0; n_materials],
-            has_data: vec![0u32; n_materials],
+            energy: vec![0.0],
+            share: vec![0.0],
+            spectrum: vec![0.0],
+            peak: vec![0.0],
+            rate: vec![0.0],
+            emitted: vec![0.0],
         }
     }
 }
-
-/// Per-material input to the bremsstrahlung extractor: the CPU's
-/// already-preprocessed `Bremsstrahlung` (electron + positron sub-
-/// tables) for one material, or `None` for materials that didn't run
-/// `init_bremsstrahlung` (e.g. TTB disabled, missing data).
-pub struct MaterialTtb<'a> {
-    /// Lower-triangular PDF for electrons, shape `[n_e][n_e]`. Row j
-    /// is the PDF at incident electron energy index j.
-    pub electron_pdf: &'a [Vec<f64>],
-    /// Lower-triangular CDF for electrons, shape `[n_e][n_e]`.
-    pub electron_cdf: &'a [Vec<f64>],
-    /// Per-incident-energy electron photon yield, log-space, length `n_e`.
-    pub electron_yield: &'a [f64],
-    /// Lower-triangular PDF for positrons, shape `[n_e][n_e]`.
-    pub positron_pdf: &'a [Vec<f64>],
-    /// Lower-triangular CDF for positrons, shape `[n_e][n_e]`.
-    pub positron_cdf: &'a [Vec<f64>],
-    /// Per-incident-energy positron photon yield, log-space, length `n_e`.
-    pub positron_yield: &'a [f64],
-}
-
-/// Pack per-material bremsstrahlung tables into a `GpuBremsstrahlung`.
-///
-/// `materials` is the per-material TTB data (`None` for materials
-/// without preprocessed tables -- those materials get `has_data[m] = 0`
-/// and zero-padded slots). `e_grid_log` is the global TTB energy grid
-/// in log space (same grid the CPU uses after `ensure_ttb_e_grid_log`
-/// runs at the end of `Model::ensure_photon_data_for_gpu`).
-///
-/// Empty `e_grid_log` (TTB not enabled / not initialised) returns a
-/// degenerate single-grid-point pack via `GpuBremsstrahlung::empty_for_materials`.
-pub fn extract_bremsstrahlung_for_gpu(
-    materials: &[Option<MaterialTtb<'_>>],
-    e_grid_log: &[f64],
-) -> GpuBremsstrahlung {
-    if e_grid_log.is_empty() || materials.is_empty() {
-        return GpuBremsstrahlung::empty_for_materials(materials.len());
-    }
-
-    let n_e = e_grid_log.len();
-    let n_e_u32 = n_e as u32;
-    let n_mat = materials.len();
-
-    let slab_len = n_e * n_e;
-    let mut electron_pdf = vec![0.0_f64; n_mat * slab_len];
-    let mut electron_cdf = vec![0.0_f64; n_mat * slab_len];
-    let mut electron_yield = vec![0.0_f64; n_mat * n_e];
-    let mut positron_pdf = vec![0.0_f64; n_mat * slab_len];
-    let mut positron_cdf = vec![0.0_f64; n_mat * slab_len];
-    let mut positron_yield = vec![0.0_f64; n_mat * n_e];
-    let mut has_data = vec![0u32; n_mat];
-
-    for (m, ttb_opt) in materials.iter().enumerate() {
-        let Some(ttb) = ttb_opt else { continue };
-
-        // Defensive shape check -- if any sub-table doesn't match the
-        // expected `n_e × n_e` shape, skip this material rather than
-        // copy garbage into the kernel's slab.
-        if ttb.electron_yield.len() != n_e
-            || ttb.positron_yield.len() != n_e
-            || ttb.electron_pdf.len() != n_e
-            || ttb.electron_cdf.len() != n_e
-            || ttb.positron_pdf.len() != n_e
-            || ttb.positron_cdf.len() != n_e
-        {
-            continue;
-        }
-
-        let slab_off = m * slab_len;
-        let yield_off = m * n_e;
-
-        // Yields are already log-space scalars -- copy 1:1.
-        electron_yield[yield_off..yield_off + n_e].copy_from_slice(ttb.electron_yield);
-        positron_yield[yield_off..yield_off + n_e].copy_from_slice(ttb.positron_yield);
-
-        for j in 0..n_e {
-            let row_e_pdf = &ttb.electron_pdf[j];
-            let row_e_cdf = &ttb.electron_cdf[j];
-            let row_p_pdf = &ttb.positron_pdf[j];
-            let row_p_cdf = &ttb.positron_cdf[j];
-            // Row length is n_e (CPU stores square matrices with zero
-            // above the diagonal). Skip rows that disagree on shape.
-            if row_e_pdf.len() != n_e || row_e_cdf.len() != n_e {
-                continue;
-            }
-            if row_p_pdf.len() != n_e || row_p_cdf.len() != n_e {
-                continue;
-            }
-            let row_off = slab_off + j * n_e;
-            electron_pdf[row_off..row_off + n_e].copy_from_slice(row_e_pdf);
-            electron_cdf[row_off..row_off + n_e].copy_from_slice(row_e_cdf);
-            positron_pdf[row_off..row_off + n_e].copy_from_slice(row_p_pdf);
-            positron_cdf[row_off..row_off + n_e].copy_from_slice(row_p_cdf);
-        }
-        has_data[m] = 1u32;
-    }
-
-    GpuBremsstrahlung {
-        e_grid_log: e_grid_log.to_vec(),
-        n_e: n_e_u32,
-        electron_pdf,
-        electron_cdf,
-        electron_yield,
-        positron_pdf,
-        positron_cdf,
-        positron_yield,
-        has_data,
-    }
-}
-
-// ----------------------------- Tests -----------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yamc_element::bremsstrahlung::Slowing;
 
-    #[test]
-    fn empty_pack_for_zero_materials() {
-        let pack = GpuBremsstrahlung::empty_for_materials(0);
-        // n_materials clamped to 1 so buffers stay non-zero.
-        assert_eq!(pack.n_e, 1);
-        assert_eq!(pack.has_data.len(), 1);
-        assert_eq!(pack.has_data[0], 0);
-        assert_eq!(pack.electron_pdf.len(), 1);
-    }
-
-    #[test]
-    fn empty_pack_for_three_materials() {
-        let pack = GpuBremsstrahlung::empty_for_materials(3);
-        assert_eq!(pack.has_data, vec![0u32; 3]);
-        assert_eq!(pack.electron_yield.len(), 3);
-    }
-
-    #[test]
-    fn extract_with_empty_grid_returns_empty_pack() {
-        let pack = extract_bremsstrahlung_for_gpu(&[None, None], &[]);
-        assert_eq!(pack.n_e, 1);
-        assert_eq!(pack.has_data, vec![0u32; 2]);
-    }
-
-    #[test]
-    fn extract_with_none_materials_zero_pads() {
-        let grid: Vec<f64> = (0..4).map(|i| i as f64).collect();
-        let pack = extract_bremsstrahlung_for_gpu(&[None, None], &grid);
-        assert_eq!(pack.n_e, 4);
-        assert_eq!(pack.e_grid_log, grid);
-        assert_eq!(pack.has_data, vec![0u32, 0u32]);
-        // 2 materials × 16 slab + 0 = all zero
-        assert!(pack.electron_pdf.iter().all(|&v| v == 0.0));
-        assert!(pack.electron_cdf.iter().all(|&v| v == 0.0));
-        assert!(pack.electron_yield.iter().all(|&v| v == 0.0));
-    }
-
-    #[test]
-    fn extract_with_one_material_fills_slab() {
-        let n_e = 3;
-        let grid: Vec<f64> = (0..n_e).map(|i| i as f64).collect();
-        // Lower-triangular PDF / CDF: pdf[j][i] = 1.0 for i <= j else 0.0.
-        let pdf: Vec<Vec<f64>> = (0..n_e)
-            .map(|j| (0..n_e).map(|i| if i <= j { 1.0 } else { 0.0 }).collect())
-            .collect();
-        let cdf = pdf.clone();
-        let yield_: Vec<f64> = (0..n_e).map(|j| (j + 1) as f64).collect();
-
-        let ttb = MaterialTtb {
-            electron_pdf: &pdf,
-            electron_cdf: &cdf,
-            electron_yield: &yield_,
-            positron_pdf: &pdf,
-            positron_cdf: &cdf,
-            positron_yield: &yield_,
-        };
-        let pack = extract_bremsstrahlung_for_gpu(&[Some(ttb)], &grid);
-        assert_eq!(pack.has_data, vec![1u32]);
-        assert_eq!(pack.n_e, n_e as u32);
-        assert_eq!(pack.electron_yield, yield_);
-
-        // Spot-check the flat PDF layout: slab[j * n_e + i]
-        for j in 0..n_e {
-            for i in 0..n_e {
-                let expect = if i <= j { 1.0 } else { 0.0 };
-                let got = pack.electron_pdf[j * n_e + i];
-                assert_eq!(got, expect, "pdf[{}][{}]", j, i);
-            }
+    fn table(from: f64) -> Bremsstrahlung {
+        let count = |n: usize, at: f64| (0..n).map(|i| from + at + i as f64).collect::<Vec<_>>();
+        Bremsstrahlung {
+            energy: vec![1.0, 2.0, 3.0],
+            share: vec![0.0, 1.0],
+            spectrum: count(6, 0.0),
+            peak: count(3, 10.0),
+            electron: Slowing {
+                rate: count(3, 20.0),
+                emitted: count(3, 30.0),
+            },
+            positron: Slowing {
+                rate: count(3, 40.0),
+                emitted: count(3, 50.0),
+            },
         }
     }
 
     #[test]
-    fn extract_skips_material_with_shape_mismatch() {
-        let n_e = 3;
-        let grid: Vec<f64> = (0..n_e).map(|i| i as f64).collect();
-        // Bad shape: yield is too short.
-        let pdf = vec![vec![0.0; n_e]; n_e];
-        let bad_yield = vec![1.0; n_e - 1];
-        let ttb = MaterialTtb {
-            electron_pdf: &pdf,
-            electron_cdf: &pdf,
-            electron_yield: &bad_yield,
-            positron_pdf: &pdf,
-            positron_cdf: &pdf,
-            positron_yield: &bad_yield,
-        };
-        let pack = extract_bremsstrahlung_for_gpu(&[Some(ttb)], &grid);
-        assert_eq!(
-            pack.has_data,
-            vec![0u32],
-            "shape-mismatched material skipped"
-        );
+    fn each_material_is_where_the_kernel_looks_for_it() {
+        let (a, b) = (table(100.0), table(200.0));
+        let all = GpuBremsstrahlung::new(&[Some(&a), None, Some(&b)]);
+        let (n_e, n_k) = (all.energy.len(), all.share.len());
+        assert_eq!((n_e, n_k), (3, 2));
+        for (m, material) in [(0, &a), (2, &b)] {
+            for i in 0..n_e {
+                assert_eq!(all.peak[m * n_e + i], material.peak[i]);
+                for (p, slowing) in [&material.electron, &material.positron].iter().enumerate() {
+                    let at = (2 * m + p) * n_e + i;
+                    assert_eq!(all.rate[at], slowing.rate[i]);
+                    assert_eq!(all.emitted[at], slowing.emitted[i]);
+                }
+                for j in 0..n_k {
+                    let at = (m * n_e + i) * n_k + j;
+                    assert_eq!(all.spectrum[at], material.spectrum[i * n_k + j]);
+                }
+            }
+        }
+        // The material without tables makes nothing.
+        assert!(all.emitted[2 * n_e..4 * n_e].iter().all(|&n| n == 0.0));
+    }
+
+    #[test]
+    fn no_material_with_tables_is_no_bremsstrahlung() {
+        assert_eq!(GpuBremsstrahlung::new(&[None, None]).energy.len(), 1);
+        assert_eq!(GpuBremsstrahlung::new(&[]).energy.len(), 1);
     }
 }

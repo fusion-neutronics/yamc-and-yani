@@ -36,9 +36,7 @@ pub use neutron::xs::{
 pub use photon::xs::atomic_relaxation_xs::{
     extract_atomic_relaxation_for_gpu, GpuAtomicRelaxation,
 };
-pub use photon::xs::bremsstrahlung_xs::{
-    extract_bremsstrahlung_for_gpu, GpuBremsstrahlung, MaterialTtb,
-};
+pub use photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
 pub use photon::xs::compton_doppler_xs::{
     extract_compton_doppler_for_gpu, GpuComptonDoppler, MAX_COMPTON_PZ, MAX_COMPTON_SHELLS,
 };

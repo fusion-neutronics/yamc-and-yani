@@ -11,7 +11,7 @@ use super::{
 };
 use crate::common::launch::Paused;
 use crate::common::pcg32::draw;
-use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
+use crate::common::polyfills::{cos_f64, sin_f64};
 use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::common::walk::{turn, Walk};
 use crate::photon::sampling::atomic_relaxation::pick_transition;
@@ -24,7 +24,7 @@ use crate::photon::sampling::photon_element_select::select_photon_element;
 use crate::photon::sampling::photon_select::select_photon_reaction;
 use crate::photon::sampling::rayleigh_scatter::{rayleigh_reach, rayleigh_try};
 use crate::photon::sampling::sauter_direction::sample_sauter_direction;
-use crate::photon::ttb_energy::ttb_photon_energy;
+use crate::photon::sampling::thick_target::{emitted_from, energy_at, photon_try, MOST_TRIES};
 use crate::photon::xs::atomic_relaxation_xs::PHOTON_LEAVES;
 
 /// Vacancies an atom may have waiting to be filled. Lead and tungsten have at
@@ -325,150 +325,60 @@ fn deflected(photon: &Incoming, mu: f64, phi: f64) -> RotatedDir {
 /// here that is followed.
 #[cube]
 fn radiates(photon: &Incoming, ttb: &ThickTarget, kinetic: f64) -> bool {
-    kinetic > photon.cutoff
-        && ttb.has_data[photon.mat_idx as usize] == 1u32
-        && ttb.e_grid_log.len() >= 2
-        && photon.depth < MAX_DEPTH
+    kinetic > photon.cutoff && ttb.energy.len() >= 2 && photon.depth < MAX_DEPTH
 }
 
-/// Stack the thick-target bremsstrahlung of an electron or positron that
-/// [`radiates()`], by its own `yields`, `pdf` and `cdf` of `ttb`. The photons
-/// take its direction. Mirrors the CPU's `thick_target_bremsstrahlung`.
+/// Stack the thick-target bremsstrahlung of an electron (`particle` 0) or positron
+/// (1) of energy `kinetic` that [`radiates()`]. The photons take its direction. The
+/// CPU's `thick_target_bremsstrahlung`.
 #[cube]
-#[allow(clippy::too_many_arguments)]
 fn bremsstrahlung(
     photon: &Incoming,
     ttb: &ThickTarget,
-    yields: &[f64],
-    pdf: &[f64],
-    cdf: &[f64],
-    electron_ke: f64,
+    particle: u32,
+    kinetic: f64,
     direction: &RotatedDir,
     stack: &mut Secondaries,
 ) {
-    let n_e = ttb.e_grid_log.len() as u32;
-    let log_ke = ln_f64(electron_ke);
-    // Binary search for largest j with
-    // ttb.e_grid_log[j] <= log_ke (matches the
-    // CPU's `lower_bound_index`).
-    let mut j_lo = 0u32;
-    let mut j_hi = n_e;
-    let mut j_iter = 0u32;
-    while j_iter < 16u32 && j_lo + 1u32 < j_hi {
-        let j_mid = (j_lo + j_hi) / 2u32;
-        if ttb.e_grid_log[j_mid as usize] <= log_ke {
-            j_lo = j_mid;
-        } else {
-            j_hi = j_mid;
-        }
-        j_iter += 1u32;
-    }
-    let mut j_idx = j_lo;
-    if j_idx >= n_e - 1u32 {
-        j_idx = n_e - 2u32;
-    }
+    let first = (2u32 * photon.mat_idx + particle) * ttb.energy.len() as u32;
+    let mean = emitted_from(&ttb.energy, &ttb.rate, &ttb.emitted, first, kinetic);
+    let number = (mean + draw(&photon.rng)) as u32;
 
-    let e_l_log = ttb.e_grid_log[j_idx as usize];
-    let e_r_log = ttb.e_grid_log[(j_idx + 1u32) as usize];
-    let denom_e = e_r_log - e_l_log;
-    let mut f_int = 0.0_f64;
-    if denom_e > 1e-30 {
-        f_int = (log_ke - e_l_log) / denom_e;
-    }
-    let yield_off = photon.mat_idx * n_e;
-    let y_l = yields[(yield_off + j_idx) as usize];
-    let y_r = yields[(yield_off + j_idx + 1u32) as usize];
-    // y in log space; exponentiate after interp.
-    let y = exp_f64(y_l + (y_r - y_l) * f_int);
-
-    // Sample N = floor(y) + Bernoulli(frac).
-    let xi_n = draw(&photon.rng);
-    let n_int = y as u32;
-    let frac_y = y - (n_int as f64);
-    let mut n_photons = n_int;
-    if xi_n < frac_y {
-        n_photons += 1u32;
-    }
-
-    // Choose CDF row (j or j+1) -- matches the
-    // CPU sampler's branch where it picks j+1
-    // with probability f_int (and always j+1
-    // when j == 0).
-    let xi_ie = draw(&photon.rng);
-
-    let slab_off = photon.mat_idx * n_e * n_e;
-    let upper = xi_ie <= f_int || j_idx == 0u32;
-    let i_e = if upper { j_idx + 1u32 } else { j_idx };
-    let row = slab_off + i_e * n_e;
-    let c_max = if upper {
-        let p_l = pdf[(row + (i_e - 1u32)) as usize];
-        let p_r = pdf[(row + i_e) as usize];
-        let c_l = cdf[(row + (i_e - 1u32)) as usize];
-        let a_int = ln_f64(p_r / p_l) / denom_e + 1.0;
-        let exp_term = exp_f64(a_int * (log_ke - e_l_log)) - 1.0;
-        c_l + exp_f64(e_l_log) * p_l / a_int * exp_term
-    } else {
-        cdf[(row + i_e) as usize]
-    };
-
-    // Sample n_photons photon energies via
-    // inverse CDF, push to per-thread stack.
-    let mut e_lost = electron_ke * 0.0_f64;
-    let mut k_photon = 0u32;
+    let mut left = kinetic + 0.0_f64;
+    let mut made = 0u32;
     // Not read in the loop's condition, where cubecl compiles it to an invalid
     // shader.
     let mut room = stack.len.read() < PHOTON_CASCADE_STACK_CAP;
-    while k_photon < n_photons && room && i_e >= 2u32 {
-        let c = draw(&photon.rng) * c_max;
-
-        // Binary search row [0..i_e] for the
-        // largest i_w with cdf[i_w] <= c.
-        let mut iw_lo = 0u32;
-        let mut iw_hi = i_e;
-        let mut iw_iter = 0u32;
-        while iw_iter < 16u32 && iw_lo + 1u32 < iw_hi {
-            let iw_mid = (iw_lo + iw_hi) / 2u32;
-            if cdf[(row + iw_mid) as usize] <= c {
-                iw_lo = iw_mid;
-            } else {
-                iw_hi = iw_mid;
-            }
-            iw_iter += 1u32;
+    while made < number && room {
+        let place = mean * draw(&photon.rng);
+        let at = energy_at(&ttb.energy, &ttb.rate, &ttb.emitted, first, place);
+        let mut energy = 0.0_f64;
+        let mut accepted = 0u32;
+        let mut tries = 0u32;
+        while tries < MOST_TRIES && accepted == 0u32 {
+            let proposal = photon_try(
+                &ttb.energy,
+                &ttb.share,
+                &ttb.spectrum,
+                &ttb.peak,
+                photon.mat_idx,
+                at,
+                photon.rng.read(),
+            );
+            photon.rng.store(proposal.state);
+            energy = proposal.energy;
+            accepted = proposal.accepted;
+            tries += 1u32;
         }
-        // No clamp on i_w. CPU's
-        // `lower_bound_index(cdf[..i_e], c)` returns
-        // i_w in [0, i_e-1]. When `i_w == i_e - 1`
-        // (the partial last-bin case where the
-        // photon energy lands between grid[i_e-1]
-        // and log_ke), the inverse-CDF formula
-        // pairs the real PDF at i_e-1 with the
-        // sentinel `pdf[i_e][i_e] = exp(-500)` --
-        // matches the c_max calculation above
-        // (very-negative `a` gives a steep
-        // exponential decay sample). Forcing
-        // i_w down to i_e-2 broke that branch
-        // and produced wildly inflated TTB
-        // contributions for the partial bin.
-        let i_w = iw_lo;
-
-        let w_l_log = ttb.e_grid_log[i_w as usize];
-        let w_r_log = ttb.e_grid_log[(i_w + 1u32) as usize];
-        let p_l_w = pdf[(row + i_w) as usize];
-        let p_r_w = pdf[(row + i_w + 1u32) as usize];
-        let c_l_w = cdf[(row + i_w) as usize];
-        let mut w = ttb_photon_energy(c, w_l_log, w_r_log, p_l_w, p_r_w, c_l_w);
-
-        if w > photon.cutoff {
-            if e_lost + w > electron_ke {
-                w = electron_ke - e_lost;
-            }
-            if w > photon.cutoff {
-                emit(stack, photon, w, direction);
-                e_lost += w;
-            }
+        if energy > left {
+            energy = left + 0.0_f64;
+        }
+        if energy > photon.cutoff {
+            emit(stack, photon, energy, direction);
+            left -= energy;
         }
         room = stack.len.read() < PHOTON_CASCADE_STACK_CAP;
-        k_photon += 1u32;
+        made += 1u32;
     }
 }
 
@@ -542,16 +452,7 @@ fn relax(
                 let direction = isotropic(photon);
                 if auger {
                     if radiates(photon, ttb, emitted) {
-                        bremsstrahlung(
-                            photon,
-                            ttb,
-                            &ttb.electron_yield,
-                            &ttb.electron_pdf,
-                            &ttb.electron_cdf,
-                            emitted,
-                            &direction,
-                            stack,
-                        );
+                        bremsstrahlung(photon, ttb, 0u32, emitted, &direction, stack);
                     }
                 } else if emitted > photon.cutoff {
                     emit(stack, photon, emitted, &direction);
@@ -604,16 +505,7 @@ fn photoelectric(
             y: electron.dy,
             z: electron.dz,
         };
-        bremsstrahlung(
-            photon,
-            ttb,
-            &ttb.electron_yield,
-            &ttb.electron_pdf,
-            &ttb.electron_cdf,
-            kinetic,
-            &direction,
-            stack,
-        );
+        bremsstrahlung(photon, ttb, 0u32, kinetic, &direction, stack);
     }
 }
 
@@ -667,30 +559,12 @@ fn pair_production(
         let phi = draw(&photon.rng) * std::f64::consts::TAU;
         if radiates(photon, ttb, electron) {
             let direction = deflected(photon, electron_mu, phi);
-            bremsstrahlung(
-                photon,
-                ttb,
-                &ttb.electron_yield,
-                &ttb.electron_pdf,
-                &ttb.electron_cdf,
-                electron,
-                &direction,
-                stack,
-            );
+            bremsstrahlung(photon, ttb, 0u32, electron, &direction, stack);
         }
         let phi = draw(&photon.rng) * std::f64::consts::TAU;
         if radiates(photon, ttb, positron) {
             let direction = deflected(photon, positron_mu, phi);
-            bremsstrahlung(
-                photon,
-                ttb,
-                &ttb.positron_yield,
-                &ttb.positron_pdf,
-                &ttb.positron_cdf,
-                positron,
-                &direction,
-                stack,
-            );
+            bremsstrahlung(photon, ttb, 1u32, positron, &direction, stack);
         }
     }
     let direction = isotropic(photon);
@@ -799,16 +673,7 @@ fn compton(
         let recoil = recoil_electron(photon.energy, energy, mu, ds.binding);
         if radiates(photon, ttb, recoil.energy) {
             let direction = deflected(photon, recoil.mu, phi);
-            bremsstrahlung(
-                photon,
-                ttb,
-                &ttb.electron_yield,
-                &ttb.electron_pdf,
-                &ttb.electron_cdf,
-                recoil.energy,
-                &direction,
-                stack,
-            );
+            bremsstrahlung(photon, ttb, 0u32, recoil.energy, &direction, stack);
         }
     }
     Scattered {
