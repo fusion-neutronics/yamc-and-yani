@@ -100,12 +100,6 @@ pub struct PhotonTransportInputs {
     /// `electron_treatment` is `Local` or no element data is
     /// available; the kernel then falls back to the K-shell guess.
     pub atomic_relaxation: GpuAtomicRelaxation,
-    /// Per-material pair-production constants (dominant-element
-    /// reduced screening radius `r_z`, Born parameter `a`, Coulomb
-    /// correction `c`). The kernel's pair branch uses these to
-    /// sample the electron / positron energies and angles, then
-    /// runs TTB on each and emits two 511 keV annihilation photons.
-    /// Empty pack (has_data = 0) when the dominant Z is out of range
-    /// -- the kernel falls back to simple absorption.
+    /// What the energies of a pair depend on beside the photon's.
     pub pair: GpuPairProduction,
 }

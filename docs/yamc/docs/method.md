@@ -376,8 +376,8 @@ interaction from its cross sections (interpolated log-log):
 - **Photoelectric:** the subshell is chosen from the subshell cross sections,
   the photoelectron gets $E - E_b$ and leaves at a Sauter angle about the
   photon's direction, and the vacancy is relaxed.
-- **Pair production:** the electron and positron energies are sampled with the
-  PENELOPE method ([Salvat 2011](#references)). The positron annihilates at
+- **Pair production:** the electron and positron energies are sampled from the
+  PENELOPE cross section ([Salvat 2011](#references)). The positron annihilates at
   rest into two back-to-back 511 keV photons. Triplet production is included
   in the pair cross section.
 

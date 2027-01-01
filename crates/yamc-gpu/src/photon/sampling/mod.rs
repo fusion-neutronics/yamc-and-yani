@@ -6,6 +6,7 @@ pub mod atomic_relaxation;
 pub mod compton_doppler;
 pub mod compton_scatter;
 pub mod element_table;
+pub mod pair_share;
 pub mod pe_subshell;
 pub mod photon_element_select;
 pub mod photon_select;

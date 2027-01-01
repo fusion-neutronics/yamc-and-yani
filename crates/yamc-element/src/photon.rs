@@ -589,21 +589,6 @@ pub type RelaxationProducts = smallvec::SmallVec<[(f64, [f64; 3], bool); 16]>;
 /// inline like [`RelaxationProducts`].
 pub type AugerElectrons = smallvec::SmallVec<[(f64, [f64; 3]); 16]>;
 
-/// Reduced screening radii for pair production, indexed by atomic number Z.
-/// Index 0 is unused (Z=0 does not exist); indices 1-99 correspond to Z=1-99.
-/// From PENELOPE-2011 (Salvat, Fernandez-Varea, Sempau).
-pub const REDUCED_SCREENING_RADII: [f64; 100] = [
-    0.0, 122.81, 73.167, 69.228, 67.301, 64.696, 61.228, 57.524, 54.033, 50.787, 47.851, 46.373,
-    45.401, 44.503, 43.815, 43.074, 42.321, 41.586, 40.953, 40.524, 40.256, 39.756, 39.144, 38.462,
-    37.778, 37.174, 36.663, 35.986, 35.317, 34.688, 34.197, 33.786, 33.422, 33.068, 32.740, 32.438,
-    32.143, 31.884, 31.622, 31.438, 31.142, 30.950, 30.758, 30.561, 30.285, 30.097, 29.832, 29.581,
-    29.411, 29.247, 29.085, 28.930, 28.721, 28.580, 28.442, 28.312, 28.139, 27.973, 27.819, 27.675,
-    27.496, 27.285, 27.093, 26.911, 26.705, 26.516, 26.304, 26.108, 25.929, 25.730, 25.577, 25.403,
-    25.245, 25.100, 24.941, 24.790, 24.655, 24.506, 24.391, 24.262, 24.145, 24.039, 23.922, 23.813,
-    23.712, 23.621, 23.523, 23.430, 23.331, 23.238, 23.139, 23.048, 22.967, 22.833, 22.694, 22.624,
-    22.545, 22.446, 22.358, 22.264,
-];
-
 // ============================================================================
 // PHYSICS: helper functions
 // ============================================================================
@@ -1391,118 +1376,6 @@ impl PhotonInteraction {
             }
         }
         absorbs
-    }
-
-    /// Pair production -- sample electron and positron energies and angles.
-    ///
-    /// Full detailed pair production using reduced screening radii and the
-    /// composition-rejection method from PENELOPE-2011.
-    ///
-    ///
-    /// # Arguments
-    /// * `alpha` - Ratio of photon energy to electron rest mass: E / m_e c^2
-    /// * `rng` - Random number generator
-    ///
-    /// # Returns
-    /// `(e_electron, e_positron, mu_electron, mu_positron)` where energies are
-    /// in eV and mu values are cosines of scattering angles relative to the
-    /// incident photon direction.
-    pub fn pair_production<R: rand::Rng + ?Sized>(
-        &self,
-        alpha: f64,
-        rng: &mut R,
-    ) -> (f64, f64, f64, f64) {
-        let z = self.atomic_number as usize;
-        let r_z = REDUCED_SCREENING_RADII[z];
-
-        // High-energy Coulomb correction
-        let a = z as f64 / FINE_STRUCTURE;
-        let c = a
-            * a
-            * (1.0 / (1.0 + a * a)
-                + 0.202059
-                + a * a
-                    * (-0.03693
-                        + a * a
-                            * (0.00835
-                                + a * a
-                                    * (-0.00201
-                                        + a * a
-                                            * (0.00049 + a * a * (-0.00012 + a * a * 0.00003))))));
-
-        // Low-energy correction factor
-        let q = (2.0 / alpha).sqrt();
-        let f_corr = q * (-0.1774 - 12.10 * a + 11.18 * a * a)
-            + q * q * (8.523 + 73.26 * a - 44.41 * a * a)
-            + q * q * q * (-13.52 - 121.1 * a + 96.41 * a * a)
-            + q * q * q * q * (8.946 + 62.05 * a - 63.41 * a * a);
-
-        // Calculate phi_1(1/2) and phi_2(1/2)
-        let b = 2.0 * r_z / alpha;
-        let t1 = 2.0 * (1.0 + b * b).ln();
-        let t2 = b * (1.0 / b).atan();
-        let t3 = b * b * (4.0 - 4.0 * t2 - 3.0 * (1.0 + 1.0 / (b * b)).ln());
-        let t4 = 4.0 * r_z.ln() - 4.0 * c + f_corr;
-        let phi1_max = 7.0 / 3.0 - t1 - 6.0 * t2 - t3 + t4;
-        let phi2_max = 11.0 / 6.0 - t1 - 3.0 * t2 + 0.5 * t3 + t4;
-
-        // Composition-rejection sampling for reduced energy e
-        let u1 = 2.0 / 3.0 * (0.5 - 1.0 / alpha).powi(2) * phi1_max;
-        let u2 = phi2_max;
-
-        let e = loop {
-            let rn: f64 = rng.random();
-
-            let (i, e_trial) = if rng.random::<f64>() < u1 / (u1 + u2) {
-                // Sample from pi_1 using inverse transform
-                let e = if rn >= 0.5 {
-                    0.5 + (0.5 - 1.0 / alpha) * (2.0 * rn - 1.0).cbrt()
-                } else {
-                    0.5 - (0.5 - 1.0 / alpha) * (1.0 - 2.0 * rn).cbrt()
-                };
-                (1, e)
-            } else {
-                // Sample from pi_2 using inverse transform
-                let e = 1.0 / alpha + (0.5 - 1.0 / alpha) * 2.0 * rn;
-                (2, e)
-            };
-
-            // Calculate phi_i(e) and accept/reject
-            let b = r_z / (2.0 * alpha * e_trial * (1.0 - e_trial));
-            let t1 = 2.0 * (1.0 + b * b).ln();
-            let t2 = b * (1.0 / b).atan();
-            let t3 = b * b * (4.0 - 4.0 * t2 - 3.0 * (1.0 + 1.0 / (b * b)).ln());
-
-            if i == 1 {
-                let phi1 = 7.0 / 3.0 - t1 - 6.0 * t2 - t3 + t4;
-                if rng.random::<f64>() <= phi1 / phi1_max {
-                    break e_trial;
-                }
-            } else {
-                let phi2 = 11.0 / 6.0 - t1 - 3.0 * t2 + 0.5 * t3 + t4;
-                if rng.random::<f64>() <= phi2 / phi2_max {
-                    break e_trial;
-                }
-            }
-        };
-
-        // Kinetic energies of electron and positron
-        let e_electron = (alpha * e - 1.0) * MASS_ELECTRON_EV;
-        let e_positron = (alpha * (1.0 - e) - 1.0) * MASS_ELECTRON_EV;
-
-        // Sample electron scattering angle from p(mu) = C/(1 - beta*mu)^2
-        let beta_e = (e_electron * (e_electron + 2.0 * MASS_ELECTRON_EV)).sqrt()
-            / (e_electron + MASS_ELECTRON_EV);
-        let rn: f64 = rng.random_range(-1.0..1.0);
-        let mu_electron = (rn + beta_e) / (rn * beta_e + 1.0);
-
-        // Sample positron scattering angle
-        let beta_p = (e_positron * (e_positron + 2.0 * MASS_ELECTRON_EV)).sqrt()
-            / (e_positron + MASS_ELECTRON_EV);
-        let rn: f64 = rng.random_range(-1.0..1.0);
-        let mu_positron = (rn + beta_p) / (rn * beta_p + 1.0);
-
-        (e_electron, e_positron, mu_electron, mu_positron)
     }
 }
 
@@ -2804,88 +2677,6 @@ mod tests {
     }
 
     #[test]
-    fn test_pair_production_fe() {
-        use rand::rngs::StdRng;
-        use rand::SeedableRng;
-        let mut rng = StdRng::seed_from_u64(42);
-
-        let fe = get_or_load_element("Fe", &yamc_test_path("Fe.arrow")).unwrap();
-
-        // At 10 MeV (well above 1.022 MeV threshold)
-        let energy = 10_000_000.0;
-        let alpha = energy / MASS_ELECTRON_EV;
-        let threshold = 2.0 * MASS_ELECTRON_EV;
-
-        let n = 5000;
-        let mut sum_e_total = 0.0;
-        for _ in 0..n {
-            let (e_electron, e_positron, mu_electron, mu_positron) =
-                fe.pair_production(alpha, &mut rng);
-
-            // Both energies must be non-negative
-            assert!(
-                e_electron >= 0.0,
-                "Electron energy must be >= 0, got {e_electron}"
-            );
-            assert!(
-                e_positron >= 0.0,
-                "Positron energy must be >= 0, got {e_positron}"
-            );
-
-            // Total kinetic energy = photon energy - 2*m_e*c^2
-            let e_total = e_electron + e_positron;
-            let expected_total = energy - threshold;
-            assert!(
-                (e_total - expected_total).abs() / expected_total < 1e-10,
-                "E_electron + E_positron should equal E_photon - 2*m_e*c^2: \
-                 {e_total} vs {expected_total}"
-            );
-            sum_e_total += e_total;
-
-            // Cosines should be in [-1, 1]
-            assert!(
-                (-1.0..=1.0).contains(&mu_electron),
-                "mu_electron ({mu_electron}) out of range"
-            );
-            assert!(
-                (-1.0..=1.0).contains(&mu_positron),
-                "mu_positron ({mu_positron}) out of range"
-            );
-        }
-
-        // Mean total KE should match expected
-        let mean_total = sum_e_total / n as f64;
-        let expected = energy - threshold;
-        assert!(
-            (mean_total - expected).abs() / expected < 1e-6,
-            "Mean total KE should match, got {mean_total} vs {expected}"
-        );
-
-        // At high energy, both electron and positron should be forward-peaked
-        let mut forward_electron = 0;
-        let mut forward_positron = 0;
-        for _ in 0..n {
-            let (_, _, mu_e, mu_p) = fe.pair_production(alpha, &mut rng);
-            if mu_e > 0.0 {
-                forward_electron += 1;
-            }
-            if mu_p > 0.0 {
-                forward_positron += 1;
-            }
-        }
-        let fwd_e = forward_electron as f64 / n as f64;
-        let fwd_p = forward_positron as f64 / n as f64;
-        assert!(
-            fwd_e > 0.5,
-            "Electron should be forward-peaked at 10 MeV, got {fwd_e}"
-        );
-        assert!(
-            fwd_p > 0.5,
-            "Positron should be forward-peaked at 10 MeV, got {fwd_p}"
-        );
-    }
-
-    #[test]
     fn ensure_ttb_e_grid_log_is_idempotent_and_nondestructive() {
         // A photon simulation builds the log TTB grid at prep time; a
         // second (or concurrent) simulation must not corrupt it. Converting
@@ -2970,17 +2761,6 @@ mod tests {
             (bound / free - 1.0).abs() < 1e-3,
             "5 MeV: {bound} against {free}"
         );
-    }
-
-    #[test]
-    fn screening_radii_are_indexed_by_atomic_number() {
-        // PENELOPE-2011: H 122.81, He 73.167, Fe 36.663, W 24.941, Es 22.264.
-        assert_eq!(REDUCED_SCREENING_RADII[0], 0.0);
-        assert_eq!(REDUCED_SCREENING_RADII[1], 122.81);
-        assert_eq!(REDUCED_SCREENING_RADII[2], 73.167);
-        assert_eq!(REDUCED_SCREENING_RADII[26], 36.663);
-        assert_eq!(REDUCED_SCREENING_RADII[74], 24.941);
-        assert_eq!(REDUCED_SCREENING_RADII[99], 22.264);
     }
 
     #[test]

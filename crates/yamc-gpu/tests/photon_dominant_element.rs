@@ -16,10 +16,11 @@
 
 use std::sync::Arc;
 
+use yamc_element::pair_production::PairConstants;
 use yamc_element::photon::{get_or_load_element, PhotonInteraction};
 use yamc_gpu::photon::xs::atomic_relaxation_xs::extract_atomic_relaxation_for_gpu;
 use yamc_gpu::photon::xs::form_factors::{coherent_form_factors, incoherent_form_factors};
-use yamc_gpu::photon::xs::pair_production_xs::extract_pair_production_for_gpu;
+use yamc_gpu::photon::xs::pair_production_xs::{extract_pair_production_for_gpu, PAIR_FACTORS};
 use yamc_gpu::photon::xs::photon_xs::extract_photon_material_xs;
 use yamc_gpu::photon::xs::{dominant_element_for_reaction, ReactionChannel};
 
@@ -248,16 +249,11 @@ fn extractors_pack_w_relaxation_and_form_factors_for_poly_w() {
     let incoherent = incoherent_form_factors(&materials);
     assert!(!incoherent.element(w_slab).0.is_empty());
     let pp = extract_pair_production_for_gpu(&materials);
+    let w = PairConstants::new(74);
     assert_eq!(
-        pp.has_data[w_slab], 1,
-        "pair-production constants should pack for W's slab"
-    );
-    // W's pair slab should carry W's Z (74) screening constants: a = Z/alpha^-1.
-    let expected_a = 74.0 / 137.035_999_084;
-    assert!(
-        (pp.a[w_slab] - expected_a).abs() < 1e-9,
-        "W-slab pair Born parameter should be W's (Z=74): got a={}",
-        pp.a[w_slab]
+        pp.factors[w_slab * PAIR_FACTORS..][..2],
+        [w.radius, w.level],
+        "W's slab should have W's pair-production constants"
     );
 }
 

@@ -165,10 +165,7 @@ fn material_element_triples(materials: &[Arc<Material>], n_void: usize) -> Vec<M
     per_mat
 }
 
-/// Pack per-material pair-production constants (dominant-element
-/// reduced screening radius, Born parameter, Coulomb correction).
-/// Mirrors the dominant-element pattern of the other photon
-/// extractors. Empty pack returned when no usable Z is found.
+/// The pair production constants of each element.
 fn build_pair_production(materials: &[Arc<Material>], n_void: usize) -> GpuPairProduction {
     let per_mat = material_element_triples(materials, n_void);
     extract_pair_production_for_gpu(&per_mat)
