@@ -56,11 +56,10 @@ kept in `Material::section_text`.
 
 ## Correctness
 
-This is a port of [`endf-python`](https://github.com/paulromano/endf-python),
-used under its MIT license ([LICENSE-endf-python](LICENSE-endf-python)). Every
-value this crate returns for 58 evaluations, ACE tables and a depletion chain is kept as a
-golden snapshot, MF=32 included, so any change in what it returns for a real
-evaluation shows up as a diff to review.
+The code follows the ENDF-6 manual (ENDF-102) and LANL's description of the ACE
+format (LA-UR-19-29016). Every value it returns for 58 evaluations, ACE tables
+and a depletion chain is kept as a golden snapshot, MF=32 included, so any
+change in what it returns for a real evaluation shows up as a diff to review.
 
 See `tests/golden/README.md` for what is covered and what is not.
 
