@@ -1,32 +1,31 @@
-//! Per-mechanism GPU-vs-CPU test for the Compton (Klein-Nishina/Kahn)
+//! Per-mechanism GPU-vs-CPU test for the Klein-Nishina
 //! sampler extracted into `kernels::compton_scatter`. Lives here (a
 //! `tests/` integration test) rather than inline in the src file, and
-//! exercises the helper through its public `run_compton_kahn` wrapper.
+//! exercises the helper through its public `run_klein_nishina` wrapper.
 //!
 //! Run on a GPU box single-threaded:
 //!   cargo test -p yamc-gpu --release --test integration gpu_compton_scatter:: -- --test-threads=1 --nocapture
 
 #![cfg(not(target_os = "macos"))]
 
-use super::run_compton_kahn;
+use super::run_klein_nishina;
 use crate::{GpuContext, GpuInitError};
 use rand::SeedableRng;
-use yamc_element::photon::klein_nishina;
+use yamc_element::photon::KleinNishina;
 
 const MASS_ELECTRON_EV: f64 = 0.510_998_950_00e6;
 
 /// The GPU free-electron Klein-Nishina sampler must reproduce the **same
-/// scattered-energy distribution** as the CPU reference `klein_nishina`.
+/// scattered-energy distribution** as the CPU's `KleinNishina`.
 /// Both are sampled N times at a fixed incident energy; we compare the mean
 /// `E'/E` and the large-energy-loss fraction. This is the per-scatter
 /// energy-loss check, which loose integrated tallies alone cannot provide
 /// (a photoelectric deficit once hid behind them).
 ///
-/// Energies: 5 MeV (α≈9.8, where the CPU switches to a different sampler
-/// than Kahn but the same Klein-Nishina distribution), 1.25 MeV (Co60-mean
+/// Energies: 5 MeV (α≈9.8), 1.25 MeV (Co60-mean
 /// source), 300 keV and 100 keV (energies a downscattered photon reaches).
 #[test]
-fn gpu_compton_kahn_matches_klein_nishina_distribution() {
+fn gpu_klein_nishina_matches_the_cpu_distribution() {
     let ctx = match GpuContext::new() {
         Ok(c) => c,
         Err(GpuInitError::NoF64Adapter) => {
@@ -44,14 +43,15 @@ fn gpu_compton_kahn_matches_klein_nishina_distribution() {
             .map(|i| (i as u32).wrapping_mul(2_654_435_761).wrapping_add(1))
             .collect();
         let alphas = vec![alpha; n];
-        let (gpu_eratio, gpu_mu) = run_compton_kahn(&ctx, &seeds, &alphas);
+        let (gpu_eratio, gpu_mu) = run_klein_nishina(&ctx, &seeds, &alphas);
 
-        // CPU reference: yamc-element klein_nishina, N draws.
+        // CPU reference, N draws.
+        let free = KleinNishina::new(alpha);
         let mut rng = rand::rngs::StdRng::seed_from_u64(0xC0FFEE);
         let mut cpu_sum = 0.0_f64;
         let mut cpu_below_half = 0usize; // E'/E < 0.5 -> large energy loss
         for _ in 0..n {
-            let (alpha_out, _mu) = klein_nishina(alpha, &mut rng);
+            let (alpha_out, _mu) = free.sample(&mut rng);
             let er = alpha_out / alpha;
             cpu_sum += er;
             if er < 0.5 {

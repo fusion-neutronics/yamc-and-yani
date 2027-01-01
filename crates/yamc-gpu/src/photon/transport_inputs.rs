@@ -90,11 +90,11 @@ pub struct PhotonTransportInputs {
     /// Compton profile data loaded.
     pub doppler: GpuComptonDoppler,
     /// Incoherent (bound-electron Compton) form-factor table. Used
-    /// by the kernel's Kahn rejection loop to filter free-electron
+    /// by the kernel's rejection loop to filter free-electron
     /// Klein-Nishina samples against `S(x)/S(x_max)` -- matches CPU's
     /// `compton_scatter` form-factor rejection step. Empty pack
     /// (has_data = 0) when no element data is available; the kernel
-    /// then falls back to pure free-electron Kahn.
+    /// then falls back to pure free-electron Klein-Nishina.
     pub iff: GpuIncoherentFormFactor,
     /// Atomic-relaxation pack (per-subshell PE cross sections +
     /// fluorescence / Auger transition tables). Used by the kernel's

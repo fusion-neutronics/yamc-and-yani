@@ -204,7 +204,7 @@ fn gpu_coupled_neutron_photon_matches_cpu() {
     // (a) Photon flux GPU-vs-CPU band. Both sides are deterministic for a fixed
     //     seed (CPU MC; GPU fixed-point order-independent tallies + per-photon
     //     seeds stored in the bank), so the only spread is the systematic
-    //     GPU-photon-kernel approximation (Kahn free-electron Compton, no
+    //     GPU-photon-kernel approximation (free-electron Compton, no
     //     atomic-relaxation cascade, no Compton-electron secondaries) -- the
     //     same kernel the gpu_photon_* tests bound to ~+/-25%. This coupled
     //     Fe56 case sits at ~1.03, so a [0.90, 1.15] band is a tight regression

@@ -611,7 +611,7 @@ pub fn isotropic_direction<R: rand::Rng + ?Sized>(rng: &mut R) -> [f64; 3] {
 // ============================================================================
 
 /// The Klein-Nishina density of the scattering cosine `mu` of a photon
-/// with `alpha` = E / m_e c^2: what [`klein_nishina`] samples.
+/// with `alpha` = E / m_e c^2: what [`KleinNishina`] samples.
 pub fn klein_nishina_density(alpha: f64, mu: f64) -> f64 {
     let shape = |mu: f64| {
         let r = 1.0 / (1.0 + alpha * (1.0 - mu));
@@ -665,62 +665,81 @@ pub fn klein_nishina_norm(alpha: f64) -> f64 {
     }
 }
 
-/// Sample outgoing photon energy and scattering cosine from Klein-Nishina.
+/// The Klein-Nishina distribution of a photon scattered by a free electron at
+/// rest, for one incident energy.
 ///
-/// Uses Kahn's rejection method when `alpha < 3` and Koblinger's direct method
-/// when `alpha >= 3`.
+/// With `r = E'/E`, `x = 1/r` and `most = 1 + 2 alpha`, the largest `x`, the
+/// density of `r` is `1/r + r - (1 - mu^2)`, which is the sum of
 ///
-/// # Arguments
-/// * `alpha` - Ratio of photon energy to electron rest mass: E / m_e c^2
-/// * `rng` - Random number generator
+/// * `1 + mu^2`, at most 2. An even `r` is kept with half of it.
+/// * `(1 - r)^2 / r`, which in `x` is `(x - 1)^2 / x^3`. It is `1/sqrt(x)` times
+///   `(x - 1)^2 / x^2.5`, whose largest value is at `x = 5`. An even `sqrt(x)` is
+///   kept with the ratio of the latter to that value.
 ///
-/// # Returns
-/// `(alpha_out, mu)` where `alpha_out` is the outgoing energy ratio and `mu`
-/// is the cosine of the scattering angle.
-pub fn klein_nishina<R: rand::Rng + ?Sized>(alpha: f64, rng: &mut R) -> (f64, f64) {
-    let beta = 1.0 + 2.0 * alpha;
+/// The first part is nearly all of it at low energy and the second grows with
+/// energy. A try is kept with a chance of 0.67 at low energy, 0.72 at 1 MeV and
+/// 0.77 at 14 MeV.
+#[derive(Debug, Clone, Copy)]
+pub struct KleinNishina {
+    alpha: f64,
+    root_most: f64,
+    /// The bound of the second part's ratio.
+    bound: f64,
+    /// The integral of the first part's bound, and of both.
+    first: f64,
+    both: f64,
+}
 
-    if alpha < 3.0 {
-        // Kahn's rejection method
-        let t = beta / (beta + 8.0);
+impl KleinNishina {
+    /// The distribution for a photon with `alpha` = E / m_e c^2.
+    pub fn new(alpha: f64) -> Self {
+        // (x - 1)^2 / x^2.5 at x = 5.
+        const LARGEST: f64 = 0.286_216_701_119_973_07;
+        let most = 1.0 + 2.0 * alpha;
+        let root_most = most.sqrt();
+        let bound = if most < 5.0 {
+            let lost = 2.0 * alpha / most;
+            lost * lost / root_most
+        } else {
+            LARGEST
+        };
+        let first = 4.0 * alpha / most;
+        KleinNishina {
+            alpha,
+            root_most,
+            bound,
+            first,
+            both: first + 4.0 * alpha * bound / (root_most + 1.0),
+        }
+    }
+
+    /// Draw the outgoing energy over the electron rest mass and the cosine of the
+    /// scattering angle.
+    pub fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> (f64, f64) {
         loop {
-            if rng.random::<f64>() < t {
-                // Left branch
-                let r: f64 = rng.random_range(0.0..2.0);
-                let x = 1.0 + alpha * r;
-                if rng.random::<f64>() < 4.0 / x * (1.0 - 1.0 / x) {
-                    let mu = 1.0 - r;
-                    let alpha_out = alpha / x;
-                    return (alpha_out, mu);
+            let pick = rng.random::<f64>() * self.both;
+            let xi: f64 = rng.random();
+            // `lost` is 1 - mu, from x = 1 + alpha (1 - mu). What is left of `pick`
+            // is as good as a new number.
+            if pick < self.first {
+                let u = pick / self.first;
+                let lost = 2.0 * u / (1.0 + 2.0 * self.alpha * (1.0 - u));
+                let mu = 1.0 - lost;
+                if 2.0 * xi < 1.0 + mu * mu {
+                    return (self.alpha / (1.0 + self.alpha * lost), mu);
                 }
             } else {
-                // Right branch
-                let x = beta / (1.0 + 2.0 * alpha * rng.random::<f64>());
-                let mu = 1.0 + (1.0 - x) / alpha;
-                if rng.random::<f64>() < 0.5 * (mu * mu + 1.0 / x) {
-                    let alpha_out = alpha / x;
-                    return (alpha_out, mu);
+                let u = (pick - self.first) / (self.both - self.first);
+                // sqrt(x) - 1, then x - 1.
+                let root = 2.0 * self.alpha * u / (self.root_most + 1.0);
+                let grown = root * (2.0 + root);
+                let x = 1.0 + grown;
+                let ratio = grown / x;
+                if xi * self.bound * (1.0 + root) < ratio * ratio {
+                    return (self.alpha / x, 1.0 - (grown / self.alpha).min(2.0));
                 }
             }
         }
-    } else {
-        // Koblinger's direct method
-        let gamma = 1.0 - beta.powi(-2);
-        let s = rng.random::<f64>()
-            * (4.0 / alpha + 0.5 * gamma + (1.0 - (1.0 + beta) / (alpha * alpha)) * beta.ln());
-
-        let alpha_out = if s <= 2.0 / alpha {
-            alpha / (1.0 + 2.0 * alpha * rng.random::<f64>())
-        } else if s <= 4.0 / alpha {
-            alpha * (1.0 + 2.0 * alpha * rng.random::<f64>()) / beta
-        } else if s <= 4.0 / alpha + 0.5 * gamma {
-            alpha * (1.0 - gamma * rng.random::<f64>()).sqrt()
-        } else {
-            alpha / beta.powf(rng.random::<f64>())
-        };
-
-        let mu = 1.0 + 1.0 / alpha - 1.0 / alpha_out;
-        (alpha_out, mu)
     }
 }
 
@@ -1047,13 +1066,14 @@ impl PhotonInteraction {
         alpha: f64,
         rng: &mut R,
     ) -> (f64, f64, u32) {
+        let free = KleinNishina::new(alpha);
         let mut form_factor_xmax = 0.0_f64;
         let mut trials = 0u32;
 
         loop {
             trials = trials.saturating_add(1);
             // Sample Klein-Nishina for trial energy and angle
-            let (alpha_out, mu) = klein_nishina(alpha, rng);
+            let (alpha_out, mu) = free.sample(rng);
 
             // Momentum transfer parameter (Hubbell definition)
             let x = MASS_ELECTRON_EV / PLANCK_C * alpha * (0.5 * (1.0 - mu)).sqrt();
@@ -2533,50 +2553,45 @@ mod tests {
         assert!(xs_100kev.interp_factor >= 0.0 && xs_100kev.interp_factor <= 1.0);
     }
 
+    /// Samples against the exact cumulative distribution of `r = E'/E`, by the
+    /// largest distance between the two, from 5 keV to 1 GeV.
     #[test]
-    fn test_klein_nishina_low_energy() {
-        use rand::rngs::StdRng;
+    fn klein_nishina_samples_follow_the_formula() {
         use rand::SeedableRng;
-        let mut rng = StdRng::seed_from_u64(42);
-
-        // Low energy: alpha = 0.1 (51 keV) -- uses Kahn's method
-        let alpha = 0.1;
-        for _ in 0..1000 {
-            let (alpha_out, mu) = klein_nishina(alpha, &mut rng);
-            assert!(alpha_out > 0.0, "alpha_out must be positive");
+        const N: usize = 200_000;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        for energy in [5.0e3, 5.0e4, 3.0e5, 1.0e6, 1.1e6, 5.0e6, 1.4e7, 1.0e9] {
+            let alpha = energy / MASS_ELECTRON_EV;
+            let free = KleinNishina::new(alpha);
+            let mut ratios: Vec<f64> = (0..N)
+                .map(|_| {
+                    let (alpha_out, mu) = free.sample(&mut rng);
+                    assert!((-1.0..=1.0).contains(&mu));
+                    let compton = alpha / (1.0 + alpha * (1.0 - mu));
+                    assert!((alpha_out / compton - 1.0).abs() < 1e-12);
+                    alpha_out / alpha
+                })
+                .collect();
+            ratios.sort_by(f64::total_cmp);
+            // The integral of 1/r + r - 1 + mu^2, where mu = c - 1 / (alpha r).
+            let c = 1.0 + 1.0 / alpha;
+            let integral = |r: f64| {
+                (1.0 - 2.0 * c / alpha) * r.ln() + r * (0.5 * r - 1.0 + c * c)
+                    - 1.0 / (alpha * alpha * r)
+            };
+            let least = integral(1.0 / (1.0 + 2.0 * alpha));
+            let whole = integral(1.0) - least;
+            let distance = ratios
+                .iter()
+                .enumerate()
+                .map(|(i, &r)| ((integral(r) - least) / whole - (i as f64 + 0.5) / N as f64).abs());
+            let distance = distance.fold(0.0, f64::max);
+            // The chance of more than this is 1e-6.
             assert!(
-                alpha_out <= alpha,
-                "alpha_out ({alpha_out}) must be <= alpha ({alpha})"
+                distance < 2.7 / (N as f64).sqrt(),
+                "{energy} eV: {distance}"
             );
-            assert!((-1.0..=1.0).contains(&mu), "mu ({mu}) must be in [-1, 1]");
         }
-    }
-
-    #[test]
-    fn test_klein_nishina_high_energy() {
-        use rand::rngs::StdRng;
-        use rand::SeedableRng;
-        let mut rng = StdRng::seed_from_u64(123);
-
-        // High energy: alpha = 10.0 (5.1 MeV) -- uses Koblinger's method
-        let alpha = 10.0;
-        let mut forward_count = 0;
-        let n = 5000;
-        for _ in 0..n {
-            let (alpha_out, mu) = klein_nishina(alpha, &mut rng);
-            assert!(alpha_out > 0.0);
-            assert!(alpha_out <= alpha);
-            assert!((-1.0..=1.0).contains(&mu));
-            if mu > 0.0 {
-                forward_count += 1;
-            }
-        }
-        // At high energy, scattering should be forward-peaked
-        let forward_frac = forward_count as f64 / n as f64;
-        assert!(
-            forward_frac > 0.6,
-            "Klein-Nishina at high energy should be forward-peaked, got {forward_frac}"
-        );
     }
 
     /// The Compton sampler's trial density integrates to the inverse of its
