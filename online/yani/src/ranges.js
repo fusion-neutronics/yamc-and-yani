@@ -152,26 +152,21 @@ export function publishedTemperatures(ranges, wantedMts) {
   return labels;
 }
 
-/// The label among `labels` nearest to `wantedKelvin`, or `null` for none.
+/// The labels among `labels` that the solver reads for a material at
+/// `wantedKelvin`, lowest first.
 ///
-/// Nearest in Kelvin, with a tie going to the lower temperature: less Doppler
-/// broadening is the smaller departure from an unbroadened evaluation. A label
-/// that does not read as a temperature is never chosen.
-export function nearestTemperature(labels, wantedKelvin) {
-  let best = null;
-  let bestKelvin = NaN;
-  for (const label of labels) {
-    const k = kelvin(label);
-    if (Number.isNaN(k)) continue;
-    const closer = best === null
-      || Math.abs(k - wantedKelvin) < Math.abs(bestKelvin - wantedKelvin)
-      || (Math.abs(k - wantedKelvin) === Math.abs(bestKelvin - wantedKelvin) && k < bestKelvin);
-    if (closer) {
-      best = label;
-      bestKelvin = k;
-    }
-  }
-  return best;
+/// The rule is the solver's (`resolve` in yamc-nuclide's temperature.rs): a
+/// published temperature is read as it is, and one between two is a blend of
+/// both. Outside the published range the solver refuses, and names the range,
+/// so the nearest label is enough to get that answer. A label that does not
+/// read as a temperature is never chosen.
+export function neededTemperatures(labels, wantedKelvin) {
+  const ladder = [...labels].filter((label) => !Number.isNaN(kelvin(label)))
+    .sort((a, b) => kelvin(a) - kelvin(b));
+  const exact = ladder.find((label) => Math.abs(kelvin(label) - wantedKelvin) <= 1e-6);
+  if (exact !== undefined) return [exact];
+  const above = ladder.findIndex((label) => kelvin(label) > wantedKelvin);
+  return above < 0 ? ladder.slice(-1) : ladder.slice(Math.max(above - 1, 0), above + 1);
 }
 
 /// The messages a run needs: the schema, then the record batch of every wanted
@@ -270,23 +265,19 @@ export function planEnergyFetch(ranges, wantedTemperatures, gap = COALESCE_GAP) 
 
 /// Everything the fetch of one nuclide is decided by, from its `version.json`.
 ///
-/// Returns the temperature label chosen and a plan per ranged file, or `null`
+/// Returns the temperature labels chosen and a plan per ranged file, or `null`
 /// in place of a plan for a file to fetch whole:
 ///
-///   - No reaction index: both files whole. The energy index alone is not
-///     enough to narrow on, because the solver then reads every temperature's
-///     reactions and settles on the lowest of them, and a grid fetched for a
-///     different label would leave that temperature interpolating against
-///     nothing. Whole files carry every grid and every temperature, and the
-///     solver's own default applies.
-///   - A reaction index: the wanted MTs at the one published temperature
-///     nearest `wantedKelvin`, chosen among the labels that carry a wanted MT
-///     and, when there is an energy index, a grid. The grid at that label is
-///     fetched from `energy.arrow`, or the whole file when it has no index.
+///   - No reaction index: both files whole, which carry every temperature.
+///   - A reaction index: the wanted MTs at the published temperatures that
+///     `wantedKelvin` needs (`neededTemperatures`), chosen among the labels
+///     that carry a wanted MT and, when there is an energy index, a grid. The
+///     grids at those labels are fetched from `energy.arrow`, or the whole file
+///     when it has no index.
 ///   - A nuclide publishing none of the wanted MTs (He4 is the real case,
 ///     carrying elastic and the transport lookups and no activation channel)
 ///     plans the reaction schema and nothing after it, which the solver reads
-///     as the empty subset it is, and one grid, nearest `wantedKelvin` among
+///     as the empty subset it is, and the grids for `wantedKelvin` among
 ///     those published, because the loader requires the section to be there
 ///     for a nuclide whose `nuclide.arrow` lists temperatures.
 ///
@@ -296,7 +287,7 @@ export function planEnergyFetch(ranges, wantedTemperatures, gap = COALESCE_GAP) 
 export function planNuclide(version, wantedMts, wantedKelvin, gap = COALESCE_GAP) {
   const reactions = reactionRanges(version);
   const energy = energyRanges(version);
-  if (!reactions) return { temperature: null, reactions: null, energy: null };
+  if (!reactions) return { temperatures: [], reactions: null, energy: null };
 
   let labels = publishedTemperatures(reactions, wantedMts);
   if (energy) {
@@ -306,12 +297,12 @@ export function planNuclide(version, wantedMts, wantedKelvin, gap = COALESCE_GAP
       labels = new Set(energy.temperatures.keys());
     }
   }
-  const temperature = nearestTemperature(labels, wantedKelvin);
-  const wanted = new Set(temperature === null ? [] : [temperature]);
+  const temperatures = neededTemperatures(labels, wantedKelvin);
+  const wanted = new Set(temperatures);
 
   const narrow = (p) => (p.bytes < p.full ? p : null);
   return {
-    temperature,
+    temperatures,
     reactions: narrow(planFetch(reactions, wantedMts, gap, wanted)),
     energy: energy ? narrow(planEnergyFetch(energy, wanted, gap)) : null,
   };

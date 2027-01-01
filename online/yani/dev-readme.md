@@ -201,23 +201,20 @@ from `requiredMts` on the session, feature-detected at boot, so the page carries
 no copy of the chain kind to MT table.
 
 Which temperature is the **Temperature** field in the material section,
-294 K by default. Per nuclide the page takes the published label nearest it,
-chosen among the labels that carry a batch of a wanted MT and a grid: the index
+294 K by default. Per nuclide the page takes that published label, or the two
+either side of it, chosen among the labels that carry a batch of a wanted MT and a grid: the index
 also lists a 0 K label, which on ENDF/B-8.1 carries elastic scattering and
 nothing else, and a run fetched at it would splice a stream with every wanted
 channel absent, which the solver reads as a nuclide that reacts at zero. Every
 library on the origin publishes the same seven labels for every nuclide checked
-(0, 250, 294, 600, 900, 1200 and 2500 K), so the nearest is the one asked for
-unless something else is typed.
+(0, 250, 294, 600, 900, 1200 and 2500 K).
 
-The solver is not told the temperature; the wasm material has none. It reads
-the spliced stream, finds one temperature carrying reactions, and settles on it.
-Given a whole file with every temperature in it, it settles on 294 K instead,
-which is also what the `yani` wheel does for a material that names no
-temperature. Left to that rule the page would answer at 294 K whatever the
-**Temperature** field said. The Python export writes the temperature onto the
-material so the wheel reads the same one (exactly when the label is published,
-as a blend of the bracketing pair otherwise, where the page takes the nearest). On the Fe56 check
+The page sets that temperature on the solver's material (`setTemperature`), and
+the Python export writes it onto its own, so both read the same cross sections:
+the published ones, or a blend of the two either side. Outside the published
+range both refuse. The fetch has to follow the solver's rule, because a
+temperature the solver looks for and was not given is a nuclide that reacts at
+zero, without an error. On the Fe56 check
 the two temperatures differ in the tenth significant digit of the peak activity,
 4.4382587336e14 Bq at 250 K against 4.4382587341e14 at 294 K.
 

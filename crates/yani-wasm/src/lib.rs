@@ -360,6 +360,20 @@ impl YaniSession {
         Ok(())
     }
 
+    /// Set the temperature in K that the current material is at, which is what
+    /// its cross sections are read at. It is 294 K unless set.
+    ///
+    /// A temperature between two that the data has is a blend of both, so the
+    /// host has to upload both. One that it did not upload gives no error: the
+    /// nuclide does not react.
+    #[wasm_bindgen(js_name = setTemperature)]
+    pub fn set_temperature(&mut self, kelvin: f64) -> Result<(), String> {
+        self.material
+            .as_mut()
+            .ok_or("no material set")?
+            .set_temperature_k(kelvin)
+    }
+
     /// The current material's nuclides and atom densities, as JSON.
     #[wasm_bindgen(js_name = materialJson)]
     pub fn material_json(&self) -> Result<String, String> {

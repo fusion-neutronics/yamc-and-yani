@@ -27,7 +27,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 import {
-  COALESCE_GAP, assembleNuclideData, energyRanges, kelvin, nearestTemperature, planEnergyFetch,
+  COALESCE_GAP, assembleNuclideData, energyRanges, kelvin, neededTemperatures, planEnergyFetch,
   planFetch, planNuclide, publishedTemperatures, rangeHeader, reactionRanges, spliceStream,
   checkFile, checkParts, latestUrl, parseLatest, parseManifest, sha256Hex, POINTER_WINDOW_SECONDS,
   FORMAT_VERSION,
@@ -343,39 +343,40 @@ function checkRanges() {
      "a label only elastic is tabulated at is not a candidate");
 
   const labels = ["294K", "600K"];
-  eq(nearestTemperature(labels, 294), "294K", "an exact temperature is chosen");
-  eq(nearestTemperature(labels, 500), "600K", "otherwise the nearest");
-  eq(nearestTemperature(labels, 447), "294K", "and a tie goes to the lower");
-  eq(nearestTemperature(labels, 5000), "600K", "far above every label is the highest");
-  eq(nearestTemperature([], 294), null, "no label is no choice");
-  eq(nearestTemperature(["warm"], 294), null, "a label that is not a temperature is never chosen");
+  const needed = (...args) => neededTemperatures(...args).join(",");
+  eq(needed(labels, 294), "294K", "a published temperature is read alone");
+  eq(needed(["1200K", "294K", "600K", "250K"], 500), "294K,600K", "and one between two needs both, in any order of labels");
+  eq(needed(labels, 5000), "600K", "above every label is the highest");
+  eq(needed(labels, 4), "294K", "and below them the lowest");
+  eq(needed([], 294), "", "no label is no choice");
+  eq(needed(["warm"], 294), "", "a label that is not a temperature is never chosen");
 
   // The whole decision for one nuclide, as loadCrossSections takes it.
   const at294 = planNuclide(version, new Set([16, 102, 103]), 294);
-  eq(at294.temperature, "294K", "the form's temperature is chosen when published");
+  eq(at294.temperatures.join(","), "294K", "the form's temperature is chosen when published");
   eq(at294.reactions.parts.map((p) => p.off).join(","), "64,20128,20256,21512",
      "the reactions are the wanted MTs at that temperature alone");
   eq(at294.energy.parts.map((p) => p.off).join(","), "64,20128", "and the grid is that temperature's");
 
   const at600 = planNuclide(version, new Set([16, 102, 103]), 600);
-  eq(at600.temperature, "600K", "another temperature is another plan");
+  eq(at600.temperatures.join(","), "600K", "another temperature is another plan");
   eq(at600.reactions.parts.map((p) => p.off).join(","), "64,20192",
      "with the one wanted MT published there, and the others absent");
   eq(at600.energy.parts.map((p) => p.off).join(","), "64,20428", "and its own grid");
+  const between = planNuclide(version, new Set([16, 102, 103]), 450);
+  eq(between.temperatures.join(","), "294K,600K", "a temperature between two plans both");
+  eq(between.energy.parts.map((p) => p.off).join(","), "64,20128,20428", "with both grids");
 
-  // No reaction index is no narrowing of either file. The energy index alone
-  // cannot be used: the whole reactions file carries every temperature, the
-  // solver settles on the lowest of them, and a grid fetched for another label
-  // would leave that one interpolating against nothing.
+  // No reaction index is no narrowing of either file.
   const unindexed = planNuclide({ energy_ranges: version.energy_ranges }, new Set([16]), 294);
-  eq(unindexed.temperature, null, "no reaction index chooses no temperature");
+  eq(unindexed.temperatures.length, 0, "no reaction index chooses no temperature");
   eq(unindexed.reactions, null, "and fetches the reactions whole");
   eq(unindexed.energy, null, "and the grids whole");
 
   // A reaction index without a grid index narrows the reactions and fetches
   // the grids whole, which carry every temperature.
   const halfIndexed = planNuclide({ reaction_ranges: version.reaction_ranges }, new Set([16]), 294);
-  eq(halfIndexed.temperature, "294K", "a reaction index alone still chooses a temperature");
+  eq(halfIndexed.temperatures.join(","), "294K", "a reaction index alone still chooses a temperature");
   eq(halfIndexed.reactions.parts.length, 2, "and narrows the reactions");
   eq(halfIndexed.energy, null, "while the grids are fetched whole");
 
@@ -383,7 +384,7 @@ function checkRanges() {
   // one grid nearest the form's temperature, because the loader requires the
   // section for a nuclide whose nuclide.arrow lists temperatures.
   const inert = planNuclide(version, new Set([200]), 294);
-  eq(inert.temperature, "294K", "with no wanted MT published the grid decides the label");
+  eq(inert.temperatures.join(","), "294K", "with no wanted MT published the grid decides the label");
   eq(inert.reactions.parts.length, 1, "the reactions are a schema-only plan");
   eq(inert.energy.parts.map((p) => p.off).join(","), "64,20128", "and one grid is fetched");
 
@@ -1250,7 +1251,7 @@ async function checkLive(names) {
             : ""));
         continue;
       }
-      ok(`${nuclide}: planned at ${plan.temperature} for 294 K`);
+      ok(`${nuclide}: planned at ${plan.temperatures.join(", ")} for 294 K`);
       await checkSplice(nuclide, folder, "reactions.arrow", plan.reactions);
       if (plan.energy) await checkSplice(nuclide, folder, "energy.arrow", plan.energy);
       else fail(`${nuclide}: version.json carries no energy_ranges, so the grids would be fetched whole`);
@@ -1311,6 +1312,8 @@ async function main() {
   page.on("console", (m) => {
     if (m.type() !== "error") return;
     if (/status of 404/.test(m.text())) return;
+    // So are the connections dropped further down, each of which is logged once.
+    if (/net::ERR_CONNECTION_RESET/.test(m.text())) return;
     errors.push(m.text());
   });
 
@@ -2394,8 +2397,9 @@ async function main() {
   // just what is built: the cross sections held are held at 294 K, so a run at
   // 600 K has to fetch again, solve against the new bytes rather than the ones
   // decoded into the old material, and come back to the original exactly when
-  // the form does. Every failure here is a silent one: a stale set of held
-  // nuclides would solve the 600 K run at 294 K and report it as 600 K.
+  // the form does, from the bytes the page kept. Every failure here is a silent
+  // one: a stale set of held nuclides would solve the 600 K run at 294 K and
+  // report it as 600 K.
   const fetched = () => served + missed;
   const beforeHot = fetched();
   await page.fill("#temperature", "600");
@@ -2407,8 +2411,7 @@ async function main() {
   const beforeCold = fetched();
   await page.fill("#temperature", "294");
   const cold = await solve();
-  if (fetched() > beforeCold) ok("changing it back refetches too");
-  else fail("changing the temperature back refetched nothing");
+  eq(fetched() - beforeCold, 0, "changing it back downloads nothing twice");
   if (cold === base) ok("and restores the original exactly");
   else fail(`temperature round trip drifted: ${cold.toExponential(6)} against ${base.toExponential(6)}`);
   // And a run that changes nothing about the data does not fetch: the
@@ -2420,8 +2423,8 @@ async function main() {
 
   // A chain library. The chain is parsed once and held, so a change to any of
   // its four libraries after a run has to start the session over, or the
-  // dropdown moves and the held chain solves on. The chain and every cross
-  // section are fetched again. The fixture server answers for any library from
+  // dropdown moves and the held chain solves on. The new library's part of the
+  // chain is fetched, and the rest is kept. The fixture server answers for any library from
   // the one fixture set, so the answer has to come back the same; what is
   // checked is that the fetch happened, and that the budget said so before the
   // run.
@@ -2435,9 +2438,8 @@ async function main() {
   );
   const beforeChain = fetched();
   const rechained = await solve();
-  const chainFiles = 6;
-  if (fetched() - beforeChain > chainFiles) ok(`changing a chain library refetches the chain and the cross sections (${fetched() - beforeChain} requests)`);
-  else fail(`changing a chain library made ${fetched() - beforeChain} requests`);
+  if (fetched() > beforeChain) ok(`changing a chain library fetches its part of the chain (${fetched() - beforeChain} requests)`);
+  else fail("changing a chain library fetched nothing");
   if (rechained === base) ok("and, from the same fixtures, gives the same answer");
   else fail(`the rechained run gave ${rechained.toExponential(6)} against ${base.toExponential(6)}`);
   // A second keyword's pointer, resolved by the page for the new library.
@@ -2481,6 +2483,8 @@ async function main() {
     () => ok("the exported file opens on the saved session"),
     () => fail("the exported file did not restore its session"),
   );
+  // The units are the page's, not the session's, and it opens on Bq/kg.
+  await sessionPage.selectOption('.axis-scale[data-for="plot-activity"] [data-control="unit"]', "Bq");
   await sessionPage.waitForTimeout(500);
   const restoredPeak = await sessionPage.$eval("#plot-activity", (el) =>
     Math.max(...el.data.flatMap((t) => t.y.filter((v) => v != null))));
@@ -2790,12 +2794,15 @@ async function checkPythonTab(browser) {
 
       // -- The form's setup, in the editor ----------------------------------
       // Iron on the form, opened in the Python tab: the script the download
-      // writes, drawing its figures in the page instead of writing files.
+      // writes, drawing its figures in the page instead of writing files. At
+      // 450 K, which is between two published temperatures, so that the form is
+      // held to the wheel's cross sections there too.
       const ironOnForm = async (p) => {
         await p.click('[data-tab="custom"]');
         await p.fill('#composition input[data-k="name"]', "Fe56");
         await p.fill("#density", "7.874");
         await p.fill("#volume", "1000");
+        await p.fill("#temperature", "450");
         await p.waitForFunction(() => {
           const el = document.getElementById("plot-material");
           return el.data && el.data[0].y.length === 1 && el.data[0].y[0] === "Fe56";

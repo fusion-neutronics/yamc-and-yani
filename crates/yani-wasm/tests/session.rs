@@ -153,6 +153,23 @@ fn a_material_can_be_built_from_a_composition() {
     assert_eq!(json["volume"].as_f64(), Some(1000.0));
 }
 
+#[test]
+fn a_temperature_needs_a_material_and_has_to_be_possible() {
+    let _exclusive = exclusive();
+    let mut session = YaniSession::new();
+    assert!(
+        session.set_temperature(600.0).is_err(),
+        "there is no material"
+    );
+    session
+        .build_material(r#"{"Fe56": 1.0}"#, 7.874, "g/cm3", "atom", 1.0)
+        .unwrap();
+    session.set_temperature(600.0).unwrap();
+    for kelvin in [0.0, -3.0, f64::NAN] {
+        assert!(session.set_temperature(kelvin).is_err(), "{kelvin}");
+    }
+}
+
 /// A nuclide name means that nuclide, not a formula that happens to parse.
 ///
 /// The formula parser accepts "Fe56" and reads it as Fe with a subscript of
