@@ -90,8 +90,7 @@ in every binary that links it, and a consumer reading nuclear data is opening
 files anyway.
 
 The bremsstrahlung cross sections are tabulated on 57 electron energies and
-resampled onto 200 with a not-a-knot cubic spline, which is what SciPy's
-`CubicSpline` does by default. Getting that wrong bends every element's cross
-sections near the ends of the grid, so `spline.rs` transcribes SciPy's
-arithmetic and the two were compared over 600,000 resampled values: worst
-relative difference 3.8e-15.
+resampled onto 200 with a not-a-knot cubic spline. Another end condition would
+bend every element's cross sections near the ends of the grid, so
+`crates/endf/src/spline.rs` is tested on a cubic, which only this condition
+reproduces exactly, and against SciPy's `CubicSpline`.
