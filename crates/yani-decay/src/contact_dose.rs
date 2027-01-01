@@ -44,26 +44,12 @@ use yani::{ChainNuclide, Continuum, DecaySourceDistribution};
 
 use crate::contact_buildup::MaterialBuildUp;
 
-/// Electron-volt to joule conversion (2019 SI redefinition).
+/// One electronvolt in joules, and the atoms in a mole: exact since 2019.
 const EV_TO_J: f64 = 1.602_176_634e-19;
-
-/// Barns per cm²: converts atom density in atoms/(barn·cm) to atoms/cm³.
-const BARN_PER_CM_SQ: f64 = 1.0e24;
-
-/// Avogadro constant (2019 SI redefinition) [1/mol].
 const AVOGADRO: f64 = 6.022_140_76e23;
 
-/// Seconds per hour: the dose rates are reported per hour.
-const SECONDS_PER_HOUR: f64 = 3600.0;
-
-/// Grams per kilogram: absorbed dose is per kilogram, mu_en/rho is per gram.
-const GRAMS_PER_KG: f64 = 1000.0;
-
-/// Sieverts per picosievert: the ICRP coefficients are tabulated in pSv cm².
-const SV_PER_PSV: f64 = 1.0e-12;
-
-/// Half the photons emitted anywhere in a half-space head towards its surface.
-const SLAB_GEOMETRY_FACTOR: f64 = 0.5;
+/// Atoms per barn cm, as atoms per cm³.
+const BARN_PER_CM_SQ: f64 = 1.0e24;
 
 /// The eight-point Gauss-Legendre rule on [-1, 1], as (node, weight) for the
 /// positive nodes; the negative ones mirror them. Exact for polynomials up to
@@ -293,14 +279,16 @@ impl BuildUp {
     }
 }
 
-/// The unit conversion that turns the folded integral into a dose rate.
+/// What the sum over the lines is multiplied by, to have a dose per hour.
+///
+/// The sum has the photons of a second that a barn cm of the material emits, and half of
+/// them start towards the surface. The response is per cm² they cross. For air it is per
+/// gram and the photons count by their energy in eV; the effective dose is in pSv.
 fn multiplier(quantity: DoseQuantity) -> f64 {
-    let common = SLAB_GEOMETRY_FACTOR * SECONDS_PER_HOUR * BARN_PER_CM_SQ;
+    let photons = 0.5 * 3600.0 * BARN_PER_CM_SQ;
     match quantity {
-        // [eV cm^2 / (b g s)] -> [Gy/h]
-        DoseQuantity::AbsorbedAir => common * GRAMS_PER_KG * EV_TO_J,
-        // [pSv cm^2 / (b s)] -> [Sv/h]
-        DoseQuantity::Effective => common * SV_PER_PSV,
+        DoseQuantity::AbsorbedAir => photons * 1000.0 * EV_TO_J,
+        DoseQuantity::Effective => photons * 1.0e-12,
     }
 }
 
