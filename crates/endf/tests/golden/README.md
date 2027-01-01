@@ -69,7 +69,7 @@ Nothing in the Rust test needs changing, it discovers fixtures and goldens.
 |---|---|
 | `MATERIALS`, `MAT` | Multi-material files, material numbers |
 | `SECTION mf mt n` | Section splitting, for **every** MF including unported ones |
-| `production/…`, `reaction/…`, `nuclide/…` | The derived views: the MF=8/9/10 join, every reaction gathered from its files, and the nuclide those reactions belong to |
+| `production/…` | The derived view of the MF=8/9/10 join |
 | `MF3 …`, `BP`, `INT`, `X`, `Y` | Parsed values, compared **exactly** |
 | `EVALX` / `EVALY` | Interpolation, compared to 1e-12 relative |
 
@@ -87,7 +87,8 @@ useful coverage the day it is added.
 
 ## Coverage still wanted
 
-Every ENDF file with a parser is exercised by a fixture. The MF 32 fixtures cover LCOMP=0, LCOMP=1 general
+Every ENDF file with a parser is exercised by a fixture. Sections nothing reads
+are listed in `not_read` in `golden.rs`, and only their text is held. The MF 32 fixtures cover LCOMP=0, LCOMP=1 general
 (and for R-matrix limited in W183, the one ENDF/B-VIII.1 evaluation that writes
 it), LCOMP=2 compact (Reich-Moore and R-matrix limited) and the unresolved
 range.
@@ -122,21 +123,21 @@ data, U235 is 36 MB whole and 451 KB with ten sections kept.
 
 | Fixture | Covers |
 |---|---|
-| `n-095_Am_244` | MF1 (incl. MT458), MF2 LRF=0, MF3, MF4, MF5 LF=7 |
+| `n-095_Am_244` | MF1 (incl. MT458), MF2 LRF=0, MF3 |
 | `n-095_Am_242_trimmed` | MF1, a metastable target |
 | `n-049_In-115_trimmed` | MF3, MF8, MF9, MF10: isomer production |
 | `n-077_Ir_191_trimmed` | MF1, MF3 (incl. MT3), MF8, MF9, MF10: TENDL-2017 (n,2n) partials that sum to less than MF3 |
 | `n-041_Nb_093_tendl2017_trimmed` | MF1, MF3, MF8, MF9, MF10, MF33, MF40: TENDL-2017 radionuclide production covariance |
 | `dec-041_Nb_092`, `dec-041_Nb_092m1`, `dec-041_Nb_093m1` | MF8 MT=457 decay data: the isomer table the Nb93 production levels resolve against |
 | `n-054_Xe_136_trimmed` | MF1, MF3 |
-| `n-003_Li_006_trimmed` | MF6 LAW=2 and LAW=4, MF12, MF14, MF33 |
-| `n-026_Fe_056_trimmed` | MF2 Reich-Moore, MF6 LAW=1, MF12/14, MF33 |
+| `n-003_Li_006_trimmed` | MF6 LAW=2 and LAW=4, MF33 |
+| `n-026_Fe_056_trimmed` | MF2 Reich-Moore, MF6 LAW=1 (read past), MF33 |
 | `n_2825_28-Ni-58_trimmed.fendl32d` | MF33 LB=0, 1, 4 and 5 from FENDL-3.2d: LB=1 tables with odd and even NP, and the only LB=4 block on any tape |
 | `n-024_Cr_052_trimmed.endfb81` | MF33 LB=0, 1 and 8 from ENDF/B-VIII.1: the (n,p) tables whose upper half a split at NT - NP rather than 2*(NP - LT) drops |
-| `n-092_U_235_trimmed` | MF2 Reich-Moore + Case C URR, MF5 LF=5, MF8, MF10, MF15, MF34, delayed neutron groups |
+| `n-092_U_235_trimmed` | MF2 Reich-Moore + Case C URR, MF8, MF10, MF34 |
 | `photoat-001_H_000` | MF23, MF27 |
 | `atom-001_H_000` | MF28 |
-| `e-001_H_000` | MF23, MF26 in all three laws |
+| `e-001_H_000` | MF23 for electrons |
 | `tsl-s-CH4` | MF7 MT=2 and MT=4 |
 | `dec-049_In_116m1` | MF8 MT=457 decay data: four spectra, beta- only |
 | eight more `dec-*` | The decay evaluations that close the chain fixture |
@@ -151,7 +152,7 @@ data, U235 is 36 MB whole and 451 KB with ten sections kept.
 | `synthetic-thermal.ace` | thermal tables (`tools/make_thermal_ace.py`): continuous and discrete inelastic, and coherent, incoherent and mixed elastic |
 | `synthetic-denormal.ace` | The float form NJOY writes for a denormal, `6.10562372605-318` |
 | `synthetic-nfy.endf` | MF8 MT=454 and MT=459, the fission product yields |
-| `synthetic-shapes.endf` | MF2 LRF=2 Breit-Wigner, MF5 LF=12 Madland-Nix, MF6 LANG=2 and LAW=6, MF13 |
+| `synthetic-shapes.endf` | MF2 LRF=2 Breit-Wigner, MF6 LANG=2 and LAW=6 (read past) |
 | `synthetic-law2-photon.endf` | MF6 LAW=2 photon (`tools/make_law2_photon_endf.py`): H1 capture as JENDL-5 gives it, which ACER zeroes above thermal |
 | `n-094_Pu_244_mf2_mf32` | MF32 LCOMP=0 (compatible) |
 | `n-066_Dy_158_mf2_mf32` | MF32 LCOMP=1 general covariance blocks |
@@ -181,9 +182,6 @@ data, U235 is 36 MB whole and 451 KB with ten sections kept.
   prompt and total nu, the delayed groups and their probabilities, is
   unexercised. So is the URR block on a real table, and MFTYPE=13 photon
   production.
-- **A delayed neutron group whose applicability varies with energy.** U235
-  gives each group a constant share, which is the usual case; the branch that
-  takes the product on the union of two grids is unexercised.
 - **Other libraries.** Nearly everything here is ENDF/B-VIII.0. The exceptions
   are the ACE table (TENDL-2023.1), Ir191 (TENDL-2017), the Sn111 decay file
   (JENDL-5) and the two MF33 fixtures (FENDL-3.2d Ni58 and ENDF/B-VIII.1

@@ -180,8 +180,6 @@ fn mf40(
             xlfs1,
             mat1: 0,
             mt1,
-            nc: 0,
-            ni: 1,
             nc_subsections: vec![],
             ni_subsections: vec![lb5(grid, upper)],
         },

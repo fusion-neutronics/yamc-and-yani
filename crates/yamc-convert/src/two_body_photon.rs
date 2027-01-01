@@ -46,11 +46,9 @@
 
 use std::error::Error;
 
-use endf::angle_energy::AngleEnergy;
+use endf::angle_energy::{AngleAtEnergy, AngleDistribution, AngleEnergy, EnergyDistribution};
 use endf::function::Legendre;
-use endf::mf::mf4::{AngleAtEnergy, AngleDistribution};
-use endf::mf::mf5::EnergyDistribution;
-use endf::mf::mf6::{DiscreteTwoBody, DiscreteTwoBodySubsection, Distribution};
+use endf::mf::mf6::TwoBodyAngle;
 use endf::univariate::{Interpolation, Tabular};
 use endf::{IncidentNeutron, Material};
 
@@ -96,10 +94,7 @@ pub fn restore(data: &mut IncidentNeutron, material: &Material) -> Result<(), Bo
             energy: line.awp,
             atomic_weight_ratio: mf6.awr,
         };
-        let Distribution::DiscreteTwoBody(law2) = &line.distribution else {
-            return Err(format!("MT {mt}'s LAW=2 photon carries no LAW=2 records").into());
-        };
-        let angle = lab_angle(law2, mf6.lct == 2, mf6.awr, mt)?;
+        let angle = lab_angle(&line.two_body, mf6.lct == 2, mf6.awr, mt)?;
         for dist in &mut product.distribution {
             match dist {
                 AngleEnergy::Uncorrelated(u) => {
@@ -122,13 +117,14 @@ pub fn restore(data: &mut IncidentNeutron, material: &Material) -> Result<(), Bo
 /// energy it gives. `centre_of_mass` when the records are in the centre of
 /// mass of a neutron and a target of `awr` neutron masses.
 fn lab_angle(
-    law2: &DiscreteTwoBody,
+    law2: &[TwoBodyAngle],
     centre_of_mass: bool,
     awr: f64,
     mt: i32,
 ) -> Result<AngleDistribution, Box<dyn Error>> {
-    let mut mu = Vec::with_capacity(law2.energy.len());
-    for (&e, records) in law2.energy.iter().zip(&law2.distribution) {
+    let mut mu = Vec::with_capacity(law2.len());
+    for records in law2 {
+        let e = records.energy;
         let (density, knots) =
             density(records).map_err(|why| format!("MT {mt}'s LAW=2 photon at {e:e} eV {why}"))?;
         let beta = if centre_of_mass {
@@ -148,7 +144,7 @@ fn lab_angle(
         mu.push(AngleAtEnergy::Tabular(table));
     }
     Ok(AngleDistribution {
-        energy: law2.energy.clone(),
+        energy: law2.iter().map(|records| records.energy).collect(),
         mu,
     })
 }
@@ -159,12 +155,12 @@ type Density = Box<dyn Fn(f64) -> f64>;
 /// The cosine density one incident energy's LAW=2 record gives, in its own
 /// frame, and the cosines it is tabulated at (none for Legendre
 /// coefficients).
-fn density(records: &DiscreteTwoBodySubsection) -> Result<(Density, Vec<f64>), String> {
+fn density(records: &TwoBodyAngle) -> Result<(Density, Vec<f64>), String> {
     match records.lang {
         // f(mu) = sum over l of (2l + 1)/2 a_l P_l(mu), with a_0 = 1.
         0 => {
             let coefficients: Vec<f64> = std::iter::once(1.0)
-                .chain(records.a_l.iter().copied())
+                .chain(records.values.iter().copied())
                 .enumerate()
                 .map(|(l, a)| (2 * l + 1) as f64 / 2.0 * a)
                 .collect();
@@ -175,7 +171,7 @@ fn density(records: &DiscreteTwoBodySubsection) -> Result<(Density, Vec<f64>), S
         // logarithm linear (14) in between.
         lang @ (12 | 14) => {
             let (x, y): (Vec<f64>, Vec<f64>) = records
-                .a_l
+                .values
                 .as_chunks::<2>()
                 .0
                 .iter()
@@ -342,19 +338,13 @@ mod tests {
     }
 
     /// LAW=2 records with the Legendre coefficients `a_l` at each energy.
-    fn law2(energies: &[f64], a_l: &[f64]) -> DiscreteTwoBody {
-        let records = DiscreteTwoBodySubsection {
+    fn law2(energies: &[f64], a_l: &[f64]) -> Vec<TwoBodyAngle> {
+        let at = |&energy: &f64| TwoBodyAngle {
+            energy,
             lang: 0,
-            nw: a_l.len() as i64,
-            nl: a_l.len() as i64,
-            a_l: a_l.to_vec(),
+            values: a_l.to_vec(),
         };
-        DiscreteTwoBody {
-            ne: energies.len() as i64,
-            energy: energies.to_vec(),
-            distribution: vec![records; energies.len()],
-            ..Default::default()
-        }
+        energies.iter().map(at).collect()
     }
 
     fn table(angle: &AngleDistribution, i: usize) -> &Tabular {
@@ -420,18 +410,16 @@ mod tests {
 
     #[test]
     fn a_tabulated_distribution_is_kept_and_an_unknown_lang_refused() {
-        let mut records = law2(&[1e6], &[]);
-        records.distribution[0] = DiscreteTwoBodySubsection {
+        let mut records = vec![TwoBodyAngle {
+            energy: 1e6,
             lang: 12,
-            nw: 6,
-            nl: 3,
-            a_l: vec![-1.0, 0.25, 0.0, 0.5, 1.0, 0.75],
-        };
+            values: vec![-1.0, 0.25, 0.0, 0.5, 1.0, 0.75],
+        }];
         let angle = lab_angle(&records, false, 1.0, 102).unwrap();
         for (m, want) in [(-1.0, 0.25), (-0.5, 0.375), (0.0, 0.5), (1.0, 0.75)] {
             assert!((at(table(&angle, 0), m) - want).abs() < 1e-12);
         }
-        records.distribution[0].lang = 1;
+        records[0].lang = 1;
         let err = lab_angle(&records, false, 1.0, 102)
             .unwrap_err()
             .to_string();

@@ -1,27 +1,26 @@
-//! MF=31, 33, 34, 35 and 40: covariances.
+//! Covariances: files 31, 33, 34, 35 and 40.
 //!
-//! Grouped into one module because MF=31 and MF=40 reuse MF=33's format
-//! verbatim (MF=31 whole, MF=40 per subsection), and MF=34 and MF=35 are the
-//! same idea applied to angular and energy distributions.
+//! ENDF-102 (2023), the chapters of the same numbers. A covariance is a sum of
+//! blocks, and in all of these files a block has one of the layouts of section
+//! 33.2.2. The names of the fields are the manual's.
 
+use super::rows;
 use crate::error::{Error, Result};
 use crate::records::Reader;
 
-// -------------------------------------------------------------------------
-// MF=33
-// -------------------------------------------------------------------------
-
-/// An NC-type sub-subsection: a covariance derived from other reactions.
+/// A block that is worked out from the covariances of other reactions, or of a
+/// standard (an "NC-type sub-subsection", section 33.2.2.1).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NcSubsection {
     pub lty: i64,
     pub e1: f64,
     pub e2: f64,
-    /// LTY=0.
+    /// LTY=0: the cross section is the sum of `ci` times that of reaction `xmti`.
     pub nci: i64,
     pub ci: Vec<f64>,
     pub xmti: Vec<f64>,
-    /// LTY/=0.
+    /// Any other LTY: the standard the cross section was measured against, and the
+    /// weight of those measurements from each energy on.
     pub mats: i64,
     pub mts: i64,
     pub nei: i64,
@@ -31,523 +30,435 @@ pub struct NcSubsection {
     pub wei: Vec<f64>,
 }
 
-/// An NI-type sub-subsection: a covariance given explicitly.
+impl NcSubsection {
+    fn read(reader: &mut Reader) -> Result<NcSubsection> {
+        let lty = reader.cont_record()?.l2;
+        let list = reader.list_record()?;
+        let mut block = NcSubsection {
+            lty,
+            e1: list.cont.c1,
+            e2: list.cont.c2,
+            ..Default::default()
+        };
+        let mut pairs = rows(&list.values).into_iter().map(|[a, b]| (a, b));
+        if lty == 0 {
+            block.nci = list.cont.n2;
+            (block.ci, block.xmti) = pairs.unzip();
+        } else {
+            (block.mats, block.mts) = (list.cont.l1, list.cont.l2);
+            block.nei = list.cont.n2;
+            (block.xmfs, block.xlfss) = pairs.next().unwrap_or_default();
+            (block.ei, block.wei) = pairs.unzip();
+        }
+        Ok(block)
+    }
+}
+
+/// A block that is written out (an "NI-type sub-subsection", section 33.2.2.2).
 ///
-/// `lb` selects the layout, and which fields are populated follows from it.
+/// LB says how it is laid out. The fields its layout has no use for are zero or
+/// empty.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NiSubsection {
-    pub lt: i64,
-    pub ls: i64,
     pub lb: i64,
+    /// How many numbers the block has.
     pub nt: i64,
+    /// LB 0 to 4, 8 and 9: `np` pairs of an energy and a value. The last `lt` of
+    /// them are the second table (`el`, `fl`), which LB 3 and 4 have.
+    pub lt: i64,
     pub np: i64,
-    pub ne: i64,
-    pub ner: i64,
-    pub nec: i64,
-    /// LB 0 to 4, and LB 8 or 9. For LB 0 to 4 this is the first (E, F)
-    /// table, NP - LT pairs of it.
+    /// The energies of the first table, or of LB=5 and 7.
     pub ek: Vec<f64>,
     pub fk: Vec<f64>,
-    /// LB 0 to 4 only: the second (E, F) table, LT pairs of it. The format
-    /// gives one only to LB 3 and 4; LB 0 to 2 have LT=0 and leave it empty.
     pub el: Vec<f64>,
     pub fl: Vec<f64>,
-    /// LB=5: the covariance matrix, in the format's packed order.
+    /// LB=5 and 7: a matrix on `ne` energies, row by row. With `ls` = 1 it is
+    /// symmetric and each row starts at the diagonal.
+    pub ls: i64,
+    pub ne: i64,
     pub fkk: Vec<f64>,
-    /// LB=6.
+    /// LB=6: a matrix with `ner` energies for its rows and `nec` for its columns.
+    pub ner: i64,
+    pub nec: i64,
     pub er: Vec<f64>,
     pub ec: Vec<f64>,
     pub fkl: Vec<f64>,
 }
 
-/// One MF=33 subsection: the covariance of this reaction with another.
+/// The first `count` values and the others. A damaged record may have fewer.
+fn split(values: &[f64], count: i64) -> (&[f64], &[f64]) {
+    let count = usize::try_from(count).unwrap_or(0);
+    values.split_at(count.min(values.len()))
+}
+
+fn table(values: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    rows(values).into_iter().map(|[e, f]| (e, f)).unzip()
+}
+
+impl NiSubsection {
+    /// Reads one block, which must have one of the given layouts, and the two
+    /// numbers in front of it. Only file 35 has a use for these.
+    fn read(reader: &mut Reader, layouts: &[i64]) -> Result<([f64; 2], NiSubsection)> {
+        let list = reader.list_record()?;
+        let (values, count) = (&list.values, list.cont.n2);
+        let (lb, nt) = (list.cont.l2, list.cont.n1);
+        if !layouts.contains(&lb) {
+            return Err(Error::Unsupported {
+                what: "a covariance layout (LB) that the format does not allow there",
+            });
+        }
+        let mut block = NiSubsection {
+            lb,
+            nt,
+            ..Default::default()
+        };
+        match lb {
+            5 | 7 => {
+                (block.ls, block.ne) = (list.cont.l1, count);
+                let (energies, matrix) = split(values, count);
+                (block.ek, block.fkk) = (energies.to_vec(), matrix.to_vec());
+            }
+            6 => {
+                // NT is 1 + NER NEC.
+                (block.ner, block.nec) = (count, (nt - 1).checked_div(count).unwrap_or(0));
+                let (rows, rest) = split(values, block.ner);
+                let (columns, matrix) = split(rest, block.nec);
+                (block.er, block.ec) = (rows.to_vec(), columns.to_vec());
+                block.fkl = matrix.to_vec();
+            }
+            _ => {
+                (block.lt, block.np) = (list.cont.l1, count);
+                // LB 8 and 9 have one table, whatever is in the field of LT.
+                let in_second = if lb < 8 { block.lt } else { 0 };
+                let (first, second) = split(values, 2 * (block.np - in_second));
+                (block.ek, block.fk) = table(first);
+                (block.el, block.fl) = table(second);
+            }
+        }
+        Ok(([list.cont.c1, list.cont.c2], block))
+    }
+}
+
+/// The covariance of one reaction with another (section 33.2.1).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf33Subsection {
+    /// The other one's file (0 for the same file), excited state, material and MT.
     pub xmf1: f64,
     pub xlfs1: f64,
     pub mat1: i64,
     pub mt1: i64,
-    pub nc: i64,
-    pub ni: i64,
     pub nc_subsections: Vec<NcSubsection>,
     pub ni_subsections: Vec<NiSubsection>,
 }
 
-/// MF=33: covariances of neutron cross sections.
+impl Mf33Subsection {
+    fn read(reader: &mut Reader) -> Result<Mf33Subsection> {
+        let head = reader.cont_record()?;
+        let mut subsection = Mf33Subsection {
+            xmf1: head.c1,
+            xlfs1: head.c2,
+            mat1: head.l1,
+            mt1: head.l2,
+            ..Default::default()
+        };
+        for _ in 0..head.n1 {
+            subsection.nc_subsections.push(NcSubsection::read(reader)?);
+        }
+        for _ in 0..head.n2 {
+            let (_, block) = NiSubsection::read(reader, &[0, 1, 2, 3, 4, 5, 6, 8, 9])?;
+            subsection.ni_subsections.push(block);
+        }
+        Ok(subsection)
+    }
+}
+
+/// File 33, the covariances of a cross section, or file 31, those of the number of
+/// neutrons per fission (section 33.2).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf33 {
     pub za: i64,
     pub awr: f64,
-    /// MT of the reaction this one is lumped into, if any.
+    /// If not zero, the reaction is a part of the lumped reaction MTL, and the
+    /// covariances are in that one's section.
     pub mtl: i64,
-    pub nl: i64,
     pub subsections: Vec<Mf33Subsection>,
 }
 
-fn column(values: &[f64], offset: usize, stride: usize) -> Vec<f64> {
-    values
-        .iter()
-        .skip(offset)
-        .step_by(stride)
-        .copied()
-        .collect()
-}
-
-/// Parse one MF=33 subsection. Shared with MF=40, which uses the same format.
-pub fn parse_mf33_subsection(reader: &mut Reader) -> Result<Mf33Subsection> {
-    let c = reader.cont_record()?;
-    let mut sub = Mf33Subsection {
-        xmf1: c.c1,
-        xlfs1: c.c2,
-        mat1: c.l1,
-        mt1: c.l2,
-        nc: c.n1,
-        ni: c.n2,
-        ..Default::default()
-    };
-
-    for _ in 0..sub.nc.max(0) {
-        let lty = reader.cont_record()?.l2;
-        let list = reader.list_record()?;
-        let v = &list.values;
-        let subsub = if lty == 0 {
-            NcSubsection {
-                lty,
-                e1: list.cont.c1,
-                e2: list.cont.c2,
-                nci: list.cont.n2,
-                ci: column(v, 0, 2),
-                xmti: column(v, 1, 2),
-                ..Default::default()
-            }
-        } else {
-            NcSubsection {
-                lty,
-                e1: list.cont.c1,
-                e2: list.cont.c2,
-                mats: list.cont.l1,
-                mts: list.cont.l2,
-                nei: list.cont.n2,
-                xmfs: v.first().copied().unwrap_or(0.0),
-                xlfss: v.get(1).copied().unwrap_or(0.0),
-                ei: column(&v[2.min(v.len())..], 0, 2),
-                wei: column(&v[2.min(v.len())..], 1, 2),
-                ..Default::default()
-            }
-        };
-        // One entry per subsection, whatever LTY is (the LTY=0 case must not
-        // be appended a second time).
-        sub.nc_subsections.push(subsub);
-    }
-
-    for _ in 0..sub.ni.max(0) {
-        // The layout depends on LB, which is in the record about to be read,
-        // so peek at it first.
-        let lb = reader.peek_cont_record()?.l2;
-        let list = reader.list_record()?;
-        let v = &list.values;
-        let mut subsub = NiSubsection {
-            lb,
-            nt: list.cont.n1,
-            ..Default::default()
-        };
-        match lb {
-            0..=4 => {
-                subsub.lt = list.cont.l1;
-                subsub.np = list.cont.n2;
-                // The first table holds NP - LT pairs and the second LT
-                // (ENDF-102 section 33.2.2.2). Splitting at NT - NP instead is
-                // right only when LT = NP / 2: with LT = 0 it would move the
-                // upper half of the only table into `el`/`fl`.
-                let split = (2 * (subsub.np - subsub.lt)).clamp(0, v.len() as i64) as usize;
-                let (k, l) = v.split_at(split);
-                subsub.ek = column(k, 0, 2);
-                subsub.fk = column(k, 1, 2);
-                subsub.el = column(l, 0, 2);
-                subsub.fl = column(l, 1, 2);
-            }
-            5 => {
-                subsub.ls = list.cont.l1;
-                subsub.ne = list.cont.n2;
-                let ne = subsub.ne.clamp(0, v.len() as i64) as usize;
-                subsub.ek = v[..ne].to_vec();
-                // Left in the format's packed order, as upstream does.
-                subsub.fkk = v[ne..].to_vec();
-            }
-            6 => {
-                subsub.ner = list.cont.n2;
-                let ner = subsub.ner.max(0) as usize;
-                subsub.nec = if ner > 0 {
-                    (subsub.nt - 1) / subsub.ner
-                } else {
-                    0
-                };
-                let nec = subsub.nec.max(0) as usize;
-                subsub.er = v[..ner.min(v.len())].to_vec();
-                subsub.ec = v[ner.min(v.len())..(ner + nec).min(v.len())].to_vec();
-                subsub.fkl = v[(ner + nec).min(v.len())..].to_vec();
-            }
-            8 | 9 => {
-                subsub.lt = list.cont.l1;
-                subsub.np = list.cont.n2;
-                subsub.ek = column(v, 0, 2);
-                subsub.fk = column(v, 1, 2);
-            }
-            _ => {
-                return Err(Error::Unsupported {
-                    what: "an unrecognised MF=33 LB value",
-                });
-            }
-        }
-        sub.ni_subsections.push(subsub);
-    }
-
-    Ok(sub)
-}
-
-/// Parse an MF=33 section.
 pub fn parse_mf33(reader: &mut Reader) -> Result<Mf33> {
     let head = reader.head_record()?;
-    let mut data = Mf33 {
+    let subsections = (0..head.n2).map(|_| Mf33Subsection::read(reader));
+    Ok(Mf33 {
         za: head.za,
         awr: head.awr,
         mtl: head.l2,
-        nl: head.n2,
-        subsections: Vec::new(),
-    };
-    for _ in 0..data.nl.max(0) {
-        data.subsections.push(parse_mf33_subsection(reader)?);
-    }
-    Ok(data)
+        subsections: subsections.collect::<Result<_>>()?,
+    })
 }
 
-// -------------------------------------------------------------------------
-// MF=34
-// -------------------------------------------------------------------------
-
-/// The covariance blocks of one (L, L1) pair.
+/// The covariance of two Legendre coefficients.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Mf34SubSubsection {
-    /// LCT of this (L, L1) pair: the frame its Legendre coefficients are in
-    /// (1 laboratory, 2 centre of mass, 0 the same as MF=4's).
+pub struct LegendrePair {
+    /// The order of this reaction's coefficient and of the other's.
+    pub l: i64,
+    pub l1: i64,
+    /// The frame: 1 is the laboratory, 2 the centre of mass and 0 that of file 4.
     pub lct: i64,
-    /// The symmetry flag of each covariance block.
-    pub ls: Vec<f64>,
-    /// The covariance matrix type of each block, read from its own field
-    /// rather than copied from LS.
-    pub lb: Vec<f64>,
-    pub nt: Vec<f64>,
-    pub ne: Vec<f64>,
-    pub data: Vec<Vec<f64>>,
+    pub blocks: Vec<NiSubsection>,
 }
 
-/// One MF=34 subsection.
+/// The covariance of one angular distribution with another.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf34Subsection {
     pub mat1: i64,
     pub mt1: i64,
+    /// How many coefficients of this reaction and of the other have covariances.
     pub nl: i64,
-    /// NL1, the number of Legendre orders of reaction MT1. Equal to NL for a
-    /// reaction's covariance with itself.
     pub nl1: i64,
-    pub nss: i64,
-    /// Legendre order of each sub-subsection. Floats, as upstream stores them.
-    pub l: Vec<f64>,
-    pub l1: Vec<f64>,
-    pub ni: Vec<f64>,
-    pub subsubsections: Vec<Mf34SubSubsection>,
+    pub pairs: Vec<LegendrePair>,
 }
 
-/// MF=34: covariances of angular distributions.
+/// File 34: the covariances of an angular distribution (section 34.2).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf34 {
     pub za: i64,
     pub awr: f64,
     pub ltt: i64,
-    pub nmt1: i64,
-    /// One per (MAT1, MT1) pair the section covers.
     pub subsections: Vec<Mf34Subsection>,
 }
 
-/// Parse an MF=34 section. `mt` is the reaction the section belongs to, which
-/// the subsection count depends on.
+/// `mt` is the reaction the section is for.
 pub fn parse_mf34(reader: &mut Reader, mt: i64) -> Result<Mf34> {
     let head = reader.head_record()?;
-    let mut data = Mf34 {
-        za: head.za,
-        awr: head.awr,
-        ltt: head.l2,
-        nmt1: head.n2,
-        subsections: Vec::new(),
-    };
-
-    for _ in 0..data.nmt1.max(0) {
+    let mut subsections = Vec::new();
+    for _ in 0..head.n2 {
         let c = reader.cont_record()?;
         let (mat1, mt1, nl, nl1) = (c.l1, c.l2, c.n1, c.n2);
-        // A reaction's covariance with itself is symmetric, so only the upper
-        // triangle is stored.
-        let nss = if mt1 == 0 || mt == mt1 {
+        // Of a reaction with itself, only the pairs with L1 >= L are there. A
+        // zero is taken as its own MT.
+        let count = if mt1 == mt || mt1 == 0 {
             nl * (nl + 1) / 2
         } else {
             nl * nl1
         };
-
-        let mut sub = Mf34Subsection {
+        let mut pairs = Vec::new();
+        for _ in 0..count {
+            let c = reader.cont_record()?;
+            let blocks = (0..c.n2).map(|_| {
+                let (_, mut block) = NiSubsection::read(reader, &[0, 1, 2, 5, 6])?;
+                if block.lb < 3 {
+                    // What is NP elsewhere is called NE here, and there is no LT.
+                    (block.ne, block.np) = (block.np, 0);
+                }
+                Ok(block)
+            });
+            pairs.push(LegendrePair {
+                l: c.l1,
+                l1: c.l2,
+                lct: c.n1,
+                blocks: blocks.collect::<Result<_>>()?,
+            });
+        }
+        subsections.push(Mf34Subsection {
             mat1,
             mt1,
             nl,
             nl1,
-            nss,
-            ..Default::default()
-        };
-
-        for _ in 0..nss.max(0) {
-            let c = reader.cont_record()?;
-            let ni = c.n2;
-            sub.l.push(c.l1 as f64);
-            sub.l1.push(c.l2 as f64);
-            sub.ni.push(ni as f64);
-
-            let mut subsub = Mf34SubSubsection {
-                lct: c.n1,
-                ..Default::default()
-            };
-            for _ in 0..ni.max(0) {
-                let list = reader.list_record()?;
-                subsub.ls.push(list.cont.l1 as f64);
-                subsub.lb.push(list.cont.l2 as f64);
-                subsub.nt.push(list.cont.n1 as f64);
-                subsub.ne.push(list.cont.n2 as f64);
-                subsub.data.push(list.values);
-            }
-            sub.subsubsections.push(subsub);
-        }
-
-        data.subsections.push(sub);
+            pairs,
+        });
     }
-
-    Ok(data)
+    Ok(Mf34 {
+        za: head.za,
+        awr: head.awr,
+        ltt: head.l2,
+        subsections,
+    })
 }
 
-/// Split one MF=34 covariance block, a LIST record's header fields and
-/// values, into the [`NiSubsection`] shape MF=33 blocks take (ENDF-102
-/// section 34.2).
-///
-/// - LB 0 to 2: `NE` pairs of (E, F), all in the first table (`ek`, `fk`).
-///   MF=34 states no second table for them, so `lt` is zero.
-/// - LB=5: `NE` energies, then the matrix in the format's packed order
-///   (`fkk`); `ls` says whether it is symmetric.
-/// - LB=6: `NER` row energies (the header's `N2`), `NEC = (NT - 1) / NER`
-///   column energies, then the matrix (`fkl`).
-///
-/// Any other LB is refused: ENDF-102 allows only these in MF=34.
-pub fn split_mf34_block(
-    ls: i64,
-    lb: i64,
-    nt: i64,
-    ne: i64,
-    values: &[f64],
-) -> Result<NiSubsection> {
-    let v = values;
-    let mut block = NiSubsection {
-        ls,
-        lb,
-        nt,
-        ..Default::default()
-    };
-    match lb {
-        0..=2 => {
-            block.ne = ne;
-            let split = (2 * ne).clamp(0, v.len() as i64) as usize;
-            block.ek = column(&v[..split], 0, 2);
-            block.fk = column(&v[..split], 1, 2);
-        }
-        5 => {
-            block.ne = ne;
-            let ne = ne.clamp(0, v.len() as i64) as usize;
-            block.ek = v[..ne].to_vec();
-            block.fkk = v[ne..].to_vec();
-        }
-        6 => {
-            block.ner = ne;
-            let ner = ne.max(0) as usize;
-            block.nec = if ner > 0 { (nt - 1) / ne } else { 0 };
-            let nec = block.nec.max(0) as usize;
-            block.er = v[..ner.min(v.len())].to_vec();
-            block.ec = v[ner.min(v.len())..(ner + nec).min(v.len())].to_vec();
-            block.fkl = v[(ner + nec).min(v.len())..].to_vec();
-        }
-        _ => {
-            return Err(Error::Unsupported {
-                what: "an MF=34 LB value other than 0, 1, 2, 5 or 6",
-            });
-        }
-    }
-    Ok(block)
-}
-
-// -------------------------------------------------------------------------
-// MF=35
-// -------------------------------------------------------------------------
-
-/// One MF=35 covariance block: the covariance of the normalised spectrum of
-/// secondary energies for incident energies from `e1` to `e2`.
+/// The covariance of the shares of a spectrum in bins of the outgoing energy, for
+/// incident energies from `e1` to `e2`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf35Block {
-    /// The incident energy range this block applies to.
     pub e1: f64,
     pub e2: f64,
-    /// The symmetry flag. Always 1: ENDF-102 gives MF=35 symmetric blocks only.
-    pub ls: i64,
-    /// The covariance matrix type. Always 7, the only one MF=35 allows.
-    pub lb: i64,
-    /// The number of outgoing energy bin boundaries.
-    pub ne: i64,
-    /// The `NE` outgoing energy bin boundaries.
-    pub ek: Vec<f64>,
-    /// The `NE - 1` by `NE - 1` matrix's upper triangle, row by row, in the
-    /// format's packed order.
-    pub fkk: Vec<f64>,
+    /// Always LB=7: a matrix as that of LB=5, but of absolute covariances.
+    pub block: NiSubsection,
 }
 
-/// MF=35: covariances of energy distributions of secondary particles.
+/// File 35: the covariances of an energy distribution (section 35.2).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf35 {
     pub za: i64,
     pub awr: f64,
-    /// The blocks, one per incident energy range, in tape order.
     pub blocks: Vec<Mf35Block>,
 }
 
-/// Parse an MF=35 section (ENDF-102 chapter 35).
-///
-/// A HEAD record carrying NK, then NK LIST records
-/// `[E1, E2, LS, LB, NT, NE / Ek(NE), Fkk(NT - NE)]`. Any LB other than 7 is
-/// refused: 7 is the only matrix type the format defines for MF=35, so another
-/// is an error rather than a block read with the wrong layout.
 pub fn parse_mf35(reader: &mut Reader) -> Result<Mf35> {
     let head = reader.head_record()?;
-    let mut data = Mf35 {
+    let blocks = (0..head.n1).map(|_| {
+        let ([e1, e2], block) = NiSubsection::read(reader, &[7])?;
+        Ok(Mf35Block { e1, e2, block })
+    });
+    Ok(Mf35 {
         za: head.za,
         awr: head.awr,
-        blocks: Vec::new(),
-    };
-    for _ in 0..head.n1.max(0) {
-        let list = reader.list_record()?;
-        let lb = list.cont.l2;
-        if lb != 7 {
-            return Err(Error::Unsupported {
-                what: "an MF=35 LB value other than 7",
-            });
-        }
-        let v = &list.values;
-        let ne = list.cont.n2;
-        let split = ne.clamp(0, v.len() as i64) as usize;
-        data.blocks.push(Mf35Block {
-            e1: list.cont.c1,
-            e2: list.cont.c2,
-            ls: list.cont.l1,
-            lb,
-            ne,
-            ek: v[..split].to_vec(),
-            fkk: v[split..].to_vec(),
-        });
-    }
-    Ok(data)
+        blocks: blocks.collect::<Result<_>>()?,
+    })
 }
 
-// -------------------------------------------------------------------------
-// MF=40
-// -------------------------------------------------------------------------
-
-/// One MF=40 subsection: the covariance for one reaction product.
+/// The covariances of the cross section for making one state of one nuclide.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf40Subsection {
     pub qm: f64,
     pub qi: f64,
     pub izap: i64,
     pub lfs: i64,
-    pub nl: i64,
-    /// Each has the same format as an MF=33 subsection.
-    pub subsubsections: Vec<Mf33Subsection>,
+    /// Laid out as in file 33.
+    pub covariances: Vec<Mf33Subsection>,
 }
 
-/// MF=40: covariances of radionuclide production cross sections.
+/// File 40: the covariances of the production of radioactive nuclides (section
+/// 40.2).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mf40 {
     pub za: i64,
     pub awr: f64,
     pub lis: i64,
-    pub ns: i64,
     pub subsections: Vec<Mf40Subsection>,
 }
 
-/// Parse an MF=40 section.
 pub fn parse_mf40(reader: &mut Reader) -> Result<Mf40> {
     let head = reader.head_record()?;
-    let mut data = Mf40 {
-        za: head.za,
-        awr: head.awr,
-        lis: head.l1,
-        ns: head.n1,
-        subsections: Vec::new(),
-    };
-
-    for _ in 0..data.ns.max(0) {
+    let subsections = (0..head.n1).map(|_| {
         let c = reader.cont_record()?;
-        let mut sub = Mf40Subsection {
+        let covariances = (0..c.n2).map(|_| Mf33Subsection::read(reader));
+        Ok(Mf40Subsection {
             qm: c.c1,
             qi: c.c2,
             izap: c.l1,
             lfs: c.l2,
-            nl: c.n2,
-            subsubsections: Vec::new(),
-        };
-        for _ in 0..sub.nl.max(0) {
-            sub.subsubsections.push(parse_mf33_subsection(reader)?);
-        }
-        data.subsections.push(sub);
-    }
-
-    Ok(data)
+            covariances: covariances.collect::<Result<_>>()?,
+        })
+    });
+    Ok(Mf40 {
+        za: head.za,
+        awr: head.awr,
+        lis: head.l1,
+        subsections: subsections.collect::<Result<_>>()?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
-    #[test]
-    fn an_mf34_lb1_block_is_one_table_of_pairs() {
-        let b = split_mf34_block(0, 1, 6, 3, &[1.0, 0.1, 2.0, 0.2, 3.0, 0.3]).unwrap();
-        assert_eq!(b.ek, vec![1.0, 2.0, 3.0]);
-        assert_eq!(b.fk, vec![0.1, 0.2, 0.3]);
-        assert!(b.el.is_empty() && b.fl.is_empty());
-        assert_eq!((b.lb, b.ne, b.lt), (1, 3, 0));
+    /// A LIST record: L1, L2, N1, N2 and the values.
+    fn list(head: [i64; 4], values: &[f64]) -> String {
+        let [l1, l2, n1, n2] = head.map(i);
+        let mut text = line([f(0.5), f(1.5), l1, l2, n1, n2]);
+        for row in values.chunks(6) {
+            let field = |k: usize| row.get(k).map_or(" ".repeat(11), |v| f(*v));
+            text += &line(std::array::from_fn(field));
+        }
+        text
+    }
+
+    fn block(head: [i64; 4], values: &[f64]) -> Result<NiSubsection> {
+        let text = list(head, values);
+        let every = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        NiSubsection::read(&mut Reader::new(&text), &every).map(|(_, block)| block)
     }
 
     #[test]
-    fn an_mf34_lb5_block_is_energies_then_the_packed_matrix() {
-        // Symmetric (LS=1), NE=3 energies, so two intervals and three packed
-        // values.
-        let b = split_mf34_block(1, 5, 6, 3, &[1.0, 2.0, 3.0, 0.1, 0.2, 0.3]).unwrap();
-        assert_eq!(b.ek, vec![1.0, 2.0, 3.0]);
-        assert_eq!(b.fkk, vec![0.1, 0.2, 0.3]);
-        assert_eq!((b.ls, b.lb, b.ne), (1, 5, 3));
+    fn a_table_of_pairs_ends_where_the_second_one_starts() {
+        let v = [1.0, 0.1, 2.0, 0.2, 3.0, 0.3];
+        let one = block([0, 1, 6, 3], &v).unwrap();
+        assert_eq!((one.lb, one.nt, one.lt, one.np), (1, 6, 0, 3));
+        assert_eq!((one.ek, one.fk), (vec![1.0, 2.0, 3.0], vec![0.1, 0.2, 0.3]));
+        assert!(one.el.is_empty() && one.fl.is_empty());
+
+        let two = block([1, 4, 6, 3], &v).unwrap();
+        assert_eq!((two.ek, two.fk), (vec![1.0, 2.0], vec![0.1, 0.2]));
+        assert_eq!((two.el, two.fl), (vec![3.0], vec![0.3]));
+
+        // LB=8 has no second table, even if the field of LT has a number.
+        let short_range = block([1, 8, 6, 3], &v).unwrap();
+        assert_eq!(short_range.ek.len(), 3);
+        assert!(short_range.el.is_empty());
     }
 
     #[test]
-    fn an_mf34_lb6_block_splits_rows_columns_and_matrix() {
-        // NER=2 rows, NEC=(NT-1)/NER=3 columns: 2 + 3 + 2 values, NT=7.
+    fn a_matrix_follows_its_energies() {
+        // NT = 1 + NER NEC = 7: two energies of rows and three of columns.
         let v = [1.0, 2.0, 10.0, 20.0, 30.0, 0.5, 0.6];
-        let b = split_mf34_block(0, 6, 7, 2, &v).unwrap();
-        assert_eq!(b.er, vec![1.0, 2.0]);
-        assert_eq!(b.ec, vec![10.0, 20.0, 30.0]);
-        assert_eq!(b.fkl, vec![0.5, 0.6]);
+        let b = block([0, 6, 7, 2], &v).unwrap();
         assert_eq!((b.ner, b.nec), (2, 3));
+        assert_eq!((b.er, b.ec), (vec![1.0, 2.0], vec![10.0, 20.0, 30.0]));
+        assert_eq!(b.fkl, vec![0.5, 0.6]);
+
+        let b = block([1, 5, 6, 3], &[1.0, 2.0, 3.0, 0.1, 0.2, 0.3]).unwrap();
+        assert_eq!((b.ls, b.ne), (1, 3));
+        assert_eq!((b.ek, b.fkk), (vec![1.0, 2.0, 3.0], vec![0.1, 0.2, 0.3]));
+    }
+
+    /// Counts that the record cannot have do not make the reader fail. Whoever uses
+    /// the block compares the lengths.
+    #[test]
+    fn impossible_counts_leave_the_tables_short() {
+        assert!(block([0, 6, 3, 0], &[1.0, 2.0, 3.0]).unwrap().er.is_empty());
+        assert_eq!(block([0, 5, 2, 9], &[1.0, 2.0]).unwrap().ek.len(), 2);
+        assert!(block([5, 3, 2, 1], &[1.0, 2.0]).unwrap().ek.is_empty());
+        assert_eq!(block([0, 1, 2, -4], &[1.0, 2.0]).unwrap().el.len(), 1);
     }
 
     #[test]
-    fn an_mf34_block_with_an_unknown_lb_is_refused() {
-        assert!(split_mf34_block(0, 8, 2, 1, &[1.0, 2.0]).is_err());
+    fn a_derived_block_names_its_reactions_or_its_standard() {
+        let contents = |lty: i64, head, values: &[f64]| {
+            let text = line([f(0.0), f(0.0), i(0), i(lty), i(0), i(0)]) + &list(head, values);
+            NcSubsection::read(&mut Reader::new(&text)).unwrap()
+        };
+        let sum = contents(0, [0, 0, 4, 2], &[1.0, 1.0, -1.0, 2.0]);
+        assert_eq!((sum.lty, sum.e1, sum.e2, sum.nci), (0, 0.5, 1.5, 2));
+        assert_eq!((sum.ci, sum.xmti), (vec![1.0, -1.0], vec![1.0, 2.0]));
+        assert!(sum.ei.is_empty());
+
+        let ratio = contents(1, [9228, 18, 6, 2], &[10.0, 1.0, 0.5, 0.9, 1.5, 0.0]);
+        assert_eq!((ratio.mats, ratio.mts, ratio.nei), (9228, 18, 2));
+        assert_eq!((ratio.xmfs, ratio.xlfss), (10.0, 1.0));
+        assert_eq!((ratio.ei, ratio.wei), (vec![0.5, 1.5], vec![0.9, 0.0]));
+        assert!(ratio.ci.is_empty());
+    }
+
+    #[test]
+    fn a_layout_the_file_cannot_have_is_refused() {
+        // LB=3 is for file 33 only, 7 for file 35 only, and 10 does not exist.
+        for (lb, in_33) in [(3, true), (7, false), (10, false)] {
+            let blocks = list([0, lb, 2, 1], &[1.0, 2.0]);
+            let head = line([f(1001.0), f(1.0), i(0), i(1), i(0), i(1)]);
+            let of_33 = head.clone() + &line([f(0.0), f(0.0), i(0), i(2), i(0), i(1)]) + &blocks;
+            let read = parse_mf33(&mut Reader::new(&of_33));
+            assert_eq!(read.is_ok(), in_33, "LB={lb}");
+            let of_34 = head
+                + &line([f(0.0), f(0.0), i(0), i(2), i(1), i(1)])
+                + &line([f(0.0), f(0.0), i(1), i(1), i(0), i(1)])
+                + &blocks;
+            assert!(parse_mf34(&mut Reader::new(&of_34), 2).is_err(), "LB={lb}");
+        }
+    }
+
+    /// Two reactions have a block for every pair of coefficients. One with itself
+    /// has only those with L1 >= L, whether MT1 names it or is zero.
+    #[test]
+    fn a_reaction_with_itself_has_half_the_pairs() {
+        for (mt1, pairs) in [(2, 3), (0, 3), (51, 4)] {
+            let mut text = line([f(1001.0), f(1.0), i(0), i(1), i(0), i(1)])
+                + &line([f(0.0), f(0.0), i(0), i(mt1), i(2), i(2)]);
+            for l in 0..pairs {
+                text += &line([f(0.0), f(0.0), i(l), i(9), i(2), i(0)]);
+            }
+            let read = parse_mf34(&mut Reader::new(&text), 2).unwrap();
+            let l: Vec<i64> = read.subsections[0].pairs.iter().map(|p| p.l).collect();
+            assert_eq!(l, (0..pairs).collect::<Vec<_>>(), "MT1={mt1}");
+        }
     }
 
     /// An MF=35 section of `lbs.len()` blocks, each with NE=3 energies and so
@@ -574,8 +485,9 @@ mod tests {
         let mf35 = parse_mf35(&mut Reader::new(&mf35_text(&[7, 7]))).unwrap();
         assert_eq!(mf35.za, 92235);
         assert_eq!(mf35.blocks.len(), 2);
-        let b = &mf35.blocks[1];
-        assert_eq!((b.e1, b.e2, b.ls, b.lb, b.ne), (1.0, 2.0, 1, 7, 3));
+        assert_eq!((mf35.blocks[1].e1, mf35.blocks[1].e2), (1.0, 2.0));
+        let b = &mf35.blocks[1].block;
+        assert_eq!((b.ls, b.lb, b.ne), (1, 7, 3));
         assert_eq!(b.ek, vec![1.0, 2.0, 3.0]);
         assert_eq!(b.fkk, vec![0.1, 0.2, 0.3]);
     }
@@ -584,8 +496,6 @@ mod tests {
     fn an_mf35_block_with_an_lb_other_than_7_is_refused() {
         assert!(parse_mf35(&mut Reader::new(&mf35_text(&[7, 5]))).is_err());
     }
-
-    use super::*;
 
     fn f(v: f64) -> String {
         format!("{v:>11}")
@@ -609,18 +519,17 @@ mod tests {
             + &line([f(1.0), f(2.0), f(0.0), f(0.0), f(0.0), f(0.0)]);
 
         let d = parse_mf34(&mut Reader::new(&text), 251).unwrap();
-        assert_eq!(d.nmt1, 1);
         assert_eq!(d.subsections.len(), 1, "the parsed subsection is kept");
 
         let sub = &d.subsections[0];
         assert_eq!(sub.nl, 1);
-        assert_eq!(sub.subsubsections.len(), 1);
+        assert_eq!(sub.pairs.len(), 1);
 
-        let subsub = &sub.subsubsections[0];
-        assert_eq!(subsub.ls, [7.0], "LS is the symmetry flag");
-        assert_eq!(subsub.lb, [5.0], "LB is the matrix type, not a copy of LS");
-        assert_eq!(subsub.nt, [2.0]);
-        assert_eq!(subsub.data[0], [1.0, 2.0]);
+        let block = &sub.pairs[0].blocks[0];
+        assert_eq!(block.ls, 7, "LS is the symmetry flag");
+        assert_eq!(block.lb, 5, "LB is the layout, not a copy of LS");
+        assert_eq!(block.nt, 2);
+        assert_eq!((&block.ek[..], &block.fkk[..]), (&[1.0][..], &[2.0][..]));
     }
 
     #[test]
@@ -630,7 +539,7 @@ mod tests {
             + &line([f(0.0), f(0.0), i(1), i(5), i(5), i(3)])
             + &line([f(1.0), f(2.0), f(3.0), f(10.0), f(20.0), f(0.0)]);
 
-        let sub = parse_mf33_subsection(&mut Reader::new(&text)).unwrap();
+        let sub = Mf33Subsection::read(&mut Reader::new(&text)).unwrap();
         assert_eq!(sub.mt1, 2);
         assert_eq!(sub.ni_subsections.len(), 1);
         let ni = &sub.ni_subsections[0];
@@ -656,7 +565,6 @@ mod tests {
 
         let d = parse_mf40(&mut Reader::new(&text)).unwrap();
         assert_eq!(d.za, 41093);
-        assert_eq!(d.ns, 1);
         assert_eq!(d.subsections.len(), 1);
 
         let state = &d.subsections[0];
@@ -664,10 +572,9 @@ mod tests {
         assert_eq!(state.qi, -8966370.0);
         assert_eq!(state.izap, 41092);
         assert_eq!(state.lfs, 1);
-        assert_eq!(state.nl, 1);
-        assert_eq!(state.subsubsections.len(), 1);
+        assert_eq!(state.covariances.len(), 1);
 
-        let sub = &state.subsubsections[0];
+        let sub = &state.covariances[0];
         assert_eq!(sub.xmf1, 10.0);
         assert_eq!(sub.xlfs1, 1.0);
         assert_eq!(sub.mat1, 0);
@@ -690,7 +597,7 @@ mod tests {
             + &line([f(0.0), f(0.0), i(0), i(1), i(6), i(3)])
             + &line([f(1.0e-5), f(0.0), f(8.0e5), f(0.01125), f(2.0e7), f(0.0)]);
 
-        let sub = parse_mf33_subsection(&mut Reader::new(&text)).unwrap();
+        let sub = Mf33Subsection::read(&mut Reader::new(&text)).unwrap();
         let ni = &sub.ni_subsections[0];
         assert_eq!((ni.lb, ni.lt, ni.np), (1, 0, 3));
         assert_eq!(ni.ek, vec![1.0e-5, 8.0e5, 2.0e7]);
@@ -710,7 +617,7 @@ mod tests {
             + &line([f(1.0), f(0.1), f(2.0), f(0.2), f(3.0), f(0.0)])
             + &line([f(1.0), f(0.3), f(3.0), f(0.0), f(0.0), f(0.0)]);
 
-        let sub = parse_mf33_subsection(&mut Reader::new(&text)).unwrap();
+        let sub = Mf33Subsection::read(&mut Reader::new(&text)).unwrap();
         let ni = &sub.ni_subsections[0];
         assert_eq!(ni.ek, vec![1.0, 2.0, 3.0]);
         assert_eq!(ni.fk, vec![0.1, 0.2, 0.0]);

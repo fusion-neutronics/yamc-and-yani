@@ -28,11 +28,12 @@
 use std::error::Error;
 use std::path::Path;
 
-use endf::angle_energy::{AngleEnergy, CorrelatedAngleEnergy, KalbachMann, NBodyPhaseSpace};
+use endf::angle_energy::{
+    AngleAtEnergy, AngleDistribution, AngleEnergy, CorrelatedAngleEnergy, EnergyDistribution,
+    KalbachMann, NBodyPhaseSpace,
+};
 use endf::function::Tabulated1D;
-use endf::mf::mf4::{AngleAtEnergy, AngleDistribution};
-use endf::mf::mf5::EnergyDistribution;
-use endf::univariate::{Interpolation, Tabular, Univariate};
+use endf::univariate::Univariate;
 use endf::IncidentNeutron;
 
 use crate::products::product_rows;
@@ -145,64 +146,30 @@ fn tabulated_columns(t: &Tabulated1D) -> (Vec<f64>, Vec<i32>, Vec<i32>, Vec<i32>
 }
 
 /// An angular distribution at one incident energy, as a flat sub-table.
-///
-/// The format stores a tabulated density in the cosine, so the two forms that
-/// are not already that have to become it. Legendre coefficients cannot, which
-/// is why they are refused: converting them here would be inventing a
-/// tabulation the evaluation did not give, and the ACE tables this reads are
-/// already tabulated because NJOY did that conversion properly.
-fn angle_at_energy(angle: &AngleAtEnergy, mt: i32) -> Result<Flat, Box<dyn Error>> {
-    Ok(match angle {
+fn angle_at_energy(angle: &AngleAtEnergy) -> Flat {
+    match angle {
         AngleAtEnergy::Tabular(t) => flatten(&Univariate::Tabular(t.clone())),
         AngleAtEnergy::Isotropic(u) => flatten(&Univariate::Uniform(u.clone())),
-        // ENDF's MF=4 LTT=2 form: a density with no CDF beside it, so one is
-        // built from the density rather than taken from the file.
-        AngleAtEnergy::Tabulated(t) => {
-            let interp = match t.interpolation.first() {
-                Some(1) => Interpolation::Histogram,
-                _ => Interpolation::LinearLinear,
-            };
-            flatten(&Univariate::Tabular(Tabular::new(
-                t.x.clone(),
-                t.y.clone(),
-                interp,
-            )))
-        }
-        AngleAtEnergy::Legendre(_) => {
-            return Err(format!(
-                "MT {mt} gives its angular distribution as Legendre coefficients, \
-                 which this format has no column for. An ACE table from NJOY is \
-                 tabulated, so this means the distribution came from somewhere \
-                 else; converting it here would be inventing a tabulation the \
-                 evaluation did not give"
-            )
-            .into());
-        }
-    })
+    }
 }
 
 /// Fill the angle columns from an angular distribution.
-fn write_angle(row: &mut Row, angle: &AngleDistribution, mt: i32) -> Result<(), Box<dyn Error>> {
+fn write_angle(row: &mut Row, angle: &AngleDistribution) {
     if angle.energy.is_empty() {
         // Isotropic at every energy, which the reader takes from an empty
         // `angle_energies` rather than from a uniform table per energy.
-        return Ok(());
+        return;
     }
-    let tables = angle
-        .mu
-        .iter()
-        .map(|m| angle_at_energy(m, mt))
-        .collect::<Result<Vec<_>, _>>()?;
+    let tables: Vec<Flat> = angle.mu.iter().map(angle_at_energy).collect();
     let (data, offsets, interp, _) = ravel3(&tables);
     row.angle_energies = angle.energy.clone();
     row.angle_mu_data = data;
     row.angle_mu_offsets = offsets;
     row.angle_mu_interpolation = interp;
-    Ok(())
 }
 
 /// Fill the energy columns from a secondary energy distribution.
-fn write_energy(row: &mut Row, energy: &EnergyDistribution, mt: i32) -> Result<(), Box<dyn Error>> {
+fn write_energy(row: &mut Row, energy: &EnergyDistribution) {
     match energy {
         EnergyDistribution::ContinuousTabular {
             breakpoints,
@@ -270,26 +237,7 @@ fn write_energy(row: &mut Row, energy: &EnergyDistribution, mt: i32) -> Result<(
             row.energy_discrete_energy = Some(*energy);
             row.energy_atomic_weight_ratio = Some(*atomic_weight_ratio);
         }
-        // The remaining ENDF laws have no place in this format. They are also
-        // not what an ACE table holds: NJOY turns them into one of the above.
-        // Refused rather than skipped, because a product written with no
-        // energy distribution samples its secondary energy from nothing.
-        other => {
-            return Err(format!(
-                "MT {mt} has a secondary energy distribution this format cannot \
-                 hold ({}). An ACE table from NJOY carries only the processed \
-                 laws, so this came from an unprocessed evaluation",
-                match other {
-                    EnergyDistribution::ArbitraryTabulated { .. } => "LF=1, arbitrary tabulated",
-                    EnergyDistribution::GeneralEvaporation { .. } => "LF=5, general evaporation",
-                    EnergyDistribution::MadlandNix { .. } => "LF=12, Madland-Nix",
-                    _ => "an unrecognised law",
-                }
-            )
-            .into());
-        }
     }
-    Ok(())
 }
 
 /// Fill the correlated columns.
@@ -440,7 +388,7 @@ fn build_row(
     dist_idx: usize,
     dist: &AngleEnergy,
     applicability: Option<&Tabulated1D>,
-) -> Result<Row, Box<dyn Error>> {
+) -> Row {
     let mut row = Row {
         reaction_mt: mt,
         product_idx: product_idx as i32,
@@ -460,10 +408,10 @@ fn build_row(
         AngleEnergy::Uncorrelated(u) => {
             row.ty = "uncorrelated".into();
             if let Some(angle) = &u.angle {
-                write_angle(&mut row, angle, mt)?;
+                write_angle(&mut row, angle);
             }
             if let Some(energy) = &u.energy {
-                write_energy(&mut row, energy, mt)?;
+                write_energy(&mut row, energy);
             }
         }
         AngleEnergy::Correlated(c) => {
@@ -480,7 +428,7 @@ fn build_row(
         }
     }
 
-    Ok(row)
+    row
 }
 
 /// How far a table's CDF may end from 1 before [`check_cdfs`] refuses it.
@@ -532,7 +480,7 @@ pub(crate) fn check_cdfs(
         AngleEnergy::Uncorrelated(u) => {
             if let Some(angle) = &u.angle {
                 for (e, mu) in angle.energy.iter().zip(&angle.mu) {
-                    ends_at_one(&angle_at_energy(mu, mt)?, &|| {
+                    ends_at_one(&angle_at_energy(mu), &|| {
                         format!("angular distribution at {e:e} eV")
                     })?;
                 }
@@ -571,7 +519,7 @@ pub fn write_distributions(data: &IncidentNeutron, dir: &Path) -> Result<(), Box
             // only one, which is what the reader takes an empty column to mean.
             let applicability = product.applicability.get(dist_idx);
             check_cdfs(mt, &product.name, dist)?;
-            rows.push(build_row(mt, product_idx, dist_idx, dist, applicability)?);
+            rows.push(build_row(mt, product_idx, dist_idx, dist, applicability));
         }
     }
 
@@ -644,6 +592,7 @@ fn col<T>(rows: &[Row], f: impl Fn(&Row) -> T) -> Vec<T> {
 mod tests {
     use super::*;
     use endf::angle_energy::UncorrelatedAngleEnergy;
+    use endf::univariate::{Interpolation, Tabular};
 
     /// An outgoing-energy table whose CDF, as the file gave it, ends at `end`.
     fn spectrum(end: f64) -> Univariate {

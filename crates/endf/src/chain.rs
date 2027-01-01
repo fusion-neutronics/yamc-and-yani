@@ -327,7 +327,7 @@ pub struct Nuclide {
     /// stated", and is to be read the same way.
     pub decay_energy_uncertainty: Option<f64>,
     /// `decay_energy` split into its three recoverable-heat components, in
-    /// [`crate::decay::DECAY_HEAT_ENERGY_NAMES`] order: light particles (beta
+    /// [`Decay::average_energies`] order: light particles (beta
     /// and conversion or Auger electrons), electromagnetic (gammas and x-rays)
     /// and heavy particles (alphas, protons, neutrons, fragments). Each is
     /// `(energy [eV], sigma [eV])` exactly as the tape writes it, so a sigma
@@ -617,7 +617,7 @@ impl Chain {
                 .replaced
                 .push((nuclide.name.clone(), nuclide.decay_energy, energy));
             nuclide.decay_energy = energy;
-            nuclide.decay_energy_components = candidate.decay_energy_components();
+            nuclide.decay_energy_components = candidate.average_energies;
             // The same rule as from_endf, so a fill can never write a sigma
             // for a quadrature of nothing, whatever the candidate filter says.
             nuclide.decay_energy_uncertainty = nuclide
@@ -730,7 +730,7 @@ impl Chain {
                     // different evaluations of the same quadrature.
                     let (energy, energy_sigma) = data.decay_energy();
                     nuclide.decay_energy = energy;
-                    nuclide.decay_energy_components = data.decay_energy_components();
+                    nuclide.decay_energy_components = data.average_energies;
                     // With no component on the tape the quadrature is of
                     // nothing, and its 0.0 would be a number the evaluation
                     // never wrote.

@@ -14,7 +14,9 @@ fn every_chain_decay_mode_yields_the_particles_its_parts_name() {
         return;
     };
     let chain = yani::parse_chain_dir(&dir).expect("parse the test chain").0;
-    let known: Vec<&str> = endf::decay::DECAY_MODES.iter().map(|(n, _)| *n).collect();
+    // One step for each digit RTYP can have, and the decay of unknown origin.
+    let known = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 10.0].map(endf::decay::decay_modes);
+    let known = known.concat();
     let mut modes: Vec<&str> = chain
         .values()
         .flat_map(|n| n.decays.iter().map(|d| d.kind.as_str()))

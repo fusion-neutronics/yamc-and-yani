@@ -17,20 +17,12 @@ pub enum Section {
     Mf1Mt451(Box<mf::mf1::Mf1Mt451>),
     /// MF=1 MT=452 or MT=456, total or prompt neutrons per fission.
     Mf1Mt452(mf::mf1::Mf1Mt452),
-    /// MF=1 MT=455, delayed neutron data.
-    Mf1Mt455(mf::mf1::Mf1Mt455),
     /// MF=1 MT=458, components of the fission energy release.
     Mf1Mt458(mf::mf1::Mf1Mt458),
-    /// MF=1 MT=460, delayed photon data.
-    Mf1Mt460(mf::mf1::Mf1Mt460),
     /// MF=2 MT=151, resonance parameters.
     Mf2(Box<mf::mf2::Mf2>),
     /// MF=3, reaction cross sections.
     Mf3(mf::mf3::Mf3),
-    /// MF=4, angular distributions.
-    Mf4(Box<mf::mf4::Mf4>),
-    /// MF=5, energy distributions.
-    Mf5(Box<mf::mf5::Mf5>),
     /// MF=6, energy-angle distributions of reaction products.
     Mf6(Box<mf::mf6::Mf6>),
     /// MF=7 MT=2, elastic thermal scattering.
@@ -47,18 +39,8 @@ pub enum Section {
     Mf8Mt457(Box<mf::mf8::Mf8Mt457>),
     /// MF=9 or MF=10, isomer multiplicities and production cross sections.
     Mf9Mf10(Box<mf::mf8::Mf9Mf10>),
-    /// MF=12, photon production multiplicities.
-    Mf12(Box<mf::photon::Mf12>),
-    /// MF=13, photon production cross sections.
-    Mf13(Box<mf::photon::Mf13>),
-    /// MF=14, photon angular distributions.
-    Mf14(Box<mf::photon::Mf14>),
-    /// MF=15, continuous photon energy spectra.
-    Mf15(Box<mf::photon::Mf15>),
     /// MF=23, photo-atomic and electro-atomic cross sections.
     Mf23(Box<mf::atomic::Mf23>),
-    /// MF=26, electro-atomic secondary distributions.
-    Mf26(Box<mf::atomic::Mf26>),
     /// MF=27, atomic form factors and scattering functions.
     Mf27(Box<mf::atomic::Mf27>),
     /// MF=28, atomic relaxation data.
@@ -265,22 +247,6 @@ impl Material {
         }
     }
 
-    /// The MF=4 angular distribution for a reaction.
-    pub fn mf4(&self, mt: i32) -> Option<&mf::mf4::Mf4> {
-        match self.section_data.get(&(4, mt))? {
-            Section::Mf4(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The MF=5 energy distributions for a reaction.
-    pub fn mf5(&self, mt: i32) -> Option<&mf::mf5::Mf5> {
-        match self.section_data.get(&(5, mt))? {
-            Section::Mf5(s) => Some(s),
-            _ => None,
-        }
-    }
-
     /// The MF=6 product distributions for a reaction.
     pub fn mf6(&self, mt: i32) -> Option<&mf::mf6::Mf6> {
         match self.section_data.get(&(6, mt))? {
@@ -460,14 +426,6 @@ impl Material {
         }
     }
 
-    /// The MF=1 MT=455 delayed neutron data.
-    pub fn mf1_mt455(&self) -> Option<&mf::mf1::Mf1Mt455> {
-        match self.section_data.get(&(1, 455))? {
-            Section::Mf1Mt455(s) => Some(s),
-            _ => None,
-        }
-    }
-
     /// The MF=1 MT=458 fission energy release.
     pub fn mf1_mt458(&self) -> Option<&mf::mf1::Mf1Mt458> {
         match self.section_data.get(&(1, 458))? {
@@ -485,20 +443,15 @@ impl Material {
 
 /// Dispatch a section to its file's parser.
 ///
-/// Each MF ported to Rust adds an arm here; everything else stays
-/// [`Section::Unparsed`] with its text preserved.
+/// A file nothing uses stays [`Section::Unparsed`], with its text preserved.
 fn parse_section(mf: i32, mt: i32, text: &str) -> Result<Section> {
     let mut r = Reader::new(text);
     Ok(match (mf, mt) {
         (1, 451) => Section::Mf1Mt451(Box::new(mf::mf1::parse_mf1_mt451(&mut r)?)),
         (1, 452) | (1, 456) => Section::Mf1Mt452(mf::mf1::parse_mf1_mt452(&mut r)?),
-        (1, 455) => Section::Mf1Mt455(mf::mf1::parse_mf1_mt455(&mut r)?),
         (1, 458) => Section::Mf1Mt458(mf::mf1::parse_mf1_mt458(&mut r)?),
-        (1, 460) => Section::Mf1Mt460(mf::mf1::parse_mf1_mt460(&mut r)?),
         (2, 151) => Section::Mf2(Box::new(mf::mf2::parse_mf2(&mut r)?)),
         (3, _) => Section::Mf3(mf::mf3::parse_mf3(&mut r)?),
-        (4, _) => Section::Mf4(Box::new(mf::mf4::parse_mf4(&mut r)?)),
-        (5, _) => Section::Mf5(Box::new(mf::mf5::parse_mf5(&mut r)?)),
         (6, _) => Section::Mf6(Box::new(mf::mf6::parse_mf6(&mut r)?)),
         (7, 2) => Section::Mf7Mt2(Box::new(mf::mf7::parse_mf7_mt2(&mut r)?)),
         (7, 4) => Section::Mf7Mt4(Box::new(mf::mf7::parse_mf7_mt4(&mut r)?)),
@@ -506,13 +459,8 @@ fn parse_section(mf: i32, mt: i32, text: &str) -> Result<Section> {
         (8, 454) | (8, 459) => Section::Mf8Mt454(Box::new(mf::mf8::parse_mf8_mt454(&mut r)?)),
         (8, 457) => Section::Mf8Mt457(Box::new(mf::mf8::parse_mf8_mt457(&mut r)?)),
         (8, _) => Section::Mf8(Box::new(mf::mf8::parse_mf8(&mut r)?)),
-        (9, _) | (10, _) => Section::Mf9Mf10(Box::new(mf::mf8::parse_mf9_mf10(&mut r, mf as i64)?)),
-        (12, _) => Section::Mf12(Box::new(mf::photon::parse_mf12(&mut r)?)),
-        (13, _) => Section::Mf13(Box::new(mf::photon::parse_mf13(&mut r)?)),
-        (14, _) => Section::Mf14(Box::new(mf::photon::parse_mf14(&mut r)?)),
-        (15, _) => Section::Mf15(Box::new(mf::photon::parse_mf15(&mut r)?)),
+        (9, _) | (10, _) => Section::Mf9Mf10(Box::new(mf::mf8::parse_mf9_mf10(&mut r)?)),
         (23, _) => Section::Mf23(Box::new(mf::atomic::parse_mf23(&mut r)?)),
-        (26, _) => Section::Mf26(Box::new(mf::atomic::parse_mf26(&mut r)?)),
         (27, _) => Section::Mf27(Box::new(mf::atomic::parse_mf27(&mut r)?)),
         (28, _) => Section::Mf28(Box::new(mf::atomic::parse_mf28(&mut r)?)),
         (31, _) => Section::Mf31(Box::new(mf::covariance::parse_mf33(&mut r)?)),

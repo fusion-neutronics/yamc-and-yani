@@ -4,7 +4,7 @@
 //! type the dumpers touch. That makes it a poor guide to whether the crate is
 //! pleasant (or even possible) to depend on from outside. This walks the
 //! path a transport code takes, from a file to the distributions it samples,
-//! and imports everything from `endf::` rather than `endf::mf::mf6::`.
+//! and imports everything from `endf::` rather than `endf::mf::mf3::`.
 //!
 //! It is a shape test, not a value test: the goldens check the numbers. What
 //! fails here is a type that stopped being public, a re-export that went
@@ -37,53 +37,14 @@ fn read_text(name: &str) -> String {
     String::from_utf8(out).expect("a fixture is not UTF-8")
 }
 
-/// A file to a nuclide with cross sections on it, the first thing any
-/// consumer does.
+/// A file to a cross section, the first thing any consumer does.
 #[test]
 fn from_a_file_to_a_cross_section() {
     let material = Material::from_str(&read_text("n-095_Am_244.endf.xz")).unwrap();
     assert_eq!(material.mat, 9552);
     assert!(material.contains(3, 1));
-
-    let neutron = IncidentNeutron::from_endf(&material).unwrap();
-    assert_eq!(neutron.name(), "Am244");
-    assert_eq!(neutron.atomic_number, 95);
-
-    // A reaction, its cross section, and the cross section evaluated.
-    let capture = &neutron.reactions[&102];
-    let xs: &Tabulated1D = capture.xs.values().next().expect("a capture cross section");
+    let xs: &Tabulated1D = &material.mf3(102).expect("a capture cross section").sigma;
     assert!(xs.eval(0.0253) > 0.0);
-    // No unionised energy grid from ENDF: each cross section carries its own.
-    // A consumer that wants one gets it from ACE, or builds it itself; see
-    // the ACE test below.
-    assert!(neutron.energy.is_empty());
-}
-
-/// Every product distribution shape reachable without naming a private type.
-///
-/// This is the part an Arrow projection consumes, so a consumer has to be able
-/// to match on `AngleEnergy` from the crate root.
-#[test]
-fn product_distributions_are_matchable() {
-    let material = Material::from_str(&read_text("n-003_Li_006_trimmed.endf.xz")).unwrap();
-    let neutron = IncidentNeutron::from_endf(&material).unwrap();
-
-    let mut seen = 0;
-    for reaction in neutron.reactions.values() {
-        for product in &reaction.products {
-            for distribution in &product.distribution {
-                // The four shapes the Arrow schema has columns for. A new
-                // variant makes this stop compiling, which is the point.
-                match distribution {
-                    AngleEnergy::Uncorrelated(_)
-                    | AngleEnergy::Correlated(_)
-                    | AngleEnergy::KalbachMann(_)
-                    | AngleEnergy::NBodyPhaseSpace(_) => seen += 1,
-                }
-            }
-        }
-    }
-    assert!(seen > 0, "no product carried a distribution");
 }
 
 /// The ACE side, which is what a transport code actually reads.
@@ -98,8 +59,8 @@ fn from_an_ace_table_to_a_nuclide() {
     assert_eq!(neutron.name(), "Li6");
     assert!(!neutron.reactions.is_empty());
     assert_eq!(neutron.temperatures().len(), 1);
-    // The unionised grid an ENDF evaluation does not have, keyed by the same
-    // temperature string the cross sections are.
+    // One energy grid for the nuclide, keyed by the same temperature string the
+    // cross sections are.
     let temperature = &neutron.temperatures()[0];
     assert!(!neutron.energy[temperature].is_empty());
 
@@ -107,6 +68,22 @@ fn from_an_ace_table_to_a_nuclide() {
     // has no URR block.
     let urr: &std::collections::BTreeMap<String, ProbabilityTables> = &neutron.urr;
     assert!(urr.is_empty(), "Li6 has no unresolved resonance block");
+
+    // Every product distribution shape is reachable from the crate root, which
+    // is what an Arrow projection needs. A new variant makes this stop
+    // compiling, which is the point.
+    let mut seen = 0;
+    for reaction in neutron.reactions.values() {
+        for distribution in reaction.products.iter().flat_map(|p| &p.distribution) {
+            match distribution {
+                AngleEnergy::Uncorrelated(_)
+                | AngleEnergy::Correlated(_)
+                | AngleEnergy::KalbachMann(_)
+                | AngleEnergy::NBodyPhaseSpace(_) => seen += 1,
+            }
+        }
+    }
+    assert!(seen > 0, "no product carried a distribution");
 }
 
 /// Decay data, fission yields and radionuclide production, the depletion
@@ -182,10 +159,7 @@ fn placeholder_decay_energies_are_labelled_and_fillable() {
         sn111.decay_energy_uncertainty,
         Some(candidate.decay_energy().1)
     );
-    assert_eq!(
-        sn111.decay_energy_components,
-        candidate.decay_energy_components()
-    );
+    assert_eq!(sn111.decay_energy_components, candidate.average_energies);
 
     // Filling again finds nothing left to fill, and an evaluated record is
     // never touched.

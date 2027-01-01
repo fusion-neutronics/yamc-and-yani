@@ -1,7 +1,7 @@
 //! MF=1, descriptive data, neutron yields and fission energy release.
 
 use crate::error::Result;
-use crate::function::{Tabulated1D, Tabulated2D};
+use crate::function::Tabulated1D;
 use crate::records::{field, Reader};
 
 /// A neutron yield (nu-bar), in whichever of the two forms the evaluation uses.
@@ -68,30 +68,6 @@ pub struct Mf1Mt452 {
     pub nu: Nu,
 }
 
-/// Delayed-group constants at one incident energy (LDG=1).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DelayedGroupConstants {
-    pub energy: f64,
-    pub lambda: Vec<f64>,
-    pub alpha: Vec<f64>,
-}
-
-/// MF=1 MT=455: delayed neutron data.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Mf1Mt455 {
-    pub za: i64,
-    pub awr: f64,
-    pub ldg: i64,
-    pub lnu: i64,
-    /// LDG=0: decay constants, energy independent.
-    pub lambda: Vec<f64>,
-    /// LDG=1: interpolation across incident energy.
-    pub e_int: Option<Tabulated2D>,
-    /// LDG=1: the constants at each incident energy.
-    pub constants: Vec<DelayedGroupConstants>,
-    pub nu: Nu,
-}
-
 /// One component of the fission energy release.
 ///
 /// The two forms are what MT=458 actually stores, and they survive into the
@@ -131,21 +107,6 @@ impl Mf1Mt458 {
         let i = FISSION_ENERGY_COMPONENTS.iter().position(|&n| n == name)?;
         self.components.get(i)
     }
-}
-
-/// MF=1 MT=460: delayed photon data.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Mf1Mt460 {
-    pub za: i64,
-    pub awr: f64,
-    pub lo: i64,
-    pub ng: i64,
-    /// LO=1: the energy of each discrete photon.
-    pub energy: Vec<f64>,
-    /// LO=1: time dependence of each photon, aligned with `energy`.
-    pub time: Vec<Tabulated1D>,
-    /// LO=2: decay constants for the precursors.
-    pub lambda: Vec<f64>,
 }
 
 /// Read a nu-bar in whichever form `lnu` selects.
@@ -234,41 +195,6 @@ pub fn parse_mf1_mt452(reader: &mut Reader) -> Result<Mf1Mt452> {
     })
 }
 
-/// Parse MF=1 MT=455.
-pub fn parse_mf1_mt455(reader: &mut Reader) -> Result<Mf1Mt455> {
-    let head = reader.head_record()?;
-    let (ldg, lnu) = (head.l1, head.l2);
-    let mut data = Mf1Mt455 {
-        za: head.za,
-        awr: head.awr,
-        ldg,
-        lnu,
-        ..Default::default()
-    };
-
-    if ldg == 0 {
-        data.lambda = reader.list_record()?.values;
-    } else if ldg == 1 {
-        let tab2 = reader.tab2_record()?;
-        let ne = tab2.cont.n2.max(0);
-        data.e_int = Some(tab2.table);
-        for _ in 0..ne {
-            let list = reader.list_record()?;
-            data.constants.push(DelayedGroupConstants {
-                energy: list.cont.c2,
-                lambda: list.values.iter().step_by(2).copied().collect(),
-                alpha: list.values.iter().skip(1).step_by(2).copied().collect(),
-            });
-        }
-    }
-
-    // With energy-independent group constants the abundances are not given
-    // here at all; they have to come from MF=5 MT=455, which carries one
-    // energy distribution per delayed group.
-    data.nu = parse_nu(reader, lnu)?;
-    Ok(data)
-}
-
 /// Parse MF=1 MT=458.
 pub fn parse_mf1_mt458(reader: &mut Reader) -> Result<Mf1Mt458> {
     let head = reader.cont_record()?;
@@ -316,31 +242,6 @@ pub fn parse_mf1_mt458(reader: &mut Reader) -> Result<Mf1Mt458> {
                 };
             }
         }
-    }
-
-    Ok(data)
-}
-
-/// Parse MF=1 MT=460.
-pub fn parse_mf1_mt460(reader: &mut Reader) -> Result<Mf1Mt460> {
-    let head = reader.head_record()?;
-    let lo = head.l1;
-    let mut data = Mf1Mt460 {
-        za: head.za,
-        awr: head.awr,
-        lo,
-        ..Default::default()
-    };
-
-    if lo == 1 {
-        data.ng = head.n1;
-        for _ in 0..data.ng.max(0) {
-            let tab = reader.tab1_record()?;
-            data.energy.push(tab.c1);
-            data.time.push(tab.table);
-        }
-    } else if lo == 2 {
-        data.lambda = reader.list_record()?.values;
     }
 
     Ok(data)

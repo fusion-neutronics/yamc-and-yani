@@ -5,11 +5,10 @@
 
 use crate::ace::Table;
 use crate::ace_blocks::{bad, in_ev, isotropic, Cursor, Law};
-use crate::angle_energy::{AngleEnergy, UncorrelatedAngleEnergy};
+use crate::angle_energy::{AngleAtEnergy, AngleDistribution, AngleEnergy, UncorrelatedAngleEnergy};
 use crate::data::{temperature_str, EV_PER_MEV};
 use crate::error::Result;
 use crate::function::{Polynomial, Tabulated1D};
-use crate::mf::mf4::{AngleAtEnergy, AngleDistribution};
 use crate::product::{EmissionMode, Product, Yield};
 use crate::reaction::Reaction;
 

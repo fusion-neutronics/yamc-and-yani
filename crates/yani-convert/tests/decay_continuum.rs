@@ -80,8 +80,8 @@ fn the_continuum_emits_what_the_evaluation_states() {
     let decay = Decay::from_material(&material()).expect("decay data");
     let lambda = decay.decay_constant().expect("unstable").0;
     let gamma = &decay.spectra["gamma"];
-    let rp = gamma.continuous.as_ref().expect("a continuum");
-    let per_decay = gamma.continuous_normalization.0 * rp.integral().last().copied().unwrap();
+    let rp = &gamma.continuum.as_ref().expect("a continuum").rp;
+    let per_decay = gamma.fc.0 * rp.integral().last().copied().unwrap();
     assert!((per_decay / 0.249957 - 1.0).abs() < 2e-5, "{per_decay}");
 
     let sources = photon_sources("rate");
@@ -117,9 +117,10 @@ fn the_linear_linear_reading_closes_the_energy_balance() {
     let lambda = decay.decay_constant().expect("unstable").0;
     let gamma = &decay.spectra["gamma"];
     let lines: f64 = gamma
-        .discrete
+        .lines
         .iter()
-        .map(|l| gamma.discrete_normalization.0 * l.intensity.0 * l.energy.0)
+        .flatten()
+        .map(|l| gamma.fd.0 * l.ri.0 * l.er.0)
         .sum();
 
     let sources = photon_sources("energy");
@@ -143,7 +144,7 @@ fn the_linear_linear_reading_closes_the_energy_balance() {
         linear += (ya - slope * a) * (b * b - a * a) / 2.0 + slope * (b.powi(3) - a.powi(3)) / 3.0;
         histogram += ya * (b * b - a * a) / 2.0;
     }
-    let stated = gamma.energy_average.0;
+    let stated = gamma.er_av.0;
     assert!(
         ((lines + linear) / stated - 1.0).abs() < 2e-3,
         "{} eV against ER_AV {stated}",

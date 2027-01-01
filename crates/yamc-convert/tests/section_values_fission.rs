@@ -80,7 +80,7 @@ fn component_index(name: &str) -> usize {
 ///   adjacent `list<int32>` columns filled from adjacent lines of the writer,
 ///   and their values differ here ([85] against [2]), so pushing them in the
 ///   wrong order fails rather than passing as a matched pair.
-/// - `particle` and `decay_rate` are NOT. U235's derived total and its prompt
+/// - `particle` and `decay_rate` are NOT. The derived total and its prompt
 ///   product both carry the name "neutron" and a zero decay rate, which are
 ///   also the two constants a writer would reach for, so a writer that
 ///   hard-coded either would pass every assertion below. All the comparisons
@@ -99,7 +99,7 @@ fn component_index(name: &str) -> usize {
 /// constructed input.
 #[test]
 fn total_nu_is_the_derived_total_and_not_the_prompt_yield() {
-    let data = endf_nuclide(U235_ENDF);
+    let data = fissile_nuclide(U235_ENDF);
     let fission = data.reactions.get(&18).expect("U235 gives MT 18");
     let total = fission
         .derived_products

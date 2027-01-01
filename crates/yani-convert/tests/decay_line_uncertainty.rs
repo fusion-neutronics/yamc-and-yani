@@ -29,11 +29,11 @@ fn merged_photon_lines(decay: &Decay) -> Vec<(f64, f64)> {
     let mut merged: Vec<(f64, f64)> = Vec::new();
     for radiation in ["gamma", "xray"] {
         let spectrum = &decay.spectra[radiation];
-        for line in &spectrum.discrete {
-            let rate = lambda * spectrum.discrete_normalization.0 * line.intensity.0;
-            match merged.iter_mut().find(|(e, _)| *e == line.energy.0) {
+        for line in spectrum.lines.iter().flatten() {
+            let rate = lambda * spectrum.fd.0 * line.ri.0;
+            match merged.iter_mut().find(|(e, _)| *e == line.er.0) {
                 Some((_, sum)) => *sum += rate,
-                None => merged.push((line.energy.0, rate)),
+                None => merged.push((line.er.0, rate)),
             }
         }
     }
@@ -98,7 +98,7 @@ fn photon_rows<'a>(nuclide: &'a ChainNuclide, radiation: &str) -> Vec<&'a DecayS
 fn a_spectrum_normalisation_sigma_and_each_line_sigma_survive() {
     let (decay, sn111) = converted(fixture!("dec-050-Sn-111.jendl5.endf.xz"), "Sn111", "sn111");
     let tape = &decay.spectra["gamma"];
-    assert_eq!(tape.discrete_normalization, (1.0, 0.1509434));
+    assert_eq!(tape.fd, (1.0, 0.1509434));
     let (lambda, _) = decay.decay_constant().expect("unstable");
 
     let rows = photon_rows(&sn111, "gamma");
@@ -126,13 +126,13 @@ fn a_spectrum_normalisation_sigma_and_each_line_sigma_survive() {
         .energy_uncertainties
         .as_ref()
         .expect("and energy sigmas");
-    assert_eq!(energies.len(), tape.discrete.len());
-    for (i, line) in tape.discrete.iter().enumerate() {
-        let norm = tape.discrete_normalization.0;
-        assert_eq!(energies[i], line.energy.0, "tape order, line {i}");
-        assert_eq!(intensities[i], lambda * norm * line.intensity.0);
-        assert_eq!(sigmas[i], lambda * norm * line.intensity.1);
-        assert_eq!(energy_sigmas[i], line.energy.1);
+    assert_eq!(energies.len(), tape.lines.as_ref().unwrap().len());
+    for (i, line) in tape.lines.iter().flatten().enumerate() {
+        let norm = tape.fd.0;
+        assert_eq!(energies[i], line.er.0, "tape order, line {i}");
+        assert_eq!(intensities[i], lambda * norm * line.ri.0);
+        assert_eq!(sigmas[i], lambda * norm * line.ri.1);
+        assert_eq!(energy_sigmas[i], line.er.1);
     }
     // The first line, read off the tape by hand: 265.2 +- 0.6 keV at
     // RI = 8.745e-4 +- 7.95e-5.
@@ -149,16 +149,14 @@ fn a_zero_sigma_is_stored_as_the_tape_writes_it() {
     let rows = photon_rows(&sn111, "xray");
     assert_eq!(rows.len(), 1);
     let stated = rows[0].uncertainty.as_deref().expect("stated");
-    assert_eq!(stated.normalization, Some(tape.discrete_normalization.0));
-    assert_eq!(
-        stated.normalization_uncertainty,
-        Some(tape.discrete_normalization.1)
-    );
+    assert_eq!(stated.normalization, Some(tape.fd.0));
+    assert_eq!(stated.normalization_uncertainty, Some(tape.fd.1));
     let zeros = tape
-        .discrete
+        .lines
         .iter()
+        .flatten()
         .zip(stated.energy_uncertainties.as_ref().unwrap())
-        .filter(|(line, stored)| line.energy.1 == 0.0 && **stored == 0.0)
+        .filter(|(line, stored)| line.er.1 == 0.0 && **stored == 0.0)
         .count();
     assert!(
         zeros > 0,
@@ -172,21 +170,15 @@ fn a_zero_sigma_is_stored_as_the_tape_writes_it() {
 fn a_continuum_keeps_its_normalisation_sigma_and_no_per_point_sigma() {
     let (decay, cf252) = converted(fixture!("dec-098_Cf_252.jeff40.endf.xz"), "Cf252", "cf252");
     let tape = &decay.spectra["gamma"];
-    assert!(
-        tape.continuous_normalization.1 > 0.0,
-        "the fixture states dFC"
-    );
+    assert!(tape.fc.1 > 0.0, "the fixture states dFC");
     let continuum: Vec<&DecaySource> = photon_rows(&cf252, "gamma")
         .into_iter()
         .filter(|s| matches!(s.distribution, DecaySourceDistribution::Tabular { .. }))
         .collect();
     assert_eq!(continuum.len(), 1);
     let stated = continuum[0].uncertainty.as_deref().expect("stated");
-    assert_eq!(stated.normalization, Some(tape.continuous_normalization.0));
-    assert_eq!(
-        stated.normalization_uncertainty,
-        Some(tape.continuous_normalization.1)
-    );
+    assert_eq!(stated.normalization, Some(tape.fc.0));
+    assert_eq!(stated.normalization_uncertainty, Some(tape.fc.1));
     assert_eq!(stated.intensity_uncertainties, None);
     assert_eq!(stated.energy_uncertainties, None);
 }
@@ -201,10 +193,7 @@ fn gamma_and_xray_spectra_are_separate_rows_that_merge_to_the_old_one() {
         let rows = photon_rows(&in116m1, radiation);
         assert_eq!(rows.len(), 1, "{radiation}");
         let stated = rows[0].uncertainty.as_deref().expect("stated");
-        assert_eq!(
-            stated.normalization,
-            Some(decay.spectra[radiation].discrete_normalization.0)
-        );
+        assert_eq!(stated.normalization, Some(decay.spectra[radiation].fd.0));
     }
 
     let merged = merged_photon_lines(&decay);

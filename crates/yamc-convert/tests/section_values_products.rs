@@ -14,10 +14,9 @@
 //! `Li6.ace.xz` is the only vendored input that drives both writers with a full
 //! product set: 18 products, uncorrelated and Kalbach-Mann distributions, ACE
 //! energy laws 2, 3/33 and 4, and both yield forms.
-//! `n-092_U_235_trimmed.endf.xz` is the only source of delayed products with
-//! real decay constants. `n-026_Fe_056_trimmed.endf.xz` is the zero-row
-//! distributions case. `n-003_Li_006_trimmed.endf.xz` drives two of the three
-//! refusals. `synthetic-laws.ace.xz` cannot be read as a nuclide at all, so its
+//! No vendored ACE table has delayed neutrons, so `fissile_nuclide` builds
+//! them, with the yields of `n-092_U_235_trimmed.endf.xz`, and
+//! `bare_photon_nuclide` is the zero-row distributions case. `synthetic-laws.ace.xz` cannot be read as a nuclide at all, so its
 //! seven laws are decoded per DLW locator and wrapped in a scaffold built here;
 //! that is the only way any vendored bytes reach laws 7, 9, 11, 61 and 66.
 //!
@@ -50,11 +49,10 @@ use std::path::Path;
 use arrow_array::RecordBatch;
 use endf::ace_blocks::Law;
 use endf::angle_energy::{
-    AngleEnergy, CorrelatedAngleEnergy, KalbachMann, UncorrelatedAngleEnergy,
+    AngleAtEnergy, AngleEnergy, CorrelatedAngleEnergy, EnergyDistribution, KalbachMann,
+    UncorrelatedAngleEnergy,
 };
 use endf::function::Tabulated1D;
-use endf::mf::mf4::AngleAtEnergy;
-use endf::mf::mf5::EnergyDistribution;
 use endf::product::{Product, Yield};
 use endf::univariate::{Discrete, Interpolation, Mixture, Tabular, Uniform, Univariate};
 use endf::IncidentNeutron;
@@ -235,10 +233,6 @@ fn expect_mu(mu: &AngleAtEnergy) -> (Vec<f64>, Vec<f64>, Vec<f64>, i32) {
             let density = 1.0 / (u.b - u.a);
             (vec![u.a, u.b], vec![density, density], vec![0.0, 1.0], 1)
         }
-        AngleAtEnergy::Tabulated(_) => {
-            panic!("no vendored fixture reaches the MF=4 LTT=2 branch of angle_at_energy")
-        }
-        AngleAtEnergy::Legendre(_) => panic!("the writer refuses Legendre, so this cannot be here"),
     }
 }
 
@@ -793,11 +787,10 @@ fn product_rows_are_the_reaction_walk_in_mt_order() {
 }
 
 /// A failure means a product's particle type, emission mode or decay constant
-/// is no longer the one the evaluation gave. `decay_rate` is the one that
-/// cannot be told from a default on an ACE fixture, which is why the fissile
-/// ENDF evaluation is here: its six delayed groups carry real decay constants
-/// from MF=1 MT=455, and a writer that dropped the field would still pass on
-/// Li6, where every value is 0.0.
+/// is no longer the one the nuclide has. `decay_rate` is the one that cannot be
+/// told from a default on an ACE fixture, which is why `fissile_nuclide` is
+/// here: its six delayed groups carry decay constants, and a writer that
+/// dropped the field would still pass on Li6, where every value is 0.0.
 #[test]
 fn product_identity_columns_are_the_parsed_products_own_fields() {
     let data = li6_ace();
@@ -840,7 +833,7 @@ fn product_identity_columns_are_the_parsed_products_own_fields() {
     );
 
     // The delayed groups, which no ACE fixture in the tree carries.
-    let u235 = endf_nuclide(U235_ENDF);
+    let u235 = fissile_nuclide(U235_ENDF);
     let u_walk = product_walk(&u235);
     let u_tmp = scratch();
     let u_products = products_of(&u235, u_tmp.path());
@@ -872,7 +865,7 @@ fn product_identity_columns_are_the_parsed_products_own_fields() {
             );
         }
     }
-    assert_eq!(delayed, 6, "MF=1 MT=455 gives six precursor groups");
+    assert_eq!(delayed, 6, "six precursor groups");
     assert_eq!(
         str_column(&u_products, "emission_mode"),
         vec!["prompt", "delayed", "delayed", "delayed", "delayed", "delayed", "delayed"],
@@ -880,7 +873,7 @@ fn product_identity_columns_are_the_parsed_products_own_fields() {
     );
 
     // The one-row photon case.
-    let fe56 = endf_nuclide(FE56_ENDF);
+    let fe56 = bare_photon_nuclide();
     let fe_tmp = scratch();
     let fe_products = products_of(&fe56, fe_tmp.path());
     assert_eq!(fe_products.num_rows(), 1);
@@ -905,8 +898,8 @@ fn product_yield_columns_round_trip_both_yield_forms() {
 
     for (label, data) in [
         ("Li6", li6_ace()),
-        ("U235", endf_nuclide(U235_ENDF)),
-        ("Fe56", endf_nuclide(FE56_ENDF)),
+        ("U235", fissile_nuclide(U235_ENDF)),
+        ("Fe56", bare_photon_nuclide()),
     ] {
         let walk = product_walk(&data);
         let tmp = scratch();
@@ -983,9 +976,9 @@ fn product_yield_columns_round_trip_both_yield_forms() {
     }
 
     // Neither form is covered by accident: Li6 alone gives 7 polynomial and 11
-    // tabulated yields, and the two ENDF fixtures add 8 more tabulated.
-    assert_eq!(polynomial, 7, "the polynomial branch was exercised");
-    assert_eq!(tabulated, 19, "the tabulated branch was exercised");
+    // tabulated yields, and the two built nuclides add 6 and 2.
+    assert_eq!(polynomial, 13, "the polynomial branch was exercised");
+    assert_eq!(tabulated, 13, "the tabulated branch was exercised");
 }
 
 // ---------------------------------------------------------------------------
@@ -1092,8 +1085,8 @@ fn distribution_rows_join_products_one_for_one() {
         "the constructed applicabilities are built distinct on purpose"
     );
 
-    // Written, and empty. Fe56's one photon product carries no distribution.
-    let fe56 = endf_nuclide(FE56_ENDF);
+    // Written, and empty: this nuclide's one photon carries no distribution.
+    let fe56 = bare_photon_nuclide();
     let fe_tmp = scratch();
     let fe_distributions = distributions_of(&fe56, fe_tmp.path());
     assert!(
@@ -2461,50 +2454,21 @@ fn a_watt_spectrum_pairs_each_parameter_with_its_own_energy_grid() {
     assert_eq!(f64_at(&batch, "energy_restriction_u", 0), *u);
 }
 
-/// A failure means a refusal turned into invented data. The three errors are
-/// deliberate: the format holds neutrons and photons only, it holds tabulated
-/// angular distributions only, and it holds the processed ACE energy laws only.
-/// Silently converting any of them would be inventing a tabulation the
-/// evaluation did not give, which is what the messages say.
+/// A failure means a refusal turned into lost data: the format holds neutrons
+/// and photons only, so a product of any other kind has no place in it.
 #[test]
-fn the_writers_refuse_what_the_format_cannot_hold() {
+fn a_product_the_format_cannot_hold_is_refused() {
     let tmp = scratch();
-
-    // A recoil product the format has no column for.
-    let li6 = endf_nuclide(LI6_ENDF);
-    let err = yamc_convert::products::write_products(&li6, tmp.path())
-        .expect_err("MT 105 emits H3 and He4")
+    let mut triton = endf::Reaction::new(105);
+    triton.products.push(Product::new("H3"));
+    let mut data = IncidentNeutron::new(3, 6, 0);
+    data.reactions.insert(105, triton);
+    let err = yamc_convert::products::write_products(&data, tmp.path())
+        .expect_err("MT 105 emits H3")
         .to_string();
     assert!(
         err.contains("MT 105"),
         "the message names the reaction: {err}"
     );
     assert!(err.contains("H3"), "and the particle: {err}");
-
-    // Legendre coefficients, which cannot become a tabulation without
-    // inventing one.
-    let err = yamc_convert::distributions::write_distributions(&li6, tmp.path())
-        .expect_err("the raw evaluation gives MT 2 as Legendre coefficients")
-        .to_string();
-    assert!(
-        err.contains("MT 2"),
-        "the message names the reaction: {err}"
-    );
-    assert!(err.contains("Legendre"), "and the representation: {err}");
-
-    // An unprocessed energy law. The LF=5 general evaporation belongs to
-    // MF=5 MT=455, and the delayed products it describes hang off reaction
-    // MT 18, which is the MT the message names: U235 carries no MF=5 MT=18.
-    let u235 = endf_nuclide(U235_ENDF);
-    let err = yamc_convert::distributions::write_distributions(&u235, tmp.path())
-        .expect_err("the delayed products on MT 18 are LF=5")
-        .to_string();
-    assert!(
-        err.contains("MT 18"),
-        "the message names the reaction: {err}"
-    );
-    assert!(
-        err.contains("LF=5") || err.contains("general evaporation"),
-        "and the law: {err}"
-    );
 }

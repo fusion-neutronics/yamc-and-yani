@@ -43,11 +43,9 @@ pub const URR_ACE: &[u8] = include_bytes!("../../../endf/fixtures/synthetic-urr.
 /// locator and wrapped in a scaffold.
 pub const LAWS_ACE: &[u8] = include_bytes!("../../../endf/fixtures/synthetic-laws.ace.xz");
 
-/// Li6 as ENDF. Reaches the 0 K branch of `write_nuclide` and carries MF=33.
+/// Li6 as ENDF. Carries MF=33.
 pub const LI6_ENDF: &[u8] = include_bytes!("../../../endf/fixtures/n-003_Li_006_trimmed.endf.xz");
-/// Fe56 as ENDF. Carries MF=33 MT=103.
-pub const FE56_ENDF: &[u8] = include_bytes!("../../../endf/fixtures/n-026_Fe_056_trimmed.endf.xz");
-/// U235 as ENDF. MF=1 MT=452, 455, 456 and 458, so it reaches both
+/// U235 as ENDF. MF=1 MT=452, 456 and 458, so it reaches both
 /// `write_total_nu` and `write_fission_photon`.
 pub const U235_ENDF: &[u8] = include_bytes!("../../../endf/fixtures/n-092_U_235_trimmed.endf.xz");
 /// Am244 as ENDF. MT=458 with LFC=0 and NPLY=2, so both energy-release terms
@@ -100,15 +98,74 @@ pub fn endf_material(compressed: &[u8]) -> Material {
     materials.into_iter().next().expect("one material")
 }
 
-/// An ENDF evaluation parsed into the value the writers are handed.
+/// The cross sections of an evaluation as the value the writers are handed,
+/// with no temperature, no atomic weight ratio and no energy grid of the
+/// nuclide's own: every cross section keeps its own grid and is keyed `"0K"`.
 ///
-/// Note what this route does NOT carry: `IncidentNeutron::from_endf` sets no
-/// `k_ts`, no `atomic_weight_ratio` and leaves `energy` empty, keying every
-/// cross section at `"0K"`. That is not a defect in the fixture, it is what
-/// the ENDF route is before NJOY runs, and it is the only hermetic way to
-/// reach those branches of the writers.
-pub fn endf_nuclide(compressed: &[u8]) -> IncidentNeutron {
-    IncidentNeutron::from_endf(&endf_material(compressed)).expect("ENDF reads")
+/// No ACE table gives that, and it is what reaches the writers' branches for
+/// data that lacks them.
+pub fn unprocessed_nuclide(compressed: &[u8]) -> IncidentNeutron {
+    let material = endf_material(compressed);
+    let head = material.mf1_mt451().expect("the header is read");
+    let mut data = IncidentNeutron::new(
+        (head.za / 1000) as u32,
+        (head.za % 1000) as u32,
+        head.liso as u32,
+    );
+    for (_, mt) in material.sections().into_iter().filter(|&(mf, _)| mf == 3) {
+        let section = material.mf3(mt).expect("MF=3 is read");
+        let mut rx = endf::Reaction::new(mt);
+        rx.q_reaction = section.qi;
+        rx.q_massdiff = section.qm;
+        rx.xs.insert("0K".to_string(), section.sigma.clone());
+        data.reactions.insert(mt, rx);
+    }
+    data
+}
+
+/// A nuclide whose fission has a prompt neutron, six delayed groups and a
+/// total, with yields read from an evaluation's MF=1 (MT=456 and MT=452) and
+/// decay constants of a delayed group's size. No ACE table in the tree has
+/// delayed neutrons.
+pub fn fissile_nuclide(compressed: &[u8]) -> IncidentNeutron {
+    let material = endf_material(compressed);
+    let nu = |mt: i32, emission_mode: endf::EmissionMode| {
+        let endf::mf::mf1::Nu::Tabulated(t) = &material.mf1_mt452(mt).expect("MF=1").nu else {
+            panic!("MT {mt} is tabulated");
+        };
+        endf::Product {
+            yield_: endf::Yield::Tabulated(t.clone()),
+            emission_mode,
+            ..endf::Product::new("neutron")
+        }
+    };
+    let mut fission = endf::Reaction::new(18);
+    fission.products.push(nu(456, endf::EmissionMode::Prompt));
+    for decay_rate in [0.0125, 0.0318, 0.11, 0.317, 1.35, 8.64] {
+        fission.products.push(endf::Product {
+            decay_rate,
+            emission_mode: endf::EmissionMode::Delayed,
+            ..endf::Product::new("neutron")
+        });
+    }
+    fission
+        .derived_products
+        .push(nu(452, endf::EmissionMode::Total));
+    let mut data = IncidentNeutron::new(92, 235, 0);
+    data.reactions.insert(18, fission);
+    data
+}
+
+/// A nuclide with one product, a photon no distribution is given for.
+pub fn bare_photon_nuclide() -> IncidentNeutron {
+    let mut capture = endf::Reaction::new(102);
+    capture.products.push(endf::Product {
+        yield_: endf::Yield::Tabulated(endf::Tabulated1D::new(vec![1e-5, 2e7], vec![2.0, 3.5])),
+        ..endf::Product::new("photon")
+    });
+    let mut data = IncidentNeutron::new(26, 56, 0);
+    data.reactions.insert(102, capture);
+    data
 }
 
 /// The three auxiliary tabulations, parsed.

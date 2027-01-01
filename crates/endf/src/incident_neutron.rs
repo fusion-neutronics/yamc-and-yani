@@ -26,9 +26,8 @@ const SUMMED_IF_ABSENT: [i32; 6] = [16, 103, 104, 105, 106, 107];
 
 /// Continuous-energy neutron interaction data for one nuclide.
 ///
-/// Built from an ENDF evaluation, which is at a single temperature, or from
-/// one or more ACE tables, which carry one temperature each and are merged
-/// with [`IncidentNeutron::add_temperature_from_ace`].
+/// Built from one or more ACE tables, which carry one temperature each and are
+/// merged with [`IncidentNeutron::add_temperature_from_ace`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct IncidentNeutron {
     pub atomic_number: u32,
@@ -40,8 +39,7 @@ pub struct IncidentNeutron {
     pub k_ts: Vec<f64>,
     /// The reactions, by MT.
     pub reactions: BTreeMap<i32, Reaction>,
-    /// The nuclide's energy grid at each temperature, in eV. Empty for an
-    /// ENDF evaluation, which gives each reaction its own grid.
+    /// The nuclide's energy grid at each temperature, in eV.
     pub energy: BTreeMap<String, Vec<f64>>,
     /// Unresolved resonance probability tables, by temperature.
     pub urr: BTreeMap<String, ProbabilityTables>,
@@ -93,32 +91,6 @@ impl IncidentNeutron {
     /// One reaction, by MT.
     pub fn get(&self, mt: i32) -> Option<&Reaction> {
         self.reactions.get(&mt)
-    }
-
-    /// One reaction, by name or alias: `"elastic"`, `"(n,2n)"`, `"n,2n"`.
-    pub fn get_by_name(&self, name: &str) -> Option<&Reaction> {
-        let mt = crate::reaction::reaction_mt(name)
-            .or_else(|| crate::reaction::reaction_mt(&format!("({name})")))?;
-        self.get(mt)
-    }
-
-    /// Read a nuclide from an ENDF material.
-    ///
-    /// Every MT with an MF=3 cross section becomes a reaction.
-    pub fn from_endf(material: &Material) -> Result<IncidentNeutron> {
-        let metadata = material.mf1_mt451().ok_or(Error::Unsupported {
-            what: "a neutron evaluation with no MF=1 MT=451",
-        })?;
-        let (z, a) = (metadata.za / 1000, metadata.za % 1000);
-        let mut data = IncidentNeutron::new(z as u32, a as u32, metadata.liso as u32);
-
-        for &(mf, mt) in material.section_data.keys() {
-            if mf == 3 {
-                data.reactions
-                    .insert(mt, Reaction::from_endf(mt, material)?);
-            }
-        }
-        Ok(data)
     }
 
     /// Read a nuclide from a continuous-energy neutron ACE table.
@@ -362,7 +334,6 @@ impl IncidentNeutron {
 mod tests {
     use super::*;
 
-    const AM244: &[u8] = include_bytes!("../fixtures/n-095_Am_244.endf.xz");
     const BREAKUP: &[u8] = include_bytes!("../fixtures/synthetic-breakup.endf.xz");
 
     /// The LR=33 levels are summed into a redundant MT=33 that rate tallies
@@ -370,13 +341,14 @@ mod tests {
     #[test]
     fn break_up_levels_are_summed_into_their_reaction() {
         let m = Material::from_str(&crate::testdata::text(BREAKUP)).unwrap();
-        let mut n = IncidentNeutron::from_endf(&m).unwrap();
+        let mut n = IncidentNeutron::new(1, 1, 0);
         n.k_ts = vec![0.0];
         let t = n.temperatures().remove(0);
         let grid = vec![1.0e-5, 5.3e6, 7.6e6, 1.4e7, 2.0e7];
-        for rx in n.reactions.values_mut() {
-            let xs = rx.xs.values().next().unwrap().clone();
-            rx.xs = BTreeMap::from([(t.clone(), xs)]);
+        for (_, mt) in m.sections().into_iter().filter(|&(mf, _)| mf == 3) {
+            let mut rx = Reaction::new(mt);
+            rx.xs.insert(t.clone(), m.mf3(mt).unwrap().sigma.clone());
+            n.reactions.insert(mt, rx);
         }
         n.energy.insert(t.clone(), grid.clone());
         n.add_breakup_reactions(&m);
@@ -397,43 +369,10 @@ mod tests {
     }
 
     #[test]
-    fn an_endf_evaluation_gives_one_reaction_per_cross_section() {
-        let m = Material::from_str(&crate::testdata::text(AM244)).unwrap();
-        let n = IncidentNeutron::from_endf(&m).unwrap();
-        assert_eq!(n.name(), "Am244");
-        assert_eq!((n.atomic_number, n.mass_number, n.metastable), (95, 244, 0));
-        assert_eq!(n.atomic_symbol(), "Am");
-
-        // Exactly the MTs that have an MF=3 section, and nothing else.
-        let mf3: Vec<i32> = m
-            .section_data
-            .keys()
-            .filter(|&&(mf, _)| mf == 3)
-            .map(|&(_, mt)| mt)
-            .collect();
-        assert_eq!(n.reactions.keys().copied().collect::<Vec<_>>(), mf3);
-
-        // An ENDF evaluation is at one temperature and gives no shared grid.
-        assert!(n.k_ts.is_empty());
-        assert!(n.energy.is_empty());
-        assert!(n.urr.is_empty());
-    }
-
-    #[test]
-    fn reactions_are_reachable_by_name() {
-        let m = Material::from_str(&crate::testdata::text(AM244)).unwrap();
-        let n = IncidentNeutron::from_endf(&m).unwrap();
-        assert_eq!(n.get_by_name("elastic").unwrap().mt, 2);
-        assert_eq!(n.get_by_name("(n,elastic)").unwrap().mt, 2);
-        // The bare form, which the lookup wraps in parentheses.
-        assert_eq!(n.get_by_name("n,gamma").unwrap().mt, 102);
-        assert!(n.get_by_name("(n,nonsense)").is_none());
-    }
-
-    #[test]
     fn an_ace_table_brings_its_temperature_and_its_grid() {
         let n = li6();
         assert_eq!(n.name(), "Li6");
+        assert_eq!(n.atomic_symbol(), "Li");
         assert_eq!(n.temperatures(), ["294K"]);
         assert_eq!(n.k_ts.len(), 1);
         assert!(n.atomic_weight_ratio.is_some());

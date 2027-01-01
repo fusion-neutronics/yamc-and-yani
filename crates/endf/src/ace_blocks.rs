@@ -12,13 +12,12 @@
 
 use crate::ace::Table;
 use crate::angle_energy::{
-    AngleEnergy, CorrelatedAngleEnergy, KalbachMann, NBodyPhaseSpace, UncorrelatedAngleEnergy,
+    AngleAtEnergy, AngleDistribution, AngleEnergy, CorrelatedAngleEnergy, EnergyDistribution,
+    KalbachMann, NBodyPhaseSpace, UncorrelatedAngleEnergy,
 };
 use crate::data::EV_PER_MEV;
 use crate::error::{Error, Result};
 use crate::function::Tabulated1D;
-use crate::mf::mf4::{AngleAtEnergy, AngleDistribution};
-use crate::mf::mf5::EnergyDistribution;
 use crate::univariate::{Discrete, Interpolation, Mixture, Tabular, Uniform, Univariate};
 
 pub(crate) fn bad(what: impl Into<String>) -> Error {

@@ -2,9 +2,9 @@
 //! coefficients of angular distributions, straight off the tape.
 //!
 //! One row per covariance block, which is one LIST record of one (L, L1) pair
-//! of one subsection of one MT's section. The block is split by its `lb` into
-//! the shape `covariance.arrow`'s NI blocks take
-//! ([`endf::mf::covariance::split_mf34_block`]), and the subsection's partner,
+//! of one subsection of one MT's section. The block has the shape
+//! `covariance.arrow`'s NI blocks have
+//! ([`endf::mf::covariance::NiSubsection`]), and the subsection's partner,
 //! Legendre order counts and frame ride on every row, so a reader needs nothing
 //! but the row to place it.
 //!
@@ -15,7 +15,7 @@
 use std::error::Error;
 use std::path::Path;
 
-use endf::mf::covariance::{split_mf34_block, Mf34};
+use endf::mf::covariance::Mf34;
 use endf::Material;
 
 use crate::covariance::narrow;
@@ -52,20 +52,10 @@ struct AngularRows {
 
 impl AngularRows {
     /// Every block of one MF=34 section, in tape order.
-    fn push_section(&mut self, mt: i32, mf34: &Mf34) -> Result<(), Box<dyn Error>> {
+    fn push_section(&mut self, mt: i32, mf34: &Mf34) {
         for (subsection_idx, sub) in mf34.subsections.iter().enumerate() {
-            for (pair_idx, pair) in sub.subsubsections.iter().enumerate() {
-                let l = sub.l.get(pair_idx).map(|v| *v as i64).unwrap_or(0);
-                let l1 = sub.l1.get(pair_idx).map(|v| *v as i64).unwrap_or(0);
-                for (block_idx, values) in pair.data.iter().enumerate() {
-                    let field = |v: &[f64]| v.get(block_idx).map(|x| *x as i64).unwrap_or(0);
-                    let block = split_mf34_block(
-                        field(&pair.ls),
-                        field(&pair.lb),
-                        field(&pair.nt),
-                        field(&pair.ne),
-                        values,
-                    )?;
+            for (pair_idx, pair) in sub.pairs.iter().enumerate() {
+                for (block_idx, block) in pair.blocks.iter().enumerate() {
                     self.mt.push(mt);
                     self.subsection_idx.push(subsection_idx as i32);
                     self.pair_idx.push(pair_idx as i32);
@@ -75,8 +65,8 @@ impl AngularRows {
                     self.ltt.push(Some(narrow(mf34.ltt)));
                     self.nl.push(Some(narrow(sub.nl)));
                     self.nl1.push(Some(narrow(sub.nl1)));
-                    self.l.push(Some(narrow(l)));
-                    self.l1.push(Some(narrow(l1)));
+                    self.l.push(Some(narrow(pair.l)));
+                    self.l1.push(Some(narrow(pair.l1)));
                     self.lct.push(Some(narrow(pair.lct)));
                     self.lb.push(Some(narrow(block.lb)));
                     self.ls.push(Some(narrow(block.ls)));
@@ -84,16 +74,15 @@ impl AngularRows {
                     self.ne.push(Some(narrow(block.ne)));
                     self.ner.push(Some(narrow(block.ner)));
                     self.nec.push(Some(narrow(block.nec)));
-                    self.ek.push(block.ek);
-                    self.fk.push(block.fk);
-                    self.fkk.push(block.fkk);
-                    self.er.push(block.er);
-                    self.ec.push(block.ec);
-                    self.fkl.push(block.fkl);
+                    self.ek.push(block.ek.clone());
+                    self.fk.push(block.fk.clone());
+                    self.fkk.push(block.fkk.clone());
+                    self.er.push(block.er.clone());
+                    self.ec.push(block.ec.clone());
+                    self.fkl.push(block.fkl.clone());
                 }
             }
         }
-        Ok(())
     }
 
     /// The columns in the schema's order, with the evaluation's own MAT last.
@@ -144,7 +133,7 @@ pub fn write_angular_covariance(material: &Material, dir: &Path) -> Result<bool,
         .collect();
     for mt in mts {
         if let Some(mf34) = material.mf34(mt) {
-            rows.push_section(mt, mf34)?;
+            rows.push_section(mt, mf34);
         }
     }
     if rows.mt.is_empty() {

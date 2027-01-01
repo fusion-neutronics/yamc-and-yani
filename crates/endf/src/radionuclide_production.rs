@@ -264,7 +264,7 @@ pub fn isomer_table_from_materials(materials: &[Material]) -> IsomerTable {
                 half_life: section.half_life.map(|(v, _)| v),
                 elis,
                 it_q: it.map(|m| m.q.0),
-                it_rfs: it.map_or(0, |m| m.rfs as i64),
+                it_rfs: it.map_or(0, |m| m.rfs),
             },
         );
     }
