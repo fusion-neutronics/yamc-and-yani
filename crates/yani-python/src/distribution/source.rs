@@ -530,10 +530,10 @@ fn extract_source_list(sources: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSourc
 ///
 /// Each particle comes from a source picked with probability proportional to
 /// its ``strength``, so the points follow the emission: a parametric plasma
-/// source from :func:`tokamak_source` (thousands of sources, one per voxel and
+/// source from :func:`tokamak_source` (hundreds of sources, one per shell and
 /// reaction) is denser where the plasma burns hottest, and its D-D fraction is
 /// right. Sampling every source the same number of times would instead give
-/// every voxel the same weight. No transport runs.
+/// every shell the same weight. No transport runs.
 ///
 /// Args:
 ///     sources: A ``NeutronSource`` or ``PhotonSource``, or a list of them.

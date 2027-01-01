@@ -299,8 +299,8 @@ direction = yamc.sources.Monodirectional([0, 0, 1])  # beam in +z
 plasma itself (its shape, confinement mode, and ion density and temperature
 profiles) rather than from a hand-placed ring.
 
-Bind the common parameters with `functools.partial`, then override the sector,
-fuel or mesh resolution when calling the source factory.
+Bind the common parameters with `functools.partial`, then override the sector
+or fuel when calling the source factory.
 
 ```python
 from functools import partial
@@ -357,17 +357,14 @@ r, z = shape.evaluate(1.0, 0.0) # outboard midplane of the boundary, cm
 axis, 1 on the boundary) and the poloidal angle `theta` in radians. Either may
 be a sequence, so a whole flux surface comes back in one call.
 
-It returns a list of `NeutronSource` ring sources. The plasma is
-discretised onto a cylindrical (R, phi, Z) mesh and each non-empty voxel
-becomes one source per reaction, carrying the Ballabio spectrum at that voxel's
-emission-weighted ion temperature. Strengths are normalised to sum to 1, so the
-absolute neutron rate comes from the simulation's source rate. Pass the list
+It returns a list of `NeutronSource`s. The plasma is split into 200 radial
+shells in `rho`, each one source per reaction. A shell samples positions with
+the neutron source density at `rho` times the volume element of the shape, so
+neutrons are born along the flux surfaces, and emits the Ballabio spectrum at
+its emission-weighted ion temperature. Strengths are normalised to sum to 1, so
+the absolute neutron rate comes from the simulation's source rate. Pass the list
 straight to `Model(source=...)`, as under
 "Multiple sources and strength weighting" below.
-
-The mesh defaults to `(100, 100)`, which is about 15000 sources for D-T fuel.
-Every non-empty voxel costs one source, so pass a coarser
-`mesh_resolution=(50, 50)` when a smoother source is not worth the memory.
 
 #### Toroidal sectors
 
@@ -494,10 +491,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import yamc
 
-sources = make_plasma_source(mesh_resolution=(60, 60))
+sources = make_plasma_source()
 
 # Share the points out between the sources by strength, the way the transport
-# picks them. Sampling every source equally would instead give each voxel the
+# picks them. Sampling every source equally would instead give each shell the
 # same weight, hiding both the peaked emission and the true D-D fraction.
 positions, sampled = yamc.sources.sample_n(sources, 40_000, seed=1)
 radii = [math.hypot(x, y) for x, y, _ in positions]
@@ -820,7 +817,7 @@ so here two thirds of the particles start at ``z = -7`` with 14.06 MeV.
 transport, returning their positions (cm) and energies (eV). For a list of
 sources, ``yamc.sources.sample_n(sources, n, seed=None)`` draws ``n`` in all,
 each from a source picked by strength exactly as transport picks them. That is
-what a plot of a parametric plasma source (thousands of sources, one per voxel
+what a plot of a parametric plasma source (hundreds of sources, one per shell
 and reaction) needs: the points follow the emission, and the D-D fraction is
 right.
 

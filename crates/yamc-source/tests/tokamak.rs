@@ -28,10 +28,6 @@ fn demo_plasma() -> TokamakPlasma {
         ion_temperature_pedestal: 6.09e3,
         ion_temperature_separatrix: 0.1e3,
         pedestal_radius: 0.8 * 292.258,
-        // A coarse mesh keeps the test fast; the physics is resolution
-        // independent to within the binning.
-        mesh_resolution: (20, 20),
-        grid_density: 100,
         ..TokamakPlasma::new(demo_shape())
     }
 }
@@ -417,14 +413,15 @@ fn sources_are_normalised_and_shaped_like_the_plasma() {
 }
 
 #[test]
-fn each_voxel_carries_a_ring_and_a_ballabio_spectrum() {
+fn each_shell_carries_a_ballabio_spectrum() {
     let sources = demo_plasma().sources().unwrap();
+    assert_eq!(sources.len(), 400, "200 shells for each of D-T and D-D");
     let mut dt_seen = false;
     let mut dd_seen = false;
     for source in &sources {
         assert!(matches!(
             source.space,
-            SourceSpatialDistribution::CylindricalRing(_)
+            SourceSpatialDistribution::FluxShell(_)
         ));
         let SourceEnergyDistribution::Normal(energy) = &source.energy else {
             panic!(
@@ -530,7 +527,7 @@ fn a_negative_rotation_angle_sweeps_the_other_way() {
 
 #[test]
 fn a_sector_and_a_full_torus_have_the_same_poloidal_emission() {
-    // Only the toroidal extent differs, so the per-voxel strengths must be
+    // Only the toroidal extent differs, so the per-shell strengths must be
     // identical: a sector is the same plasma seen through a wedge.
     let full = demo_plasma().sources().unwrap();
     let sector = TokamakPlasma {
@@ -570,32 +567,167 @@ fn emission_is_concentrated_where_the_plasma_is_hottest() {
     );
 }
 
+/// `S(rho)` times the volume element, integrated on a fine grid: the share of
+/// the emission in each of `rings` rings of equal width in `rho`, and the mean
+/// and mean square of `R` and the mean square of `Z`.
+fn integrated(plasma: &TokamakPlasma, rings: usize) -> (Vec<f64>, [f64; 3]) {
+    let shape = plasma.shape;
+    let reactions = plasma.reactions().unwrap();
+    let (n_rho, n_theta) = (4000, 256);
+    let (h, step) = (1e-5, TAU / n_theta as f64);
+    let mut shares = vec![0.0; rings];
+    let mut moments = [0.0; 3];
+    for i in 0..n_rho {
+        let rho = (i as f64 + 0.5) / n_rho as f64;
+        let a = rho * shape.minor_radius();
+        let density = plasma.ion_density(a).unwrap();
+        let temperature = plasma.ion_temperature(a).unwrap();
+        let emission: f64 = reactions
+            .iter()
+            .map(|(r, pairs)| neutron_source_density(pairs * density * density, temperature, *r))
+            .sum();
+        for j in 0..n_theta {
+            let theta = j as f64 * step;
+            let (r, z) = shape.point(rho, theta);
+            // The volume element from differences of `point` alone.
+            let d = |f: &dyn Fn(f64) -> (f64, f64)| {
+                let ((r1, z1), (r0, z0)) = (f(h), f(-h));
+                ((r1 - r0) / (2.0 * h), (z1 - z0) / (2.0 * h))
+            };
+            let (r_rho, z_rho) = d(&|e| shape.point(rho + e, theta));
+            let (r_theta, z_theta) = d(&|e| shape.point(rho, theta + e));
+            let weight = emission * r * (r_rho * z_theta - r_theta * z_rho).abs();
+            shares[(rho * rings as f64) as usize] += weight;
+            for (moment, value) in moments.iter_mut().zip([r, r * r, z * z]) {
+                *moment += weight * value;
+            }
+        }
+    }
+    let total: f64 = shares.iter().sum();
+    (
+        shares.into_iter().map(|s| s / total).collect(),
+        moments.map(|m| m / total),
+    )
+}
+
+/// The normalised radius of the flux surface through `(r, z)`, by bisection:
+/// a point is inside a surface if it is nearer the axis than the surface's
+/// point at the same `Z` on the same side.
+fn rho_of(shape: &TokamakShape, r: f64, z: f64) -> f64 {
+    let inside = |rho: f64| {
+        let sin = z / (shape.elongation() * rho * shape.minor_radius());
+        if sin.abs() >= 1.0 {
+            return false;
+        }
+        let theta = sin.asin();
+        let (outer, inner) = (shape.point(rho, theta).0, shape.point(rho, PI - theta).0);
+        inner < r && r < outer
+    };
+    let (mut lo, mut hi) = (0.0, 1.0 + 1e-9);
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi);
+        if inside(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
 #[test]
-fn resolution_does_not_move_the_emission() {
-    // Doubling the mesh must not change where the neutrons come from: compare
-    // the mean major radius of emission between two resolutions.
-    let mean_radius = |resolution| {
+fn neutrons_are_born_where_the_profiles_say() {
+    // A plasma with a large Shafranov shift and a pedestal inside a shell.
+    let plasma = TokamakPlasma {
+        pedestal_radius: 0.8123 * 292.258,
+        ..TokamakPlasma {
+            shape: TokamakShape::new(906.0, 292.258, 1.557, 0.5, 40.0).unwrap(),
+            ..demo_plasma()
+        }
+    };
+    let rings = 20;
+    let (expected, [mean_r, mean_r2, mean_z2]) = integrated(&plasma, rings);
+
+    let sources = plasma.sources().unwrap();
+    let mut rng = StdRng::seed_from_u64(19);
+    let n = 1_000_000.0;
+    let (mut shares, mut moments) = (vec![0.0; rings], [0.0; 3]);
+    for source in &sources {
+        // Stratified: each source gets its share of the samples, and each
+        // sample stands for what rounding to a whole number left out.
+        let count = (source.strength * n).ceil();
+        for _ in 0..count as usize {
+            let [x, y, z] = source.space.sample(&mut rng);
+            let (r, weight) = (x.hypot(y), source.strength / count);
+            let rho = rho_of(&plasma.shape, r, z);
+            assert!(rho <= 1.0 + 1e-6, "born outside the plasma, at rho {rho}");
+            shares[((rho * rings as f64) as usize).min(rings - 1)] += weight;
+            for (moment, value) in moments.iter_mut().zip([r, r * r, z * z]) {
+                *moment += weight * value;
+            }
+        }
+    }
+    for (ring, (got, expected)) in shares.iter().zip(&expected).enumerate() {
+        // The shell edges are ring edges too, so there is no sampling error
+        // here, only that of the shell strengths.
+        assert!(
+            (got - expected).abs() < 1e-5,
+            "ring {ring}: {got} of the emission, expected {expected}"
+        );
+    }
+    let sd_r = (mean_r2 - mean_r * mean_r).sqrt();
+    assert!((moments[0] - mean_r).abs() < 5.0 * sd_r / n.sqrt());
+    assert!((moments[1] / mean_r2 - 1.0).abs() < 2e-3);
+    assert!((moments[2] / mean_z2 - 1.0).abs() < 1e-2);
+}
+
+/// The rejection sampling is only exact if nothing in a shell exceeds the
+/// bound it is sampled against.
+#[test]
+fn the_sampling_bound_holds_for_extreme_shapes() {
+    let h = 1e-6;
+    for (elongation, triangularity, shift) in [
+        (1.0, 0.0, 0.0),
+        (2.5, 0.9, 0.0),
+        (2.5, -0.9, 0.0),
+        (1.557, 0.5, 130.0),
+        (0.6, 0.9, 100.0),
+    ] {
         let plasma = TokamakPlasma {
-            mesh_resolution: resolution,
-            grid_density: 200,
+            shape: TokamakShape::new(906.0, 292.258, elongation, triangularity, shift).unwrap(),
             ..demo_plasma()
         };
-        let sources = plasma.sources().unwrap();
-        let mut rng = StdRng::seed_from_u64(19);
-        sources
-            .iter()
-            .map(|source| {
-                let [x, y, _] = source.space.sample(&mut rng);
-                source.strength * (x * x + y * y).sqrt()
-            })
-            .sum::<f64>()
-    };
-    let coarse = mean_radius((20, 20));
-    let fine = mean_radius((40, 40));
-    assert!(
-        relative_error(fine, coarse) < 0.01,
-        "mean emission radius moved from {coarse} to {fine}"
-    );
+        for source in plasma.sources().unwrap() {
+            let SourceSpatialDistribution::FluxShell(shell) = &source.space else {
+                panic!("not a flux shell");
+            };
+            let [lo, hi] = shell.rho;
+            for i in 0..=8 {
+                let t = i as f64 / 8.0;
+                let rho = (lo + t * (hi - lo)).max(1e-3);
+                let emission = shell.emission[0] + t * (shell.emission[1] - shell.emission[0]);
+                for j in 0..720 {
+                    let theta = (j as f64 + 0.37) * TAU / 720.0;
+                    let ((r1, z1), (r0, z0)) = (
+                        plasma.shape.point(rho + h, theta),
+                        plasma.shape.point(rho - h, theta),
+                    );
+                    let ((r3, z3), (r2, z2)) = (
+                        plasma.shape.point(rho, theta + h),
+                        plasma.shape.point(rho, theta - h),
+                    );
+                    let area = (r1 - r0) * (z3 - z2) - (r3 - r2) * (z1 - z0);
+                    let r = plasma.shape.point(rho, theta).0;
+                    let volume = r * area.abs() / (4.0 * h * h);
+                    assert!(
+                        emission * volume / rho <= shell.majorant * (1.0 + 1e-6),
+                        "shape {elongation} {triangularity} {shift}: over the bound at \
+                         rho {rho}, theta {theta}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -24,8 +24,8 @@ pub enum SourceSpatialDistribution {
     Point(Point),
     /// Cylindrical independent distribution
     CylindricalRing(Box<CylindricalRing>),
-    /// A radial shell of a stellarator plasma
-    FluxShell(Box<crate::stellarator::FluxShell>),
+    /// A radial shell of a tokamak or stellarator plasma
+    FluxShell(Box<crate::flux_shell::FluxShell>),
     /// Spread over the elements of a mesh by per-element strength
     Mesh(Box<crate::distribution::mesh::MeshDistribution>),
 }
@@ -247,8 +247,8 @@ impl Source {
 /// Cumulative strengths of a source list, so picking a source is a binary
 /// search rather than a walk.
 ///
-/// A parametric plasma source is thousands of ring sources (one per mesh
-/// voxel per reaction), and a linear walk over them on every history costs
+/// A parametric plasma source is hundreds of sources (one per radial shell
+/// per reaction), and a linear walk over them on every history costs
 /// as much as transporting it. Build one of these once per run and hand it
 /// to the sampler.
 #[derive(Debug, Clone)]

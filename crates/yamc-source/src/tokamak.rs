@@ -2,7 +2,7 @@
 //!
 //! Turns a plasma shape ([`TokamakShape`]: major and minor radius,
 //! elongation, triangularity and Shafranov factor), a confinement mode and
-//! the ion density / temperature profiles into a set of ring sources that
+//! the ion density / temperature profiles into a set of sources that
 //! reproduce the neutron emission of a tokamak plasma.
 //!
 //! The shape and profile models follow Fausser et al., "Tokamak D-T neutron
@@ -14,29 +14,26 @@
 //! arguments, where here they make up a [`TokamakShape`], as a stellarator's
 //! make up a [`StellaratorShape`](crate::stellarator::StellaratorShape).
 //!
-//! The plasma is discretised on a cylindrical (R, phi, Z) mesh. A dense grid
-//! in plasma `(a, alpha)` coordinates (minor radius and poloidal angle) is
-//! forward-mapped to `(R, Z)`, weighted by the local volume element and
-//! neutron source density, and binned into the mesh; every non-empty voxel
-//! becomes one [`Source`] whose spatial distribution is that voxel and whose
-//! energy is the Ballabio spectrum at the voxel's emission-weighted ion
-//! temperature. One source is emitted per (voxel, reaction), so the D-D and
-//! D-T components keep their own spectra and strengths.
-//!
-//! Within a voxel the position is sampled uniformly in R rather than
-//! uniformly in volume, so emission is flat across the voxel instead of
-//! rising with R. The bias is of order `dR / 2R` -- a few parts in a thousand
-//! at the default resolution, and smaller on a finer mesh.
+//! The density and temperature depend only on the minor radius, so the flux
+//! surfaces of the shape are surfaces of constant emission.
+//! [`crate::flux_shell`] samples neutrons between them.
 
 use std::f64::consts::{PI, TAU};
 
 use serde::{Deserialize, Serialize};
 
-use crate::distribution::angular::AngularDistribution;
 use crate::distribution::check_finite;
-use crate::distribution::energy::{fusion_neutron_spectrum, FusionReactants, Uniform};
-use crate::distribution::spatial::{CylindricalRing, Univariate};
-use crate::source::{Source, SourceEnergyDistribution, SourceSpatialDistribution};
+use crate::distribution::energy::FusionReactants;
+use crate::flux_shell::{shell_sources, PlasmaShape};
+use crate::source::Source;
+
+/// Radial shells the plasma is split into, each one source per reaction.
+const SHELLS: usize = 200;
+/// Poloidal points on a flux surface for its volume and peak.
+const POLOIDAL_POINTS: usize = 256;
+/// Allowance on the peak for what lies between those points and between the
+/// surfaces of a shell.
+const PEAK_MARGIN: f64 = 1.01;
 
 /// Plasma confinement mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,19 +283,37 @@ impl TokamakShape {
     /// `(R, Z)` in cm on the flux surface at normalised radius `rho` (0 on
     /// the magnetic axis, 1 on the boundary), at poloidal angle `theta`.
     pub fn point(&self, rho: f64, theta: f64) -> (f64, f64) {
-        self.point_at_minor_radius(rho * self.minor_radius, theta)
+        let (r, z, _) = self.point_and_volume(rho, theta);
+        (r, z)
     }
 
-    /// [`TokamakShape::point`] in minor radius `a` (cm) instead of `rho`, with
-    /// the poloidal angle `alpha`: the coordinates [`TokamakPlasma::sources`]
-    /// lays its grid out in.
-    fn point_at_minor_radius(&self, a: f64, alpha: f64) -> (f64, f64) {
-        let shafranov_shift = self.shafranov_factor * (1.0 - (a / self.minor_radius).powi(2));
-        let r = self.major_radius
-            + a * (alpha + self.triangularity * alpha.sin()).cos()
-            + shafranov_shift;
-        let z = self.elongation * a * alpha.sin();
-        (r, z)
+    /// [`TokamakShape::point`] and the volume element there per
+    /// `drho dtheta dphi` (cm^3), `R |d(R, Z)/d(rho, theta)|`.
+    pub(crate) fn point_and_volume(&self, rho: f64, theta: f64) -> (f64, f64, f64) {
+        let a = rho * self.minor_radius;
+        let (sin, cos) = theta.sin_cos();
+        // The poloidal angle after triangularity.
+        let (sin_t, cos_t) = (theta + self.triangularity * sin).sin_cos();
+        let r = self.major_radius + a * cos_t + self.shafranov_factor * (1.0 - rho * rho);
+        let z = self.elongation * a * sin;
+
+        let r_rho = self.minor_radius * cos_t - 2.0 * self.shafranov_factor * rho;
+        let r_theta = -a * sin_t * (1.0 + self.triangularity * cos);
+        let z_rho = self.elongation * self.minor_radius * sin;
+        let z_theta = self.elongation * a * cos;
+        (r, z, r * (r_rho * z_theta - r_theta * z_rho).abs())
+    }
+
+    /// At `rho`: the volume derivative `dV/drho` over a toroidal `angle`, and
+    /// the largest volume element over `rho` on the surface.
+    fn surface_volume_and_peak(&self, rho: f64, angle: f64) -> (f64, f64) {
+        // Periodic and analytic in theta, so the trapezoid rule is exact to
+        // rounding.
+        let step = TAU / POLOIDAL_POINTS as f64;
+        let (sum, peak) = (0..POLOIDAL_POINTS)
+            .map(|i| self.point_and_volume(rho, i as f64 * step).2)
+            .fold((0.0, 0.0_f64), |(sum, peak), v| (sum + v, peak.max(v)));
+        (sum * step * angle, peak / rho)
     }
 
     /// The flux surface `rho` as a Fourier series in `theta`: `(m, n)` modes
@@ -339,19 +354,6 @@ impl TokamakShape {
         r_mn[0] += self.major_radius + self.shafranov_factor * (1.0 - rho * rho);
         let r_modes = (0..r_mn.len() as i32).map(|m| [m, 0]).collect();
         (r_modes, r_mn, vec![[-1, 0]], vec![self.elongation * a])
-    }
-
-    /// `|d(R, Z)/d(a, alpha)|`, the poloidal area element of the mapping in
-    /// minor radius `a` (cm) and poloidal angle `alpha`.
-    fn poloidal_jacobian(&self, a: f64, alpha: f64) -> f64 {
-        let theta = alpha + self.triangularity * alpha.sin();
-        let dtheta_dalpha = 1.0 + self.triangularity * alpha.cos();
-        let dr_da =
-            theta.cos() - 2.0 * self.shafranov_factor * a / (self.minor_radius * self.minor_radius);
-        let dr_dalpha = -a * theta.sin() * dtheta_dalpha;
-        let dz_da = self.elongation * alpha.sin();
-        let dz_dalpha = self.elongation * a * alpha.cos();
-        (dr_da * dz_dalpha - dr_dalpha * dz_da).abs()
     }
 
     /// Plasma volume (cm^3): the volume inside the boundary `rho = 1`.
@@ -401,7 +403,7 @@ fn bessel_j(k: usize, x: f64) -> f64 {
 ///
 /// Lengths are in cm, ion densities in m^-3, ion temperatures in eV and
 /// angles in radians. Build one with [`TokamakPlasma::new`] and call
-/// [`TokamakPlasma::sources`] for the ring sources, or the profile methods for
+/// [`TokamakPlasma::sources`] for the sources, or the profile methods for
 /// the density / temperature curves the source is built from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TokamakPlasma {
@@ -434,13 +436,6 @@ pub struct TokamakPlasma {
     /// Toroidal extent of the plasma sector (radians). Negative extends the
     /// sector the other way from `start_angle`.
     pub rotation_angle: f64,
-    /// Number of `(R, Z)` mesh bins the plasma is discretised into. The
-    /// toroidal direction carries no structure (the plasma is axisymmetric),
-    /// so it is a single bin covering the sector.
-    pub mesh_resolution: (usize, usize),
-    /// Points per dimension of the internal `(a, alpha)` grid that is
-    /// forward-mapped onto the mesh.
-    pub grid_density: usize,
     /// Fuel species and their atom fractions, which must sum to 1.
     pub fuel: Vec<(FuelIon, f64)>,
 }
@@ -627,9 +622,9 @@ pub fn validate_fuel(fuel: &[(FuelIon, f64)]) -> Result<(), String> {
 
 impl TokamakPlasma {
     /// A plasma of this shape with the optional parameters at their defaults:
-    /// a full torus, a 100 x 100 mesh, a 500 x 500 mapping grid and 50:50 D-T
-    /// fuel. The mode is H and every profile parameter is left at zero, to be
-    /// set, since there is no meaningful default plasma.
+    /// a full torus and 50:50 D-T fuel. The mode is H and every profile
+    /// parameter is left at zero, to be set, since there is no meaningful
+    /// default plasma.
     pub fn new(shape: TokamakShape) -> Self {
         Self {
             shape,
@@ -646,8 +641,6 @@ impl TokamakPlasma {
             pedestal_radius: 0.0,
             start_angle: 0.0,
             rotation_angle: TAU,
-            mesh_resolution: (100, 100),
-            grid_density: 500,
             fuel: vec![(FuelIon::Deuterium, 0.5), (FuelIon::Tritium, 0.5)],
         }
     }
@@ -697,115 +690,24 @@ impl TokamakPlasma {
         fusion_reactions(&self.fuel)
     }
 
-    /// Build the ring sources describing this plasma's neutron emission.
-    ///
-    /// Every non-empty `(R, Z)` mesh voxel becomes one source per reaction,
-    /// sampling uniformly across the voxel in R and Z and across the toroidal
-    /// sector in phi. Strengths are normalised to sum to 1, so the absolute
-    /// neutron rate is set by the simulation's source rate, not here.
+    /// One source per (radial shell, reaction), as [`crate::flux_shell`] makes
+    /// them. Strengths are normalised to sum to 1, so the absolute neutron rate
+    /// is set by the simulation's source rate, not here.
     pub fn sources(&self) -> Result<Vec<Source>, String> {
         self.validate()?;
-        let reactions = self.reactions()?;
-
-        let shape = &self.shape;
-        let (n_r, n_z) = self.mesh_resolution;
-        let shift = shape.shafranov_factor.abs();
-        let r_min = shape.major_radius - shape.minor_radius - shift;
-        let r_max = shape.major_radius + shape.minor_radius + shift;
-        let z_max = shape.elongation * shape.minor_radius;
-        let r_edges = linspace(r_min, r_max, n_r + 1);
-        let z_edges = linspace(-z_max, z_max, n_z + 1);
-
-        let n_cells = n_r * n_z;
-        let mut strengths = vec![vec![0.0_f64; n_cells]; reactions.len()];
-        let mut temperature_weights = vec![vec![0.0_f64; n_cells]; reactions.len()];
-
-        let grid_density = self.grid_density as f64;
-        let da = shape.minor_radius / grid_density;
-        let dalpha = TAU / grid_density;
-        let cell_area = da * dalpha;
-
-        // Density, temperature and hence source density depend only on the
-        // minor radius, so they are evaluated once per flux surface and reused
-        // for every poloidal angle on it.
-        let mut source_densities = vec![0.0_f64; reactions.len()];
-        for i in 0..self.grid_density {
-            let a = (i as f64 + 0.5) * da;
-            let density = self.ion_density(a)?;
-            let temperature = self.ion_temperature(a)?;
-            for (k, (reactants, pair_factor)) in reactions.iter().enumerate() {
-                source_densities[k] = neutron_source_density(
-                    pair_factor * density * density,
-                    temperature,
-                    *reactants,
-                );
-            }
-            if source_densities.iter().all(|&value| value <= 0.0) {
-                continue;
-            }
-
-            for j in 0..self.grid_density {
-                let alpha = (j as f64 + 0.5) * dalpha;
-                let (r, z) = shape.point_at_minor_radius(a, alpha);
-                let (Some(bin_r), Some(bin_z)) = (
-                    bin_index(r, r_min, r_max, n_r),
-                    bin_index(z, -z_max, z_max, n_z),
-                ) else {
-                    continue;
-                };
-                let cell = bin_r * n_z + bin_z;
-                // The (a, alpha) grid is uniform, so each point stands for the
-                // plasma volume it represents: the toroidal factor R times the
-                // poloidal Jacobian |d(R, Z)/d(a, alpha)|. Without the R factor
-                // the inboard side of the plasma is over-weighted.
-                let volume = r * shape.poloidal_jacobian(a, alpha) * cell_area;
-                for (k, source_density) in source_densities.iter().enumerate() {
-                    let weight = source_density * volume;
-                    strengths[k][cell] += weight;
-                    temperature_weights[k][cell] += weight * temperature;
-                }
-            }
-        }
-
-        let total: f64 = strengths.iter().flat_map(|row| row.iter()).sum();
-        if total <= 0.0 {
-            return Err(
-                "total neutron source density is zero: the ion temperatures or densities are \
-                 too low to produce fusion reactions"
-                    .to_string(),
-            );
-        }
-
-        let [phi_low, phi_high] = toroidal_sector(self.start_angle, self.rotation_angle)?;
-        let phi = Univariate::Uniform(Uniform::new(phi_low, phi_high)?);
-
-        let mut sources = Vec::new();
-        for (k, (reactants, _)) in reactions.iter().enumerate() {
-            for cell in 0..n_cells {
-                let strength = strengths[k][cell];
-                if strength <= 0.0 {
-                    continue;
-                }
-                // Emission-weighted mean ion temperature of the voxel, which
-                // sets the Ballabio spectrum sampled from it.
-                let temperature = temperature_weights[k][cell] / strength;
-                let energy = fusion_neutron_spectrum(temperature, *reactants)?;
-                let (bin_r, bin_z) = (cell / n_z, cell % n_z);
-                let space = CylindricalRing::new(
-                    Univariate::Uniform(Uniform::new(r_edges[bin_r], r_edges[bin_r + 1])?),
-                    phi.clone(),
-                    Univariate::Uniform(Uniform::new(z_edges[bin_z], z_edges[bin_z + 1])?),
-                    [0.0, 0.0, 0.0],
-                )?;
-                sources.push(Source {
-                    space: SourceSpatialDistribution::CylindricalRing(Box::new(space)),
-                    angle: AngularDistribution::Isotropic,
-                    energy: SourceEnergyDistribution::Normal(energy),
-                    strength: strength / total,
-                });
-            }
-        }
-        Ok(sources)
+        let sector = toroidal_sector(self.start_angle, self.rotation_angle)?;
+        shell_sources(
+            &PlasmaShape::Tokamak(self.shape),
+            &self.profiles(),
+            &self.fuel,
+            sector,
+            SHELLS,
+            |rho| {
+                let angle = sector[1] - sector[0];
+                let (volume, peak) = self.shape.surface_volume_and_peak(rho, angle);
+                (volume, PEAK_MARGIN * peak)
+            },
+        )
     }
 
     /// Check the parameters that [`TokamakPlasma::sources`] relies on, so a
@@ -868,36 +770,8 @@ impl TokamakPlasma {
             }
         }
         toroidal_sector(self.start_angle, self.rotation_angle)?;
-        if self.mesh_resolution.0 == 0 || self.mesh_resolution.1 == 0 {
-            return Err(format!(
-                "mesh_resolution must be positive in both directions (got {:?})",
-                self.mesh_resolution
-            ));
-        }
-        if self.grid_density == 0 {
-            return Err("grid_density must be positive (got 0)".to_string());
-        }
         validate_fuel(&self.fuel)
     }
-}
-
-/// `count` evenly spaced values from `start` to `stop` inclusive.
-fn linspace(start: f64, stop: f64, count: usize) -> Vec<f64> {
-    let last = (count - 1) as f64;
-    (0..count)
-        .map(|i| start + (stop - start) * (i as f64) / last)
-        .collect()
-}
-
-/// Index of the uniform bin holding `value`, or `None` when it falls outside
-/// `[low, high]`. The top edge belongs to the last bin, matching the
-/// half-open-except-at-the-end convention of a histogram.
-fn bin_index(value: f64, low: f64, high: f64, bins: usize) -> Option<usize> {
-    if value < low || value > high {
-        return None;
-    }
-    let position = (value - low) / (high - low) * bins as f64;
-    Some((position as usize).min(bins - 1))
 }
 
 /// The toroidal sector from `start` through `rotation` (radians) as an

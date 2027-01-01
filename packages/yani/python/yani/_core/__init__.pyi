@@ -1121,8 +1121,8 @@ class Estimate:
 @typing.final
 class FluxShell:
     r"""
-    The part of a stellarator plasma between two flux surfaces, the spatial
-    distribution of a ``stellarator_source`` source.
+    The part of a plasma between two flux surfaces, the spatial distribution of
+    a ``tokamak_source`` or ``stellarator_source`` source.
     """
     @property
     def rho(self) -> tuple[builtins.float, builtins.float]:
@@ -1130,9 +1130,10 @@ class FluxShell:
         Inner and outer ``rho`` of the shell.
         """
     @property
-    def shape(self) -> StellaratorShape:
+    def shape(self) -> TokamakShape | StellaratorShape:
         r"""
-        The plasma shape the shell belongs to.
+        The plasma shape the shell belongs to, a ``TokamakShape`` or a
+        ``StellaratorShape``.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -6619,17 +6620,17 @@ def tokamak_neutron_source_density(*, ion_density: typing.Any, ion_temperature: 
         ValueError: If ``reaction`` is not 'DD' or 'DT'.
     """
 
-def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_radius: builtins.float, start_angle: builtins.float = 0.0, rotation_angle: builtins.float = 6.283185307179586, mesh_resolution: tuple[builtins.int, builtins.int] = (100, 100), grid_density: builtins.int = 500, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:
+def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_radius: builtins.float, start_angle: builtins.float = 0.0, rotation_angle: builtins.float = 6.283185307179586, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:
     r"""
     Build the neutron sources describing a parametric tokamak plasma.
     
-    The plasma is discretised onto a cylindrical (R, phi, Z) mesh: every
-    non-empty voxel becomes a ring source sampling uniformly across the voxel
-    and across the toroidal sector, emitting isotropically with the Ballabio
-    spectrum at that voxel's emission-weighted ion temperature. One source is
-    returned per (voxel, reaction), so D-D and D-T neutrons keep their own
-    spectra. Strengths are normalised to sum to 1; the absolute neutron rate
-    is set by the simulation, not here.
+    The plasma is split into radial shells between flux surfaces. A shell
+    samples positions with the neutron source density at each radius times the
+    volume element of the shape, so neutrons are born along the flux surfaces,
+    and emits isotropically with the Ballabio spectrum at its emission-weighted
+    ion temperature. One source is returned per (shell, reaction), so D-D and
+    D-T neutrons keep their own spectra. Strengths are normalised to sum to 1;
+    the absolute neutron rate is set by the simulation, not here.
     
     The shape and profile models are from Fausser et al., 'Tokamak D-T neutron
     source models for different plasma physics confinement modes', Fus. Eng.
@@ -6664,18 +6665,12 @@ def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centr
         rotation_angle: Toroidal extent of the plasma, in radians. Negative
                 extends the plasma the other way from ``start_angle``.
                 Defaults to a full torus.
-        mesh_resolution: Number of (R, Z) mesh bins as a two-value tuple.
-                Defaults to (100, 100). The toroidal direction is not a
-                parameter: the plasma is axisymmetric, so it carries no
-                structure. Each non-empty voxel costs one source, so a coarser
-                mesh is cheaper to sample.
-        grid_density: Points per dimension of the internal (a, alpha) grid
-                mapped onto the mesh. Defaults to 500.
         fuel: Fuel species as keys ('D', 'T') and atom fractions as values,
                 which must sum to 1. Defaults to 50:50 D-T.
     
     Returns:
-        list[NeutronSource]: One ring source per (mesh voxel, reaction).
+        list[NeutronSource]: One source per (radial shell, reaction), 200 shells
+                from the magnetic axis to the boundary.
     
     Raises:
         ValueError: If a parameter is NaN or infinite (the message names it),

@@ -149,8 +149,6 @@ _TOKAMAK = {
     "ion_temperature_pedestal": 6.09e3,
     "ion_temperature_separatrix": 0.1e3,
     "pedestal_radius": 0.8 * 292.258,
-    "mesh_resolution": (4, 4),
-    "grid_density": 10,
 }
 
 

@@ -8,11 +8,12 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use yamc_source::distribution::check_finite;
+use yamc_source::flux_shell::{FluxShell, PlasmaShape};
 use yamc_source::source::ParticleSource;
-use yamc_source::stellarator::{FluxShell, StellaratorPlasma, StellaratorShape};
+use yamc_source::stellarator::{StellaratorPlasma, StellaratorShape};
 use yamc_source::tokamak::{ConfinementMode, PlasmaProfiles};
 
-use super::tokamak::{parse_fuel, shape_like, FloatArg};
+use super::tokamak::{parse_fuel, shape_like, FloatArg, PyTokamakShape};
 use crate::distribution::PyNeutronSource;
 
 fn value_error(message: String) -> PyErr {
@@ -306,8 +307,8 @@ impl PyStellaratorShape {
     }
 }
 
-/// The part of a stellarator plasma between two flux surfaces, the spatial
-/// distribution of a ``stellarator_source`` source.
+/// The part of a plasma between two flux surfaces, the spatial distribution of
+/// a ``tokamak_source`` or ``stellarator_source`` source.
 #[gen_stub_pyclass]
 #[pyclass(name = "FluxShell", frozen)]
 #[derive(Clone)]
@@ -324,11 +325,19 @@ impl PyFluxShell {
         (self.inner.rho[0], self.inner.rho[1])
     }
 
-    /// The plasma shape the shell belongs to.
+    /// The plasma shape the shell belongs to, a ``TokamakShape`` or a
+    /// ``StellaratorShape``.
     #[getter]
-    fn shape(&self) -> PyStellaratorShape {
-        PyStellaratorShape {
-            inner: Arc::clone(&self.inner.shape),
+    #[gen_stub(override_return_type(type_repr = "TokamakShape | StellaratorShape"))]
+    fn shape(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match &self.inner.shape {
+            PlasmaShape::Tokamak(shape) => {
+                Ok(Py::new(py, PyTokamakShape { inner: *shape })?.into_any())
+            }
+            PlasmaShape::Stellarator(shape) => {
+                let inner = Arc::clone(shape);
+                Ok(Py::new(py, PyStellaratorShape { inner })?.into_any())
+            }
         }
     }
 

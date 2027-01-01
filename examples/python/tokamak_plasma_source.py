@@ -82,14 +82,14 @@ for radius, density, temperature in zip(radii, densities, temperatures):
     print(f"{radius:15.1f}   {density:18.3e}   {temperature / 1e3:20.2f}")
 
 # ---------------------------------------------------------------------------
-# The source itself: one ring source per (mesh voxel, reaction).
+# The source itself: one source per (radial shell, reaction).
 # ---------------------------------------------------------------------------
-sources = yamc.sources.tokamak_source(**PLASMA, mesh_resolution=(50, 50))
-print(f"\n{len(sources)} ring sources, strengths summing to "
+sources = yamc.sources.tokamak_source(**PLASMA)
+print(f"\n{len(sources)} sources, strengths summing to "
       f"{sum(source.strength for source in sources):.6f}")
 
 # 50:50 D-T fuel makes mostly 14 MeV D-T neutrons plus a small 2.5 MeV D-D
-# component; each source carries the Ballabio spectrum for its own voxel.
+# component; each source carries the Ballabio spectrum for its own shell.
 dd_yield = sum(source.strength for source in sources if source.energy.mean < 5e6)
 print(f"D-D share of the yield: {dd_yield:.3%}")
 
@@ -106,7 +106,7 @@ print(f"strength-weighted mean birth energy: {mean_energy / 1e6:.3f} MeV")
 
 # A wedge model only needs the matching wedge of plasma.
 wedge = yamc.sources.tokamak_source(
-    **PLASMA, mesh_resolution=(50, 50), start_angle=0.0, rotation_angle=math.pi / 4
+    **PLASMA, start_angle=0.0, rotation_angle=math.pi / 4
 )
 print(f"\n45 degree sector: {len(wedge)} sources over the same poloidal shape")
 

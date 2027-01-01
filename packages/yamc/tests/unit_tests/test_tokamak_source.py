@@ -34,10 +34,6 @@ DEMO = dict(
     pedestal_radius=0.8 * 292.258,
 )
 
-# A coarse mesh keeps these tests quick; the default (100, 100) builds ~15000
-# sources.
-COARSE = dict(DEMO, mesh_resolution=(20, 20), grid_density=100)
-
 
 def fausser(rho, theta):
     """(R, Z) of the demo shape, written out from Fausser's parameterisation."""
@@ -146,7 +142,7 @@ def test_invalid_shapes_are_rejected(override, message):
 
 def test_the_shape_is_one_argument():
     """The five shape arguments are given as one TokamakShape."""
-    profiles = {name: value for name, value in COARSE.items() if name != "shape"}
+    profiles = {name: value for name, value in DEMO.items() if name != "shape"}
     with pytest.raises(TypeError, match="unexpected keyword argument 'major_radius'"):
         yamc.sources.tokamak_source(**SHAPE, **profiles)
     with pytest.raises(TypeError, match="not an instance of 'TokamakShape'"):
@@ -154,18 +150,19 @@ def test_the_shape_is_one_argument():
 
 
 def test_returns_neutron_sources_with_normalised_strengths():
-    sources = yamc.sources.tokamak_source(**COARSE)
+    sources = yamc.sources.tokamak_source(**DEMO)
 
     assert len(sources) > 100
     assert all(isinstance(source, yamc.NeutronSource) for source in sources)
     assert sum(source.strength for source in sources) == pytest.approx(1.0)
 
 
-def test_sources_are_rings_with_ballabio_spectra():
-    sources = yamc.sources.tokamak_source(**COARSE)
+def test_sources_are_flux_shells_with_ballabio_spectra():
+    sources = yamc.sources.tokamak_source(**DEMO)
 
     for source in sources:
-        assert isinstance(source.position, yamc.sources.CylindricalRing)
+        assert isinstance(source.position, yamc.sources.FluxShell)
+        assert repr(source.position.shape) == repr(DEMO["shape"])
         assert isinstance(source.energy, yamc.sources.Normal)
         assert isinstance(source.direction, yamc.sources.Isotropic)
 
@@ -176,7 +173,7 @@ def test_sources_are_rings_with_ballabio_spectra():
 
 
 def test_samples_land_inside_the_plasma_bounding_box():
-    sources = yamc.sources.tokamak_source(**COARSE)
+    sources = yamc.sources.tokamak_source(**DEMO)
 
     shift = abs(SHAPE["shafranov_factor"])
     r_max = SHAPE["major_radius"] + SHAPE["minor_radius"] + shift
@@ -192,7 +189,7 @@ def test_samples_land_inside_the_plasma_bounding_box():
 
 def test_a_toroidal_sector_only_emits_inside_itself():
     sources = yamc.sources.tokamak_source(
-        **COARSE, start_angle=0.0, rotation_angle=math.pi / 2
+        **DEMO, start_angle=0.0, rotation_angle=math.pi / 2
     )
 
     for source in sources[::20]:
@@ -202,21 +199,14 @@ def test_a_toroidal_sector_only_emits_inside_itself():
 
 
 def test_deuterium_only_fuel_gives_dd_neutrons_alone():
-    sources = yamc.sources.tokamak_source(**COARSE, fuel={"D": 1.0})
+    sources = yamc.sources.tokamak_source(**DEMO, fuel={"D": 1.0})
 
     assert all(source.energy.mean < 3e6 for source in sources)
 
 
-def test_mesh_resolution_sets_the_number_of_sources():
-    coarse = yamc.sources.tokamak_source(**dict(COARSE, mesh_resolution=(10, 10)))
-    fine = yamc.sources.tokamak_source(**dict(COARSE, mesh_resolution=(20, 20)))
-
-    assert len(fine) > len(coarse)
-
-
 def test_sources_drive_a_model():
     """The source list goes straight into a Model, no adapter needed."""
-    sources = yamc.sources.tokamak_source(**dict(COARSE, mesh_resolution=(5, 5)))
+    sources = yamc.sources.tokamak_source(**DEMO)
     sphere = yamc.Sphere(radius=2000.0, boundary="vacuum")
     cell = yamc.Cell(region=sphere.below)
     model = yamc.Model(yamc.Geometry([cell]), source=sources)
@@ -242,7 +232,7 @@ def test_sources_drive_a_model():
 )
 def test_invalid_plasma_parameters_are_rejected(override, message):
     with pytest.raises(ValueError, match=message):
-        yamc.sources.tokamak_source(**dict(COARSE, **override))
+        yamc.sources.tokamak_source(**dict(DEMO, **override))
 
 
 def test_ion_density_profile():

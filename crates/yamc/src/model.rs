@@ -937,7 +937,7 @@ impl Model {
     /// Identical in every respect to [`Model::sample_source`] -- same RNG
     /// draws, same source for the same draw -- but the strength walk is a
     /// binary search instead of a scan, which is what makes a many-source
-    /// model (a parametric plasma source is thousands of ring sources)
+    /// model (a parametric plasma source is hundreds of shells)
     /// sample in constant time per history. The selector must come from the
     /// same source list; a stale one picks the wrong source.
     pub fn sample_source_with<R: rand::Rng + ?Sized>(

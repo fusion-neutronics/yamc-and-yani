@@ -16,11 +16,8 @@
 //! for cm) are these coefficients as they stand.
 //!
 //! The plasma volume element is `R * tau drho dtheta dzeta` with
-//! `tau = R_rho Z_theta - R_theta Z_rho`, evaluated analytically. The plasma
-//! is split into radial shells; each becomes one [`Source`] per reaction whose
-//! spatial distribution is a [`FluxShell`] sampling
-//! `S(rho) R |tau|` by rejection, and whose energy is the Ballabio spectrum at
-//! the shell's emission-weighted ion temperature.
+//! `tau = R_rho Z_theta - R_theta Z_rho`, evaluated analytically.
+//! [`crate::flux_shell`] samples neutrons from it.
 //!
 //! [`StellaratorShape::from_vmec`] fits a shape to the flux surfaces of a
 //! VMEC equilibrium.
@@ -30,28 +27,16 @@ mod vmec;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use rand::{Rng, RngExt};
 use serde::{Deserialize, Serialize};
 
-use crate::distribution::angular::AngularDistribution;
 use crate::distribution::check_finite;
-use crate::distribution::energy::fusion_neutron_spectrum;
-use crate::source::{Source, SourceEnergyDistribution, SourceSpatialDistribution};
-use crate::tokamak::{
-    fusion_reactions, neutron_source_density, toroidal_sector, validate_fuel, FuelIon,
-    PlasmaProfiles,
-};
+use crate::flux_shell::{shell_bounds, shell_sources, PlasmaShape, GAUSS};
+use crate::source::Source;
+use crate::tokamak::{toroidal_sector, validate_fuel, FuelIon, PlasmaProfiles};
 
 /// Radial shells the plasma is split into. Each costs one source per
 /// reaction; 50 resolves the profiles and keeps the source list short.
 const SHELLS: usize = 50;
-/// Gauss-Legendre points per shell for the shell strength integrals.
-const GAUSS: [(f64, f64); 4] = [
-    (-0.861_136_311_594_052_6, 0.347_854_845_137_453_9),
-    (-0.339_981_043_584_856_3, 0.652_145_154_862_546_1),
-    (0.339_981_043_584_856_3, 0.652_145_154_862_546_1),
-    (0.861_136_311_594_052_6, 0.347_854_845_137_453_9),
-];
 /// Allowance on the rejection majorant for peaks between grid points.
 const MAJORANT_MARGIN: f64 = 1.15;
 /// Largest toroidal mode number |n| accepted, sizing the stack tables used
@@ -310,7 +295,7 @@ impl StellaratorShape {
         let mut surface = Surface::default();
         let mut volume = 0.0;
         for shell in 0..SHELLS {
-            let (lo, hi) = shell_bounds(shell);
+            let (lo, hi) = shell_bounds(shell, SHELLS);
             for (x, w) in GAUSS {
                 let rho = 0.5 * (lo + hi) + 0.5 * (hi - lo) * x;
                 volume += 0.5 * (hi - lo) * w * grid.stats(rho, &mut surface).0;
@@ -627,102 +612,6 @@ fn jacobi_step(
     (p, next, dp, d_next)
 }
 
-/// `rho` bounds of shell `index`.
-fn shell_bounds(index: usize) -> (f64, f64) {
-    (
-        index as f64 / SHELLS as f64,
-        (index + 1) as f64 / SHELLS as f64,
-    )
-}
-
-/// The part of a stellarator plasma between two flux surfaces, sampled with
-/// density `S(rho) R |tau|`, `S` interpolated linearly between the surfaces.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "FluxShellData")]
-pub struct FluxShell {
-    pub shape: Arc<StellaratorShape>,
-    /// Inner and outer `rho`.
-    pub rho: [f64; 2],
-    /// Emission density at the inner and outer surface (relative).
-    pub emission: [f64; 2],
-    /// Upper bound of `S(rho) R |tau| / rho` over the shell.
-    pub majorant: f64,
-    /// Toroidal sector `[low, high]` (radians) the shell is sampled in.
-    pub sector: [f64; 2],
-}
-
-#[derive(Deserialize)]
-struct FluxShellData {
-    shape: Arc<StellaratorShape>,
-    rho: [f64; 2],
-    emission: [f64; 2],
-    majorant: f64,
-    sector: [f64; 2],
-}
-
-impl TryFrom<FluxShellData> for FluxShell {
-    type Error = String;
-
-    fn try_from(d: FluxShellData) -> Result<Self, String> {
-        let [lo, hi] = d.rho;
-        if !(0.0 <= lo && lo < hi && hi <= 1.0) {
-            return Err(format!(
-                "FluxShell rho must satisfy 0 <= inner < outer <= 1 (got {lo}, {hi})"
-            ));
-        }
-        for value in d.emission {
-            check_finite("FluxShell emission", value)?;
-            if value < 0.0 {
-                return Err(format!(
-                    "FluxShell emission must not be negative (got {value})"
-                ));
-            }
-        }
-        check_finite("FluxShell majorant", d.majorant)?;
-        if d.majorant <= 0.0 {
-            return Err(format!(
-                "FluxShell majorant must be positive (got {})",
-                d.majorant
-            ));
-        }
-        let [low, high] = d.sector;
-        toroidal_sector(low, high - low)?;
-        Ok(Self {
-            shape: d.shape,
-            rho: d.rho,
-            emission: d.emission,
-            majorant: d.majorant,
-            sector: d.sector,
-        })
-    }
-}
-
-impl FluxShell {
-    /// Sample a position (cm). `rho` is proposed with density `~ rho` (the
-    /// volume element vanishes linearly on the axis), theta and the toroidal
-    /// angle uniformly over the sector, and accepted against the majorant.
-    pub fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> [f64; 3] {
-        let period = TAU / self.shape.num_field_periods as f64;
-        let [phi_lo, phi_hi] = self.sector;
-        let [lo, hi] = self.rho;
-        let (lo2, hi2) = (lo * lo, hi * hi);
-        loop {
-            let rho = (lo2 + rng.random::<f64>() * (hi2 - lo2)).sqrt();
-            let theta = TAU * rng.random::<f64>();
-            let phi = phi_lo + (phi_hi - phi_lo) * rng.random::<f64>();
-            let p = self.shape.point(rho, theta, phi.rem_euclid(period));
-            let t = (rho - lo) / (hi - lo);
-            let emission = self.emission[0] + t * (self.emission[1] - self.emission[0]);
-            // NaN when rho is exactly 0, which the comparison rejects.
-            let density = emission * p.jacobian().abs() / rho;
-            if rng.random::<f64>() * self.majorant < density {
-                let (s, c) = phi.sin_cos();
-                return [p.r * c, p.r * s, p.z];
-            }
-        }
-    }
-}
-
 /// A stellarator plasma: a shape, the Fausser profiles in `rho` and a fuel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StellaratorPlasma {
@@ -738,98 +627,24 @@ pub struct StellaratorPlasma {
 }
 
 impl StellaratorPlasma {
-    /// One source per (radial shell, reaction), isotropic, with the Ballabio
-    /// spectrum at the shell's emission-weighted ion temperature. Strengths
-    /// are normalised to sum to 1.
+    /// One source per (radial shell, reaction), as [`crate::flux_shell`] makes
+    /// them.
     pub fn sources(&self) -> Result<Vec<Source>, String> {
         self.profiles.validate()?;
         validate_fuel(&self.fuel)?;
-        let reactions = fusion_reactions(&self.fuel)?;
         let sector = toroidal_sector(self.start_angle, self.rotation_angle)?;
-        let profiles = &self.profiles;
-        let emission = |rho: f64, reactants, pair_factor: f64| {
-            let density = profiles.ion_density(rho);
-            neutron_source_density(
-                pair_factor * density * density,
-                profiles.ion_temperature(rho),
-                reactants,
-            )
-        };
-
-        // Angular statistics at each shell edge and Gauss point, shared by
-        // every reaction.
         let grid = AngularGrid::new(&self.shape, sector);
         let mut surface = Surface::default();
-        let mut shells = Vec::with_capacity(SHELLS);
-        for index in 0..SHELLS {
-            let (lo, hi) = shell_bounds(index);
-            let gauss: Vec<(f64, f64, f64)> = GAUSS
-                .iter()
-                .map(|(x, w)| {
-                    let rho = 0.5 * (lo + hi) + 0.5 * (hi - lo) * x;
-                    let (volume_derivative, peak) = grid.stats(rho, &mut surface);
-                    (rho, 0.5 * (hi - lo) * w * volume_derivative, peak)
-                })
-                .collect();
-            let peak = [lo.max(1.0e-6), 0.5 * (lo + hi), hi]
-                .iter()
-                .map(|&rho| grid.stats(rho, &mut surface).1)
-                .chain(gauss.iter().map(|g| g.2))
-                .fold(0.0, f64::max);
-            shells.push((lo, hi, gauss, peak));
-        }
-
-        let mut raw = Vec::new();
-        for (reactants, pair_factor) in &reactions {
-            for (lo, hi, gauss, peak) in &shells {
-                let (mut strength, mut weighted_temperature) = (0.0, 0.0);
-                for &(rho, volume, _) in gauss {
-                    let weight = emission(rho, *reactants, *pair_factor) * volume;
-                    strength += weight;
-                    weighted_temperature += weight * profiles.ion_temperature(rho);
-                }
-                if strength <= 0.0 {
-                    continue;
-                }
-                let ends = [
-                    emission(*lo, *reactants, *pair_factor),
-                    emission(*hi, *reactants, *pair_factor),
-                ];
-                raw.push((
-                    *reactants,
-                    strength,
-                    weighted_temperature / strength,
-                    FluxShell {
-                        shape: Arc::clone(&self.shape),
-                        rho: [*lo, *hi],
-                        emission: ends,
-                        majorant: MAJORANT_MARGIN * ends[0].max(ends[1]) * peak,
-                        sector,
-                    },
-                ));
-            }
-        }
-        let total: f64 = raw.iter().map(|r| r.1).sum();
-        if total <= 0.0 {
-            return Err(
-                "total neutron source density is zero: the ion temperatures or densities are \
-                 too low to produce fusion reactions"
-                    .to_string(),
-            );
-        }
-        raw.into_iter()
-            .filter(|r| r.3.majorant > 0.0)
-            .map(|(reactants, strength, temperature, shell)| {
-                Ok(Source {
-                    space: SourceSpatialDistribution::FluxShell(Box::new(shell)),
-                    angle: AngularDistribution::Isotropic,
-                    energy: SourceEnergyDistribution::Normal(fusion_neutron_spectrum(
-                        temperature,
-                        reactants,
-                    )?),
-                    strength: strength / total,
-                })
-            })
-            .collect()
+        shell_sources(
+            &PlasmaShape::Stellarator(Arc::clone(&self.shape)),
+            &self.profiles,
+            &self.fuel,
+            sector,
+            SHELLS,
+            |rho| {
+                let (volume_derivative, peak) = grid.stats(rho, &mut surface);
+                (volume_derivative, MAJORANT_MARGIN * peak)
+            },
+        )
     }
 }
