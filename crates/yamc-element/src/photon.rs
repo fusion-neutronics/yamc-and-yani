@@ -335,6 +335,56 @@ pub struct ElectronSubshell {
     pub transitions: Transitions,
 }
 
+/// The photoelectric cross sections of an element's shells, laid out for looking
+/// them all up at one energy.
+#[derive(Debug, Clone, Default)]
+pub struct ShellCrossSections {
+    /// The energy grid point each shell opens at.
+    opens_at: Vec<u32>,
+    /// ln(sigma) of each shell at each point of the energy grid, by point and then
+    /// by shell. Only what is at or above a shell's opening is read.
+    ln_xs: Vec<f64>,
+}
+
+impl ShellCrossSections {
+    /// Those of `shells`, over an energy grid of `n_energy` points.
+    pub fn new(shells: &[ElectronSubshell], n_energy: usize) -> Self {
+        let mut ln_xs = vec![crate::photon_log::LOG_ZERO; shells.len() * n_energy];
+        for (i, shell) in shells.iter().enumerate() {
+            let rows = ln_xs.chunks_mut(shells.len()).skip(shell.threshold);
+            for (row, &value) in rows.zip(&shell.cross_section) {
+                row[i] = value;
+            }
+        }
+        ShellCrossSections {
+            opens_at: shells.iter().map(|shell| shell.threshold as u32).collect(),
+            ln_xs,
+        }
+    }
+
+    /// Each open shell and its cross section in barns, at the part `across` of the
+    /// way from point `i` of the energy grid to the next. A shell that opens at the
+    /// next point is closed until there.
+    #[inline]
+    pub fn open_at(&self, i: usize, across: f64) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let open = self.ln_open_at(i, across);
+        open.map(|(shell, ln_xs)| (shell, crate::fast_exp::exp(ln_xs)))
+    }
+
+    /// [`Self::open_at`], with the logarithms of the cross sections.
+    #[inline]
+    fn ln_open_at(&self, i: usize, across: f64) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let n = self.opens_at.len();
+        let low = &self.ln_xs[i * n..][..n];
+        let high = &self.ln_xs[(i + 1) * n..][..n];
+        let open = self.opens_at.iter().map(move |&point| point as usize <= i);
+        let shells = open.zip(low.iter().zip(high)).enumerate();
+        shells
+            .filter(|(_, (is_open, _))| *is_open)
+            .map(move |(shell, (_, (low, high)))| (shell, low + across * (high - low)))
+    }
+}
+
 /// One constituent atomic-relaxation subshell of a Compton-profile shell, with
 /// its occupancy weight.
 ///
@@ -445,14 +495,11 @@ pub struct PhotonInteraction {
     /// Electron subshell data (photoelectric subshells with XS and transitions).
     pub shells: Vec<ElectronSubshell>,
 
-    /// 2D cross section storage for photoelectric subshell XS.
-    /// `cross_sections[i_grid][i_shell]` = ln(sigma) at energy grid index i_grid for shell i_shell.
-    /// For grid indices below a shell's threshold, the value is 0.0.
-    pub cross_sections: Vec<Vec<f64>>,
+    /// The photoelectric cross section of each of `shells`.
+    pub shell_cross_sections: ShellCrossSections,
 
     /// Expected radiative (fluorescence) photon energy emitted per initial
-    /// vacancy in each subshell, in eV, index-aligned with `shells` and the
-    /// `cross_sections` columns. This is the expected value (over the atomic
+    /// vacancy in each subshell, in eV, index-aligned with `shells`. This is the expected value (over the atomic
     /// relaxation cascade) of the fluorescence photon energy that
     /// [`PhotonInteraction::atomic_relaxation`] banks and transports as separate
     /// photons. Subtracting `sum_s sigma_PE_s(E) * subshell_radiative_energy[s]`
@@ -721,75 +768,47 @@ impl PhotonInteraction {
         self.calculate_xs_ln(energy, energy.ln())
     }
 
+    /// The interval of the energy grid that `log_e` is in, by its lower point, and
+    /// how far across it is, from 0 to 1. An energy beyond the grid is given by the
+    /// interval at that end, carried on.
+    #[inline]
+    fn place(&self, log_e: f64) -> (usize, f64) {
+        let below = self.energy_index.partition_point(&self.energy, log_e);
+        let i = below.clamp(1, self.energy.len() - 1) - 1;
+        let width = self.energy[i + 1] - self.energy[i];
+        let across = if width > 0.0 {
+            (log_e - self.energy[i]) / width
+        } else {
+            0.0
+        };
+        (i, across)
+    }
+
     /// [`calculate_xs`](Self::calculate_xs) with `log_e = energy.ln()` given,
     /// so the elements of a material share one logarithm.
     #[inline]
     pub fn calculate_xs_ln(&self, energy: f64, log_e: f64) -> ElementMicroXS {
         use crate::fast_exp::exp;
         let n_grid = self.energy.len();
+        let (i_grid, f) = self.place(log_e);
+        // Between two points a cross section is a power of the energy.
+        let at = |ln_xs: &[f64]| exp(ln_xs[i_grid] + f * (ln_xs[i_grid + 1] - ln_xs[i_grid]));
+        let coherent = at(&self.coherent_xs);
+        let incoherent = at(&self.incoherent_xs);
+        let pair_production = at(&self.pair_production_total_xs);
 
-        // Binary search on ln(E) grid
-        let i_grid = if log_e <= self.energy[0] {
-            0
-        } else if log_e >= self.energy[n_grid - 1] {
-            n_grid - 2
-        } else {
-            // upper_bound - 1: find rightmost index where energy[i] <= log_e
-            match self.energy_index.partition_point(&self.energy, log_e) {
-                0 => 0,
-                i => i - 1,
-            }
-        };
-
-        // Handle case where two energy points are the same
-        let i_grid = if i_grid + 1 < n_grid && self.energy[i_grid] == self.energy[i_grid + 1] {
-            (i_grid + 1).min(n_grid - 2)
-        } else {
-            i_grid
-        };
-
-        // Interpolation factor
-        let denom = self.energy[i_grid + 1] - self.energy[i_grid];
-        let f = if denom.abs() > 1e-30 {
-            (log_e - self.energy[i_grid]) / denom
-        } else {
-            0.0
-        };
-
-        // Coherent XS (log-log interpolation)
-        let coherent = exp(self.coherent_xs[i_grid]
-            + f * (self.coherent_xs[i_grid + 1] - self.coherent_xs[i_grid]));
-
-        // Incoherent XS
-        let incoherent = exp(self.incoherent_xs[i_grid]
-            + f * (self.incoherent_xs[i_grid + 1] - self.incoherent_xs[i_grid]));
-
-        // Photoelectric XS: sum over subshells. In the same pass accumulate the
-        // fluorescence-radiative deficit `sum_s sigma_PE_s * R_s`, the mean energy
-        // that leaves a photoelectric absorption as separately-transported
-        // fluorescence photons rather than as local charged-particle KE (used by
-        // the heating coefficient below).
+        // The photoelectric cross section is the sum over the shells that are open.
+        // The same pass sums the energy that leaves as fluorescence photons, which
+        // are transported, rather than as local charged-particle KE (used by the
+        // heating coefficient below).
         let mut photoelectric = 0.0;
         let mut photoelectric_radiative_deficit = 0.0;
-        let xs_lower = &self.cross_sections[i_grid];
-        let xs_upper = &self.cross_sections[i_grid + 1];
-        for i in 0..xs_upper.len() {
-            if xs_lower[i] != 0.0 {
-                let sigma_i = exp(xs_lower[i] + f * (xs_upper[i] - xs_lower[i]));
-                photoelectric += sigma_i;
-                photoelectric_radiative_deficit += sigma_i
-                    * self
-                        .subshell_radiative_energy
-                        .get(i)
-                        .copied()
-                        .unwrap_or(0.0);
+        for (shell, xs) in self.shell_cross_sections.open_at(i_grid, f) {
+            photoelectric += xs;
+            if let Some(radiated) = self.subshell_radiative_energy.get(shell) {
+                photoelectric_radiative_deficit += xs * radiated;
             }
         }
-
-        // Pair production XS
-        let pair_production = exp(self.pair_production_total_xs[i_grid]
-            + f * (self.pair_production_total_xs[i_grid + 1]
-                - self.pair_production_total_xs[i_grid]));
 
         // Heating KERMA (eV·barn): average energy deposited locally in charged
         // particles per unit flux.  Since yamc does not transport electrons or
@@ -1347,43 +1366,31 @@ impl PhotonInteraction {
     // Photoelectric Effect and Pair Production
     // ====================================================================
 
-    /// Sample the subshell absorbing a photon in the photoelectric effect.
-    ///
-    /// Uses the cached grid index and interpolation factor from `micro_xs` to
-    /// interpolate each subshell's photoionization cross section, then samples
-    /// proportional to the subshell XS via cumulative comparison.
-    ///
-    ///
-    /// # Returns
-    /// Index into `self.shells` for the sampled subshell.
+    /// Each shell that is open at the energy whose logarithm is `log_e`, and the
+    /// logarithm of its photoelectric cross section in barns.
+    pub fn ln_shell_cross_sections(&self, log_e: f64) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let (i, across) = self.place(log_e);
+        self.shell_cross_sections.ln_open_at(i, across)
+    }
+
+    /// The shell that absorbs a photon, given the cross sections at its energy:
+    /// each open shell by its share of them.
     pub fn sample_photoelectric_subshell<R: rand::Rng + ?Sized>(
         &self,
         micro_xs: &ElementMicroXS,
         rng: &mut R,
     ) -> usize {
-        let i_grid = micro_xs.index_grid;
-        let f = micro_xs.interp_factor;
-        let cutoff = rng.random::<f64>() * micro_xs.photoelectric;
-
-        let xs_lower = &self.cross_sections[i_grid];
-        let xs_upper = &self.cross_sections[i_grid + 1];
-
-        let mut prob = 0.0;
-        for i_shell in 0..self.shells.len() {
-            if xs_lower[i_shell] == 0.0 {
-                continue;
-            }
-            // The same exp as the total `cutoff` is a fraction of.
-            prob += crate::fast_exp::exp(
-                xs_lower[i_shell] + f * (xs_upper[i_shell] - xs_lower[i_shell]),
-            );
-            if prob > cutoff {
-                return i_shell;
+        let mut left = rng.random::<f64>() * micro_xs.photoelectric;
+        let mut absorbs = 0;
+        let (i, across) = (micro_xs.index_grid, micro_xs.interp_factor);
+        for (shell, xs) in self.shell_cross_sections.open_at(i, across) {
+            absorbs = shell;
+            left -= xs;
+            if left < 0.0 {
+                break;
             }
         }
-
-        // Fallback: return last shell with nonzero XS
-        self.shells.len() - 1
+        absorbs
     }
 
     /// Pair production -- sample electron and positron energies and angles.
@@ -2295,10 +2302,20 @@ mod tests {
             "compton_relax_map should have same length as electron_pdf"
         );
 
-        // Cross sections 2D array
-        assert_eq!(fe.cross_sections.len(), n);
-        if !fe.shells.is_empty() {
-            assert_eq!(fe.cross_sections[0].len(), fe.shells.len());
+        // Every shell is closed up to the point it opens at, and has its own cross
+        // section from there on.
+        for i in 0..n - 1 {
+            let open: Vec<(usize, f64)> = fe.shell_cross_sections.open_at(i, 0.0).collect();
+            let want = fe
+                .shells
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.threshold <= i);
+            assert_eq!(open.len(), want.clone().count(), "at point {i}");
+            for ((shell, xs), (want_shell, s)) in open.into_iter().zip(want) {
+                assert_eq!(shell, want_shell);
+                assert_eq!(xs, crate::fast_exp::exp(s.cross_section[i - s.threshold]));
+            }
         }
 
         // Global pz grid should have been set
@@ -2602,6 +2619,19 @@ mod tests {
                 "Mean direction component {i} should be ~0, got {mean}"
             );
         }
+    }
+
+    /// A shell whose cross section is one barn, whose logarithm is zero, is open.
+    #[test]
+    fn a_shell_of_one_barn_is_open() {
+        let mut shell = shell_with(10.0, Vec::new());
+        shell.threshold = 1;
+        shell.cross_section = vec![0.0, 0.0, 2.0_f64.ln()];
+        let table = ShellCrossSections::new(&[shell], 4);
+        assert_eq!(table.open_at(0, 0.5).count(), 0);
+        assert_eq!(table.open_at(1, 0.5).collect::<Vec<_>>(), [(0, 1.0)]);
+        let half = table.open_at(2, 0.5).next().unwrap();
+        assert!((half.1 - 2.0_f64.sqrt()).abs() < 1e-14);
     }
 
     #[test]

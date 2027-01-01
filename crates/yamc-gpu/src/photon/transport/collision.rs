@@ -579,14 +579,13 @@ fn photoelectric(
     // the photon's energy.
     let mut binding = 0.0_f64;
     if ar.has_data[photon.element as usize] == 1u32 && n_shells > 0u32 {
+        let rows = photon.element * at.n_grid;
         let sampled = sample_pe_subshell(
             photon.rng.read(),
             n_shells,
-            photon.element * at.n_grid,
-            at.idx_lo,
-            at.idx_hi,
+            (rows + at.idx_lo) * shell_stride,
+            (rows + at.idx_hi) * shell_stride,
             at.frac,
-            shell_stride,
             &ar.pe_subshell_xs_log,
         );
         photon.rng.store(sampled.state);

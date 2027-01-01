@@ -12,7 +12,9 @@
 use std::sync::Arc;
 
 use yamc_element::photon::{get_or_load_element, PhotonInteraction};
-use yamc_gpu::photon::xs::atomic_relaxation_xs::extract_atomic_relaxation_for_gpu;
+use yamc_gpu::photon::xs::atomic_relaxation_xs::{
+    extract_atomic_relaxation_for_gpu, CLOSED_SHELL_LN_XS,
+};
 use yamc_gpu::photon::xs::photon_xs::{extract_photon_material_xs, is_below_edge};
 
 type Material = Vec<(String, Arc<PhotonInteraction>, f64)>;
@@ -146,7 +148,7 @@ fn photoelectric_either_side_of_each_edge_matches_the_cpu() {
 /// A failure means the GPU can pick a subshell below its own edge.
 ///
 /// At the lower point of each of tungsten's edge pairs the shell is absent
-/// (the CPU's 0.0 sentinel), and at the upper point it is the CPU's own value
+/// ([`CLOSED_SHELL_LN_XS`]), and at the upper point it is the CPU's own value
 /// on the edge.
 #[test]
 fn a_subshell_is_absent_at_the_lower_point_of_its_own_edge() {
@@ -171,13 +173,13 @@ fn a_subshell_is_absent_at_the_lower_point_of_its_own_edge() {
         let at = |i: usize| ar.pe_subshell_xs_log[(slab * n_grid + i) * stride + s];
         assert_eq!(
             at(lower),
-            0.0,
+            CLOSED_SHELL_LN_XS,
             "W shell {s} is present below its edge at {:.2} eV",
             e.exp()
         );
         assert_eq!(
             at(lower + 1),
-            w.cross_sections[shell.threshold][s],
+            shell.cross_section[0],
             "W shell {s} on its edge at {:.2} eV",
             e.exp()
         );

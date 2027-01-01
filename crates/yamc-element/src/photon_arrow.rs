@@ -11,7 +11,9 @@
 //! └── bremsstrahlung.arrow # DCS tables (already truncated at cutoff)
 //! ```
 
-use crate::photon::{ComptonRelaxTarget, ElectronSubshell, PhotonInteraction, SUBSHELLS};
+use crate::photon::{
+    ComptonRelaxTarget, ElectronSubshell, PhotonInteraction, ShellCrossSections, SUBSHELLS,
+};
 use crate::photon_log::log_transform_xs;
 use crate::relaxation::{Emitted, Transition, Transitions};
 use yamc_nuclide::arrow_helpers::{
@@ -117,18 +119,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
 
     // 2. Read subshells.arrow
     let (shells, has_atomic_relaxation) = read_subshells(dir, n_energy)?;
-
-    // Build 2D cross_sections array: cross_sections[i_grid][i_shell]
-    let n_shells = shells.len();
-    let mut cross_sections: Vec<Vec<f64>> = vec![vec![0.0; n_shells]; n_energy];
-    for (i_shell, shell) in shells.iter().enumerate() {
-        for (j, &log_xs) in shell.cross_section.iter().enumerate() {
-            let i_grid = shell.threshold + j;
-            if i_grid < n_energy {
-                cross_sections[i_grid][i_shell] = log_xs;
-            }
-        }
-    }
+    let shell_cross_sections = ShellCrossSections::new(&shells, n_energy);
 
     // Expected per-subshell radiative (fluorescence) energy, used to correct the
     // photoelectric photon-KERMA coefficient. Only meaningful when the element
@@ -137,7 +128,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
     let subshell_radiative_energy = if has_atomic_relaxation {
         crate::photon::compute_subshell_radiative_energy(&shells)
     } else {
-        vec![0.0; n_shells]
+        vec![0.0; shells.len()]
     };
 
     // 3. Read compton.arrow, including the Compton-profile-shell -> relaxation-
@@ -197,7 +188,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
             "  Loaded photon data (Arrow): Z={}, {} energy points, {} subshells, {} Compton shells",
             z,
             n_energy,
-            n_shells,
+            shells.len(),
             profile_pdf.len()
         );
     }
@@ -225,7 +216,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         profile_tail_slope,
         profile_negative_mass,
         shells,
-        cross_sections,
+        shell_cross_sections,
         subshell_radiative_energy,
         compton_radiative_energy,
         compton_transfer_fraction,

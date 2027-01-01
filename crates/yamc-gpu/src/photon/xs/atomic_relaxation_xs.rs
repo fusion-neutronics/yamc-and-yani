@@ -22,6 +22,10 @@ use yamc_element::relaxation::Emitted;
 
 use super::photon_xs::{is_below_edge, EDGE_BELOW_LN};
 
+/// ln of the cross section of a closed shell: too small to count beside an open
+/// one, and a number whose exponential the kernel can take.
+pub const CLOSED_SHELL_LN_XS: f64 = -700.0;
+
 /// In place of a subshell: one the element has no data for.
 pub const UNKNOWN_SHELL: u32 = u32::MAX - 1;
 
@@ -62,9 +66,8 @@ pub struct GpuAtomicRelaxation {
     /// Per-material per-(grid, shell) PE cross section in log-form,
     /// interpolated onto the common log-energy grid:
     /// `[n_materials × n_grid × shell_stride]`. Index by
-    /// `(m * n_grid + i_grid) * shell_stride + s`. Stores `-900.0`
-    /// when below the shell's threshold (matches the CPU
-    /// `ElectronSubshell::threshold` semantics).
+    /// `(m * n_grid + i_grid) * shell_stride + s`. A shell that is closed
+    /// there has [`CLOSED_SHELL_LN_XS`].
     pub pe_subshell_xs_log: Vec<f64>,
     /// Per-material per-shell transition count, flat
     /// `[n_materials × shell_stride]`.
@@ -112,7 +115,7 @@ impl GpuAtomicRelaxation {
             has_data: vec![0u32; n_slab],
             n_shells: vec![0u32; n_slab],
             binding_energy: vec![0.0_f64; n_sh],
-            pe_subshell_xs_log: vec![-900.0_f64; n_slab * n_grid * shell_stride],
+            pe_subshell_xs_log: vec![CLOSED_SHELL_LN_XS; n_slab * n_grid * shell_stride],
             n_trans: vec![0u32; n_sh],
             trans_from: vec![UNKNOWN_SHELL; n_sh * trans_stride],
             trans_emits: vec![PHOTON_LEAVES; n_sh * trans_stride],
@@ -195,71 +198,18 @@ pub fn extract_atomic_relaxation_for_gpu(
                 }
             }
 
-            // Per-(grid, shell) PE XS. `el.cross_sections[i_grid][i_shell]`
-            // is the CPU's table -- values are `ln(σ)` at the element's
-            // own energy grid, or 0.0 below the shell's threshold. Each
-            // master point is located on the element's own grid, from just
-            // below the edge for the lower point of an edge pair (see
+            // Per-(grid, shell) PE XS, from the CPU's own lookup. The lower point
+            // of an edge pair is taken just below the edge (see
             // `photon_energy_grid`).
-            let el_grid = &el.energy;
-            let el_xs_2d = &el.cross_sections;
-            if el_grid.is_empty() || el_xs_2d.is_empty() {
-                continue;
-            }
-            for (i_grid, &grid_log_e) in log_energy_grid.iter().enumerate().take(n_grid) {
+            for (i_grid, &grid_log_e) in log_energy_grid.iter().enumerate() {
                 let log_e = if is_below_edge(log_energy_grid, i_grid) {
                     grid_log_e - EDGE_BELOW_LN
                 } else {
                     grid_log_e
                 };
-                // Locate `log_e` on the element's own grid.
-                let mut lo: usize = 0;
-                let mut hi: usize = el_grid.len();
-                while lo + 1 < hi {
-                    let mid = (lo + hi) / 2;
-                    if el_grid[mid] <= log_e {
-                        lo = mid;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                let i_el = lo.min(el_grid.len() - 1);
-                let i_el_next = (i_el + 1).min(el_grid.len() - 1);
-                let denom = if i_el_next > i_el {
-                    el_grid[i_el_next] - el_grid[i_el]
-                } else {
-                    0.0
-                };
-                let f = if denom > 1e-30 {
-                    ((log_e - el_grid[i_el]) / denom).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-
-                let row_lo = &el_xs_2d[i_el];
-                let row_hi = if i_el_next < el_xs_2d.len() {
-                    &el_xs_2d[i_el_next]
-                } else {
-                    row_lo
-                };
-                let row_off = (m * n_grid + i_grid) * shell_stride;
-                for s in 0..n_shells {
-                    // CPU convention: `cross_sections[i_grid][i_shell] = 0.0`
-                    // below the shell's threshold. Preserve that sentinel
-                    // so the kernel can detect "below threshold" with a
-                    // direct == 0.0 check (mirrors the CPU sampler). As in
-                    // `calculate_xs_ln`, a shell absent at the lower end of
-                    // the element's interval is absent across it: its
-                    // threshold is a point of the element's grid, so the
-                    // whole interval lies below the edge.
-                    let xs_lo = row_lo.get(s).copied().unwrap_or(0.0);
-                    let xs_hi = row_hi.get(s).copied().unwrap_or(0.0);
-                    let value = if xs_lo == 0.0 {
-                        0.0
-                    } else {
-                        xs_lo + (xs_hi - xs_lo) * f
-                    };
-                    pack.pe_subshell_xs_log[row_off + s] = value;
+                let row = (m * n_grid + i_grid) * shell_stride;
+                for (shell, ln_xs) in el.ln_shell_cross_sections(log_e) {
+                    pack.pe_subshell_xs_log[row + shell] = ln_xs.max(CLOSED_SHELL_LN_XS);
                 }
             }
 

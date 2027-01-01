@@ -1,16 +1,11 @@
-//! Per-mechanism GPU-vs-CPU test for the photoelectric subshell sampler
-//! extracted into `kernels::pe_subshell`. Loads the Fe element's per-subshell
-//! photoelectric cross sections and checks the GPU helper's sampled-shell
-//! distribution matches the CPU `PhotonInteraction::sample_photoelectric_subshell`
-//! on the same table.
-//!
-//!   cargo test -p yamc-gpu --release --test integration gpu_pe_subshell:: -- --test-threads=1 --nocapture
+//! The shells the GPU picks against the CPU's, on the same cross sections.
 
 #![cfg(not(target_os = "macos"))]
 
 use std::path::Path;
 
 use super::run_pe_subshell;
+use crate::photon::xs::atomic_relaxation_xs::CLOSED_SHELL_LN_XS;
 use crate::{GpuContext, GpuInitError};
 use rand::SeedableRng;
 use yamc_element::photon_arrow::read_photon_interaction_from_arrow;
@@ -42,12 +37,15 @@ fn gpu_pe_subshell_matches_cpu_distribution() {
         let i_g = micro.index_grid;
         let f = micro.interp_factor;
 
-        // Build the [2 x ROW_WIDTH] log-XS table (rows = the two energy
-        // grid points bracketing e_ev), padded with zeros (skipped like the
-        // CPU's below-threshold shells).
-        let mut table = vec![0.0_f64; 2 * ROW_WIDTH];
-        table[..ns].copy_from_slice(&fe.cross_sections[i_g][..ns]);
-        table[ROW_WIDTH..ROW_WIDTH + ns].copy_from_slice(&fe.cross_sections[i_g + 1][..ns]);
+        // The rows of the two energy grid points around e_ev, wider than the
+        // number of shells.
+        let mut table = vec![CLOSED_SHELL_LN_XS; 2 * ROW_WIDTH];
+        for (s, shell) in fe.shells.iter().enumerate() {
+            if shell.threshold <= i_g {
+                table[s] = shell.cross_section[i_g - shell.threshold];
+                table[ROW_WIDTH + s] = shell.cross_section[i_g + 1 - shell.threshold];
+            }
+        }
 
         let seeds: Vec<u32> = (0..n)
             .map(|i| (i as u32).wrapping_mul(2_654_435_761).wrapping_add(11))
