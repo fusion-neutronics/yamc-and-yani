@@ -51,12 +51,9 @@ yamc-tallies = { path = "../yamc-tallies", features = ["mesh"] }
 yamc-plot = { path = "../yamc-plot" }
 yamc-vtkhdf = { path = "../yamc-vtkhdf" }
 yamt = { path = "../yamt" }
-# The surface and tet mesher, shared with cad-to-dagmc.
-transport-mesher = { version = "0.9.0", optional = true }
-# Its reader of STEP files, which crates.io cannot take until springrep has a release with what it
-# uses. This is the commit of 0.9.0. The [patch] in the workspace's Cargo.toml has it use the
-# transport-mesher above.
-transport-mesher-cad = { git = "https://github.com/fusion-energy/transport-mesher", rev = "d88339862e34b39bdce9d9976211ac2990e1eca6", optional = true }
+# The surface and tet mesher, shared with cad-to-dagmc. Its `cad` feature reads STEP files, with
+# springrep.
+transport-mesher = { version = "0.10.0", features = ["cad"], optional = true }
 log = { version = "0.4", optional = true }
 yani-transmute = { path = "../yani-transmute", features = ["download"] }
 # Shared transmutation bindings. Its `entry-point` feature is left off, so only
@@ -100,7 +97,7 @@ download-tls = [
 # Build gate for the `stub_gen` binary (see [[bin]] above).
 stub-gen = ["dep:pyo3-stub-gen", "yani-python/stub-gen"]
 mesh = ["yamc/mesh"]
-cad = ["mesh", "yamc/cad", "dep:transport-mesher", "dep:transport-mesher-cad", "dep:log"]
+cad = ["mesh", "yamc/cad", "dep:transport-mesher", "dep:log"]
 mpi = ["yamc/mpi"]
 gpu = ["yamc/gpu", "dep:yamc-gpu"]
 debug_sampling = ["yamc/debug_sampling"]
@@ -114,8 +111,8 @@ debug_diagnostics = ["yamc/debug_diagnostics"]
 [package.metadata.cargo-machete]
 # getrandom/getrandom_v04: declared only to enable the `wasm_js` entropy
 # backend for the transitive getrandom under wasm32 (no direct `use`).
-# transport-mesher, transport-mesher-cad, log: used behind the `cad` feature, which machete does not evaluate.
-ignored = ["getrandom", "getrandom_v04", "log", "transport-mesher", "transport-mesher-cad"]
+# transport-mesher, log: used behind the `cad` feature, which machete does not evaluate.
+ignored = ["getrandom", "getrandom_v04", "log", "transport-mesher"]
 
 [lints]
 workspace = true
