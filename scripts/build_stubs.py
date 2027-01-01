@@ -105,7 +105,7 @@ SUBMODULES: dict[str, list[str]] = {
         "get_verbose",
         "set_verbose",
     ],
-    # Curated material collections. `pnnl` and `fusion` are MaterialCollection
+    # Curated material collections. `nmm` and `pnnl` are MaterialCollection
     # instances added in lib.rs, so it has no stub-gen metadata and is
     # declared in the submodule stub separately (see SUBMODULE_EXTRA).
     "materials": [
@@ -120,14 +120,14 @@ SUBMODULES: dict[str, list[str]] = {
 # and so carry no pyo3-stub-gen metadata.
 SUBMODULE_EXTRA: dict[str, str] = {
     "materials": (
+        "nmm: MaterialCollection\n"
+        'r"""The fusion materials of neutronics_material_maker: structural, armour,\n'
+        "breeder, multiplier, coolant and magnet materials. Each entry has its own\n"
+        'source."""\n'
         "pnnl: MaterialCollection\n"
         'r"""The PNNL Compendium of Material Composition Data for Radiation\n'
         "Transport Modeling (PNNL-15870, Rev. 2): 411 materials keyed by the\n"
         'report\'s own names."""\n'
-        "fusion: MaterialCollection\n"
-        'r"""Fusion structural, armour, breeder and multiplier materials at their\n'
-        "specified compositions by mass, impurities included; each entry cites\n"
-        'its source."""\n'
     ),
 }
 

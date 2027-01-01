@@ -111,10 +111,8 @@ plugins:
 # run_online.py turns <!-- run-online: name --> into a button that opens
 # yamc-online on that example, and builds the Run in your browser page.
 # api_links.py links the API names in the prose to the API reference.
-# fusion_table.py writes the fusion materials table.
 hooks:
   - ../shared/api_links.py
-  - ../shared/fusion_table.py
   - docs/pdf/exporter_hooks.py
   - docs/run_online.py
 
@@ -170,6 +168,7 @@ nav:
     - Nuclear data: nuclear_data.md
     - Materials: materials.md
     - PNNL material list: pnnl_materials.md
+    - Fusion material list: nmm_materials.md
     - Geometry: geometry.md
     - Sources: sources.md
     - Tallies: tallies.md

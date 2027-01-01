@@ -368,41 +368,59 @@ yamc.materials.pnnl.search("concrete")   # -> ['Concrete [Los Alamos (MCNP) Mix]
 yamc.materials.pnnl.names()              # -> all 411 names
 len(yamc.materials.pnnl)                 # -> 411
 "Steel, Stainless 304" in yamc.materials.pnnl
-yamc.materials.collections()             # -> ['pnnl', 'fusion']
+yamc.materials.collections()             # -> ['nmm', 'pnnl']
 ```
 
 An unrecognised name raises ``KeyError`` and suggests near matches.
 
 ```python
 yamc.materials.pnnl["Steel, Stainless 999"]
-# KeyError: no material named 'Steel, Stainless 999' in the pnnl collection;
-#           did you mean: Steel, Boron Stainless, Steel, HT9 Stainless, ...
+# KeyError: no material named 'Steel, Stainless 999' in the pnnl library.
+#           Did you mean 'Steel, Boron Stainless', 'Steel, HT9 Stainless', ...?
 ```
 
 #### Fusion materials
 
-`yamc.materials.fusion` holds the common fusion materials at their specified
-compositions by mass. Activation is decided by the impurities (cobalt, niobium,
-tantalum, uranium), so where a source gives them a material comes twice: `NAME`
-with its specified elements only, and `NAME-with-impurities` with the
-impurities at their specified maxima or a heat's analysis. Use the
-`-with-impurities` entries for activation, shutdown dose and waste.
-`entry(name)["source"]` says which values are targets, which are maxima and
-which a heat's analysis, and where each comes from.
-
-The table is generated from the bundled data. Compositions are mass fractions,
-as the specifications give them.
-
-<!-- fusion-materials -->
-
-Breeders come with natural lithium and ceramics at full density: for an
-enriched or porous breeder, build the material from its composition with
-`yamc.enriched` and the density you want, or pass `density=` to `material()`.
+`yamc.materials.nmm` holds the fusion materials of
+[neutronics_material_maker](https://github.com/fusion-energy/neutronics_material_maker):
+steels and other structural alloys, armour, breeders, multipliers, coolants, magnets
+and shielding. See the [full list](nmm_materials.md). Each entry has its own source,
+in `entry(name)["source"]`.
 
 ```python
-first_wall = yamc.materials.fusion.material("Eurofer97", temperature=600)
-yamc.materials.fusion.entry("Eurofer97")["source"]
+first_wall = yamc.materials.nmm.material("Eurofer97", temperature=600)
+yamc.materials.nmm.entry("Eurofer97")["source"]
 ```
+
+Activation is decided by the impurities (cobalt, niobium, tantalum, uranium), so
+some materials come twice: `NAME` with its specified elements only, and
+`NAME-with-impurities` with the impurities at their specified maxima or a heat's
+analysis. Use the `-with-impurities` entries for activation, shutdown dose and waste.
+
+#### Temperature, pressure and enrichment
+
+The density of a coolant depends on its temperature and pressure, so it needs both,
+in K and Pa:
+
+```python
+helium = yamc.materials.nmm.material("He", temperature=673, pressure=8e6)
+water = yamc.materials.nmm.material("H2O", temperature=568, pressure=15.5e6)
+print(f"{helium.density:.5f} {water.density:.3f}")  # 0.00564 0.737 g/cm3
+```
+
+Those of lithium lead, FLiBe, lithium and lead follow the temperature. Outside the
+range that an equation was made for there is a warning. The temperature is also set on
+the material, to select its cross sections.
+
+`enrichment` is the atom percent of Li6 in a lithium material. Its density follows, as
+Li6 is lighter than Li7 and takes up the same space:
+
+```python
+breeder = yamc.materials.nmm.material("Pb-17Li", temperature=600, enrichment=90)
+pebbles = yamc.materials.nmm.material("Li4SiO4", enrichment=60, density=0.6 * 2.35)
+```
+
+Ceramics are at full density, so give a `density` for a porous one or a pebble bed.
 
 #### Overriding fields at lookup
 
@@ -432,23 +450,24 @@ Every entry carries the report's own entry number so a composition can be cited.
 yamc.materials.pnnl.entry("Steel, Stainless 304")
 # {'name': 'Steel, Stainless 304', 'number': 331, 'density': 8.03,
 #  'formula': None, 'composition': {'C': 0.003635, 'Mn': 0.01987, ...},
+#  'fraction': 'atom', 'enrichment_target': None, 'source': None,
 #  'citation': 'PNNL-15870, Rev. 2',
 #  'url': 'https://www.pnnl.gov/main/publications/external/technical_reports/PNNL-15870Rev2.pdf'}
 ```
 
 #### How compositions are stored
 
-Values are the report's own atom fractions, taken verbatim from its Elemental column, so no weight-to-atom conversion is applied on the way in.
+The PNNL values are the atom fractions in the JSON file that PNNL made for the compendium, so no weight-to-atom conversion is applied on the way in. The last digit can differ from the report's, which rounds them separately. The fusion materials have the amounts that their source gives: atoms, masses or a chemical formula. `entry(name)["fraction"]` says which.
 
 Where an element is isotopically natural the element symbol is stored, and yamc expands it with its own natural abundances instead of the report's. Where a material is not natural (enriched lithium and boron, uranium, plutonium, heavy water, He-3) the individual nuclides are stored instead.
 
 ```python
-yamc.materials.pnnl.entry("Steel, Stainless 304")["composition"]  # {'Fe': 0.667971, 'Cr': 0.199443, ...}
+yamc.materials.pnnl.entry("Steel, Stainless 304")["composition"]  # {'C': 0.003635, 'Mn': 0.01987, ...}
 yamc.materials.pnnl.entry("Water, Heavy")["composition"]          # {'H2': 0.666667, 'O': 0.333333}
 ```
 
 !!! note "Two entries are corrected"
-    The report has the wrong composition for two of its 411 entries, so yamc takes them from the JSON file that PNNL made for the same compendium. Entry 173 "Iron Boride (Fe2B)" has the composition of FeB₂ in the report. Entry 332 "Steel, Stainless 304L" repeats entry 331, Stainless 304, with 0.08 wt% carbon where 304L has at most 0.03.
+    The report has the wrong composition for two of its 411 entries, which the JSON file has right. Entry 173 "Iron Boride (Fe2B)" has the composition of FeB₂ in the report. Entry 332 "Steel, Stainless 304L" repeats entry 331, Stainless 304, with 0.08 wt% carbon where 304L has at most 0.03.
 
     One name is corrected too: entry 321 is "Sodium Iodide with 0.8 wt% Lithium - 0.10 wt% Thalium doped", as its composition says, where the report has 8 wt%.
 

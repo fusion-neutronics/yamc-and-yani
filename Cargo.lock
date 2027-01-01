@@ -3116,6 +3116,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "neutronics-material-maker"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1949853bd79272f53340e87837e418877a5585fe0c373e92cccce7ccdd6df14"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nix"
 version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6246,6 +6256,7 @@ dependencies = [
 name = "yamc-materials"
 version = "0.1.0"
 dependencies = [
+ "neutronics-material-maker",
  "rand 0.10.1",
  "serde",
  "smallvec",

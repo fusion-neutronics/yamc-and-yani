@@ -40,7 +40,7 @@ first_wall = yani.NeutronSource(
     )
 )
 
-eurofer = yani.materials.fusion["Eurofer97-with-impurities"]
+eurofer = yani.materials.nmm["Eurofer97-with-impurities"]
 ```
 
 ## Irradiate with displacement damage

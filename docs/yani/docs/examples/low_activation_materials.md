@@ -25,7 +25,7 @@ The first-wall spectrum is the one assumed in
 comes from a transport calculation, which
 [yamc](https://fusion-energy.github.io/yamc-and-yani/yamc/) does with its
 [flux spectrum tally](https://fusion-energy.github.io/yamc-and-yani/yamc/tallies/#neutron-and-photon-flux-spectra).
-The steels come from [`yani.materials.fusion`](../usage.md#materials), by
+The steels come from [`yani.materials.nmm`](../usage.md#materials), by
 mass with their impurities at their specified maxima, since they decide the
 long-lived activity. The vanadium alloy is typed out with assumed round-number
 impurities; the collection's `V-4Cr-4Ti-with-impurities` carries the measured
@@ -47,8 +47,8 @@ first_wall = yani.NeutronSource(
     )
 )
 
-stainless = yani.materials.fusion.material(key="316L(N)-IG-with-impurities", name="316L(N)-IG")
-eurofer = yani.materials.fusion.material(key="Eurofer97-with-impurities", name="Eurofer97")
+stainless = yani.materials.nmm.material(key="316L(N)-IG-with-impurities", name="316L(N)-IG")
+eurofer = yani.materials.nmm.material(key="Eurofer97-with-impurities", name="Eurofer97")
 # Round-number impurities by mass: here the metallic impurities decide the
 # answer.
 vanadium = yani.Material(

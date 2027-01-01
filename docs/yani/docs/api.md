@@ -124,7 +124,7 @@ and reaction names, and the nuclide cache are accessed through `yani.data`.
 ## Material collections
 
 The bundled PNNL collection is available as `yani.materials.pnnl` and the
-fusion materials as `yani.materials.fusion`; see
+fusion materials as `yani.materials.nmm`; see
 [Materials](usage.md#materials) for selecting a composition.
 
 ::: yani.materials
