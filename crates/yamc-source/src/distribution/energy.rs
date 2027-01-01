@@ -2,51 +2,7 @@ use rand::{Rng, RngExt};
 use serde::{Deserialize, Serialize};
 
 use super::check_finite;
-
-/// Build Vose alias tables for O(1) weighted sampling over `weights`.
-///
-/// `weights` are normalized internally (only their relative values matter), so
-/// callers may pass unnormalized probabilities. Returns `(alias, prob_scaled)`
-/// indexed by bin. Callers must ensure `weights` is non-empty with a positive
-/// sum.
-///
-/// Vose's improvement to Walker's alias method:
-/// - Walker, A.J. (1977). "An Efficient Method for Generating Discrete Random
-///   Variables with General Distributions", ACM TOMS 3(3), 253-256.
-/// - Vose, M.D. (1991). "A Linear Algorithm for Generating Random Numbers with
-///   a Given Distribution", IEEE Trans. Softw. Eng. 17(9), 972-975.
-fn build_alias_tables(weights: &[f64]) -> (Vec<usize>, Vec<f64>) {
-    let n = weights.len();
-    let total: f64 = weights.iter().sum();
-    // Normalize and scale by n.
-    let scaled: Vec<f64> = weights.iter().map(|&p| p / total * n as f64).collect();
-
-    let mut alias = vec![0usize; n];
-    let mut prob_scaled = scaled.clone();
-
-    // Separate into small and large based on the 1.0 threshold.
-    let mut small: Vec<usize> = Vec::new();
-    let mut large: Vec<usize> = Vec::new();
-    for (i, &p) in scaled.iter().enumerate() {
-        if p < 1.0 {
-            small.push(i);
-        } else {
-            large.push(i);
-        }
-    }
-
-    while let (Some(j), Some(k)) = (small.pop(), large.pop()) {
-        alias[j] = k;
-        prob_scaled[k] += prob_scaled[j] - 1.0;
-        if prob_scaled[k] < 1.0 {
-            small.push(k);
-        } else {
-            large.push(k);
-        }
-    }
-
-    (alias, prob_scaled)
-}
+use yamc_rng::alias::build_alias_tables;
 
 /// Discrete energy distribution using the alias method for O(1) sampling.
 ///

@@ -973,7 +973,7 @@ fn the_photon_route_writes_every_section() {
         "subshells are not most bound first: {binding:?}"
     );
     assert!(
-        fe.has_atomic_relaxation && !fe.shells[0].transitions.is_empty(),
+        fe.has_atomic_relaxation && !fe.shells[0].transitions.list().is_empty(),
         "the relaxation file's transitions did not reach the K shell"
     );
     // Biggs's seven Compton shells, 1s to 4s, whose shares of the 26 electrons

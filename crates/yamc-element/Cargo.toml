@@ -17,6 +17,7 @@ once_cell.workspace = true
 rand.workspace = true
 smallvec.workspace = true
 yamc-nuclide = { path = "../yamc-nuclide" }
+yamc-rng = { path = "../yamc-rng" }
 arrow-array.workspace = true
 
 [features]

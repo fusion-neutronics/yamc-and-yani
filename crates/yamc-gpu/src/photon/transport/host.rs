@@ -176,8 +176,8 @@ fn check(source: &PhotonSource, inputs: &PhotonTransportInputs) {
     let n_trans = relaxation.n_shells.len() * relaxation.shell_stride;
     same("n_trans", relaxation.n_trans.len(), n_trans);
     same(
-        "trans_cum_prob",
-        relaxation.trans_cum_prob.len(),
+        "trans_keep",
+        relaxation.trans_keep.len(),
         n_trans * relaxation.trans_stride,
     );
 }

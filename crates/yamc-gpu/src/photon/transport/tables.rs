@@ -65,10 +65,11 @@ kernel_tables! {
         binding_energy: [f64] = relaxation.binding_energy,
         pe_subshell_xs_log: [f64] = relaxation.pe_subshell_xs_log,
         n_trans: [u32] = relaxation.n_trans,
-        trans_primary: [u32] = relaxation.trans_primary,
-        trans_secondary: [u32] = relaxation.trans_secondary,
+        trans_from: [u32] = relaxation.trans_from,
+        trans_emits: [u32] = relaxation.trans_emits,
         trans_energy: [f64] = relaxation.trans_energy,
-        trans_cum_prob: [f64] = relaxation.trans_cum_prob,
+        trans_keep: [f64] = relaxation.trans_keep,
+        trans_other: [u32] = relaxation.trans_other,
     }
 }
 

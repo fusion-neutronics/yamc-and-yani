@@ -6195,6 +6195,7 @@ dependencies = [
  "rand 0.10.1",
  "smallvec",
  "yamc-nuclide",
+ "yamc-rng",
  "yamc-test-cache",
 ]
 
@@ -6344,6 +6345,7 @@ dependencies = [
  "serde",
  "serde_json",
  "yamc-particle",
+ "yamc-rng",
 ]
 
 [[package]]

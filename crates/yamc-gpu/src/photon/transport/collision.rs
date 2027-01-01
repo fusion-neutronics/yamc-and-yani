@@ -14,7 +14,7 @@ use crate::common::pcg32::{draw, pcg_next};
 use crate::common::polyfills::{cos_f64, exp_f64, ln_f64, sin_f64};
 use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::common::walk::{turn, Walk};
-use crate::photon::sampling::atomic_relaxation::sample_relax_transition;
+use crate::photon::sampling::atomic_relaxation::pick_transition;
 use crate::photon::sampling::compton_doppler::{compton_doppler_sample, recoil_electron};
 use crate::photon::sampling::compton_scatter::{klein_nishina, klein_nishina_try};
 use crate::photon::sampling::element_table::{value_at, PointTables};
@@ -24,12 +24,10 @@ use crate::photon::sampling::photon_select::select_photon_reaction;
 use crate::photon::sampling::rayleigh_scatter::{rayleigh_reach, rayleigh_try};
 use crate::photon::sampling::sauter_direction::sample_sauter_direction;
 use crate::photon::ttb_energy::ttb_photon_energy;
+use crate::photon::xs::atomic_relaxation_xs::PHOTON_LEAVES;
 
-/// No shell, of a relaxation table.
-const NO_SHELL: u32 = u32::MAX;
-
-/// Vacancies an atom may have waiting to be filled, more than the CPU's
-/// `atomic_relaxation` can hold.
+/// Vacancies an atom may have waiting to be filled. Lead and tungsten have at
+/// most seven with everything followed, and four down to 1 keV.
 const MAX_VACANCIES: u32 = 8;
 
 /// Generations of secondaries whose charged particles still radiate. Without a
@@ -507,31 +505,32 @@ fn relax(
             let mut emitted = 0.0_f64;
             if binding >= photon.cutoff {
                 if n_transitions > 0u32 {
-                    let transition = sample_relax_transition(
+                    let transition = pick_transition(
                         photon.rng.read(),
                         row * trans_stride,
                         n_transitions,
-                        &ar.trans_cum_prob,
-                        &ar.trans_primary,
-                        &ar.trans_secondary,
-                        &ar.trans_energy,
+                        &ar.trans_keep,
+                        &ar.trans_other,
                     );
                     photon.rng.store(transition.state);
+                    let at = transition.at as usize;
                     // The electron that filled it leaves a vacancy, and so does
                     // an Auger electron.
-                    if transition.primary < n_shells && n_vacancies < MAX_VACANCIES {
-                        stack.vacancies[n_vacancies as usize] = transition.primary;
+                    let from = ar.trans_from[at];
+                    if from < n_shells && n_vacancies < MAX_VACANCIES {
+                        stack.vacancies[n_vacancies as usize] = from;
                         n_vacancies += 1u32;
                     }
-                    if transition.secondary != NO_SHELL {
+                    let emits_from = ar.trans_emits[at];
+                    if emits_from != PHOTON_LEAVES {
                         auger = true;
-                        if transition.secondary < n_shells && n_vacancies < MAX_VACANCIES {
-                            stack.vacancies[n_vacancies as usize] = transition.secondary;
+                        if emits_from < n_shells && n_vacancies < MAX_VACANCIES {
+                            stack.vacancies[n_vacancies as usize] = emits_from;
                             n_vacancies += 1u32;
                         }
                     }
-                    emits = transition.energy >= photon.cutoff;
-                    emitted = transition.energy;
+                    emitted = ar.trans_energy[at];
+                    emits = emitted >= photon.cutoff;
                 } else {
                     // Without transition data, a photon of the binding energy.
                     emits = true;

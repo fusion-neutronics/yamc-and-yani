@@ -16,6 +16,7 @@ path = "src/lib.rs"
 rand.workspace = true
 serde.workspace = true
 yamc-particle = { path = "../yamc-particle" }
+yamc-rng = { path = "../yamc-rng" }
 
 [dev-dependencies]
 # The model-file round trip of an angular distribution, in the tests.

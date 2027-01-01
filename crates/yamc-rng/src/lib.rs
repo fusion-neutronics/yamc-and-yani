@@ -21,6 +21,8 @@
 //!
 //! From O'Neill's PCG paper, the "XSH-RR 64/32" variant.
 
+pub mod alias;
+
 /// PCG's 64-bit LCG multiplier.
 pub const PCG_MULT: u64 = 6_364_136_223_846_793_005;
 /// LCG increment (must be odd). PCG's default stream constant.

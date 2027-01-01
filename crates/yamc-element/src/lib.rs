@@ -32,6 +32,7 @@ pub mod fast_exp;
 pub mod photon;
 pub mod photon_arrow;
 pub mod photon_log;
+pub mod relaxation;
 pub mod stopping_power;
 
 pub use element::Element;
