@@ -3,7 +3,10 @@
 //! The plasma shapes, the physics of the emission and the sampling of it are in
 //! [`fusion_neutron_utils`]. This turns a plasma into the sources of a model.
 
-use fusion_neutron_utils::{reactivity, NeutronEnergy, PlasmaSource};
+use fusion_neutron_utils::{
+    mean_neutron_energy, neutron_rate_from_fusion_power, reactivity, relative_neutron_rates,
+    NeutronEnergy, PlasmaSource,
+};
 pub use fusion_neutron_utils::{
     FluxShell, PlasmaShape, Profile, Reaction, StellaratorShape, TabulatedEnergy, TokamakShape,
 };
@@ -99,6 +102,40 @@ pub fn fusion_neutron_spectrum(
     check_ion_temperature(ion_temperature)?;
     let energy = NeutronEnergy::new(ion_temperature, reaction).map_err(|e| e.to_string())?;
     energy_distribution(energy)
+}
+
+/// Neutrons per second from a plasma that makes a fusion power (W), at one ion
+/// temperature (eV), from the deuterium and tritium fractions of its fuel ions.
+pub fn fusion_neutron_rate(
+    fusion_power: f64,
+    ion_temperature: f64,
+    [deuterium, tritium]: [f64; 2],
+) -> Result<f64, String> {
+    check_ion_temperature(ion_temperature)?;
+    neutron_rate_from_fusion_power(fusion_power, ion_temperature, deuterium, tritium, None)
+        .map_err(|e| e.to_string())
+}
+
+/// Mean energy (eV) of all the neutrons from a plasma at one ion temperature
+/// (eV), from the deuterium and tritium fractions of its fuel ions.
+pub fn fusion_neutron_mean_energy(
+    ion_temperature: f64,
+    [deuterium, tritium]: [f64; 2],
+) -> Result<f64, String> {
+    check_ion_temperature(ion_temperature)?;
+    mean_neutron_energy(ion_temperature, deuterium, tritium, None).map_err(|e| e.to_string())
+}
+
+/// The share of the neutrons that each reaction makes in a plasma at one ion
+/// temperature (eV), from the deuterium and tritium fractions of its fuel ions.
+pub fn fusion_neutron_fractions(
+    ion_temperature: f64,
+    [deuterium, tritium]: [f64; 2],
+) -> Result<[(Reaction, f64); 3], String> {
+    check_ion_temperature(ion_temperature)?;
+    let [dt, ddn, _, tt] = relative_neutron_rates(ion_temperature, deuterium, tritium, None)
+        .map_err(|e| e.to_string())?;
+    Ok([(Reaction::DT, dt), (Reaction::DDn, ddn), (Reaction::TT, tt)])
 }
 
 fn energy_distribution(energy: NeutronEnergy) -> Result<SourceEnergyDistribution, String> {

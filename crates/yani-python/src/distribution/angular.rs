@@ -164,6 +164,7 @@ pub fn register_distribution_classes(
 ) -> PyResult<()> {
     use crate::distribution::PyCylindricalRing;
     use crate::distribution::{
+        py_fusion_neutron_fractions, py_fusion_neutron_mean_energy, py_fusion_neutron_rate,
         py_fusion_neutron_spectrum, PyDiscrete, PyHistogram, PyNormal, PyTabular, PyUniform,
     };
 
@@ -179,6 +180,15 @@ pub fn register_distribution_classes(
     parent_module.add_class::<PyTabular>()?;
     parent_module.add_class::<PyCylindricalRing>()?;
     parent_module.add_function(wrap_pyfunction!(py_fusion_neutron_spectrum, parent_module)?)?;
+    parent_module.add_function(wrap_pyfunction!(py_fusion_neutron_rate, parent_module)?)?;
+    parent_module.add_function(wrap_pyfunction!(
+        py_fusion_neutron_mean_energy,
+        parent_module
+    )?)?;
+    parent_module.add_function(wrap_pyfunction!(
+        py_fusion_neutron_fractions,
+        parent_module
+    )?)?;
     // Sampling a list of sources by strength, as transport picks them.
     #[cfg(feature = "transport")]
     {
