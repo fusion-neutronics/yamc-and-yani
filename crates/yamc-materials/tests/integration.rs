@@ -11,6 +11,8 @@
 // Files written as crate roots wrap their tests in `mod <file name>`.
 #![allow(clippy::module_inception)]
 
+#[path = "collections_reference.rs"]
+mod collections_reference;
 #[path = "composition_reproducibility.rs"]
 mod composition_reproducibility;
 #[path = "macro_xs_reproducibility.rs"]

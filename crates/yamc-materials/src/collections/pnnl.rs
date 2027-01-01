@@ -31,6 +31,7 @@ pub static PNNL: Collection = Collection::new(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn density_can_be_given_in_any_material_unit() {
@@ -93,6 +94,61 @@ mod tests {
             assert_eq!(m.name.as_deref(), Some(e.name));
             assert!(!m.nuclides.is_empty(), "{}: no nuclides", e.name);
         }
+    }
+
+    /// The atoms of each element in a formula such as "Ca(OH)2", up to the end
+    /// or a closing bracket.
+    fn atoms_in(formula: &mut std::iter::Peekable<std::str::Chars>) -> BTreeMap<String, f64> {
+        let mut atoms = BTreeMap::new();
+        while let Some(c) = formula.next() {
+            let mut part = BTreeMap::new();
+            match c {
+                ')' => break,
+                '(' => part = atoms_in(formula),
+                _ => {
+                    let mut element = c.to_string();
+                    while let Some(c) = formula.next_if(char::is_ascii_lowercase) {
+                        element.push(c);
+                    }
+                    part.insert(element, 1.0);
+                }
+            }
+            let mut count = String::new();
+            while let Some(c) = formula.next_if(char::is_ascii_digit) {
+                count.push(c);
+            }
+            let count: f64 = count.parse().unwrap_or(1.0);
+            for (element, n) in part {
+                *atoms.entry(element).or_insert(0.0) += n * count;
+            }
+        }
+        atoms
+    }
+
+    /// The report prints a formula for 227 of its materials, apart from the
+    /// composition, so a mistake in either shows.
+    #[test]
+    fn compositions_agree_with_the_formulas_in_the_report() {
+        let mut checked = 0;
+        for e in PNNL.entries() {
+            let Some(formula) = e.formula else { continue };
+            // "(Ce)" says that cerium is the dopant, and is not part of it.
+            let formula = formula.trim_end_matches("(Ce)");
+            let expected = atoms_in(&mut formula.chars().peekable());
+            let mut found = BTreeMap::new();
+            for (key, fraction) in &e.composition {
+                let element = key.trim_end_matches(|c: char| !c.is_alphabetic());
+                *found.entry(element.to_string()).or_insert(0.0) += fraction;
+            }
+            assert!(found.keys().eq(expected.keys()), "{}: {formula}", e.name);
+            let (atoms, total): (f64, f64) = (expected.values().sum(), found.values().sum());
+            for (element, n) in &expected {
+                let difference = (found[element] / total - n / atoms).abs();
+                assert!(difference < 2e-5, "{}: {element} in {formula}", e.name);
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 227);
     }
 
     #[test]
