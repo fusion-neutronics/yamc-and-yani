@@ -23,7 +23,7 @@ use rand::{RngExt, SeedableRng};
 use std::sync::Arc;
 use yamc::geo::{FluxBoundary, Surface};
 use yamc::geometry::flux::{flux_surface, PlasmaShape};
-use yamc_source::tokamak::TokamakShape;
+use yamc_source::plasma::TokamakShape;
 
 const CALLS: usize = 200;
 
@@ -129,9 +129,9 @@ fn cases() -> Vec<(&'static str, Surface)> {
     out.extend(tokamak(
         "tokamak_circle",
         "tokamak_circle+15cm",
-        TokamakShape::new(600.0, 150.0, 1.0, 0.0, 0.0).unwrap(),
+        TokamakShape::new(600.0, 150.0, 1.0, 0.0, 0.0, 0.0).unwrap(),
     ));
-    let d_shape = TokamakShape::new(600.0, 150.0, 1.7, 0.45, 20.0).unwrap();
+    let d_shape = TokamakShape::new(600.0, 150.0, 1.7, 0.45, 20.0, 0.0).unwrap();
     eprintln!(
         "D-shaped tokamak: poloidal modes up to m = {}",
         d_shape.surface_modes(1.0).0.len() - 1

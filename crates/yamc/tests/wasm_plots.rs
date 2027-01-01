@@ -287,7 +287,6 @@ fn plot_html_embeds_source_distribution_so_viewer_draws_points() {
     let s = &sources[0];
     assert!(s["strength"].as_f64().is_some(), "strength field");
     assert!(s["spatial"].is_object(), "spatial field");
-    assert!(s["energy"].is_object(), "energy field");
     // Our two_sphere_model puts a point source at (1.5, 0, 0). The
     // spatial entry should be a Point variant carrying that position.
     let xyz = &s["spatial"]["Point"]["xyz"];

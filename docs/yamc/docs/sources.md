@@ -238,10 +238,15 @@ energy = yamc.sources.Uniform(1e6, 20e6)
 # Gaussian
 energy = yamc.sources.Normal(14.06e6, 3e5)
 
+# Density at a list of energies, linear in between
+energy = yamc.sources.Tabular([1e6, 2e6, 3e6], [0.0, 1.0, 0.0])
+
 # DT fusion neutron spectrum (Ballabio et al.)
 energy = yamc.sources.fusion_neutron_spectrum(ion_temp=20000.0)
 # DD fusion neutron spectrum
 energy = yamc.sources.fusion_neutron_spectrum(ion_temp=20000.0, reactants='DD')
+# TT fusion neutron spectrum, spread from 0 to over 9 MeV
+energy = yamc.sources.fusion_neutron_spectrum(ion_temp=20000.0, reactants='TT')
 ```
 
 The D-T spectrum at an ion temperature of 20 keV: the ions' thermal motion
@@ -346,7 +351,8 @@ The shape is its own object, `TokamakShape`, so it can be checked before any
 source is built. It refuses an unphysical shape (a minor radius not less than
 the major radius, a triangularity outside -1 to 1, a Shafranov factor of half
 the minor radius or more) when it is constructed, and gives the plasma volume
-and points on any flux surface:
+and points on any flux surface. `vertical_shift` raises the whole plasma by a
+height in cm, for a plasma whose midplane is not at `z = 0`:
 
 ```python
 shape.volume()                  # plasma volume inside the boundary, cm^3
@@ -360,8 +366,8 @@ be a sequence, so a whole flux surface comes back in one call.
 It returns a list of `NeutronSource`s. The plasma is split into 200 radial
 shells in `rho`, each one source per reaction. A shell samples positions with
 the neutron source density at `rho` times the volume element of the shape, so
-neutrons are born along the flux surfaces, and emits the Ballabio spectrum at
-its emission-weighted ion temperature. Strengths are normalised to sum to 1, so
+neutrons are born along the flux surfaces, and emits the spectrum of its
+reaction at its emission-weighted ion temperature. Strengths are normalised to sum to 1, so
 the absolute neutron rate comes from the simulation's source rate. Pass the list
 straight to `Model(source=...)`, as under
 "Multiple sources and strength weighting" below.
@@ -384,18 +390,18 @@ sources = make_plasma_source(
 #### Fuel
 
 `fuel` takes atom fractions that sum to 1, and defaults to 50:50 D-T. The
-supported species are `"D"` and `"T"`, giving D(d,n)3He and T(d,n)4He neutrons.
+supported species are `"D"` and `"T"`, giving T(d,n)4He, D(d,n)3He and T(t,2n)4He
+neutrons.
 
 ```python
 sources = make_plasma_source(fuel={"D": 1.0})          # D-D only
 sources = make_plasma_source(fuel={"D": 0.4, "T": 0.6})
 ```
 
-T(t,2n)4He is not included because yamc has no T-T neutron spectrum model, so
-D-D and D-T carry the whole yield. For 50:50 D-T fuel at reactor temperatures
-the T-T channel is well under a percent of the total (0.7% for the parameters
-above), and pure-tritium fuel is rejected rather than silently returning no
-neutrons.
+For 50:50 D-T fuel at reactor temperatures about 1% of the neutrons are not from
+D-T: for the parameters above 0.5% are from D-D and 0.7% from T-T. The D-D ones
+have a peak at 2.5 MeV. Those from T-T are spread from 0 to over 9 MeV, as the two
+neutrons of a reaction share its energy with the alpha particle.
 
 #### Plasma profiles
 
@@ -495,7 +501,7 @@ sources = make_plasma_source()
 
 # Share the points out between the sources by strength, the way the transport
 # picks them. Sampling every source equally would instead give each shell the
-# same weight, hiding both the peaked emission and the true D-D fraction.
+# same weight, hiding both the peaked emission and the few D-D and T-T neutrons.
 positions, sampled = yamc.sources.sample_n(sources, 40_000, seed=1)
 radii = [math.hypot(x, y) for x, y, _ in positions]
 heights = [z for _, _, z in positions]
@@ -513,8 +519,8 @@ fig.savefig("tokamak_source.png", dpi=100)
 ![Tokamak plasma source birth sites, coloured by energy](sources/tokamak_source.png)
 
 Emission crowds towards the magnetic axis, where the plasma is hottest, and
-the sparse 2.5 MeV points are the D-D component, about 0.5% of the yield for
-50:50 D-T fuel at these temperatures.
+the sparse points at lower energies are the D-D and T-T neutrons, about 1.2% of
+the yield for 50:50 D-T fuel at these temperatures.
 
 ### Stellarator plasma source
 
@@ -574,7 +580,7 @@ or sequences, and `shape.volume()` the plasma volume.
 The plasma is split into 50 radial shells in $\rho$, each one source per
 reaction. A shell samples positions with density $S(\rho)\, R\, |\tau|$, the
 neutron source density times the volume element of the shape, and emits the
-Ballabio spectrum at its emission-weighted ion temperature. Strengths are
+spectrum of its reaction at its emission-weighted ion temperature. Strengths are
 normalised to sum to 1, and `fuel` works as for the tokamak source.
 
 `start_angle` and `rotation_angle` (radians, defaults 0 and $2\pi$) cut the

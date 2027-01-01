@@ -19,14 +19,10 @@ mod distribution_energy;
 mod distribution_spatial;
 #[path = "input_validation.rs"]
 mod input_validation;
+#[path = "plasma.rs"]
+mod plasma;
 #[path = "source.rs"]
 mod source;
-#[path = "stellarator.rs"]
-mod stellarator;
-#[path = "stellarator_vmec.rs"]
-mod stellarator_vmec;
-#[path = "tokamak.rs"]
-mod tokamak;
 
 /// `autotests = false`, so a file added to `tests/` builds only if it is
 /// declared above or named in a `[[test]]`. This makes forgetting both fail.

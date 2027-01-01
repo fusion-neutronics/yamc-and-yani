@@ -20,11 +20,10 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use yamc::geo::{Surface, SurfaceKind};
 use yamc::geometry::flux::{flux_surface, PlasmaShape};
-use yamc_source::stellarator::StellaratorShape;
-use yamc_source::tokamak::TokamakShape;
+use yamc_source::plasma::{StellaratorShape, TokamakShape};
 
 fn tokamak(r0: f64, a: f64, elongation: f64, triangularity: f64, shafranov: f64) -> TokamakShape {
-    TokamakShape::new(r0, a, elongation, triangularity, shafranov).unwrap()
+    TokamakShape::new(r0, a, elongation, triangularity, shafranov, 0.0).unwrap()
 }
 
 fn surface(shape: &TokamakShape, rho: f64) -> Surface {
@@ -184,6 +183,11 @@ fn d_shapes() -> Vec<(TokamakShape, &'static [f64])> {
         (tokamak(620.0, 200.0, 1.7, 0.5, 30.0), &[0.0, 15.0]),
         (tokamak(620.0, 200.0, 2.5, -0.95, -60.0), &[0.0, 15.0]),
         (tokamak(620.0, 200.0, 1.0, 1.0, 0.0), &[0.0, 60.0]),
+        // Raised by 40 cm
+        (
+            TokamakShape::new(620.0, 200.0, 1.7, 0.33, 20.0, 40.0).unwrap(),
+            &[0.0, 15.0],
+        ),
     ]
 }
 

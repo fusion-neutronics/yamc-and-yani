@@ -1,6 +1,12 @@
 use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 use pyo3::prelude::*;
+use rand::RngExt;
+use std::sync::Arc;
 use yamc_source::distribution::energy::{Discrete, Histogram, Normal, Uniform};
+use yamc_source::plasma::{fusion_neutron_spectrum, TabulatedEnergy};
+
+use super::source::source_energy_distribution_into_py;
+use super::tokamak::{parse_reaction, value_error};
 
 /// Resolve a `boundaries` argument into explicit energy edges (eV).
 ///
@@ -383,21 +389,94 @@ impl PyNormal {
     }
 }
 
-/// Return a Gaussian energy distribution for fusion neutron emission.
+/// Energy distribution given by its density at a list of energies, linear in between.
+#[gen_stub_pyclass]
+#[pyclass(name = "Tabular", frozen, from_py_object)]
+#[derive(Clone)]
+pub struct PyTabular {
+    pub inner: Arc<TabulatedEnergy>,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyTabular {
+    /// Create a tabulated energy distribution.
+    ///
+    /// Args:
+    ///     energies: Energies in eV, at least two and strictly ascending.
+    ///     density: Relative probability density at each energy. Normalized
+    ///         internally, so only the relative values matter.
+    ///
+    /// Raises:
+    ///     ValueError: If the lengths differ, the energies are not strictly
+    ///         ascending, or a density is negative or they are all zero.
+    ///
+    /// Examples:
+    ///     >>> import yamc
+    ///     >>> # A triangle from 1 to 3 MeV
+    ///     >>> energy_dist = yamc.sources.Tabular([1e6, 2e6, 3e6], [0, 1, 0])
+    #[new]
+    pub fn new(energies: Vec<f64>, density: Vec<f64>) -> PyResult<Self> {
+        let inner = TabulatedEnergy::new(energies, density).map_err(value_error)?;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    /// Sample an energy value from the distribution.
+    ///
+    /// Returns:
+    ///     float: Sampled energy in eV.
+    pub fn sample(&self) -> f64 {
+        let mut rng = rand::rng();
+        self.inner.sample(|| rng.random())
+    }
+
+    /// The energies in eV.
+    #[getter]
+    pub fn energies(&self) -> Vec<f64> {
+        self.inner.energies().to_vec()
+    }
+
+    /// Probability density (1/eV) at each energy, which integrates to 1.
+    #[getter]
+    pub fn density(&self) -> Vec<f64> {
+        self.inner.density().to_vec()
+    }
+
+    pub fn __repr__(&self) -> String {
+        tabular_repr(&self.inner)
+    }
+}
+
+pub(crate) fn tabular_repr(table: &TabulatedEnergy) -> String {
+    let energies = table.energies();
+    format!(
+        "Tabular({} energies from {} to {})",
+        energies.len(),
+        energies[0],
+        energies[energies.len() - 1]
+    )
+}
+
+/// The energies of the neutrons from a fusion reaction in a plasma.
 ///
-/// Computes the mean energy and spectral width using relativistic
-/// interpolation formulas from Ballabio et al. (Nucl. Fusion 38, 1998).
+/// D-T and D-D neutrons have a Gaussian peak, with the mean and width of
+/// Ballabio et al. (Nucl. Fusion 38, 1998). T-T makes two neutrons that share
+/// its energy with the alpha particle, so theirs is a continuum up to about
+/// 9.4 MeV.
 ///
 /// Args:
 ///     ion_temp: Ion temperature of the plasma in eV.
-///     reactants: Fusion reactants, either 'DD' or 'DT' (default: 'DT').
+///     reactants: Fusion reactants, 'DD', 'DT' or 'TT' (default: 'DT').
 ///
 /// Returns:
-///     Normal: A Normal distribution with mean and standard deviation
-///             corresponding to the fusion neutron energy spectrum (in eV).
+///     Normal | Tabular: The neutron energy distribution (in eV), a Normal
+///             for 'DD' and 'DT' and a Tabular for 'TT'.
 ///
 /// Raises:
-///     ValueError: If ion_temp is outside [0, 100 keV] or reactants is invalid.
+///     ValueError: If ion_temp is not above 0 and at most 100 keV, or reactants
+///             is invalid.
 ///
 /// Examples:
 ///     >>> import yamc
@@ -408,18 +487,13 @@ impl PyNormal {
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(name = "fusion_neutron_spectrum", signature = (ion_temp, reactants="DT"))]
-pub fn py_fusion_neutron_spectrum(ion_temp: f64, reactants: &str) -> PyResult<PyNormal> {
-    let r = match reactants {
-        "DD" => yamc_source::distribution::energy::FusionReactants::DD,
-        "DT" => yamc_source::distribution::energy::FusionReactants::DT,
-        _ => {
-            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                "Invalid reactants. Must be 'DD' or 'DT'.",
-            ));
-        }
-    };
-    match yamc_source::distribution::energy::fusion_neutron_spectrum(ion_temp, r) {
-        Ok(normal) => Ok(PyNormal { inner: normal }),
-        Err(e) => Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(e)),
-    }
+#[gen_stub(override_return_type(type_repr = "Normal | Tabular"))]
+pub fn py_fusion_neutron_spectrum(
+    py: Python<'_>,
+    ion_temp: f64,
+    reactants: &str,
+) -> PyResult<Py<PyAny>> {
+    let reaction = parse_reaction(reactants)?;
+    let energy = fusion_neutron_spectrum(ion_temp, reaction).map_err(value_error)?;
+    source_energy_distribution_into_py(py, energy)
 }

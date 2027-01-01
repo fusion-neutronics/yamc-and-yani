@@ -77,9 +77,7 @@ function sampleSourcePoints(dist, n) {
   const out = new Array(n);
   for (let i = 0; i < n; i++) {
     const src = _pickSource(dist.sources, r);
-    const pos = _samplePosition(src.spatial, r);
-    const en = _sampleUnivariate(src.energy, r);
-    out[i] = [pos[0], pos[1], pos[2], en];
+    out[i] = _samplePosition(src.spatial, r);
   }
   return out;
 }

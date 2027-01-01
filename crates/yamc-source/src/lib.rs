@@ -8,10 +8,8 @@
 //! its types under their original paths.
 
 pub mod distribution;
-pub mod flux_shell;
+pub mod plasma;
 pub mod source;
-pub mod stellarator;
 pub mod surface_source;
-pub mod tokamak;
 
 pub use source::Source;

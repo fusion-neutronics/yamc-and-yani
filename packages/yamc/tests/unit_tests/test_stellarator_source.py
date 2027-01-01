@@ -121,13 +121,14 @@ def test_shape_evaluate_rejects_bad_coordinates(shape, rho, theta, zeta, message
         shape.evaluate(rho, theta, zeta)
 
 
-def test_sources_are_flux_shells_with_ballabio_spectra(sources, shape):
-    assert len(sources) == 100  # 50 shells for each of D-T and D-D
+def test_sources_are_flux_shells_with_the_spectrum_of_their_reaction(sources, shape):
+    assert len(sources) == 150  # 50 shells for each of D-T, D-D and T-T
     assert sum(source.strength for source in sources) == pytest.approx(1.0)
-    for source in sources:
+    for i, source in enumerate(sources):
         assert isinstance(source, yamc.NeutronSource)
         assert isinstance(source.position, yamc.sources.FluxShell)
-        assert isinstance(source.energy, yamc.sources.Normal)
+        spectrum = yamc.sources.Normal if i < 100 else yamc.sources.Tabular
+        assert isinstance(source.energy, spectrum)
         assert source.position.shape.num_field_periods == NFP
     inner, outer = sources[0].position.rho
     assert (inner, outer) == pytest.approx((0.0, 0.02))
@@ -185,7 +186,7 @@ def test_self_intersecting_shape_is_rejected():
     [
         (dict(pedestal_rho=1.0), "pedestal_rho must be between 0 and 1"),
         (dict(mode="X"), "mode must be one of"),
-        (dict(fuel={"T": 1.0}), "T-T fusion is not supported"),
+        (dict(fuel={"He3": 1.0}), 'fuel species must be "D" or "T"'),
         (dict(ion_density_centre=math.inf), "finite"),
     ],
 )

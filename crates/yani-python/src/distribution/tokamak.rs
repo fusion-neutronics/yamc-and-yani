@@ -1,9 +1,7 @@
 //! Python bindings for the parametric tokamak plasma source and its shape.
 //!
-//! The shape's five arguments (`major_radius`,
-//! `minor_radius`, `elongation`, `triangularity`, `shafranov_factor`) make up
-//! a `TokamakShape`, passed to `tokamak_source` as `shape`, as a
-//! `StellaratorShape` is to `stellarator_source`.
+//! The shape's arguments make up a `TokamakShape`, passed to `tokamak_source` as
+//! `shape`, as a `StellaratorShape` is to `stellarator_source`.
 
 use std::collections::HashMap;
 
@@ -12,12 +10,8 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use yamc_source::distribution::check_finite;
-use yamc_source::distribution::energy::FusionReactants;
+use yamc_source::plasma::{neutron_source_density, Plasma, Profile, Reaction, TokamakShape};
 use yamc_source::source::ParticleSource;
-use yamc_source::tokamak::{
-    neutron_source_density, normalised_radius, ConfinementMode, FuelIon, PlasmaProfiles,
-    TokamakPlasma, TokamakShape,
-};
 
 use crate::distribution::PyNeutronSource;
 
@@ -74,7 +68,7 @@ fn map_arg(
         .iter()
         .map(|value| f(*value))
         .collect::<Result<Vec<f64>, String>>()
-        .map_err(PyErr::new::<PyValueError, _>)?;
+        .map_err(value_error)?;
     shape_like(py, arg.is_scalar(), values)
 }
 
@@ -89,7 +83,7 @@ fn zip_args(
     let (left, right) = (first.values(), second.values());
     let length = left.len().max(right.len());
     if left.len() != length && !first.is_scalar() || right.len() != length && !second.is_scalar() {
-        return Err(PyErr::new::<PyValueError, _>(format!(
+        return Err(value_error(format!(
             "{first_name} and {second_name} must be the same length (got {} and {})",
             left.len(),
             right.len()
@@ -101,43 +95,126 @@ fn zip_args(
     Ok((pairs, first.is_scalar() && second.is_scalar()))
 }
 
-fn parse_reaction(reaction: &str) -> PyResult<FusionReactants> {
+pub(crate) fn value_error(error: impl std::fmt::Display) -> PyErr {
+    PyErr::new::<PyValueError, _>(error.to_string())
+}
+
+pub(crate) fn parse_reaction(reaction: &str) -> PyResult<Reaction> {
     match reaction {
-        "DD" => Ok(FusionReactants::DD),
-        "DT" => Ok(FusionReactants::DT),
-        other => Err(PyErr::new::<PyValueError, _>(format!(
-            "reaction must be \"DD\" or \"DT\" (got {other:?}). T-T fusion is not supported: \
-             yamc has no T(t,2n) neutron spectrum model"
+        "DD" => Ok(Reaction::DDn),
+        "DT" => Ok(Reaction::DT),
+        "TT" => Ok(Reaction::TT),
+        other => Err(value_error(format!(
+            "the fusing pair must be \"DD\", \"DT\" or \"TT\" (got {other:?})"
         ))),
     }
 }
 
-pub(crate) fn parse_fuel(fuel: Option<HashMap<String, f64>>) -> PyResult<Vec<(FuelIon, f64)>> {
+/// The fractions of the fuel ions that are deuterium and tritium.
+pub(crate) fn parse_fuel(fuel: Option<HashMap<String, f64>>) -> PyResult<[f64; 2]> {
     let Some(fuel) = fuel else {
-        return Ok(vec![(FuelIon::Deuterium, 0.5), (FuelIon::Tritium, 0.5)]);
+        return Ok([0.5, 0.5]);
     };
-    let mut parsed = fuel
+    if let Some(other) = fuel
+        .keys()
+        .find(|species| !["D", "T"].contains(&&***species))
+    {
+        return Err(value_error(format!(
+            "fuel species must be \"D\" or \"T\" (got {other:?})"
+        )));
+    }
+    let fractions = ["D", "T"].map(|species| fuel.get(species).copied().unwrap_or(0.0));
+    let [d, t] = fractions;
+    if fractions.iter().any(|f| !(0.0..=1.0).contains(f)) || (d + t - 1.0).abs() > 1.0e-9 {
+        return Err(value_error(format!(
+            "fuel fractions must each be from 0 to 1 and sum to 1 (got D: {d}, T: {t})"
+        )));
+    }
+    Ok(fractions)
+}
+
+/// The profile of an ion density or temperature against normalised radius, from
+/// arguments that are named `name` then `_centre`, `_pedestal` and so on.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn profile(
+    name: &str,
+    mode: &str,
+    centre: f64,
+    peaking_factor: f64,
+    beta: f64,
+    pedestal_radius: f64,
+    pedestal: f64,
+    separatrix: f64,
+) -> PyResult<Profile> {
+    let named = |error| value_error(format!("{name}_{error}"));
+    // Made in every mode, so that an argument L mode has no use for is checked too
+    let with_pedestal = Profile::pedestal(
+        centre,
+        peaking_factor,
+        beta,
+        pedestal_radius,
+        pedestal,
+        separatrix,
+    )
+    .map_err(named)?;
+    match mode {
+        "L" => Profile::parabolic(centre, peaking_factor).map_err(named),
+        "H" | "A" => Ok(with_pedestal),
+        other => Err(value_error(format!(
+            "mode must be one of \"L\", \"H\" or \"A\" (got {other:?})"
+        ))),
+    }
+}
+
+/// `radius / minor_radius`, of a pedestal that must be inside the plasma.
+fn normalised_pedestal(pedestal_radius: f64, minor_radius: f64) -> PyResult<f64> {
+    if !(pedestal_radius > 0.0 && pedestal_radius < minor_radius) {
+        return Err(value_error(format!(
+            "pedestal_radius must be between 0 and the minor radius of {minor_radius} cm (got \
+             {pedestal_radius} cm)"
+        )));
+    }
+    Ok(pedestal_radius / minor_radius)
+}
+
+/// The values of a profile at the minor radii `r` (cm).
+fn profile_at(
+    py: Python<'_>,
+    profile: Profile,
+    r: &Bound<'_, PyAny>,
+    minor_radius: f64,
+) -> PyResult<Py<PyAny>> {
+    let radii = FloatArg::extract("r", r)?;
+    map_arg(py, &radii, |radius| {
+        if !(0.0..=minor_radius).contains(&radius) {
+            return Err(format!(
+                "r must be between 0 and the minor radius of {minor_radius} cm (got {radius} cm)"
+            ));
+        }
+        profile.at(radius / minor_radius).map_err(|e| e.to_string())
+    })
+}
+
+/// The sources of a plasma as a list of `NeutronSource`.
+pub(crate) fn neutron_sources(plasma: &Plasma) -> PyResult<Vec<PyNeutronSource>> {
+    let sources = plasma.sources().map_err(value_error)?;
+    Ok(sources
         .into_iter()
-        .map(|(species, fraction)| {
-            FuelIon::parse(&species)
-                .map(|ion| (ion, fraction))
-                .map_err(PyErr::new::<PyValueError, _>)
+        .map(|source| PyNeutronSource {
+            inner: ParticleSource::Neutron(source),
         })
-        .collect::<PyResult<Vec<_>>>()?;
-    // A dict has no meaningful order; sort so the source list is reproducible.
-    parsed.sort_by_key(|(ion, _)| *ion);
-    Ok(parsed)
+        .collect())
 }
 
 /// A tokamak plasma shape: nested flux surfaces with elongation,
-/// triangularity and a Shafranov shift, in the parameterisation of Fausser et
+/// triangularity, a Shafranov shift and a vertical shift, in the parameterisation of Fausser et
 /// al., Fus. Eng. Des. 87 (2012) 787.
 ///
 /// The flux surface at normalised radius ``rho`` (0 on the magnetic axis, 1
 /// on the plasma boundary) has minor radius ``a = rho * minor_radius``. At
 /// poloidal angle ``theta`` it lies at
 /// ``R = major_radius + a * cos(theta + triangularity * sin(theta)) + shift``
-/// and ``Z = elongation * a * sin(theta)``, where the Shafranov shift
+/// and ``Z = elongation * a * sin(theta) + vertical_shift``, where the Shafranov shift
 /// ``shift = shafranov_factor * (1 - rho**2)`` moves the magnetic axis out by
 /// ``shafranov_factor`` and falls to zero on the boundary.
 ///
@@ -151,6 +228,8 @@ pub(crate) fn parse_fuel(fuel: Option<HashMap<String, f64>>) -> PyResult<Vec<(Fu
 ///     triangularity: Plasma triangularity (dimensionless), from -1 to 1.
 ///     shafranov_factor: Shafranov factor (cm), the outward radial shift of
 ///         the magnetic axis, less than half the minor radius either way.
+///     vertical_shift: Height ``Z`` of the midplane of the plasma (cm).
+///             Defaults to 0.
 ///
 /// Raises:
 ///     ValueError: If a parameter is NaN or infinite (the message names it),
@@ -179,13 +258,14 @@ pub struct PyTokamakShape {
 #[pymethods]
 impl PyTokamakShape {
     #[new]
-    #[pyo3(signature = (*, major_radius, minor_radius, elongation, triangularity, shafranov_factor))]
+    #[pyo3(signature = (*, major_radius, minor_radius, elongation, triangularity, shafranov_factor, vertical_shift = 0.0))]
     fn new(
         major_radius: f64,
         minor_radius: f64,
         elongation: f64,
         triangularity: f64,
         shafranov_factor: f64,
+        vertical_shift: f64,
     ) -> PyResult<Self> {
         let inner = TokamakShape::new(
             major_radius,
@@ -193,8 +273,9 @@ impl PyTokamakShape {
             elongation,
             triangularity,
             shafranov_factor,
+            vertical_shift,
         )
-        .map_err(PyErr::new::<PyValueError, _>)?;
+        .map_err(value_error)?;
         Ok(Self { inner })
     }
 
@@ -226,6 +307,12 @@ impl PyTokamakShape {
     #[getter]
     fn shafranov_factor(&self) -> f64 {
         self.inner.shafranov_factor()
+    }
+
+    /// Height of the midplane of the plasma (cm).
+    #[getter]
+    fn vertical_shift(&self) -> f64 {
+        self.inner.vertical_shift()
     }
 
     /// Plasma volume (cm^3), inside the boundary ``rho = 1``.
@@ -269,11 +356,11 @@ impl PyTokamakShape {
         );
         for (rho, theta) in pairs {
             if !(0.0..=1.0).contains(&rho) {
-                return Err(PyErr::new::<PyValueError, _>(format!(
+                return Err(value_error(format!(
                     "rho must be between 0 and 1 (got {rho})"
                 )));
             }
-            check_finite("theta", theta).map_err(PyErr::new::<PyValueError, _>)?;
+            check_finite("theta", theta).map_err(value_error)?;
             let (r, z) = self.inner.point(rho, theta);
             radii.push(r);
             heights.push(z);
@@ -287,12 +374,13 @@ impl PyTokamakShape {
     fn __repr__(&self) -> String {
         format!(
             "TokamakShape(major_radius={}, minor_radius={}, elongation={}, triangularity={}, \
-             shafranov_factor={})",
+             shafranov_factor={}, vertical_shift={})",
             self.inner.major_radius(),
             self.inner.minor_radius(),
             self.inner.elongation(),
             self.inner.triangularity(),
-            self.inner.shafranov_factor()
+            self.inner.shafranov_factor(),
+            self.inner.vertical_shift()
         )
     }
 }
@@ -312,12 +400,7 @@ impl PyTokamakShape {
 /// Des. 87 (2012) 787. The shape is given as one ``TokamakShape``, as
 /// ``stellarator_source`` takes a ``StellaratorShape``.
 ///
-/// Two differences to expect against other tokamak sources: T(t,2n)4He is not
-/// included, since yamc has no T-T neutron spectrum model (for D-T fuel the
-/// T-T yield is a small fraction of the D-T yield); and the birth peaks can
-/// sit a few tens of keV apart, because yamc's Ballabio spectrum takes the zero-temperature
-/// neutron energy from the reaction Q value rather than from Ballabio's
-/// tabulated 14.021 / 2.4495 MeV.
+/// The neutrons are from D-T, D-D and T-T fusion.
 ///
 /// Args:
 ///     shape: The plasma shape.
@@ -418,32 +501,35 @@ pub fn py_tokamak_source(
     rotation_angle: f64,
     fuel: Option<HashMap<String, f64>>,
 ) -> PyResult<Vec<PyNeutronSource>> {
-    let plasma = TokamakPlasma {
-        shape: shape.inner,
-        mode: ConfinementMode::parse(mode).map_err(PyErr::new::<PyValueError, _>)?,
-        ion_density_centre,
-        ion_density_peaking_factor,
-        ion_density_pedestal,
-        ion_density_separatrix,
-        ion_temperature_centre,
-        ion_temperature_peaking_factor,
-        ion_temperature_beta,
-        ion_temperature_pedestal,
-        ion_temperature_separatrix,
-        pedestal_radius,
+    let pedestal = normalised_pedestal(pedestal_radius, shape.inner.minor_radius())?;
+    let [deuterium_fraction, tritium_fraction] = parse_fuel(fuel)?;
+    neutron_sources(&Plasma {
+        shape: shape.inner.into(),
+        ion_density: profile(
+            "ion_density",
+            mode,
+            ion_density_centre,
+            ion_density_peaking_factor,
+            2.0,
+            pedestal,
+            ion_density_pedestal,
+            ion_density_separatrix,
+        )?,
+        ion_temperature: profile(
+            "ion_temperature",
+            mode,
+            ion_temperature_centre,
+            ion_temperature_peaking_factor,
+            ion_temperature_beta,
+            pedestal,
+            ion_temperature_pedestal,
+            ion_temperature_separatrix,
+        )?,
+        deuterium_fraction,
+        tritium_fraction,
         start_angle,
         rotation_angle,
-        fuel: parse_fuel(fuel)?,
-    };
-    let sources = plasma
-        .sources()
-        .map_err(PyErr::new::<PyValueError, _>)?
-        .into_iter()
-        .map(|source| PyNeutronSource {
-            inner: ParticleSource::Neutron(source),
-        })
-        .collect();
-    Ok(sources)
+    })
 }
 
 /// Ion density of a tokamak plasma at a given minor radius.
@@ -496,24 +582,17 @@ pub fn py_tokamak_ion_density(
     ion_density_separatrix: f64,
     r: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let profiles = PlasmaProfiles {
-        mode: ConfinementMode::parse(mode).map_err(PyErr::new::<PyValueError, _>)?,
+    let density = profile(
+        "ion_density",
+        mode,
         ion_density_centre,
         ion_density_peaking_factor,
+        2.0,
+        normalised_pedestal(pedestal_radius, minor_radius)?,
         ion_density_pedestal,
         ion_density_separatrix,
-        pedestal: pedestal_radius / minor_radius,
-        // Only the density profile is evaluated.
-        ion_temperature_centre: 0.0,
-        ion_temperature_peaking_factor: 0.0,
-        ion_temperature_beta: 0.0,
-        ion_temperature_pedestal: 0.0,
-        ion_temperature_separatrix: 0.0,
-    };
-    let radii = FloatArg::extract("r", r)?;
-    map_arg(py, &radii, |value| {
-        Ok(profiles.ion_density(normalised_radius(value, minor_radius)?))
-    })
+    )?;
+    profile_at(py, density, r, minor_radius)
 }
 
 /// Ion temperature of a tokamak plasma at a given minor radius.
@@ -572,46 +651,41 @@ pub fn py_tokamak_ion_temperature(
     ion_temperature_separatrix: f64,
     minor_radius: f64,
 ) -> PyResult<Py<PyAny>> {
-    let profiles = PlasmaProfiles {
-        mode: ConfinementMode::parse(mode).map_err(PyErr::new::<PyValueError, _>)?,
+    let temperature = profile(
+        "ion_temperature",
+        mode,
         ion_temperature_centre,
         ion_temperature_peaking_factor,
         ion_temperature_beta,
+        normalised_pedestal(pedestal_radius, minor_radius)?,
         ion_temperature_pedestal,
         ion_temperature_separatrix,
-        pedestal: pedestal_radius / minor_radius,
-        // Only the temperature profile is evaluated.
-        ion_density_centre: 0.0,
-        ion_density_peaking_factor: 0.0,
-        ion_density_pedestal: 0.0,
-        ion_density_separatrix: 0.0,
-    };
-    let radii = FloatArg::extract("r", r)?;
-    map_arg(py, &radii, |value| {
-        Ok(profiles.ion_temperature(normalised_radius(value, minor_radius)?))
-    })
+    )?;
+    profile_at(py, temperature, r, minor_radius)
 }
 
 /// Neutron source density of a fusing plasma.
 ///
-/// Uses the Bosch-Hale parameterisation of the Maxwellian-averaged
-/// reactivity (Nucl. Fusion 32 (1992) 611), which is fitted for ion
-/// temperatures from 0.2 keV to 100 keV. Either numeric argument may be a
+/// Uses the Maxwellian-averaged reactivity of Bosch and Hale (Nucl. Fusion 32
+/// (1992) 611) for D-T and D-D, which is fitted for ion temperatures from
+/// 0.2 keV to 100 keV, and Hale's evaluation for T-T. Either numeric argument may be a
 /// float or a sequence of floats, and a scalar broadcasts against a sequence.
 ///
 /// Args:
 ///     ion_density: Density of reacting pairs (m^-6): ``n_D * n_T`` for D-T,
-///             ``0.5 * n_D**2`` for D-D.
+///             ``0.5 * n_D**2`` for D-D and ``0.5 * n_T**2`` for T-T.
 ///     ion_temperature: Ion temperature (eV).
-///     reaction: The fusing pair, either 'DD' or 'DT'. 'DD' counts the
-///             neutron-producing D(d,n)3He branch only.
+///     reaction: The fusing pair, 'DD', 'DT' or 'TT'. 'DD' counts the
+///             neutron-producing D(d,n)3He branch only, and 'TT' both
+///             neutrons of T(t,2n)4He.
 ///
 /// Returns:
 ///     Neutron source density in neutrons/s/m^3, as a float or a list of
 ///     floats.
 ///
 /// Raises:
-///     ValueError: If ``reaction`` is not 'DD' or 'DT'.
+///     ValueError: If ``reaction`` is not one of those, or the ion temperature
+///             is negative or too high for its fit.
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(
@@ -624,7 +698,7 @@ pub fn py_tokamak_neutron_source_density(
     ion_temperature: &Bound<'_, PyAny>,
     reaction: &str,
 ) -> PyResult<Py<PyAny>> {
-    let reactants = parse_reaction(reaction)?;
+    let reaction = parse_reaction(reaction)?;
     let (pairs, scalar) = zip_args(
         "ion_density",
         &FloatArg::extract("ion_density", ion_density)?,
@@ -633,7 +707,8 @@ pub fn py_tokamak_neutron_source_density(
     )?;
     let densities = pairs
         .into_iter()
-        .map(|(density, temperature)| neutron_source_density(density, temperature, reactants))
-        .collect();
+        .map(|(pairs, temperature)| neutron_source_density(pairs, temperature, reaction))
+        .collect::<Result<_, _>>()
+        .map_err(value_error)?;
     shape_like(py, scalar, densities)
 }

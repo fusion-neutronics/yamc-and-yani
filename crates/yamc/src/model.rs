@@ -897,7 +897,7 @@ impl Model {
     }
 
     /// What a plot page samples source points from in the browser:
-    /// `{"sources": [{strength, spatial, energy}, ...]}`. `None` without a
+    /// `{"sources": [{strength, spatial}, ...]}`. `None` without a
     /// source given as distributions.
     ///
     /// The page cannot sample the shape of a plasma, so a flux shell's
@@ -912,20 +912,20 @@ impl Model {
             .into_iter()
             .map(|s| {
                 let spatial = match &s.space {
-                    SourceSpatialDistribution::FluxShell(shell) => {
+                    SourceSpatialDistribution::FluxShell(_) => {
                         let count = (POSITIONS * s.strength / total).ceil().max(1.0) as usize;
                         let positions: Vec<_> = (0..count)
-                            .map(|_| shell.sample(&mut rng).map(|x| (100.0 * x).round() / 100.0))
+                            .map(|_| {
+                                s.space
+                                    .sample(&mut rng)
+                                    .map(|x| (100.0 * x).round() / 100.0)
+                            })
                             .collect();
                         serde_json::json!({ "Sampled": positions })
                     }
                     space => serde_json::json!(space),
                 };
-                serde_json::json!({
-                    "strength": s.strength,
-                    "spatial": spatial,
-                    "energy": s.energy,
-                })
+                serde_json::json!({ "strength": s.strength, "spatial": spatial })
             })
             .collect();
         (!sources.is_empty()).then(|| serde_json::json!({ "sources": sources }))

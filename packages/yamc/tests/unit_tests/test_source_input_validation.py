@@ -170,12 +170,12 @@ def test_a_tokamak_shape_parameter_that_is_nan_raises_naming_it(name):
     ],
 )
 def test_a_tokamak_parameter_that_is_nan_raises_naming_it(name):
-    with pytest.raises(ValueError, match=rf"^{name} must be a finite number \(got NaN\)$"):
+    with pytest.raises(ValueError, match=rf"^{name} must be .*NaN"):
         yamc.sources.tokamak_source(**{**_TOKAMAK, name: NAN})
 
 
 def test_a_nan_tokamak_fuel_fraction_raises():
-    with pytest.raises(ValueError, match="fuel fractions must be greater than 0 and at most 1"):
+    with pytest.raises(ValueError, match="fuel fractions must each be from 0 to 1 and sum to 1"):
         yamc.sources.tokamak_source(**_TOKAMAK, fuel={"D": NAN, "T": 0.5})
 
 

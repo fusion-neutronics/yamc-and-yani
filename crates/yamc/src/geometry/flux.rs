@@ -2,8 +2,7 @@
 
 use crate::geo::{BoundaryType, FluxBoundary, Surface};
 use std::sync::Arc;
-use yamc_source::stellarator::StellaratorShape;
-use yamc_source::tokamak::TokamakShape;
+use yamc_source::plasma::{StellaratorShape, TokamakShape};
 
 /// A plasma shape to take flux surfaces from: the same shapes that drive
 /// the stellarator and tokamak sources.
