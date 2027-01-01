@@ -807,25 +807,15 @@ pub fn rect_mesh_bin_at(params: &[f64], pos: [f64; 3]) -> Option<u32> {
     ))
 }
 
-/// Amanatides-Woo voxel walk of the segment `r0 -> r1` over a rectangular
-/// row-major mesh, operating on the packed descriptor
-/// `[lower_left[3], upper_right[3], inv_width[3], width[3], shape[3]]`
-/// (15 words). Invokes `emit(voxel_bin, length_fraction)`
-/// once per voxel crossed, where `length_fraction` is the fraction of the
-/// segment's total length spent in that voxel.
+/// The voxels of a rectangular mesh that the segment `r0 -> r1` crosses: calls
+/// `emit(voxel, fraction of the segment's length)` for each in turn. `params` is
+/// the packed descriptor
+/// `[lower_left[3], upper_right[3], inv_width[3], width[3], shape[3]]`.
 ///
-/// This is the plain-Rust twin of the `#[cube]` neutron/photon kernels' inline
-/// mesh DDA and a faithful port of `RegularRectangularMesh::bins_crossed_iter`:
-/// same `TINY_BIT`/`FP_PRECISION` thresholds, same ray/AABB slab
-/// entry test for tracks starting outside the mesh, same min-distance axis
-/// selection, and the same AW `distance += t_delta` incremental update. Keeping
-/// the two implementations byte-for-byte equivalent is what lets the
-/// matched-stream CPU/GPU equivalence hold for mesh tallies.
-// Indexed loops over the 3 axes mirror the `#[cube]` kernel's inline DDA (and
-// `RegularRectangularMesh::bins_crossed_iter`, which carries the same allow);
-// enumerate()/iterator forms obscure the axis bookkeeping and would diverge
-// from the kernel twin.
-#[allow(clippy::needless_range_loop)]
+/// The plain-Rust twin of the kernels' walk, and the same method as
+/// `RegularRectangularMesh::bins_crossed_iter`, where it is explained. All three
+/// do the same arithmetic in the same order, so that mesh tallies on the CPU
+/// and the GPU agree for the same random numbers.
 pub fn rect_mesh_crossings(
     params: &[f64],
     r0: [f64; 3],
@@ -833,186 +823,64 @@ pub fn rect_mesh_crossings(
     direction: [f64; 3],
     mut emit: impl FnMut(u32, f64),
 ) {
-    const TINY_BIT: f64 = 1e-8;
-    const FP_PRECISION: f64 = 1e-14;
+    const PARALLEL: f64 = 1e-14;
+    const SHORTEST_SLICE: f64 = 1e-8;
 
-    let lower_left = [params[0], params[1], params[2]];
-    let upper_right = [params[3], params[4], params[5]];
-    let inv_width = [params[6], params[7], params[8]];
-    let width = [params[9], params[10], params[11]];
-    let shape = [
-        params[12] as usize,
-        params[13] as usize,
-        params[14] as usize,
-    ];
-    let nx = shape[0] as u32;
-    let ny = shape[1] as u32;
-
-    let total_length =
-        ((r1[0] - r0[0]).powi(2) + (r1[1] - r0[1]).powi(2) + (r1[2] - r0[2]).powi(2)).sqrt();
-    if total_length < 2.0 * TINY_BIT {
+    let length = (0..3).map(|i| (r1[i] - r0[i]).powi(2)).sum::<f64>().sqrt();
+    let (mut traveled, mut end) = (0.0_f64, length);
+    // Plane `k` of axis `i` is at `origin[i] + k * spacing[i]` along the track.
+    let (mut origin, mut spacing) = ([f64::INFINITY; 3], [0.0; 3]);
+    for i in 0..3 {
+        let from_lower = r0[i] - params[i];
+        if direction[i].abs() < PARALLEL {
+            if from_lower < 0.0 || r0[i] >= params[3 + i] {
+                return;
+            }
+            continue;
+        }
+        origin[i] = -from_lower / direction[i];
+        spacing[i] = params[9 + i] / direction[i];
+        let last = origin[i] + params[12 + i] * spacing[i];
+        traveled = traveled.max(origin[i].min(last));
+        end = end.min(origin[i].max(last));
+    }
+    if end - traveled <= SHORTEST_SLICE {
         return;
     }
 
-    // Reciprocal direction; 0.0 for (near-)axis-parallel components (never
-    // consumed, since t_delta is INFINITY there).
-    let inv_dir = [
-        if direction[0].abs() < FP_PRECISION {
-            0.0
-        } else {
-            1.0 / direction[0]
-        },
-        if direction[1].abs() < FP_PRECISION {
-            0.0
-        } else {
-            1.0 / direction[1]
-        },
-        if direction[2].abs() < FP_PRECISION {
-            0.0
-        } else {
-            1.0 / direction[2]
-        },
-    ];
-    let mut step = [0i32; 3];
-    let mut t_delta = [f64::INFINITY; 3];
+    let (mut voxel, mut stride) = (0_u32, 1_u32);
+    let (mut plane, mut next) = ([0.0; 3], [0.0; 3]);
+    let (mut step, mut strides) = ([1.0; 3], [0_u32; 3]);
     for i in 0..3 {
-        if direction[i].abs() < FP_PRECISION {
-            continue;
+        let n = params[12 + i] as u32;
+        let position = r0[i] + traveled * direction[i] - params[i];
+        let index = ((position * params[6 + i]) as u32).min(n - 1);
+        voxel += index * stride;
+        (plane[i], strides[i]) = (index as f64 + 1.0, stride);
+        if spacing[i] < 0.0 {
+            (plane[i], step[i], strides[i]) = (index as f64, -1.0, stride.wrapping_neg());
         }
-        step[i] = if direction[i] > 0.0 { 1 } else { -1 };
-        t_delta[i] = width[i] * inv_dir[i].abs();
+        next[i] = origin[i] + plane[i] * spacing[i];
+        stride *= n;
     }
 
-    // Locate the entry voxel: direct floor if r0 is inside the mesh, else a
-    // ray/AABB slab test to find where the segment enters (nudged in by
-    // TINY_BIT), mirroring bins_crossed_iter.
-    let mut indices = [0usize; 3];
-    let mut in_mesh = true;
-    for i in 0..3 {
-        if r0[i] < lower_left[i] || r0[i] >= upper_right[i] {
-            in_mesh = false;
-            break;
-        }
-        let idx_float = (r0[i] - lower_left[i]) * inv_width[i];
-        indices[i] = idx_float.floor() as usize;
-        if indices[i] >= shape[i] {
-            indices[i] = shape[i] - 1;
-        }
-    }
-
-    let mut traveled = 0.0;
-    let mut current_pos = r0;
-
-    if !in_mesh {
-        let mut t_enter = f64::NEG_INFINITY;
-        let mut t_exit = f64::INFINITY;
-        for i in 0..3 {
-            if direction[i].abs() < 1e-14 {
-                if r0[i] < lower_left[i] || r0[i] >= upper_right[i] {
-                    return;
-                }
-            } else {
-                let inv_d = 1.0 / direction[i];
-                let t1 = (lower_left[i] - r0[i]) * inv_d;
-                let t2 = (upper_right[i] - r0[i]) * inv_d;
-                let (t_near, t_far) = if inv_d > 0.0 { (t1, t2) } else { (t2, t1) };
-                t_enter = t_enter.max(t_near);
-                t_exit = t_exit.min(t_far);
-            }
-        }
-        if t_enter >= t_exit || t_exit <= 0.0 || t_enter >= total_length {
-            return;
-        }
-        let t_start = t_enter.max(0.0) + TINY_BIT;
-        traveled = t_start;
-        for i in 0..3 {
-            current_pos[i] = r0[i] + direction[i] * t_start;
-        }
-        in_mesh = true;
-        for i in 0..3 {
-            if current_pos[i] < lower_left[i] || current_pos[i] >= upper_right[i] {
-                in_mesh = false;
-                break;
-            }
-            let idx_float = (current_pos[i] - lower_left[i]) * inv_width[i];
-            indices[i] = idx_float.floor() as usize;
-            if indices[i] >= shape[i] {
-                indices[i] = shape[i] - 1;
-            }
-        }
-        if !in_mesh {
-            return;
-        }
-    }
-
-    // Per-axis distance to the next voxel boundary (Amanatides-Woo seed).
-    let mut dist = [f64::INFINITY; 3];
-    let mut next_index = indices;
-    for dim in 0..3 {
-        if direction[dim].abs() < FP_PRECISION {
-            continue;
-        }
-        if direction[dim] > 0.0 && indices[dim] < shape[dim] {
-            next_index[dim] = indices[dim] + 1;
-            let boundary = lower_left[dim] + (indices[dim] + 1) as f64 * width[dim];
-            dist[dim] = traveled + (boundary - current_pos[dim]) * inv_dir[dim];
-        } else if direction[dim] <= 0.0 {
-            let boundary = lower_left[dim] + indices[dim] as f64 * width[dim];
-            dist[dim] = traveled + (boundary - current_pos[dim]) * inv_dir[dim];
-            next_index[dim] = if indices[dim] > 0 {
-                indices[dim] - 1
-            } else {
-                shape[dim]
-            };
-        }
-    }
-
-    loop {
-        // Axis whose boundary is crossed first.
-        let mut min_dim = 0usize;
-        let mut min_dist = dist[0];
-        for i in 1..3 {
-            if dist[i] < min_dist {
-                min_dist = dist[i];
-                min_dim = i;
-            }
-        }
-
-        let length_in_voxel = if min_dist >= total_length {
-            total_length - traveled
+    while traveled < end {
+        let axis = if next[0] <= next[1] && next[0] <= next[2] {
+            0
+        } else if next[1] <= next[2] {
+            1
         } else {
-            min_dist - traveled
+            2
         };
-        let emit_this = length_in_voxel > TINY_BIT;
-        if emit_this {
-            let bin = rect_rowmajor_bin(
-                indices[0] as u32,
-                indices[1] as u32,
-                indices[2] as u32,
-                nx,
-                ny,
-            );
-            emit(bin, length_in_voxel / total_length);
+        let reached = next[axis].min(end);
+        let slice = reached - traveled;
+        if slice > SHORTEST_SLICE {
+            emit(voxel, slice / length);
         }
-
-        if min_dist >= total_length {
-            return;
-        }
-
-        traveled = min_dist;
-        indices[min_dim] = next_index[min_dim];
-        if indices[min_dim] >= shape[min_dim] {
-            return;
-        }
-
-        dist[min_dim] += t_delta[min_dim];
-        next_index[min_dim] = if step[min_dim] > 0 {
-            indices[min_dim] + 1
-        } else if indices[min_dim] > 0 {
-            indices[min_dim] - 1
-        } else {
-            shape[min_dim]
-        };
+        traveled = reached;
+        voxel = voxel.wrapping_add(strides[axis]);
+        plane[axis] += step[axis];
+        next[axis] = origin[axis] + plane[axis] * spacing[axis];
     }
 }
 
