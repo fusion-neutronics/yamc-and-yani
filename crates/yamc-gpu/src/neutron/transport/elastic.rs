@@ -136,9 +136,87 @@ pub(super) fn scatter_elastically(
     }
 }
 
+/// An atom that a neutron meets: its speed, the speed between the two, both in
+/// units of the atoms' most probable speed, and the cosine between their
+/// directions.
+#[derive(CubeType)]
+struct Meeting {
+    speed: f64,
+    relative: f64,
+    mu: f64,
+}
+
+/// Draw the atom of a gas that a neutron of speed `a` meets (CPU: `meet_atom` in
+/// `free_gas_elastic`, which derives it).
+#[cube]
+fn meet_atom(a: f64, rng: &RuntimeCell<u64>) -> Meeting {
+    let fast = a > 1.0;
+    let mut share = a * a / (a * a + 3.0);
+    if fast {
+        share = 2.0 * a * a / (2.0 * a * a + 1.0);
+    }
+    let mut y = 0.0_f64;
+    let mut kept = false;
+    // At least 97% are kept, so this never runs out.
+    let mut tries = 0u32;
+    while tries < 32u32 && !kept {
+        tries += 1u32;
+        let first = draw(rng) < share;
+        let mut y_sq = -ln_f64(draw(rng));
+        if fast {
+            let c = cos_f64(std::f64::consts::FRAC_PI_2 * draw(rng));
+            y_sq -= ln_f64(draw(rng)) * c * c;
+        }
+        if !first {
+            y_sq -= ln_f64(draw(rng));
+        }
+        y = y_sq.sqrt();
+        let r = y / a;
+        let mut chance = (3.0 * r * r + 1.0) / (r * (r * r + 3.0));
+        if fast {
+            kept = y <= a;
+        } else {
+            kept = y > a;
+            chance = 1.0 / chance;
+        }
+        if !kept {
+            kept = draw(rng) < chance;
+        }
+    }
+    let mut smaller = a;
+    let mut larger = y;
+    if y < a {
+        smaller = y;
+        larger = a;
+    }
+    let least = larger - smaller;
+    let range = 2.0 * smaller;
+    let two = least * least;
+    let three = two + least * range;
+    let pick = draw(rng) * (three + range * range / 3.0);
+    let mut t = draw(rng);
+    if pick > two {
+        let other = draw(rng);
+        if other > t {
+            t = other;
+        }
+    }
+    if pick > three {
+        let other = draw(rng);
+        if other > t {
+            t = other;
+        }
+    }
+    Meeting {
+        speed: y,
+        relative: least + range * t,
+        mu: 1.0 - t * (2.0 * least + range * t) / larger,
+    }
+}
+
 /// Scatter off an atom of a gas at `kt`, by the cosine `mu_cm` in the centre of
-/// mass (CPU: `sample_free_gas_elastic`, a constant cross section).
-/// Velocities are in units where the square of the neutron's is its energy.
+/// mass (CPU: `sample_free_gas_elastic`, a constant cross section). Velocities are
+/// in units of the atoms' most probable speed.
 #[cube]
 #[allow(clippy::too_many_arguments)]
 fn scatter_off_moving(
@@ -151,95 +229,39 @@ fn scatter_off_moving(
     mu_cm: f64,
     rng: &RuntimeCell<u64>,
 ) -> Elastic {
-    // The atom's speed and its cosine to the neutron's direction, by rejection,
-    // which takes more than 32 tries about once in 1e14.
-    let beta_vn_sq = target_mass * energy / kt;
-    let beta_vn = beta_vn_sq.sqrt();
-    // The square root of pi.
-    let alpha = 1.0 / (1.0 + 1.7724538509055159_f64 * beta_vn * 0.5);
-    let mut beta_vt_sq = 0.0_f64;
-    let mut mu_t = 0.0_f64;
-    let mut accepted = false;
-    let mut tries = 0u32;
-    while tries < 32u32 && !accepted {
-        tries += 1u32;
-        let r1 = draw(rng);
-        let r2 = draw(rng);
-        let trial = if draw(rng) < alpha {
-            // p(y) = y exp(-y)
-            -ln_f64(r1 * r2)
-        } else {
-            // p(y) = y^2 exp(-y^2)
-            let c = cos_f64(std::f64::consts::FRAC_PI_2 * draw(rng));
-            -ln_f64(r1) - ln_f64(r2) * c * c
-        };
-        let mu = 2.0 * draw(rng) - 1.0;
-        let beta_vt = trial.sqrt();
-        let v_rel_sq = beta_vn_sq + trial - 2.0 * beta_vn * beta_vt * mu;
-        let mut v_rel = 0.0_f64;
-        if v_rel_sq > 0.0 {
-            v_rel = v_rel_sq.sqrt();
-        }
-        if draw(rng) < v_rel / (beta_vn + beta_vt) {
-            beta_vt_sq = trial;
-            mu_t = mu;
-            accepted = true;
-        }
-    }
-    let speed = (beta_vt_sq * kt / target_mass).sqrt();
+    let a = (target_mass * energy / kt).sqrt();
+    let met = meet_atom(a, rng);
+    let y = met.speed;
     let phi = std::f64::consts::TAU * draw(rng);
-    let target = rotate_mu_phi(dx, dy, dz, mu_t, cos_f64(phi), sin_f64(phi));
+    let atom = rotate_mu_phi(dx, dy, dz, met.mu, cos_f64(phi), sin_f64(phi));
 
-    // The velocity of the centre of mass, and the neutron's in it.
-    let vn = energy.sqrt();
+    // The neutron moves at this speed in the centre of mass, before and after.
     let per_mass = 1.0 / (target_mass + 1.0);
-    let cm_x = (dx * vn + target_mass * (speed * target.x)) * per_mass;
-    let cm_y = (dy * vn + target_mass * (speed * target.y)) * per_mass;
-    let cm_z = (dz * vn + target_mass * (speed * target.z)) * per_mass;
-    let x = dx * vn - cm_x;
-    let y = dy * vn - cm_y;
-    let z = dz * vn - cm_z;
-    let v_sq = x * x + y * y + z * z;
-
+    let speed_cm = target_mass * per_mass * met.relative;
+    let per_relative = 1.0 / met.relative;
+    let x_rel = a * dx - y * atom.x;
+    let y_rel = a * dy - y * atom.y;
+    let z_rel = a * dz - y * atom.z;
     let phi = std::f64::consts::TAU * draw(rng);
-    let cos_phi = cos_f64(phi);
-    let sin_phi = sin_f64(phi);
-    let mut e_out = energy;
-    let mut out_x = dx;
-    let mut out_y = dy;
-    let mut out_z = dz;
-    if v_sq < 1e-20 {
-        // At rest there: it leaves with the centre of mass, isotropically.
-        let sin_theta = (1.0 - mu_cm * mu_cm).max(0.0).sqrt();
-        out_x = sin_theta * cos_phi;
-        out_y = sin_theta * sin_phi;
-        out_z = mu_cm;
-        let e = cm_x * cm_x + cm_y * cm_y + cm_z * cm_z;
-        if e > 0.0 {
-            e_out = e;
-        }
-    } else {
-        let v = v_sq.sqrt();
-        let per_v = 1.0 / v;
-        let turned = rotate_mu_phi(x * per_v, y * per_v, z * per_v, mu_cm, cos_phi, sin_phi);
-        let lab_x = v * turned.x + cm_x;
-        let lab_y = v * turned.y + cm_y;
-        let lab_z = v * turned.z + cm_z;
-        let e = lab_x * lab_x + lab_y * lab_y + lab_z * lab_z;
-        if e > 0.0 {
-            let per_lab = 1.0 / e.sqrt();
-            out_x = lab_x * per_lab;
-            out_y = lab_y * per_lab;
-            out_z = lab_z * per_lab;
-            e_out = e;
-        }
-    }
+    let after = rotate_mu_phi(
+        x_rel * per_relative,
+        y_rel * per_relative,
+        z_rel * per_relative,
+        mu_cm,
+        cos_f64(phi),
+        sin_f64(phi),
+    );
+    let x = y * atom.x + x_rel * per_mass + speed_cm * after.x;
+    let y_out = y * atom.y + y_rel * per_mass + speed_cm * after.y;
+    let z = y * atom.z + z_rel * per_mass + speed_cm * after.z;
+    let speed_sq = x * x + y_out * y_out + z * z;
+    let per_speed = 1.0 / speed_sq.sqrt();
     Elastic {
-        energy: e_out,
+        energy: speed_sq * kt / target_mass,
         mu: 0.0,
         turned: true,
-        dx: out_x,
-        dy: out_y,
-        dz: out_z,
+        dx: x * per_speed,
+        dy: y_out * per_speed,
+        dz: z * per_speed,
     }
 }

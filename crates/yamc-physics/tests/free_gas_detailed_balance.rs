@@ -1,21 +1,8 @@
-//! The free-gas elastic kernel against OpenMC's, via the equilibrium
-//! of a collision chain.
+//! The free-gas elastic kernel's equilibrium.
 //!
-//! Repeatedly scattering one neutron off a free gas drives a Markov chain whose
-//! fixed point is a property of the scattering kernel alone. Two kernels that sample
-//! the same target-velocity distribution must share that fixed point, so this pins
-//! yamc's equilibrium against OpenMC's.
-//!
-//! This exists because the V&V shows yamc 0.405% above OpenMC (z = +21) in the
-//! 0.1 to 0.414 eV bin for H1, which is 3.9 to 16.3 kT: the shoulder between the
-//! Maxwellian peak and the 1/E region, and exactly where an error in the
-//! target-velocity sampling would surface. The rejection algorithm and the entry
-//! condition were both verified against OpenMC's `sample_cxs_target_velocity` by
-//! inspection, so this checks the kernel's OUTPUT rather than its code.
-//!
-//! The answer is that the kernel is FINE: yamc's chain settles at 1.7476 kT and
-//! OpenMC's own sampler driven through the identical chain settles at 1.7502 kT, so
-//! the H1 excess lies somewhere other than the target-velocity sampling.
+//! Scattering one neutron off a free gas over and over settles it into a
+//! distribution that detailed balance gives exactly, so this checks the kernel
+//! as a whole: the atom it draws and the collision it works out.
 
 use yamc_physics::gpu::flat::free_gas_elastic::sample_free_gas_elastic;
 
@@ -30,11 +17,12 @@ const FREE_GAS_THRESHOLD: f64 = 400.0;
 /// Walk one neutron through many free-gas collisions and return the sampled
 /// energies after discarding a burn-in.
 fn equilibrium_energies(n_collisions: usize, burn_in: usize, seed: u32) -> Vec<f64> {
-    equilibrium_energies_at(T, n_collisions, burn_in, seed)
+    equilibrium_energies_at(AWR_H1, T, n_collisions, burn_in, seed)
 }
 
-/// The same chain at an arbitrary temperature, for the scale-invariance check.
+/// The same chain off atoms of `awr` neutron masses at any temperature.
 fn equilibrium_energies_at(
+    awr: f64,
     temperature_k: f64,
     n_collisions: usize,
     burn_in: usize,
@@ -43,34 +31,27 @@ fn equilibrium_energies_at(
     let kt = K_B * temperature_k;
     let mut state = yamc_rng::expand_seed(seed);
     let mut e = kt; // start near equilibrium so burn-in is short
-    let (mut dx, mut dy, mut dz) = (0.0_f64, 0.0_f64, 1.0_f64);
+    let mut direction = [0.0_f64, 0.0, 1.0];
     let mut out = Vec::with_capacity(n_collisions.saturating_sub(burn_in));
     for i in 0..n_collisions {
-        // Isotropic in CM, which is what H1 elastic is at these energies.
+        // Isotropic in the centre of mass.
         let mu_cm = 2.0 * yamc_rng::next_xi(&mut state) - 1.0;
-        let (ndx, ndy, ndz, e_out, did_run) = sample_free_gas_elastic(
+        let (e_out, turned) = sample_free_gas_elastic(
             e,
-            dx,
-            dy,
-            dz,
-            AWR_H1,
+            direction,
+            awr,
             temperature_k,
             FREE_GAS_THRESHOLD,
             mu_cm,
             &mut state,
-        );
-        assert!(
-            did_run,
-            "free-gas path must run for H1 at {e:.4e} eV (awr <= 1 has no threshold)"
-        );
+        )
+        .expect("the atoms move at these energies");
         assert!(
             e_out > 0.0 && e_out.is_finite(),
             "collision {i} produced a non-physical outgoing energy {e_out}"
         );
         e = e_out;
-        dx = ndx;
-        dy = ndy;
-        dz = ndz;
+        direction = turned;
         if i >= burn_in {
             out.push(e);
         }
@@ -78,42 +59,33 @@ fn equilibrium_energies_at(
     out
 }
 
-/// Equilibrium the chain settles at, in kT, measured by driving OpenMC's
-/// `sample_cxs_target_velocity` (physics.cpp) through this EXACT chain: same
-/// isotropic-in-CM mu, same CM transform, 300k collisions.
+/// The mean energy the chain settles at, in units of kT.
 ///
-/// Deliberately NOT 1.5 kT or 2 kT. A collision chain with no cross-section
-/// weighting samples neither the Maxwellian density (1.5 kT) nor the flux (2 kT);
-/// the fixed point of this particular chain is 1.750 kT, and asserting either
-/// textbook value here would be wrong. The number's authority is that OpenMC's
-/// kernel produces it, making this a cross-code parity bound rather than an
-/// analytic identity.
-const OPENMC_EQUILIBRIUM_KT: f64 = 1.7502;
+/// Every collision counts once here, however long the neutron took to meet it, so
+/// by detailed balance the chain's distribution is the neutron's Maxwellian times
+/// the rate at which it meets atoms, which goes as the speed `g` between the two.
+/// `g` and the velocity of the centre of mass are independent, so the energy is
+/// that of the centre of mass, `3/2 kT / (A + 1)`, plus the neutron's in it,
+/// `(A / (A + 1))^2 <g^3> / <g> / 2 = 2 kT A / (A + 1)`.
+///
+/// This is neither the mean of a Maxwellian (3/2) nor of its flux (2).
+fn equilibrium_kt(awr: f64) -> f64 {
+    (2.0 * awr + 1.5) / (awr + 1.0)
+}
 
-/// The free-gas kernel must land on the same equilibrium as OpenMC's.
-///
-/// yamc settles at 1.7476 kT against OpenMC's 1.7502 kT, a 0.15% agreement, so
-/// the 0.4% H1 excess the V&V reports in the 0.1 to 0.414 eV bin does NOT come
-/// from the target-velocity sampling.
-///
-/// Measured sensitivity: making the sampled target 3% hotter moves the equilibrium
-/// to 1.8005 kT and trips this. It does NOT catch a constant rescaling of the
-/// rejection acceptance, which barely changes the accepted distribution's shape --
-/// so this bounds the target-velocity DISTRIBUTION, not every possible edit to the
-/// sampler.
 #[test]
-fn equilibrium_matches_openmcs_kernel() {
-    let e = equilibrium_energies(400_000, 20_000, 0x01CE_5EED_u32);
-    let mean_kt = (e.iter().sum::<f64>() / e.len() as f64) / KT;
-    // Successive collisions are correlated, so the effective sample size is well
-    // below the count; 1% sits above the chain-to-chain scatter and still an order
-    // of magnitude below any bias worth caring about.
-    assert!(
-        (mean_kt - OPENMC_EQUILIBRIUM_KT).abs() < 0.01 * OPENMC_EQUILIBRIUM_KT,
-        "free-gas equilibrium is {mean_kt:.4} kT against OpenMC's \
-         {OPENMC_EQUILIBRIUM_KT:.4} kT. The two kernels sample the same target \
-         velocity distribution, so they must share a fixed point"
-    );
+fn equilibrium_has_the_exact_mean_energy() {
+    for awr in [0.5, AWR_H1, 4.0, 11.9] {
+        let e = equilibrium_energies_at(awr, T, 2_000_000, 20_000, 0x01CE_5EED_u32);
+        let mean_kt = (e.iter().sum::<f64>() / e.len() as f64) / KT;
+        // Successive collisions are correlated, so this is well above what the
+        // count alone would give.
+        let expected = equilibrium_kt(awr);
+        assert!(
+            (mean_kt - expected).abs() < 0.005 * expected,
+            "{awr}: {mean_kt:.4} kT, not {expected:.4} kT"
+        );
+    }
 }
 
 /// Shape, not just the mean: the equilibrium spectrum must be smooth and unimodal,
@@ -182,17 +154,16 @@ fn equilibrium_spectrum_is_smooth_and_unimodal() {
 fn hydrogen_never_falls_back_to_a_stationary_target() {
     let mut state = yamc_rng::expand_seed(7);
     for &e in &[1.0e-3_f64, 1.0, 10.0, 1.0e3, 1.0e5, 1.0e6] {
-        let (_, _, _, _, did_run) = sample_free_gas_elastic(
+        let did_run = sample_free_gas_elastic(
             e,
-            0.0,
-            0.0,
-            1.0,
+            [0.0, 0.0, 1.0],
             AWR_H1,
             T,
             FREE_GAS_THRESHOLD,
             0.3,
             &mut state,
-        );
+        )
+        .is_some();
         assert!(
             did_run,
             "H1 at {e:.3e} eV took the stationary-target path; awr = {AWR_H1} is below 1 \
@@ -200,17 +171,16 @@ fn hydrogen_never_falls_back_to_a_stationary_target() {
         );
     }
     // A heavy target above the threshold must take the stationary path.
-    let (_, _, _, _, heavy) = sample_free_gas_elastic(
+    let heavy = sample_free_gas_elastic(
         1.0e4,
-        0.0,
-        0.0,
-        1.0,
+        [0.0, 0.0, 1.0],
         183.9,
         T,
         FREE_GAS_THRESHOLD,
         0.3,
         &mut state,
-    );
+    )
+    .is_some();
     assert!(
         !heavy,
         "a heavy target well above {FREE_GAS_THRESHOLD} kT must be treated as stationary"
@@ -223,8 +193,7 @@ fn hydrogen_never_falls_back_to_a_stationary_target() {
 /// scale `E` and `kT` by the same factor and every sampled outgoing energy scales
 /// with them.
 ///
-/// Unlike `OPENMC_EQUILIBRIUM_KT`, which is a cross-code bound, this one IS an
-/// identity, which makes it the right shape of test for a temperature mix-up: a
+/// This is the right shape of test for a temperature mix-up: a
 /// material at 900 K whose kernel is handed 294 K settles at 1.75 kT(294) rather than
 /// 1.75 kT(900), a factor of 3.1 too cold, and no amount of internal consistency
 /// would reveal it.
@@ -234,18 +203,14 @@ fn hydrogen_never_falls_back_to_a_stationary_target() {
 /// `temperature_k_tracks_the_label` over in yamc-materials.
 #[test]
 fn equilibrium_in_kt_does_not_depend_on_temperature() {
-    let reference = {
-        let e = equilibrium_energies_at(294.0, 400_000, 20_000, 0x0478_0478_u32);
-        (e.iter().sum::<f64>() / e.len() as f64) / (K_B * 294.0)
-    };
-
+    let reference = equilibrium_kt(AWR_H1);
     for &temperature_k in &[77.0_f64, 600.0, 900.0, 2500.0] {
-        let e = equilibrium_energies_at(temperature_k, 400_000, 20_000, 0x0478_0478_u32);
+        let e = equilibrium_energies_at(AWR_H1, temperature_k, 400_000, 20_000, 0x0478_0478_u32);
         let mean_kt = (e.iter().sum::<f64>() / e.len() as f64) / (K_B * temperature_k);
         assert!(
             (mean_kt - reference).abs() < 0.01 * reference,
             "equilibrium is {mean_kt:.4} kT at {temperature_k} K against \
-             {reference:.4} kT at 294 K. The kernel is a function of E/kT alone, \
+             {reference:.4} kT. The kernel is a function of E/kT alone, \
              so these must agree"
         );
     }

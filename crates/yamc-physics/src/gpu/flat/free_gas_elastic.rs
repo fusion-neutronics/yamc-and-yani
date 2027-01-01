@@ -1,264 +1,245 @@
-//! Free-gas elastic scattering target velocity sampler.
+//! Elastic scattering off an atom of a gas in thermal motion, for a cross section
+//! that does not change over the atoms' speeds.
 //!
-//! Implements the standard target-velocity rejection
-//! sampling for thermal neutron elastic scattering off a Maxwell-
-//! Boltzmann gas, followed by a CM→lab frame transform. Mirrors the
-//! cubecl kernel's free-gas branch bit-for-bit, including the
-//! constant-temperature short-circuit (`do_free_gas` predicate),
-//! the 32-iteration rejection cap, and the per-iteration RNG
-//! schedule (4 draws when the second branch fires, otherwise 3 +
-//! the post-loop draws for `phi_t` and `phi_cm`).
+//! A neutron meets atoms in proportion to their Maxwellian times their speed
+//! relative to it. In units of the atoms' most probable speed `sqrt(2 kT / M)`,
+//! let the neutron's speed be `a = sqrt(A E / kT)`, the atom's `y` and the one
+//! between them `v`. For a cosine `mu` between the two directions
+//! `v^2 = a^2 + y^2 - 2 a y mu`, so `v dmu` is `v^2 dv / (a y)`, and:
 //!
-//! Returns `(dx, dy, dz, e_out, did_run)`. `did_run = false` when
-//! the predicate falls through (no free-gas treatment for this
-//! collision); callers fall back to their own kinematics path.
+//! * `v` has the density `v^2` from `|a - y|` to `a + y`,
+//! * which leaves for `y` the density `exp(-y^2)` times `3 a y^2 + y^4 / a` where
+//!   `y < a` and `3 y^3 + a^2 y` beyond.
+//!
+//! Each of these two forms is the larger one where the other holds, as they
+//! differ by `y (y - a)^3 / a`, so either bounds the density everywhere. Each is
+//! also a mixture of two gamma distributions of `y^2`. Drawing from the first for
+//! a neutron faster than the atoms and from the second for a slower one keeps at
+//! least 97% of the draws.
+//!
+//! With `v = l + d t` for `t` from 0 to 1, `v^2` is `l^2 + 2 l d t + d^2 t^2`. Each
+//! term is the density of the largest of one, two or three uniform numbers, so `t`
+//! is one of those, in proportion to `l^2`, `l d` and `d^2 / 3`.
+//!
+//! The GPU kernel draws the same numbers in the same order.
 
 use crate::neutron::interaction::rotate_direction_fast;
 use yamc_rng::next_xi;
 
 /// Boltzmann constant in eV/K. Matches the kernel literal exactly.
 const K_B: f64 = 8.617333e-5;
-const SQRT_PI: f64 = 1.7724538509055159;
-const TWO_PI: f64 = std::f64::consts::TAU;
 
-/// Sample an outgoing neutron direction and energy from free-gas
-/// elastic scattering off a target nucleus of mass `target_mass`
-/// (in neutron masses) at temperature `temperature_k`.
+/// An atom that a neutron meets.
+struct Meeting {
+    /// Its speed, in units of the atoms' most probable speed.
+    speed: f64,
+    /// The speed between it and the neutron, in the same units.
+    relative: f64,
+    /// The cosine between its direction and the neutron's.
+    mu: f64,
+}
+
+/// Draw the atom that a neutron of speed `a` meets.
+fn meet_atom(a: f64, state: &mut u64) -> Meeting {
+    let fast = a > 1.0;
+    // The share of the mixture's first gamma distribution.
+    let share = if fast {
+        2.0 * a * a / (2.0 * a * a + 1.0)
+    } else {
+        a * a / (a * a + 3.0)
+    };
+    let y = loop {
+        let first = next_xi(state) < share;
+        // y^2 of shape 1, then 3/2 or 5/2 if fast, 1 or 2 if slow.
+        let mut y_sq = -next_xi(state).ln();
+        if fast {
+            let c = (std::f64::consts::FRAC_PI_2 * next_xi(state)).cos();
+            y_sq -= next_xi(state).ln() * c * c;
+        }
+        if !first {
+            y_sq -= next_xi(state).ln();
+        }
+        let y = y_sq.sqrt();
+        // Where the form drawn from is the density itself, keep it.
+        if (y <= a) == fast {
+            break y;
+        }
+        let r = y / a;
+        let ratio = (3.0 * r * r + 1.0) / (r * (r * r + 3.0));
+        if next_xi(state) < if fast { ratio } else { 1.0 / ratio } {
+            break y;
+        }
+    };
+    let (smaller, larger) = if y < a { (y, a) } else { (a, y) };
+    let least = larger - smaller;
+    let range = 2.0 * smaller;
+    let two = least * least;
+    let three = two + least * range;
+    let pick = next_xi(state) * (three + range * range / 3.0);
+    let mut t = next_xi(state);
+    if pick > two {
+        t = t.max(next_xi(state));
+    }
+    if pick > three {
+        t = t.max(next_xi(state));
+    }
+    Meeting {
+        speed: y,
+        relative: least + range * t,
+        // From `v^2 - l^2`, which does not cancel.
+        mu: 1.0 - t * (2.0 * least + range * t) / larger,
+    }
+}
+
+/// The energy and direction a neutron of `energy` heading in `direction` has
+/// after scattering elastically by the cosine `mu_cm` in the centre of mass, off
+/// an atom of `target_mass` neutron masses in a gas at `temperature_k`.
 ///
-/// `free_gas_threshold` is the resonance/thermal cutoff multiplier
-/// (the model option of the same name, default `400.0`): the free-gas
-/// regime boundary is `free_gas_threshold * kT`. The CPU production
-/// path, the GPU kernel, and this CPU twin all pass the same value, so
-/// the regime boundary cannot drift between backends.
-///
-/// # Returns
-/// `(dx, dy, dz, e_out, did_run)` where `did_run = true` indicates
-/// the free-gas path was taken and the new direction/energy should
-/// be used. `did_run = false` means either:
-/// - `temperature_k <= 0` (no temperature data), or
-/// - `target_mass > 1` and `energy_in >= free_gas_threshold·kT` (above
-///   the free-gas regime -- caller should treat as cold-target elastic).
-///
-/// # RNG schedule
-///
-/// Per rejection iteration:
-/// - 3 base draws (r1, r2, r3)
-/// - 1 extra draw (r4) if the branch `r3 >= alpha_w` fires
-/// - 1 final draw (r5) for the candidate-μ acceptance
-/// - 1 final draw (r6) for the acceptance test
-///
-/// After the loop: 1 draw for `phi_t`, 1 for `phi_cm`.
-#[allow(clippy::too_many_arguments)]
+/// `None`, with nothing drawn, where the atom is taken to be at rest: without a
+/// temperature, and for an atom heavier than the neutron at
+/// `free_gas_threshold * kT` and above.
 pub fn sample_free_gas_elastic(
-    energy_in: f64,
-    dx_in: f64,
-    dy_in: f64,
-    dz_in: f64,
+    energy: f64,
+    direction: [f64; 3],
     target_mass: f64,
     temperature_k: f64,
     free_gas_threshold: f64,
     mu_cm: f64,
     state: &mut u64,
-) -> (f64, f64, f64, f64, bool) {
-    if temperature_k <= 0.0 {
-        return (dx_in, dy_in, dz_in, energy_in, false);
-    }
+) -> Option<(f64, [f64; 3])> {
     let kt = K_B * temperature_k;
-    let do_free_gas = if target_mass > 1.0 {
-        energy_in < free_gas_threshold * kt
-    } else {
-        true
+    if temperature_k <= 0.0 || (target_mass > 1.0 && energy >= free_gas_threshold * kt) {
+        return None;
+    }
+    let turn = |[x, y, z]: [f64; 3], mu: f64, state: &mut u64| {
+        rotate_direction_fast(x, y, z, mu, std::f64::consts::TAU * next_xi(state))
     };
-    if !do_free_gas {
-        return (dx_in, dy_in, dz_in, energy_in, false);
-    }
 
-    let beta_vn_sq = target_mass * energy_in / kt;
-    let beta_vn = beta_vn_sq.sqrt();
-    let alpha_w = 1.0 / (1.0 + SQRT_PI * beta_vn * 0.5);
-    let mut beta_vt_sq = 0.0_f64;
-    let mut mu_t = 0.0_f64;
-    let mut accepted = false;
-    let mut iter = 0u32;
-    while iter < 32 && !accepted {
-        let r1 = next_xi(state);
-        let r2 = next_xi(state);
-        let r3 = next_xi(state);
-        let cand: f64 = if r3 < alpha_w {
-            -(r1 * r2).ln()
-        } else {
-            let r4 = next_xi(state);
-            let cv = (std::f64::consts::FRAC_PI_2 * r4).cos();
-            -(r1.ln()) - r2.ln() * cv * cv
-        };
+    let a = (target_mass * energy / kt).sqrt();
+    let met = meet_atom(a, state);
+    let atom = turn(direction, met.mu, state).map(|c| met.speed * c);
 
-        let r5 = next_xi(state);
-        let mu_cand = 2.0 * r5 - 1.0;
-
-        let beta_vt_local = cand.sqrt();
-        let v_rel_sq = beta_vn_sq + cand - 2.0 * beta_vn * beta_vt_local * mu_cand;
-        let v_rel = if v_rel_sq > 0.0 { v_rel_sq.sqrt() } else { 0.0 };
-        let acc = v_rel / (beta_vn + beta_vt_local);
-
-        let r6 = next_xi(state);
-        if r6 < acc {
-            beta_vt_sq = cand;
-            mu_t = mu_cand;
-            accepted = true;
-        }
-        iter += 1;
-    }
-
-    let vt_mag = (beta_vt_sq * kt / target_mass).sqrt();
-
-    // Direction of v_t: rotate (dx_in, dy_in, dz_in) by (mu_t, phi_t).
-    let xi_phi_t = next_xi(state);
-    let phi_t = TWO_PI * xi_phi_t;
-    let [t_dx, t_dy, t_dz] = rotate_direction_fast(dx_in, dy_in, dz_in, mu_t, phi_t);
-    let v_tx = vt_mag * t_dx;
-    let v_ty = vt_mag * t_dy;
-    let v_tz = vt_mag * t_dz;
-
-    let vel_n = energy_in.sqrt();
-    let v_nx = dx_in * vel_n;
-    let v_ny = dy_in * vel_n;
-    let v_nz = dz_in * vel_n;
-
-    let inv_apl1 = 1.0 / (target_mass + 1.0);
-    let v_cm_x = (v_nx + target_mass * v_tx) * inv_apl1;
-    let v_cm_y = (v_ny + target_mass * v_ty) * inv_apl1;
-    let v_cm_z = (v_nz + target_mass * v_tz) * inv_apl1;
-
-    let v_ncm_x = v_nx - v_cm_x;
-    let v_ncm_y = v_ny - v_cm_y;
-    let v_ncm_z = v_nz - v_cm_z;
-    let vel_cm_sq = v_ncm_x * v_ncm_x + v_ncm_y * v_ncm_y + v_ncm_z * v_ncm_z;
-
-    let xi_phi_cm = next_xi(state);
-    let phi_cm = TWO_PI * xi_phi_cm;
-
-    if vel_cm_sq < 1e-20 {
-        let sin_th = (1.0 - mu_cm * mu_cm).max(0.0).sqrt();
-        let cphi = phi_cm.cos();
-        let sphi = phi_cm.sin();
-        let new_dx = sin_th * cphi;
-        let new_dy = sin_th * sphi;
-        let new_dz = mu_cm;
-        let new_e = v_cm_x * v_cm_x + v_cm_y * v_cm_y + v_cm_z * v_cm_z;
-        let e_out = if new_e > 0.0 { new_e } else { energy_in };
-        return (new_dx, new_dy, new_dz, e_out, true);
-    }
-
-    let vel_cm = vel_cm_sq.sqrt();
-    let inv_vel_cm = 1.0 / vel_cm;
-    let u_cmx = v_ncm_x * inv_vel_cm;
-    let u_cmy = v_ncm_y * inv_vel_cm;
-    let u_cmz = v_ncm_z * inv_vel_cm;
-
-    let [u_new_x, u_new_y, u_new_z] = rotate_direction_fast(u_cmx, u_cmy, u_cmz, mu_cm, phi_cm);
-    let v_ncm_new_x = vel_cm * u_new_x;
-    let v_ncm_new_y = vel_cm * u_new_y;
-    let v_ncm_new_z = vel_cm * u_new_z;
-    let v_nlab_x = v_ncm_new_x + v_cm_x;
-    let v_nlab_y = v_ncm_new_y + v_cm_y;
-    let v_nlab_z = v_ncm_new_z + v_cm_z;
-    let new_e = v_nlab_x * v_nlab_x + v_nlab_y * v_nlab_y + v_nlab_z * v_nlab_z;
-    if new_e > 0.0 {
-        let inv_vlab = 1.0 / new_e.sqrt();
-        (
-            v_nlab_x * inv_vlab,
-            v_nlab_y * inv_vlab,
-            v_nlab_z * inv_vlab,
-            new_e,
-            true,
-        )
-    } else {
-        (dx_in, dy_in, dz_in, energy_in, true)
-    }
+    // The neutron moves at this speed in the centre of mass, before and after.
+    let per_mass = 1.0 / (target_mass + 1.0);
+    let speed_cm = target_mass * per_mass * met.relative;
+    let relative = [0, 1, 2].map(|k| a * direction[k] - atom[k]);
+    let per_relative = 1.0 / met.relative;
+    let after = turn(relative.map(|c| c * per_relative), mu_cm, state);
+    let velocity = [0, 1, 2].map(|k| atom[k] + per_mass * relative[k] + speed_cm * after[k]);
+    let speed_sq = velocity.iter().map(|c| c * c).sum::<f64>();
+    let per_speed = 1.0 / speed_sq.sqrt();
+    Some((speed_sq * kt / target_mass, velocity.map(|c| c * per_speed)))
 }
-
-// ----------------------------- Tests -----------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `temperature_k <= 0` → `did_run = false`, no state advance,
-    /// and the input direction/energy are returned unchanged.
-    #[test]
-    fn free_gas_short_circuits_on_zero_temperature() {
-        let mut state: u64 = 0xFEED;
-        let before = state;
-        let (dx, dy, dz, e, ran) =
-            sample_free_gas_elastic(1.0e6, 0.0, 0.0, 1.0, 56.0, 0.0, 400.0, 0.5, &mut state);
-        assert!(!ran);
-        assert_eq!(state, before, "no temperature must not advance RNG state");
-        assert_eq!((dx, dy, dz, e), (0.0, 0.0, 1.0, 1.0e6));
-    }
+    const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
-    /// Heavy target above `400·kT` → cold-target path (no free-gas
-    /// treatment). `did_run = false`, no RNG advance.
-    #[test]
-    fn free_gas_short_circuits_above_400_kt() {
-        let mut state: u64 = 0xBEEF;
-        let before = state;
-        // 56·1eV-equivalent: 400·kT at 294 K is ≈ 10.13 eV → above
-        // means well over that. Use 1 keV.
-        let (_, _, _, _, ran) =
-            sample_free_gas_elastic(1.0e3, 0.0, 0.0, 1.0, 56.0, 294.0, 400.0, 0.5, &mut state);
-        assert!(!ran);
-        assert_eq!(state, before);
-    }
-
-    /// Below `400·kT` for a heavy target → free-gas path runs and
-    /// produces a unit-vector direction with positive energy.
-    #[test]
-    fn free_gas_runs_below_400_kt_for_heavy_target() {
-        let mut state: u64 = 1;
-        // 0.025 eV thermal neutron on Fe-56 at room T -- well within
-        // the free-gas regime.
-        let (dx, dy, dz, e, ran) =
-            sample_free_gas_elastic(0.025, 0.0, 0.0, 1.0, 56.0, 294.0, 400.0, 0.5, &mut state);
-        assert!(ran);
-        let mag = (dx * dx + dy * dy + dz * dz).sqrt();
-        assert!(
-            (mag - 1.0).abs() < 1e-9,
-            "output direction must be unit length, got mag={mag}"
+    /// Whether an atom's motion is followed, checking that nothing is drawn if
+    /// not.
+    fn moves(energy: f64, target_mass: f64, temperature_k: f64, threshold: f64) -> bool {
+        let mut state = 42;
+        let out = sample_free_gas_elastic(
+            energy,
+            Z,
+            target_mass,
+            temperature_k,
+            threshold,
+            0.5,
+            &mut state,
         );
-        assert!(e > 0.0, "outgoing energy must be positive, got {e}");
+        assert_eq!(out.is_some(), state != 42);
+        out.is_some()
     }
 
-    /// H-1 always takes the free-gas path (target_mass == 1.0
-    /// short-circuits the energy check).
     #[test]
-    fn free_gas_always_runs_for_hydrogen() {
-        let mut state: u64 = 42;
-        let (_, _, _, _, ran) =
-            sample_free_gas_elastic(1.0e6, 0.0, 0.0, 1.0, 1.0, 294.0, 400.0, 0.5, &mut state);
-        assert!(
-            ran,
-            "H-1 must always run free-gas path regardless of energy"
-        );
+    fn the_atom_moves_below_the_threshold_or_if_it_is_light() {
+        assert!(moves(0.025, 56.0, 294.0, 400.0));
+        assert!(!moves(0.025, 56.0, 0.0, 400.0));
+        // 400 kT is about 10 eV here.
+        assert!(!moves(100.0, 56.0, 294.0, 400.0));
+        assert!(moves(100.0, 56.0, 294.0, 8000.0));
+        assert!(moves(1.0e6, 1.0, 294.0, 400.0));
     }
 
-    /// A non-default `free_gas_threshold` moves the regime boundary.
-    /// At one fixed energy / temperature, a low threshold
-    /// puts the neutron above the boundary (cold-target, `did_run =
-    /// false`) while a high threshold puts it below (free gas, `did_run
-    /// = true`). Guards against any backend re-hardcoding `400`.
+    /// The atom's speeds follow the density in the module's description, summed
+    /// here from its definition: the Maxwellian times the relative speed, over
+    /// the cosine. The mean cube of the relative speed checks the second draw.
     #[test]
-    fn free_gas_threshold_is_honored() {
-        // 400·kT at 294 K is ~10.13 eV. Pick 100 eV, which sits above
-        // a threshold of 400 but below a threshold of 8000.
-        let e = 100.0;
-        let mut lo_state: u64 = 0xABCD;
-        let (_, _, _, _, ran_lo) =
-            sample_free_gas_elastic(e, 0.0, 0.0, 1.0, 56.0, 294.0, 400.0, 0.5, &mut lo_state);
-        assert!(!ran_lo, "100 eV is above 400·kT -> cold target");
+    fn atoms_are_met_in_proportion_to_their_relative_speed() {
+        let mut state = yamc_rng::expand_seed(5);
+        const SAMPLES: usize = 200_000;
+        for a in [1e-3, 0.3, 0.999, 1.001, 3.0, 20.0, 5e3] {
+            const STEPS: usize = 4000;
+            const COSINES: usize = 200;
+            let step = 6.0 / STEPS as f64;
+            let (mut below, mut cubes) = (vec![0.0], 0.0);
+            for i in 0..STEPS {
+                let y = (i as f64 + 0.5) * step;
+                let maxwellian = y * y * (-y * y).exp();
+                let (mut speed, mut fourth) = (0.0, 0.0);
+                for j in 0..COSINES {
+                    let mu = (j as f64 + 0.5) / COSINES as f64 * 2.0 - 1.0;
+                    let v_sq = a * a + y * y - 2.0 * a * y * mu;
+                    speed += v_sq.sqrt();
+                    fourth += v_sq * v_sq;
+                }
+                below.push(below[i] + maxwellian * speed);
+                cubes += maxwellian * fourth;
+            }
+            let total = below[STEPS];
 
-        let mut hi_state: u64 = 0xABCD;
-        let (_, _, _, _, ran_hi) =
-            sample_free_gas_elastic(e, 0.0, 0.0, 1.0, 56.0, 294.0, 8000.0, 0.5, &mut hi_state);
-        assert!(ran_hi, "100 eV is below 8000·kT -> free gas");
+            let mut met: Vec<Meeting> = (0..SAMPLES).map(|_| meet_atom(a, &mut state)).collect();
+            let n = SAMPLES as f64;
+            let cube = met.iter().map(|m| m.relative.powi(3)).sum::<f64>() / n;
+            let expected = cubes / total;
+            assert!(
+                (cube / expected - 1.0).abs() < 0.015,
+                "{a}: {cube} against {expected}"
+            );
+            for m in &met {
+                let v_sq = a * a + m.speed * m.speed - 2.0 * a * m.speed * m.mu;
+                assert!((v_sq.sqrt() - m.relative).abs() < 1e-9 * (a + m.speed));
+            }
+            met.sort_by(|p, q| p.speed.total_cmp(&q.speed));
+            let worst = met
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let at = (m.speed / step).min(STEPS as f64 - 1e-9);
+                    let (k, f) = (at as usize, at.fract());
+                    let c = (below[k] + f * (below[k + 1] - below[k])) / total;
+                    (c - i as f64 / n).abs()
+                })
+                .fold(0.0, f64::max);
+            // 1 sample in 1000 would be further off by chance.
+            assert!(worst * n.sqrt() < 1.95, "{a}: {}", worst * n.sqrt());
+        }
+    }
+
+    /// A cosine of one leaves the neutron as it was, whatever the atom
+    /// does.
+    #[test]
+    fn no_turn_in_the_centre_of_mass_changes_nothing() {
+        let mut state = 7;
+        let direction = [0.48, -0.6, 0.64];
+        for (energy, target_mass) in [(1e-3, 1.0), (0.03, 12.0), (2.0, 238.0), (1e6, 1.0)] {
+            let (e, d) = sample_free_gas_elastic(
+                energy,
+                direction,
+                target_mass,
+                294.0,
+                400.0,
+                1.0,
+                &mut state,
+            )
+            .unwrap();
+            assert!((e / energy - 1.0).abs() < 1e-9, "{energy}: {e}");
+            for k in 0..3 {
+                assert!((d[k] - direction[k]).abs() < 1e-9, "{d:?}");
+            }
+        }
     }
 }
