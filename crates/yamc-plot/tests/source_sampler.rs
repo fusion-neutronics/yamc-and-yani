@@ -15,13 +15,10 @@ fn sampled(source: &str, print: &str) -> serde_json::Value {
 
 #[test]
 fn positions_drawn_beforehand_are_picked_by_source_strength() {
-    let energy = r#"{ "Uniform": { "a": 1, "b": 2 } }"#;
-    let source = format!(
-        r#"[{{ "strength": 3, "energy": {energy}, "spatial": {{ "Sampled": [[1, 0, 0], [2, 0, 0]] }} }},
-            {{ "strength": 1, "energy": {energy}, "spatial": {{ "Sampled": [[3, 0, 0]] }} }}]"#
-    );
+    let source = r#"[{ "strength": 3, "spatial": { "Sampled": [[1, 0, 0], [2, 0, 0]] } },
+        { "strength": 1, "spatial": { "Sampled": [[3, 0, 0]] } }]"#;
     let counts = sampled(
-        &source,
+        source,
         "console.log(JSON.stringify([1, 2, 3].map((x) => points.filter((p) => p[0] === x).length)));",
     );
     // Expected 750, 750 and 500 of the 2000, to within five standard deviations.
@@ -34,7 +31,7 @@ fn positions_drawn_beforehand_are_picked_by_source_strength() {
 #[test]
 fn a_position_of_an_unknown_kind_is_an_error_not_the_origin() {
     let message = sampled(
-        r#"[{ "strength": 1, "energy": {}, "spatial": { "Point": { "xyz": [1, 2, 3] } } }]"#,
+        r#"[{ "strength": 1, "spatial": { "Point": { "xyz": [1, 2, 3] } } }]"#,
         "let m = 'none'; try { _samplePosition({ Blob: {} }, Math.random); } catch (e) { m = e.message; }
          console.log(JSON.stringify(m));",
     );

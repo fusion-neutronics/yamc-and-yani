@@ -4,20 +4,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::stub::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use yamc_source::distribution::check_finite;
-use yamc_source::source::ParticleSource;
-use yamc_source::stellarator::{FluxShell, StellaratorPlasma, StellaratorShape};
-use yamc_source::tokamak::{ConfinementMode, PlasmaProfiles};
+use yamc_source::plasma::{FluxShell, Plasma, PlasmaShape, StellaratorShape};
 
-use super::tokamak::{parse_fuel, shape_like, FloatArg};
+use super::tokamak::{
+    neutron_sources, parse_fuel, profile, shape_like, value_error, FloatArg, PyTokamakShape,
+};
 use crate::distribution::PyNeutronSource;
-
-fn value_error(message: String) -> PyErr {
-    PyErr::new::<PyValueError, _>(message)
-}
 
 /// A stellarator plasma shape as a Fourier-Zernike series, in DESC's
 /// conventions.
@@ -306,8 +301,8 @@ impl PyStellaratorShape {
     }
 }
 
-/// The part of a stellarator plasma between two flux surfaces, the spatial
-/// distribution of a ``stellarator_source`` source.
+/// The part of a plasma between two flux surfaces, the spatial distribution of
+/// a ``tokamak_source`` or ``stellarator_source`` source.
 #[gen_stub_pyclass]
 #[pyclass(name = "FluxShell", frozen)]
 #[derive(Clone)]
@@ -321,23 +316,33 @@ impl PyFluxShell {
     /// Inner and outer ``rho`` of the shell.
     #[getter]
     fn rho(&self) -> (f64, f64) {
-        (self.inner.rho[0], self.inner.rho[1])
+        self.inner.rho().into()
     }
 
-    /// The plasma shape the shell belongs to.
+    /// The plasma shape the shell belongs to, a ``TokamakShape`` or a
+    /// ``StellaratorShape``.
     #[getter]
-    fn shape(&self) -> PyStellaratorShape {
-        PyStellaratorShape {
-            inner: Arc::clone(&self.inner.shape),
+    #[gen_stub(override_return_type(type_repr = "TokamakShape | StellaratorShape"))]
+    fn shape(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match self.inner.shape() {
+            PlasmaShape::Tokamak(shape) => {
+                Ok(Py::new(py, PyTokamakShape { inner: *shape })?.into_any())
+            }
+            PlasmaShape::Stellarator(shape) => {
+                let inner = Arc::clone(shape);
+                Ok(Py::new(py, PyStellaratorShape { inner })?.into_any())
+            }
         }
     }
 
     fn __repr__(&self) -> String {
-        format!(
-            "FluxShell(rho=({}, {}))",
-            self.inner.rho[0], self.inner.rho[1]
-        )
+        flux_shell_repr(&self.inner)
     }
+}
+
+pub(crate) fn flux_shell_repr(shell: &FluxShell) -> String {
+    let [inner, outer] = shell.rho();
+    format!("FluxShell(rho=({inner}, {outer}))")
 }
 
 /// Build the neutron sources describing a stellarator plasma.
@@ -346,7 +351,7 @@ impl PyFluxShell {
 /// source per reaction, sampling positions with density
 /// ``S(rho) * R * |tau|`` (the emission density times the volume element of
 /// the shape) and emitting isotropically with the Ballabio spectrum at the
-/// shell's emission-weighted ion temperature, so D-D and D-T neutrons keep
+/// shell's emission-weighted ion temperature, so D-T, D-D and T-T neutrons keep
 /// their own spectra. Strengths are normalised to sum to 1; the absolute
 /// neutron rate is set by the simulation, not here.
 ///
@@ -447,31 +452,37 @@ pub fn py_stellarator_source(
     start_angle: f64,
     rotation_angle: f64,
 ) -> PyResult<Vec<PyNeutronSource>> {
-    let plasma = StellaratorPlasma {
-        shape: shape.inner,
-        profiles: PlasmaProfiles {
-            mode: ConfinementMode::parse(mode).map_err(value_error)?,
+    if !(pedestal_rho > 0.0 && pedestal_rho < 1.0) {
+        return Err(value_error(format!(
+            "pedestal_rho must be between 0 and 1 (got {pedestal_rho})"
+        )));
+    }
+    let [deuterium_fraction, tritium_fraction] = parse_fuel(fuel)?;
+    neutron_sources(&Plasma {
+        shape: PlasmaShape::Stellarator(shape.inner),
+        ion_density: profile(
+            "ion_density",
+            mode,
             ion_density_centre,
             ion_density_peaking_factor,
+            2.0,
+            pedestal_rho,
             ion_density_pedestal,
             ion_density_separatrix,
+        )?,
+        ion_temperature: profile(
+            "ion_temperature",
+            mode,
             ion_temperature_centre,
             ion_temperature_peaking_factor,
             ion_temperature_beta,
+            pedestal_rho,
             ion_temperature_pedestal,
             ion_temperature_separatrix,
-            pedestal: pedestal_rho,
-        },
-        fuel: parse_fuel(fuel)?,
+        )?,
+        deuterium_fraction,
+        tritium_fraction,
         start_angle,
         rotation_angle,
-    };
-    Ok(plasma
-        .sources()
-        .map_err(value_error)?
-        .into_iter()
-        .map(|source| PyNeutronSource {
-            inner: ParticleSource::Neutron(source),
-        })
-        .collect())
+    })
 }

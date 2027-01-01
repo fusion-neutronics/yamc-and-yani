@@ -1750,6 +1750,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusion-neutron-utils"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f24ab166e57e58b5b21e65003e6bfb60ba64288de22e9f225ff2e3357a12cd57"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6341,6 +6350,7 @@ version = "0.1.0"
 name = "yamc-source"
 version = "0.1.0"
 dependencies = [
+ "fusion-neutron-utils",
  "rand 0.10.1",
  "serde",
  "serde_json",

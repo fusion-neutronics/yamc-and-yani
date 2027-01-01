@@ -1,5 +1,5 @@
 use crate::distribution::PyCylindricalRing;
-use crate::distribution::{PyDiscrete, PyHistogram, PyNormal, PyUniform};
+use crate::distribution::{PyDiscrete, PyHistogram, PyNormal, PyTabular, PyUniform};
 use crate::distribution::{PyIsotropic, PyMonodirectional};
 use crate::stub::{gen_stub_pyclass, gen_stub_pymethods};
 use pyo3::prelude::*;
@@ -57,6 +57,8 @@ pub(crate) fn extract_source_energy_distribution(
         SourceEnergyDistribution::Uniform(uniform.inner.clone())
     } else if let Ok(normal) = ob.extract::<PyNormal>() {
         SourceEnergyDistribution::Normal(normal.inner.clone())
+    } else if let Ok(tabular) = ob.extract::<PyTabular>() {
+        SourceEnergyDistribution::Tabular(tabular.inner)
     } else if let Ok(energy_val) = ob.extract::<f64>() {
         if !(energy_val > 0.0 && energy_val.is_finite()) {
             return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
@@ -96,6 +98,10 @@ pub(crate) fn source_energy_distribution_into_py(
         }
         SourceEnergyDistribution::Normal(n) => {
             let obj = Py::new(py, PyNormal { inner: n })?;
+            Ok(obj.into_any())
+        }
+        SourceEnergyDistribution::Tabular(t) => {
+            let obj = Py::new(py, PyTabular { inner: t })?;
             Ok(obj.into_any())
         }
     }
@@ -163,9 +169,7 @@ fn source_repr(name: &str, src: &Source, strength: f64) -> String {
             let o = c.origin;
             format!("CylindricalRing(origin=[{}, {}, {}])", o[0], o[1], o[2])
         }
-        SourceSpatialDistribution::FluxShell(s) => {
-            format!("FluxShell(rho=({}, {}))", s.rho[0], s.rho[1])
-        }
+        SourceSpatialDistribution::FluxShell(s) => crate::distribution::flux_shell_repr(s),
         SourceSpatialDistribution::Mesh(m) => format!(
             "MeshDistribution({} of {} elements emitting)",
             m.num_emitting(),
@@ -190,6 +194,7 @@ fn source_repr(name: &str, src: &Source, strength: f64) -> String {
         SourceEnergyDistribution::Uniform(u) => {
             format!("Uniform(low={}, high={})", u.a(), u.b())
         }
+        SourceEnergyDistribution::Tabular(t) => crate::distribution::tabular_repr(t),
         SourceEnergyDistribution::Normal(n) => {
             format!(
                 "Normal(mean={}, standard_deviation={})",
@@ -530,10 +535,10 @@ fn extract_source_list(sources: &Bound<'_, PyAny>) -> PyResult<Vec<ParticleSourc
 ///
 /// Each particle comes from a source picked with probability proportional to
 /// its ``strength``, so the points follow the emission: a parametric plasma
-/// source from :func:`tokamak_source` (thousands of sources, one per voxel and
+/// source from :func:`tokamak_source` (hundreds of sources, one per shell and
 /// reaction) is denser where the plasma burns hottest, and its D-D fraction is
 /// right. Sampling every source the same number of times would instead give
-/// every voxel the same weight. No transport runs.
+/// every shell the same weight. No transport runs.
 ///
 /// Args:
 ///     sources: A ``NeutronSource`` or ``PhotonSource``, or a list of them.

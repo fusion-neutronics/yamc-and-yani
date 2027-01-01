@@ -143,7 +143,6 @@ PLASMA = dict(
     shafranov_factor=44.789,
     fuel={"D": 0.5, "T": 0.5},
 )
-SOURCE_MESH = (50, 50)
 
 # The cells the spectra are tallied in, by the key the presets use.
 LOCATIONS = {
@@ -560,9 +559,9 @@ def first_wall_area() -> float:
 # --- the source ------------------------------------------------------------------
 
 def plasma_source() -> list[yamc.NeutronSource]:
-    """One ring source per (R, Z) voxel of the plasma and reaction, strengths
-    summing to one."""
-    return yamc.sources.tokamak_source(**PLASMA, mesh_resolution=SOURCE_MESH)
+    """One source per radial shell of the plasma and reaction, strengths summing
+    to one."""
+    return yamc.sources.tokamak_source(**PLASMA)
 
 
 def check_birth_points(sources: list[yamc.NeutronSource], n: int = 100_000, seed: int = 1) -> dict:

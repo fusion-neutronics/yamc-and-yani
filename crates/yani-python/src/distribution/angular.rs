@@ -164,7 +164,7 @@ pub fn register_distribution_classes(
 ) -> PyResult<()> {
     use crate::distribution::PyCylindricalRing;
     use crate::distribution::{
-        py_fusion_neutron_spectrum, PyDiscrete, PyHistogram, PyNormal, PyUniform,
+        py_fusion_neutron_spectrum, PyDiscrete, PyHistogram, PyNormal, PyTabular, PyUniform,
     };
 
     parent_module.add_class::<PyHistogram>()?;
@@ -176,6 +176,7 @@ pub fn register_distribution_classes(
     parent_module.add_class::<PyDiscrete>()?;
     parent_module.add_class::<PyUniform>()?;
     parent_module.add_class::<PyNormal>()?;
+    parent_module.add_class::<PyTabular>()?;
     parent_module.add_class::<PyCylindricalRing>()?;
     parent_module.add_function(wrap_pyfunction!(py_fusion_neutron_spectrum, parent_module)?)?;
     // Sampling a list of sources by strength, as transport picks them.

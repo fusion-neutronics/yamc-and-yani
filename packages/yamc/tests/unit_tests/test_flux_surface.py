@@ -180,9 +180,7 @@ def test_the_tokamak_source_lies_inside_the_plasma_surface():
         pedestal_radius=0.8 * shape.minor_radius,
     )
     # Birth positions in proportion to each source's strength, as a model
-    # draws them. Each source emits across a whole (R, Z) voxel, so the
-    # voxels on the edge reach past the boundary, but together they carry
-    # under 1e-8 of the emission and none is drawn from here.
+    # draws them.
     positions = [
         tuple(p) for source in sources for p in source.sample_n(round(source.strength * 20_000))[0]
     ]

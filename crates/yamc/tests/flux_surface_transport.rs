@@ -25,9 +25,8 @@ use yamc::geometry::flux::{flux_surface, PlasmaShape};
 use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
+use yamc_source::plasma::{self, Plasma, Profile, StellaratorShape, TokamakShape};
 use yamc_source::source::ParticleSource;
-use yamc_source::stellarator::{StellaratorPlasma, StellaratorShape};
-use yamc_source::tokamak::{ConfinementMode, FuelIon, PlasmaProfiles, TokamakShape};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::CellFilter;
@@ -56,7 +55,7 @@ fn shape() -> StellaratorShape {
 /// A D-shaped tokamak plasma about the same size, with an outward
 /// Shafranov shift.
 fn d_shape() -> TokamakShape {
-    TokamakShape::new(600.0, 150.0, 1.7, 0.45, 20.0).unwrap()
+    TokamakShape::new(600.0, 150.0, 1.7, 0.45, 20.0, 0.0).unwrap()
 }
 
 /// Plasma and scrape-off layer (void), 5 cm iron first wall, 40 cm iron
@@ -230,7 +229,7 @@ fn circular_tokamak_layers_track_like_ztorus() {
         eprintln!("skipping: {NUCLIDE} fixture absent");
         return;
     }
-    let circle = TokamakShape::new(600.0, 150.0, 1.0, 0.0, 0.0).unwrap();
+    let circle = TokamakShape::new(600.0, 150.0, 1.0, 0.0, 0.0, 0.0).unwrap();
     for vacuum_back in [false, true] {
         let flux = layered(offsets_of(
             flux_surface(PlasmaShape::Tokamak(&circle), 1.0, Some(1), None).unwrap(),
@@ -313,22 +312,12 @@ fn the_source_plasma_is_inside_the_plasma_surface() {
 #[test]
 fn a_plot_page_gets_positions_inside_the_plasma() {
     let shape = Arc::new(shape());
-    let sources = StellaratorPlasma {
-        shape: Arc::clone(&shape),
-        profiles: PlasmaProfiles {
-            mode: ConfinementMode::L,
-            ion_density_centre: 1.0e20,
-            ion_density_peaking_factor: 1.0,
-            ion_density_pedestal: 1.0e20,
-            ion_density_separatrix: 1.0e20,
-            ion_temperature_centre: 20.0e3,
-            ion_temperature_peaking_factor: 1.0,
-            ion_temperature_beta: 2.0,
-            ion_temperature_pedestal: 1.0e3,
-            ion_temperature_separatrix: 1.0e3,
-            pedestal: 0.8,
-        },
-        fuel: vec![(FuelIon::Deuterium, 1.0)],
+    let sources = Plasma {
+        shape: plasma::PlasmaShape::Stellarator(Arc::clone(&shape)),
+        ion_density: Profile::parabolic(1.0e20, 1.0).unwrap(),
+        ion_temperature: Profile::parabolic(20.0e3, 1.0).unwrap(),
+        deuterium_fraction: 0.5,
+        tritium_fraction: 0.5,
         start_angle: 0.0,
         rotation_angle: TAU,
     }

@@ -107,13 +107,17 @@ drawing its position, direction and energy.
   points outside them are rejected and redrawn in the same element.
 - **Direction:** isotropic or monodirectional.
 - **Energy:** discrete lines and histogram bins are drawn by the alias
-  method. Uniform, normal and the D-D and D-T fusion spectra of
-  [Ballabio et al. 1998](#references) are also available. The default neutron
-  energy is 14.06 MeV.
+  method. Uniform, normal and tabulated energies, the D-D and D-T fusion spectra
+  of [Ballabio et al. 1998](#references) and the T-T spectrum are also available.
+  The default neutron energy is 14.06 MeV.
 
-The tokamak source discretises the plasma profiles of
-[Fausser et al. 2012](#references) into one ring source per (voxel,
-reaction), each with a Ballabio spectrum at the voxel's ion temperature.
+The tokamak and stellarator sources take the plasma profiles of
+[Fausser et al. 2012](#references), with reactivities from Bosch and Hale for D-T
+and D-D and from Hale for T-T. The plasma is split into radial shells between flux
+surfaces, 200 in a tokamak and 50 in a stellarator, each one source per reaction
+with the spectrum of the reaction at the shell's emission-weighted ion
+temperature. A position in a shell is drawn by rejection with the neutron source
+density, linear across the shell, times the volume element of the plasma shape.
 
 The stellarator source takes the plasma shape as a Fourier-Zernike series in
 the conventions of [DESC](#references), $R$ and $Z$ as functions of $\rho$,

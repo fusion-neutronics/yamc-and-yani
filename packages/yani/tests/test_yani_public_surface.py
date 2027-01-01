@@ -53,6 +53,7 @@ SOURCES_TRANSPORT_ONLY = [
     "Monodirectional",
     "Normal",
     "StellaratorShape",
+    "Tabular",
     "TokamakShape",
     "Uniform",
     "fusion_neutron_spectrum",

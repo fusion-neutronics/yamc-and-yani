@@ -498,8 +498,9 @@ The source is `yamc.sources.tokamak_source` with that shape, in H mode, with the
 profile parameters of `examples/python/tokamak_plasma_source.py` (after
 Fausser et al., Fusion Eng. Des. 87 (2012) 787), a Shafranov shift of
 44.789 cm (the example's 0.44789 is the same shift in metres, and
-`tokamak_source` takes centimetres) and 50:50 D-T fuel: 3516 ring
-sources, 0.48% of the neutrons D-D. The generator samples 100,000 birth points
+`tokamak_source` takes centimetres) and 50:50 D-T fuel. The published spectra
+were made when that source was 3516 rings, one per mesh voxel and reaction, with
+0.48% of the neutrons D-D; it is now 400 shells between flux surfaces. The generator samples 100,000 birth points
 and stops if any lies outside the plasma cell. In-vessel materials are read at
 600 K, the vessel and the concrete at 294 K and the coil at 250 K, the lowest
 temperature the data is published at, all from ENDF/B-VIII.1. yamc has no

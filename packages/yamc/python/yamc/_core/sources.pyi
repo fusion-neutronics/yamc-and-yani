@@ -18,6 +18,7 @@ __all__ = [
     "Histogram",
     "Uniform",
     "Normal",
+    "Tabular",
     "Isotropic",
     "Monodirectional",
     "CylindricalRing",
@@ -267,6 +268,48 @@ class Normal:
     def __repr__(self) -> builtins.str: ...
 
 @typing.final
+class Tabular:
+    r"""
+    Energy distribution given by its density at a list of energies, linear in between.
+    """
+    @property
+    def energies(self) -> builtins.list[builtins.float]:
+        r"""
+        The energies in eV.
+        """
+    @property
+    def density(self) -> builtins.list[builtins.float]:
+        r"""
+        Probability density (1/eV) at each energy, which integrates to 1.
+        """
+    def __new__(cls, energies: typing.Sequence[builtins.float], density: typing.Sequence[builtins.float]) -> Tabular:
+        r"""
+        Create a tabulated energy distribution.
+        
+        Args:
+            energies: Energies in eV, at least two and strictly ascending.
+            density: Relative probability density at each energy. Normalized
+                internally, so only the relative values matter.
+        
+        Raises:
+            ValueError: If the lengths differ, the energies are not strictly
+                ascending, or a density is negative or they are all zero.
+        
+        Examples:
+            >>> import yamc
+            >>> # A triangle from 1 to 3 MeV
+            >>> energy_dist = yamc.sources.Tabular([1e6, 2e6, 3e6], [0, 1, 0])
+        """
+    def sample(self) -> builtins.float:
+        r"""
+        Sample an energy value from the distribution.
+        
+        Returns:
+            float: Sampled energy in eV.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class Isotropic:
     r"""
     Isotropic angular distribution (uniform over 4π steradians).
@@ -481,23 +524,26 @@ class MeshDistribution:
         """
     def __repr__(self) -> builtins.str: ...
 
-def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 'DT') -> Normal:
+def fusion_neutron_spectrum(ion_temp: builtins.float, reactants: builtins.str = 'DT') -> Normal | Tabular:
     r"""
-    Return a Gaussian energy distribution for fusion neutron emission.
+    The energies of the neutrons from a fusion reaction in a plasma.
     
-    Computes the mean energy and spectral width using relativistic
-    interpolation formulas from Ballabio et al. (Nucl. Fusion 38, 1998).
+    D-T and D-D neutrons have a Gaussian peak, with the mean and width of
+    Ballabio et al. (Nucl. Fusion 38, 1998). T-T makes two neutrons that share
+    its energy with the alpha particle, so theirs is a continuum up to about
+    9.4 MeV.
     
     Args:
         ion_temp: Ion temperature of the plasma in eV.
-        reactants: Fusion reactants, either 'DD' or 'DT' (default: 'DT').
+        reactants: Fusion reactants, 'DD', 'DT' or 'TT' (default: 'DT').
     
     Returns:
-        Normal: A Normal distribution with mean and standard deviation
-                corresponding to the fusion neutron energy spectrum (in eV).
+        Normal | Tabular: The neutron energy distribution (in eV), a Normal
+                for 'DD' and 'DT' and a Tabular for 'TT'.
     
     Raises:
-        ValueError: If ion_temp is outside [0, 100 keV] or reactants is invalid.
+        ValueError: If ion_temp is not above 0 and at most 100 keV, or reactants
+                is invalid.
     
     Examples:
         >>> import yamc
@@ -514,10 +560,10 @@ def sample_n(sources: NeutronSource | PhotonSource | typing.Sequence[NeutronSour
     
     Each particle comes from a source picked with probability proportional to
     its ``strength``, so the points follow the emission: a parametric plasma
-    source from :func:`tokamak_source` (thousands of sources, one per voxel and
+    source from :func:`tokamak_source` (hundreds of sources, one per shell and
     reaction) is denser where the plasma burns hottest, and its D-D fraction is
     right. Sampling every source the same number of times would instead give
-    every voxel the same weight. No transport runs.
+    every shell the same weight. No transport runs.
     
     Args:
         sources: A ``NeutronSource`` or ``PhotonSource``, or a list of them.
@@ -559,14 +605,14 @@ def to_vtkhdf(sources: NeutronSource | PhotonSource | typing.Sequence[NeutronSou
 class TokamakShape:
     r"""
     A tokamak plasma shape: nested flux surfaces with elongation,
-    triangularity and a Shafranov shift, in the parameterisation of Fausser et
+    triangularity, a Shafranov shift and a vertical shift, in the parameterisation of Fausser et
     al., Fus. Eng. Des. 87 (2012) 787.
     
     The flux surface at normalised radius ``rho`` (0 on the magnetic axis, 1
     on the plasma boundary) has minor radius ``a = rho * minor_radius``. At
     poloidal angle ``theta`` it lies at
     ``R = major_radius + a * cos(theta + triangularity * sin(theta)) + shift``
-    and ``Z = elongation * a * sin(theta)``, where the Shafranov shift
+    and ``Z = elongation * a * sin(theta) + vertical_shift``, where the Shafranov shift
     ``shift = shafranov_factor * (1 - rho**2)`` moves the magnetic axis out by
     ``shafranov_factor`` and falls to zero on the boundary.
     
@@ -580,6 +626,8 @@ class TokamakShape:
         triangularity: Plasma triangularity (dimensionless), from -1 to 1.
         shafranov_factor: Shafranov factor (cm), the outward radial shift of
             the magnetic axis, less than half the minor radius either way.
+        vertical_shift: Height ``Z`` of the midplane of the plasma (cm).
+                Defaults to 0.
     
     Raises:
         ValueError: If a parameter is NaN or infinite (the message names it),
@@ -623,7 +671,12 @@ class TokamakShape:
         r"""
         Shafranov factor (cm), the outward radial shift of the magnetic axis.
         """
-    def __new__(cls, *, major_radius: builtins.float, minor_radius: builtins.float, elongation: builtins.float, triangularity: builtins.float, shafranov_factor: builtins.float) -> TokamakShape: ...
+    @property
+    def vertical_shift(self) -> builtins.float:
+        r"""
+        Height of the midplane of the plasma (cm).
+        """
+    def __new__(cls, *, major_radius: builtins.float, minor_radius: builtins.float, elongation: builtins.float, triangularity: builtins.float, shafranov_factor: builtins.float, vertical_shift: builtins.float = 0.0) -> TokamakShape: ...
     def volume(self) -> builtins.float:
         r"""
         Plasma volume (cm^3), inside the boundary ``rho = 1``.
@@ -651,29 +704,24 @@ class TokamakShape:
         """
     def __repr__(self) -> builtins.str: ...
 
-def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_radius: builtins.float, start_angle: builtins.float = 0.0, rotation_angle: builtins.float = 6.283185307179586, mesh_resolution: tuple[builtins.int, builtins.int] = (100, 100), grid_density: builtins.int = 500, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:
+def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centre: builtins.float, ion_density_peaking_factor: builtins.float, ion_density_pedestal: builtins.float, ion_density_separatrix: builtins.float, ion_temperature_centre: builtins.float, ion_temperature_peaking_factor: builtins.float, ion_temperature_beta: builtins.float, ion_temperature_pedestal: builtins.float, ion_temperature_separatrix: builtins.float, pedestal_radius: builtins.float, start_angle: builtins.float = 0.0, rotation_angle: builtins.float = 6.283185307179586, fuel: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> builtins.list[NeutronSource]:
     r"""
     Build the neutron sources describing a parametric tokamak plasma.
     
-    The plasma is discretised onto a cylindrical (R, phi, Z) mesh: every
-    non-empty voxel becomes a ring source sampling uniformly across the voxel
-    and across the toroidal sector, emitting isotropically with the Ballabio
-    spectrum at that voxel's emission-weighted ion temperature. One source is
-    returned per (voxel, reaction), so D-D and D-T neutrons keep their own
-    spectra. Strengths are normalised to sum to 1; the absolute neutron rate
-    is set by the simulation, not here.
+    The plasma is split into radial shells between flux surfaces. A shell
+    samples positions with the neutron source density at each radius times the
+    volume element of the shape, so neutrons are born along the flux surfaces,
+    and emits isotropically with the Ballabio spectrum at its emission-weighted
+    ion temperature. One source is returned per (shell, reaction), so D-D and
+    D-T neutrons keep their own spectra. Strengths are normalised to sum to 1;
+    the absolute neutron rate is set by the simulation, not here.
     
     The shape and profile models are from Fausser et al., 'Tokamak D-T neutron
     source models for different plasma physics confinement modes', Fus. Eng.
     Des. 87 (2012) 787. The shape is given as one ``TokamakShape``, as
     ``stellarator_source`` takes a ``StellaratorShape``.
     
-    Two differences to expect against other tokamak sources: T(t,2n)4He is not
-    included, since yamc has no T-T neutron spectrum model (for D-T fuel the
-    T-T yield is a small fraction of the D-T yield); and the birth peaks can
-    sit a few tens of keV apart, because yamc's Ballabio spectrum takes the zero-temperature
-    neutron energy from the reaction Q value rather than from Ballabio's
-    tabulated 14.021 / 2.4495 MeV.
+    The neutrons are from D-T, D-D and T-T fusion.
     
     Args:
         shape: The plasma shape.
@@ -696,18 +744,12 @@ def tokamak_source(*, shape: TokamakShape, mode: builtins.str, ion_density_centr
         rotation_angle: Toroidal extent of the plasma, in radians. Negative
                 extends the plasma the other way from ``start_angle``.
                 Defaults to a full torus.
-        mesh_resolution: Number of (R, Z) mesh bins as a two-value tuple.
-                Defaults to (100, 100). The toroidal direction is not a
-                parameter: the plasma is axisymmetric, so it carries no
-                structure. Each non-empty voxel costs one source, so a coarser
-                mesh is cheaper to sample.
-        grid_density: Points per dimension of the internal (a, alpha) grid
-                mapped onto the mesh. Defaults to 500.
         fuel: Fuel species as keys ('D', 'T') and atom fractions as values,
                 which must sum to 1. Defaults to 50:50 D-T.
     
     Returns:
-        list[NeutronSource]: One ring source per (mesh voxel, reaction).
+        list[NeutronSource]: One source per (radial shell, reaction), 200 shells
+                from the magnetic axis to the boundary.
     
     Raises:
         ValueError: If a parameter is NaN or infinite (the message names it),
@@ -801,24 +843,26 @@ def tokamak_neutron_source_density(*, ion_density: typing.Any, ion_temperature: 
     r"""
     Neutron source density of a fusing plasma.
     
-    Uses the Bosch-Hale parameterisation of the Maxwellian-averaged
-    reactivity (Nucl. Fusion 32 (1992) 611), which is fitted for ion
-    temperatures from 0.2 keV to 100 keV. Either numeric argument may be a
+    Uses the Maxwellian-averaged reactivity of Bosch and Hale (Nucl. Fusion 32
+    (1992) 611) for D-T and D-D, which is fitted for ion temperatures from
+    0.2 keV to 100 keV, and Hale's evaluation for T-T. Either numeric argument may be a
     float or a sequence of floats, and a scalar broadcasts against a sequence.
     
     Args:
         ion_density: Density of reacting pairs (m^-6): ``n_D * n_T`` for D-T,
-                ``0.5 * n_D**2`` for D-D.
+                ``0.5 * n_D**2`` for D-D and ``0.5 * n_T**2`` for T-T.
         ion_temperature: Ion temperature (eV).
-        reaction: The fusing pair, either 'DD' or 'DT'. 'DD' counts the
-                neutron-producing D(d,n)3He branch only.
+        reaction: The fusing pair, 'DD', 'DT' or 'TT'. 'DD' counts the
+                neutron-producing D(d,n)3He branch only, and 'TT' both
+                neutrons of T(t,2n)4He.
     
     Returns:
         Neutron source density in neutrons/s/m^3, as a float or a list of
         floats.
     
     Raises:
-        ValueError: If ``reaction`` is not 'DD' or 'DT'.
+        ValueError: If ``reaction`` is not one of those, or the ion temperature
+                is negative or too high for its fit.
     """
 
 @typing.final
@@ -993,8 +1037,8 @@ class StellaratorShape:
 @typing.final
 class FluxShell:
     r"""
-    The part of a stellarator plasma between two flux surfaces, the spatial
-    distribution of a ``stellarator_source`` source.
+    The part of a plasma between two flux surfaces, the spatial distribution of
+    a ``tokamak_source`` or ``stellarator_source`` source.
     """
     @property
     def rho(self) -> tuple[builtins.float, builtins.float]:
@@ -1002,9 +1046,10 @@ class FluxShell:
         Inner and outer ``rho`` of the shell.
         """
     @property
-    def shape(self) -> StellaratorShape:
+    def shape(self) -> TokamakShape | StellaratorShape:
         r"""
-        The plasma shape the shell belongs to.
+        The plasma shape the shell belongs to, a ``TokamakShape`` or a
+        ``StellaratorShape``.
         """
     def __repr__(self) -> builtins.str: ...
 
@@ -1016,7 +1061,7 @@ def stellarator_source(*, shape: StellaratorShape, mode: builtins.str, ion_densi
     source per reaction, sampling positions with density
     ``S(rho) * R * |tau|`` (the emission density times the volume element of
     the shape) and emitting isotropically with the Ballabio spectrum at the
-    shell's emission-weighted ion temperature, so D-D and D-T neutrons keep
+    shell's emission-weighted ion temperature, so D-T, D-D and T-T neutrons keep
     their own spectra. Strengths are normalised to sum to 1; the absolute
     neutron rate is set by the simulation, not here.
     

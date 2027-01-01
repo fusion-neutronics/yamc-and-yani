@@ -1,9 +1,9 @@
 """The parametric tokamak plasma source, its shape and the profile helpers.
 
-The Rust core has its own tests for the physics (Bosch-Hale reactivities,
-profile shapes, emission weighting, the shape's volume); these cover the
-Python surface: argument handling, the shape of what comes back, and that the
-sources drop straight into a Model.
+The physics (reactivities, profile shapes, emission weighting, the shape's
+volume) is tested in fusion_neutron_utils, where it is; these cover the Python
+surface: argument handling, the shape of what comes back, and that the sources
+drop straight into a Model.
 """
 import math
 
@@ -34,10 +34,6 @@ DEMO = dict(
     pedestal_radius=0.8 * 292.258,
 )
 
-# A coarse mesh keeps these tests quick; the default (100, 100) builds ~15000
-# sources.
-COARSE = dict(DEMO, mesh_resolution=(20, 20), grid_density=100)
-
 
 def fausser(rho, theta):
     """(R, Z) of the demo shape, written out from Fausser's parameterisation."""
@@ -57,8 +53,26 @@ def test_shape_keeps_its_parameters():
         assert getattr(shape, name) == value
     assert repr(shape) == (
         "TokamakShape(major_radius=906, minor_radius=292.258, elongation=1.557, "
-        "triangularity=0.27, shafranov_factor=0.44789)"
+        "triangularity=0.27, shafranov_factor=0.44789, vertical_shift=0)"
     )
+
+
+def test_a_vertical_shift_raises_the_plasma():
+    raised = yamc.sources.TokamakShape(**SHAPE, vertical_shift=50.0)
+    assert raised.vertical_shift == 50.0
+    assert raised.volume() == pytest.approx(DEMO["shape"].volume())
+    r, z = DEMO["shape"].evaluate(0.7, 1.0)
+    assert raised.evaluate(0.7, 1.0) == pytest.approx((r, z + 50.0))
+
+    # Its flux surface is where its neutrons are
+    boundary = yamc.FluxSurface(raised, rho=1.0)
+    sources = yamc.sources.tokamak_source(**dict(DEMO, shape=raised))
+    heights = []
+    for source in sources[::10]:
+        for position in source.sample_n(20)[0]:
+            assert boundary.evaluate(tuple(position)) < 1e-6
+            heights.append(position[2])
+    assert max(heights) - 50.0 == pytest.approx(50.0 - min(heights), rel=0.2)
 
 
 def test_shape_evaluate_matches_the_parameterisation():
@@ -146,7 +160,7 @@ def test_invalid_shapes_are_rejected(override, message):
 
 def test_the_shape_is_one_argument():
     """The five shape arguments are given as one TokamakShape."""
-    profiles = {name: value for name, value in COARSE.items() if name != "shape"}
+    profiles = {name: value for name, value in DEMO.items() if name != "shape"}
     with pytest.raises(TypeError, match="unexpected keyword argument 'major_radius'"):
         yamc.sources.tokamak_source(**SHAPE, **profiles)
     with pytest.raises(TypeError, match="not an instance of 'TokamakShape'"):
@@ -154,29 +168,34 @@ def test_the_shape_is_one_argument():
 
 
 def test_returns_neutron_sources_with_normalised_strengths():
-    sources = yamc.sources.tokamak_source(**COARSE)
+    sources = yamc.sources.tokamak_source(**DEMO)
 
     assert len(sources) > 100
     assert all(isinstance(source, yamc.NeutronSource) for source in sources)
     assert sum(source.strength for source in sources) == pytest.approx(1.0)
 
 
-def test_sources_are_rings_with_ballabio_spectra():
-    sources = yamc.sources.tokamak_source(**COARSE)
+def test_sources_are_flux_shells_with_the_spectrum_of_their_reaction():
+    sources = yamc.sources.tokamak_source(**DEMO)
 
     for source in sources:
-        assert isinstance(source.position, yamc.sources.CylindricalRing)
-        assert isinstance(source.energy, yamc.sources.Normal)
+        assert isinstance(source.position, yamc.sources.FluxShell)
+        assert repr(source.position.shape) == repr(DEMO["shape"])
         assert isinstance(source.direction, yamc.sources.Isotropic)
 
-    means = [source.energy.mean for source in sources]
-    # 50:50 D-T fuel emits both D-T (~14.1 MeV) and D-D (~2.5 MeV) neutrons.
+    # 50:50 D-T fuel emits D-T (~14.1 MeV), D-D (~2.5 MeV) and T-T neutrons,
+    # which are spread from 0 to over 9 MeV.
+    means = [s.energy.mean for s in sources if isinstance(s.energy, yamc.sources.Normal)]
     assert any(mean > 13e6 for mean in means)
     assert any(2e6 < mean < 3e6 for mean in means)
+    spread = [s for s in sources if isinstance(s.energy, yamc.sources.Tabular)]
+    assert len(means) + len(spread) == len(sources)
+    assert 0.005 < sum(source.strength for source in spread) < 0.01
+    assert all(source.energy.energies[-1] > 9.4e6 for source in spread)
 
 
 def test_samples_land_inside_the_plasma_bounding_box():
-    sources = yamc.sources.tokamak_source(**COARSE)
+    sources = yamc.sources.tokamak_source(**DEMO)
 
     shift = abs(SHAPE["shafranov_factor"])
     r_max = SHAPE["major_radius"] + SHAPE["minor_radius"] + shift
@@ -192,7 +211,7 @@ def test_samples_land_inside_the_plasma_bounding_box():
 
 def test_a_toroidal_sector_only_emits_inside_itself():
     sources = yamc.sources.tokamak_source(
-        **COARSE, start_angle=0.0, rotation_angle=math.pi / 2
+        **DEMO, start_angle=0.0, rotation_angle=math.pi / 2
     )
 
     for source in sources[::20]:
@@ -202,21 +221,21 @@ def test_a_toroidal_sector_only_emits_inside_itself():
 
 
 def test_deuterium_only_fuel_gives_dd_neutrons_alone():
-    sources = yamc.sources.tokamak_source(**COARSE, fuel={"D": 1.0})
+    sources = yamc.sources.tokamak_source(**DEMO, fuel={"D": 1.0})
 
     assert all(source.energy.mean < 3e6 for source in sources)
 
 
-def test_mesh_resolution_sets_the_number_of_sources():
-    coarse = yamc.sources.tokamak_source(**dict(COARSE, mesh_resolution=(10, 10)))
-    fine = yamc.sources.tokamak_source(**dict(COARSE, mesh_resolution=(20, 20)))
+def test_tritium_only_fuel_gives_tt_neutrons_alone():
+    sources = yamc.sources.tokamak_source(**DEMO, fuel={"T": 1.0})
 
-    assert len(fine) > len(coarse)
+    assert all(isinstance(source.energy, yamc.sources.Tabular) for source in sources)
+    assert sum(source.strength for source in sources) == pytest.approx(1.0)
 
 
 def test_sources_drive_a_model():
     """The source list goes straight into a Model, no adapter needed."""
-    sources = yamc.sources.tokamak_source(**dict(COARSE, mesh_resolution=(5, 5)))
+    sources = yamc.sources.tokamak_source(**DEMO)
     sphere = yamc.Sphere(radius=2000.0, boundary="vacuum")
     cell = yamc.Cell(region=sphere.below)
     model = yamc.Model(yamc.Geometry([cell]), source=sources)
@@ -227,22 +246,22 @@ def test_sources_drive_a_model():
 @pytest.mark.parametrize(
     "override, message",
     [
-        (dict(pedestal_radius=300.0), "pedestal_radius must be less than minor_radius"),
+        (dict(pedestal_radius=300.0), "pedestal_radius must be between 0 and the minor radius"),
         (dict(mode="X"), "mode must be one of"),
-        (dict(rotation_angle=0.0), "rotation_angle must be a non-zero value"),
-        (dict(fuel={"D": 0.3, "T": 0.3}), "fuel fractions must sum to 1"),
+        (dict(rotation_angle=0.0), "rotation_angle must be non-zero"),
+        (dict(fuel={"D": 0.3, "T": 0.3}), "fuel fractions must each be from 0 to 1 and sum to 1"),
         (dict(fuel={"He3": 1.0}), 'fuel species must be "D" or "T"'),
-        (dict(fuel={"T": 1.0}), "T-T fusion is not supported"),
+        (dict(ion_temperature_centre=200e3), "no more than 100 keV"),
         (
             dict(ion_temperature_centre=0.0, ion_temperature_pedestal=0.0,
                  ion_temperature_separatrix=0.0),
-            "total neutron source density is zero",
+            "the plasma emits no neutrons",
         ),
     ],
 )
 def test_invalid_plasma_parameters_are_rejected(override, message):
     with pytest.raises(ValueError, match=message):
-        yamc.sources.tokamak_source(**dict(COARSE, **override))
+        yamc.sources.tokamak_source(**dict(DEMO, **override))
 
 
 def test_ion_density_profile():
@@ -285,7 +304,7 @@ def test_ion_temperature_profile():
 
 
 def test_profiles_reject_radii_outside_the_plasma():
-    with pytest.raises(ValueError, match="minor radius position"):
+    with pytest.raises(ValueError, match="r must be between 0 and the minor radius"):
         yamc.sources.tokamak_ion_density(
             mode="L",
             ion_density_centre=1e20,
@@ -310,6 +329,11 @@ def test_neutron_source_density():
         ion_density=1e40, ion_temperature=20e3, reaction="DD"
     )
     assert 0.0 < dd < 0.01 * density
+    # T-T is similar to D-D, and each reaction makes two neutrons.
+    tt = yamc.sources.tokamak_neutron_source_density(
+        ion_density=1e40, ion_temperature=20e3, reaction="TT"
+    )
+    assert dd < tt < 5 * dd
 
     values = yamc.sources.tokamak_neutron_source_density(
         ion_density=1e40, ion_temperature=[10e3, 20e3]
@@ -318,7 +342,7 @@ def test_neutron_source_density():
 
 
 def test_neutron_source_density_rejects_unsupported_reaction():
-    with pytest.raises(ValueError, match='reaction must be "DD" or "DT"'):
+    with pytest.raises(ValueError, match='must be "DD", "DT" or "TT"'):
         yamc.sources.tokamak_neutron_source_density(
-            ion_density=1e40, ion_temperature=20e3, reaction="TT"
+            ion_density=1e40, ion_temperature=20e3, reaction="D-He3"
         )

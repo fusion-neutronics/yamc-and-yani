@@ -132,7 +132,6 @@ def build(sides, ports, source_angles):
         ion_temperature_separatrix=0.1e3,
         start_angle=start,
         rotation_angle=span,
-        mesh_resolution=(50, 50),
     )
     tallies = [
         yamc.Tally(scores=["H3-production"], cells=[breeder_cell], nuclides=["Li6", "Li7"], name="tbr"),

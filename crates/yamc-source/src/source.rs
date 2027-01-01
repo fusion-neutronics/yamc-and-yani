@@ -1,7 +1,10 @@
 use crate::distribution::energy::{Discrete, Histogram, Normal, Uniform};
 use crate::distribution::spatial::{CylindricalRing, Point};
+use crate::plasma::{FluxShell, TabulatedEnergy};
 use crate::surface_source::SurfaceSource;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use yamc_particle::ParticleType;
 
 /// Energy distribution for sources
@@ -15,6 +18,8 @@ pub enum SourceEnergyDistribution {
     Uniform(Uniform),
     /// Normal (Gaussian) energy distribution with mean and standard deviation
     Normal(Normal),
+    /// Probability density linear between tabulated energies, as of T-T neutrons
+    Tabular(Arc<TabulatedEnergy>),
 }
 
 /// Spatial distribution for sources
@@ -24,8 +29,8 @@ pub enum SourceSpatialDistribution {
     Point(Point),
     /// Cylindrical independent distribution
     CylindricalRing(Box<CylindricalRing>),
-    /// A radial shell of a stellarator plasma
-    FluxShell(Box<crate::stellarator::FluxShell>),
+    /// A radial shell of a tokamak or stellarator plasma
+    FluxShell(Box<FluxShell>),
     /// Spread over the elements of a mesh by per-element strength
     Mesh(Box<crate::distribution::mesh::MeshDistribution>),
 }
@@ -55,20 +60,25 @@ impl SourceEnergyDistribution {
                 "Uniform low cannot be a negative energy (got {})",
                 u.a()
             )),
-            // A histogram, always of energy, checks its own.
-            Self::Uniform(_) | Self::Histogram(_) => Ok(()),
+            // A histogram or table, always of energy, checks its own.
+            Self::Uniform(_) | Self::Histogram(_) | Self::Tabular(_) => Ok(()),
         }
     }
 
     /// The distribution as energy groups: `(boundaries, values)`, one value per
     /// group, rising in energy. A histogram is its own groups and a uniform is
-    /// one. A line gets a group a millionth of its energy wide, over which no
+    /// one. A table gets a group between each two of its energies. A line gets a group a millionth of its energy wide, over which no
     /// cross section changes, and a Gaussian gets groups a twentieth of its
     /// standard deviation wide out to six of them.
     pub fn groups(&self) -> (Vec<f64>, Vec<f64>) {
         match self {
             Self::Histogram(h) => (h.boundaries().to_vec(), h.probabilities().to_vec()),
             Self::Uniform(u) => (vec![u.a(), u.b()], vec![1.0]),
+            Self::Tabular(t) => {
+                let values = t.energies().windows(2).zip(t.density().windows(2));
+                let values = values.map(|(e, p)| 0.5 * (p[0] + p[1]) * (e[1] - e[0]));
+                (t.energies().to_vec(), values.collect())
+            }
             Self::Normal(n) => {
                 let (mean, sd) = (n.mean_val(), n.standard_deviation());
                 let boundaries: Vec<f64> = (-120..=120)
@@ -118,6 +128,7 @@ impl SourceEnergyDistribution {
             SourceEnergyDistribution::Discrete(d) => d.sample(rng),
             SourceEnergyDistribution::Histogram(h) => h.sample(rng),
             SourceEnergyDistribution::Uniform(u) => u.sample(rng),
+            SourceEnergyDistribution::Tabular(t) => t.sample(|| rng.random()),
             // A wide one reaches below zero: draw again.
             SourceEnergyDistribution::Normal(n) => std::iter::repeat_with(|| n.sample(rng))
                 .take(64)
@@ -135,6 +146,7 @@ impl SourceEnergyDistribution {
             }
             SourceEnergyDistribution::Histogram(h) => h.boundaries()[h.boundaries().len() - 1],
             SourceEnergyDistribution::Uniform(u) => u.b(),
+            SourceEnergyDistribution::Tabular(t) => t.energies()[t.energies().len() - 1],
             SourceEnergyDistribution::Normal(n) => n.mean_val(),
         }
     }
@@ -145,7 +157,7 @@ impl SourceSpatialDistribution {
         match self {
             SourceSpatialDistribution::Point(p) => p.sample(rng),
             SourceSpatialDistribution::CylindricalRing(c) => c.sample(rng),
-            SourceSpatialDistribution::FluxShell(s) => s.sample(rng),
+            SourceSpatialDistribution::FluxShell(s) => s.sample(|| rng.random()),
             SourceSpatialDistribution::Mesh(m) => m.sample(rng),
         }
     }
@@ -247,8 +259,8 @@ impl Source {
 /// Cumulative strengths of a source list, so picking a source is a binary
 /// search rather than a walk.
 ///
-/// A parametric plasma source is thousands of ring sources (one per mesh
-/// voxel per reaction), and a linear walk over them on every history costs
+/// A parametric plasma source is hundreds of sources (one per radial shell
+/// per reaction), and a linear walk over them on every history costs
 /// as much as transporting it. Build one of these once per run and hand it
 /// to the sampler.
 #[derive(Debug, Clone)]
