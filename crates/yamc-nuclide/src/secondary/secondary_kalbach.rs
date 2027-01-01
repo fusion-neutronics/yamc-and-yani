@@ -4,6 +4,7 @@
 //! - Kalbach, C. (1988). "Systematics of continuum angular distributions:
 //!   Extensions to higher energies", Phys. Rev. C 37, 2350-2370.
 
+use crate::sampling::kalbach_mann_cosine;
 use rand::{Rng, RngExt};
 use serde::{Deserialize, Serialize};
 
@@ -161,27 +162,7 @@ impl KalbachMann {
             }
         }
 
-        // Sample angle using Kalbach-Mann parameters
-        // if prn > r -> compound (arcsinh), else -> precompound (CDF inversion)
-        let mu = if rng.random::<f64>() > km_r {
-            // Compound nucleus: sample from sinh distribution using arcsinh
-            // T = uniform(-1,1) * sinh(a), mu = arcsinh(T) / a
-            if km_a.abs() < 1e-6 {
-                2.0 * rng.random::<f64>() - 1.0
-            } else {
-                let t = (2.0 * rng.random::<f64>() - 1.0) * km_a.sinh();
-                (t + (t * t + 1.0).sqrt()).ln() / km_a
-            }
-        } else {
-            // Precompound: CDF inversion of exp(a*mu) distribution
-            // mu = ln(r*exp(a) + (1-r)*exp(-a)) / a
-            if km_a.abs() < 1e-6 {
-                2.0 * rng.random::<f64>() - 1.0
-            } else {
-                let r = rng.random::<f64>();
-                (r * km_a.exp() + (1.0 - r) * (-km_a).exp()).ln() / km_a
-            }
-        };
+        let mu = kalbach_mann_cosine(km_r, km_a, rng.random(), rng.random());
 
         (e_out, mu)
     }

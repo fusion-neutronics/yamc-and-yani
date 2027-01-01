@@ -16,7 +16,7 @@
 //!   1. incident-energy bracket pick (one uniform, the shared helper),
 //!   2. E_out CDF inversion (one uniform), only when the chosen slice has
 //!      `>= 2` outgoing points,
-//!   3. compound-vs-precompound mixture pick (one uniform),
+//!   3. which of the two exponentials of the angle (one uniform),
 //!   4. mu sample (one uniform).
 //!
 //! Draws 2-4 happen only when the chosen slice has `>= 2` points (the
@@ -24,12 +24,9 @@
 //! bracket-pick draw and returns `e_valid == 0` / `mu_valid == 0`, so the
 //! caller leaves its current `e_cm` / `mu_sampled` untouched.
 //!
-//! The mu formula needs `sinh(a)`, `exp(+/-a)`, and `ln`. There is no GPU
-//! `sinh` polyfill, so -- exactly as the inline kernel did -- `sinh(a)` is
-//! formed from `(exp(a) - exp(-a)) / 2` using the [`exp_f64()`] polyfill, and
-//! the `arcsinh`/log-form mu uses [`ln_f64()`]. Because `e_out` and `mu` flow
-//! through the `exp`/`ln` polyfills and one `sqrt`, the kernel is not
-//! bit-exact against the `flat` sampler for those: the parity test
+//! The mu formula uses the [`exp_f64()`] and [`ln_f64()`] polyfills. Because
+//! `mu` flows through those and `e_out` through one `sqrt`, the kernel is not
+//! bit-exact against the `flat` sampler for them: the parity test
 //! uses ~1e-9 relative for `e_out` and ~1e-9 absolute for `mu`, while the PCG
 //! `state` and the `e_valid` / `mu_valid` flags stay bit-for-bit
 //! (`gpu_kalbach_mann_matches_flat`).
@@ -245,44 +242,27 @@ pub fn sample_kalbach_mann(
             e_valid = 1u32;
         }
 
-        // Mu sampling. Two-path: compound (arcsinh) vs precompound (CDF
-        // inversion of exp(a*mu)), chosen by xi vs km_r.
-        let d_xkmu = crate::common::pcg32::draw_uniform(state);
-        state = d_xkmu.state;
-        let xi_kmu = d_xkmu.xi;
+        // The angle: exp(a mu) or its mirror image, picked by `r`, inverted
+        // (CPU: `yamc_nuclide::sampling::kalbach_mann_cosine`).
+        let d_side = crate::common::pcg32::draw_uniform(state);
+        state = d_side.state;
+        let xi_side = d_side.xi;
 
-        let d_xks = crate::common::pcg32::draw_uniform(state);
-        state = d_xks.state;
-        let xi_ks = d_xks.xi;
+        let d_xmu = crate::common::pcg32::draw_uniform(state);
+        state = d_xmu.state;
+        let xi_mu = d_xmu.xi;
 
         let abs_a = if km_a_sampled < 0.0 {
             -km_a_sampled
         } else {
             km_a_sampled
         };
-        let mut mu_km = 1.0 - 2.0 * xi_ks;
+        let mut mu_km = 2.0 * xi_mu - 1.0;
         if abs_a >= 1e-6 {
-            if xi_kmu > km_r_sampled {
-                // Compound: arcsinh form.
-                // T = (2*xi - 1) * sinh(a)
-                // mu = ln(T + sqrt(T^2 + 1)) / a
-                // sinh(a) computed via (exp(a) - exp(-a)) / 2 (no GPU sinh
-                // polyfill).
-                let exp_a = exp_f64(km_a_sampled);
-                let exp_neg_a = exp_f64(-km_a_sampled);
-                let sinh_a = 0.5 * (exp_a - exp_neg_a);
-                let t = (2.0 * xi_ks - 1.0) * sinh_a;
-                mu_km = ln_f64(t + (t * t + 1.0).sqrt()) / km_a_sampled;
-            } else {
-                // Precompound: CDF inversion of (a * exp(a*mu)) / (2*sinh(a))
-                // on [-1, 1].
-                // mu = ln(xi*exp(a) + (1-xi)*exp(-a)) / a
-                let exp_a = exp_f64(km_a_sampled);
-                let exp_neg_a = exp_f64(-km_a_sampled);
-                let arg = xi_ks * exp_a + (1.0 - xi_ks) * exp_neg_a;
-                if arg > 0.0 {
-                    mu_km = ln_f64(arg) / km_a_sampled;
-                }
+            let floor = exp_f64(-2.0f64 * km_a_sampled);
+            mu_km = 1.0 + ln_f64(floor + xi_mu * (1.0 - floor)) / km_a_sampled;
+            if 2.0 * xi_side >= 1.0 + km_r_sampled {
+                mu_km = -mu_km;
             }
         }
         mu = mu_km.clamp(-1.0, 1.0);

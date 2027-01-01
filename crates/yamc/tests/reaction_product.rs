@@ -223,7 +223,7 @@ mod tests {
     // =====================
 
     #[test]
-    #[should_panic(expected = "N-body phase space with >5 bodies.")]
+    #[should_panic(expected = "N-body phase space is for 3 to 5 bodies, not 6")]
     fn test_nbody_phase_space_rejects_more_than_5_bodies() {
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -234,7 +234,7 @@ mod tests {
             q_value: 0.0,
         };
 
-        // Should panic for >5 bodies
+        // The formula is for 3 to 5 bodies
         let _ = dist.sample(1e6, &mut rng);
     }
 }
