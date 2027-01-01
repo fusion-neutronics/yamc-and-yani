@@ -68,7 +68,7 @@ impl FissionEnergyRelease {
     /// `nu` is the neutron yield of fission, prompt or total: the two differ by
     /// under a percent, and ENDF-102 does not say which it means. It is needed
     /// only by an evaluation that gives the release at zero energy alone, for
-    /// the prompt neutrons (see [`Slope`]).
+    /// the prompt neutrons (see `Slope`).
     pub fn from_material(material: &Material, nu: Option<&Nu>) -> Result<FissionEnergyRelease> {
         let unsupported = |what| Error::Unsupported { what };
         let fissionable = material
