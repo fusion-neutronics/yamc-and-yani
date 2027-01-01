@@ -1,23 +1,15 @@
 //! Correlated angle-energy sampler (the GPU kernel's
 //! `EOUT_KIND_CORRELATED`).
 //!
-//! Joint `(E_out, μ)` distribution where the angular sub-table lives
-//! at the chosen `(bin_e, j)` bin of the per-incident-energy E_out
-//! table. Conceptually the same as `tabulated_continuous_eout` for
-//! the E_out part -- bracket pick + CDF inversion with discrete +
-//! continuous + bracket-stretch -- but with an additional second
-//! tabulated angular distribution sampled at the chosen bin.
+//! Joint `(E_out, μ)` distribution: the energy as in
+//! `tabulated_continuous_eout`, without its `histogram_outer` flag, and the
+//! angle from a table of its own at the nearer outgoing energy.
 //!
-//! No `histogram_outer` flag here (unlike `tabulated_continuous_eout`); the
-//! bracket pick and stretch are always active when both adjacent brackets
-//! carry usable data.
-//!
-//! Bit-identical to the cubecl kernel's `EOUT_KIND_CORRELATED`
-//! branch. RNG draw schedule on the happy path: 3 draws -- `xi_ceb`
-//! (bracket pick), `xi_cx` (E_out CDF inversion), `xi_cmu` (μ CDF
-//! inversion within the chosen `(bin_e, j)` sub-table).
+//! Matches the cubecl kernel's `EOUT_KIND_CORRELATED` branch draw for draw: the
+//! row, the energy, the angle.
 
-use super::grid::locate_bracket;
+use super::packed::Packed;
+use yamc_nuclide::tables::Bracket;
 use yamc_rng::next_xi;
 
 /// Interpolation flag for both the `(x, p, c)` and `(mu, pdf, cdf)`
@@ -83,191 +75,48 @@ pub fn sample_correlated_angle_energy(
     mu_offset: &[u32],
     state: &mut u64,
 ) -> Option<(f64, Option<f64>)> {
-    let n_e = energy_grid.len();
-    if n_e == 0 {
+    if energy_grid.is_empty() {
         return None;
     }
-    let (i_eb, r_eb) = locate_bracket(e_in, energy_grid);
-
-    let xi_ceb = next_xi(state);
-    let bin_e = if r_eb > xi_ceb && i_eb + 1 < n_e {
-        i_eb + 1
-    } else {
-        i_eb
+    let tables = Packed {
+        x: x_table,
+        p: p_table,
+        c: c_table,
+        offset: x_offset,
+        len: n_x_per_i,
+        interp: interp_per_i,
+        n_lines: Some(n_discrete_per_i),
     };
-
-    let n_x = n_x_per_i[bin_e] as usize;
-    if n_x < 2 {
+    let bracket = Bracket::of(energy_grid, e_in);
+    let drawn = bracket.pick(next_xi(state));
+    let table = tables.table(drawn);
+    if table.x.len() < 2 {
         return None;
     }
-    let x_off = x_offset[bin_e] as usize;
-    let n_disc = n_discrete_per_i[bin_e] as usize;
-    let interp_kind = interp_per_i[bin_e];
-    let xi_cx = next_xi(state);
-
-    // Discrete-then-continuous CDF search, matching the CPU reference
-    // `sample_with_discrete_info`. Discrete head (first `n_disc`
-    // points) searched with `xi < c[k]` (exact discrete line); continuous tail
-    // from `n_disc` with `xi <= c[k+1]`, carrying `c_j` as the CPU does. A
-    // single unified scan would collapse every discrete line onto index 0.
-    // For `n_disc == 0` this is a continuous-only scan.
-    let mut j = 0usize;
-    let mut c_j = c_table[x_off];
-    let mut is_discrete = false;
-    let mut done = false;
-    for k in 0..n_disc {
-        if !done {
-            j = k;
-            c_j = c_table[x_off + k];
-            if xi_cx < c_j {
-                is_discrete = true;
-                done = true;
-            }
-        }
-    }
-    for k in n_disc..n_x - 1 {
-        if !done {
-            j = k;
-            let c_k1 = c_table[x_off + k + 1];
-            if xi_cx <= c_k1 {
-                done = true;
-            } else {
-                j = k + 1;
-                c_j = c_k1;
-            }
-        }
-    }
-    if !is_discrete && j >= n_x - 1 {
-        j = n_x - 2;
-    }
-    let x_j = x_table[x_off + j];
-    let x_j1 = x_table[x_off + j + 1];
-    let p_j = p_table[x_off + j];
-    let p_j1 = p_table[x_off + j + 1];
-    let dx = x_j1 - x_j;
-    let mut e_sampled = if interp_kind == INTERP_LINLIN && !is_discrete && dx > 0.0 {
-        let m = (p_j1 - p_j) / dx;
-        if m.abs() < 1e-30 {
-            if p_j > 0.0 {
-                x_j + (xi_cx - c_j) / p_j
-            } else {
-                x_j
-            }
-        } else {
-            let disc = (p_j * p_j + 2.0 * m * (xi_cx - c_j)).max(0.0);
-            x_j + (disc.sqrt() - p_j) / m
-        }
-    } else if !is_discrete && p_j > 0.0 {
-        x_j + (xi_cx - c_j) / p_j
+    let landing = table.at(next_xi(state));
+    let e_out = if landing.is_line {
+        landing.x
     } else {
-        x_j
+        bracket.on_unit_base(landing.x, drawn, |i| tables.table(i))
     };
 
-    // Bracket-bound stretch -- skipped when the sampled point is in
-    // the discrete head.
-    if !is_discrete && n_e >= 2 {
-        let n_x_i = n_x_per_i[i_eb] as usize;
-        let n_x_i1 = n_x_per_i[i_eb + 1] as usize;
-        if n_x_i >= 2 && n_x_i1 >= 2 {
-            let x_off_i = x_offset[i_eb] as usize;
-            let x_off_i1 = x_offset[i_eb + 1] as usize;
-            let e_i_1 = x_table[x_off_i];
-            let e_i_k = x_table[x_off_i + n_x_i - 1];
-            let e_i1_1 = x_table[x_off_i1];
-            let e_i1_k = x_table[x_off_i1 + n_x_i1 - 1];
-            let e_1 = e_i_1 + r_eb * (e_i1_1 - e_i_1);
-            let e_k = e_i_k + r_eb * (e_i1_k - e_i_k);
-            let (e_l_1, e_l_k) = if bin_e == i_eb {
-                (e_i_1, e_i_k)
-            } else {
-                (e_i1_1, e_i1_k)
-            };
-            let denom_l = e_l_k - e_l_1;
-            if denom_l > 0.0 {
-                e_sampled = e_1 + (e_sampled - e_l_1) * (e_k - e_1) / denom_l;
-            }
-        }
-    }
-
-    if e_sampled < 0.0 {
-        e_sampled = 0.0;
-    }
-
-    // Sample μ from the angular sub-table at the chosen (bin_e, j)
-    // bin. The kernel uses a per-`(i, j)` table with the same
-    // tabulated CDF inversion shape as the per-MT angular tables.
-    // When no sub-table is present at this bin, return `None` for μ
-    // -- the caller keeps whatever μ it had before this branch.
-    //
-    // Which of the bracketing E_out points supplies the angular sub-table:
-    // the correlated law tabulates μ AT the E_out grid points, so a sampled
-    // energy strictly inside `[x_j, x_j+1]` has two candidates and the law
-    // takes the NEARER one, measured on the CDF:
-    //
-    //   xi - c_j < c_j+1 - xi  ->  j, else j+1
-    //
-    // Taking `j` unconditionally is not a rounding difference: the sub-tables
-    // at adjacent E_out points differ most exactly where the spectrum falls
+    // The law tabulates μ AT the outgoing energies, so the nearer one supplies
+    // it. Taking the lower one throughout is not a rounding difference: the
+    // sub-tables at adjacent points differ most exactly where the spectrum falls
     // off, so on W184 MT91 at 14.06 MeV it would double the population above
-    // 12.84 MeV and cut the bin below it by 4.6%. The pick reads `c_table`
-    // only, so it costs no RNG draw and the kernel twin stays in lockstep.
-    //
-    // A point in the discrete head, or a histogram row, takes `j` outright --
-    // there is no "inside the bracket" to be nearer one end of.
-    let mu_bin = if is_discrete || interp_kind == INTERP_HISTOGRAM {
-        j
-    } else {
-        let c_j1 = c_table[x_off + j + 1];
-        if xi_cx - c_j < c_j1 - xi_cx {
-            j
-        } else {
-            j + 1
-        }
-    };
-    let mu_idx = x_off + mu_bin;
-    let n_mu = n_mu_per_j[mu_idx] as usize;
-    if n_mu < 2 {
-        return Some((e_sampled, None));
+    // 12.84 MeV and cut the bin below it by 4.6%.
+    let cosines = Packed {
+        x: mu_table,
+        p: mu_pdf_table,
+        c: mu_cdf_table,
+        offset: mu_offset,
+        len: n_mu_per_j,
+        interp: mu_interp_per_j,
+        n_lines: None,
     }
-    let mu_off = mu_offset[mu_idx] as usize;
-    let xi_cmu = next_xi(state);
-    let mut mj = 0usize;
-    let mut mj_found = false;
-    for k in 0..n_mu - 1 {
-        let c_k1 = mu_cdf_table[mu_off + k + 1];
-        if !mj_found && xi_cmu <= c_k1 {
-            mj = k;
-            mj_found = true;
-        }
-    }
-    if !mj_found {
-        mj = n_mu - 2;
-    }
-    let cm_j = mu_cdf_table[mu_off + mj];
-    let xm_j = mu_table[mu_off + mj];
-    let xm_j1 = mu_table[mu_off + mj + 1];
-    let pm_j = mu_pdf_table[mu_off + mj];
-    let pm_j1 = mu_pdf_table[mu_off + mj + 1];
-    let dx_m = xm_j1 - xm_j;
-    let mu_interp = mu_interp_per_j[mu_idx];
-    let mu_raw = if mu_interp == INTERP_LINLIN && dx_m > 0.0 {
-        let slope = (pm_j1 - pm_j) / dx_m;
-        if slope.abs() < 1e-30 {
-            if pm_j > 0.0 {
-                xm_j + (xi_cmu - cm_j) / pm_j
-            } else {
-                xm_j
-            }
-        } else {
-            let disc = (pm_j * pm_j + 2.0 * slope * (xi_cmu - cm_j)).max(0.0);
-            xm_j + (disc.sqrt() - pm_j) / slope
-        }
-    } else if pm_j > 0.0 {
-        xm_j + (xi_cmu - cm_j) / pm_j
-    } else {
-        xm_j
-    };
-    Some((e_sampled, Some(mu_raw.clamp(-1.0, 1.0))))
+    .table(x_offset[drawn] as usize + landing.nearer);
+    let mu = (cosines.x.len() >= 2).then(|| cosines.at(next_xi(state)).x.clamp(-1.0, 1.0));
+    Some((e_out.max(0.0), mu))
 }
 
 // ----------------------------- Tests -----------------------------

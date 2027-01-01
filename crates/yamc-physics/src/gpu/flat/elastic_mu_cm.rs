@@ -9,7 +9,8 @@
 //! Falls back to the supplied isotropic μ when the slot is empty or
 //! the per-bracket table has fewer than 2 points.
 
-use super::grid::locate_bracket;
+use super::packed::Packed;
+use yamc_nuclide::tables::Bracket;
 use yamc_rng::next_xi;
 
 /// Interpolation flag for the per-bracket μ/CDF table -- `0` selects
@@ -56,60 +57,25 @@ pub fn sample_elastic_mu_cm(
     mu_offset: &[u32],
     state: &mut u64,
 ) -> f64 {
-    let n_ae = energy_grid.len();
-    let mut mu_cm = 1.0 - 2.0 * xi3_isotropic_fallback;
-    if n_ae == 0 {
-        return mu_cm;
+    let isotropic = 1.0 - 2.0 * xi3_isotropic_fallback;
+    if energy_grid.is_empty() {
+        return isotropic;
     }
-    let (i_ae, r_ae) = locate_bracket(energy, energy_grid);
-    let xi_eb = next_xi(state);
-    let mut bin_e = i_ae;
-    if r_ae > xi_eb && bin_e + 1 < n_ae {
-        bin_e = i_ae + 1;
+    let drawn = Bracket::of(energy_grid, energy).pick(next_xi(state));
+    let table = Packed {
+        x: mu_table,
+        p: pdf_table,
+        c: cdf_table,
+        offset: mu_offset,
+        len: n_mu_per_e,
+        interp: interp_per_e,
+        n_lines: None,
     }
-    let n_mu = n_mu_per_e[bin_e] as usize;
-    if n_mu < 2 {
-        return mu_cm;
+    .table(drawn);
+    if table.x.len() < 2 {
+        return isotropic;
     }
-    let mu_off = mu_offset[bin_e] as usize;
-    let xi_mu = next_xi(state);
-    let mut j: usize = 0;
-    let mut j_found = false;
-    for k in 0..n_mu - 1 {
-        let c_k1 = cdf_table[mu_off + k + 1];
-        if !j_found && xi_mu <= c_k1 {
-            j = k;
-            j_found = true;
-        }
-    }
-    if !j_found {
-        j = n_mu - 2;
-    }
-    let c_j = cdf_table[mu_off + j];
-    let x_j = mu_table[mu_off + j];
-    let x_j1 = mu_table[mu_off + j + 1];
-    let p_j = pdf_table[mu_off + j];
-    let p_j1 = pdf_table[mu_off + j + 1];
-    let interp_kind = interp_per_e[bin_e];
-    let dx = x_j1 - x_j;
-    mu_cm = if interp_kind == ANGLE_INTERP_LINLIN && dx > 0.0 {
-        let m = (p_j1 - p_j) / dx;
-        if m.abs() < 1e-30 {
-            if p_j > 0.0 {
-                x_j + (xi_mu - c_j) / p_j
-            } else {
-                x_j
-            }
-        } else {
-            let disc = (p_j * p_j + 2.0 * m * (xi_mu - c_j)).max(0.0);
-            x_j + (disc.sqrt() - p_j) / m
-        }
-    } else if p_j > 0.0 {
-        x_j + (xi_mu - c_j) / p_j
-    } else {
-        x_j
-    };
-    mu_cm.clamp(-1.0, 1.0)
+    table.at(next_xi(state)).x.clamp(-1.0, 1.0)
 }
 
 // ----------------------------- Tests -----------------------------

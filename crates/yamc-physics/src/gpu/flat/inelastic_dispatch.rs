@@ -106,8 +106,7 @@ pub const EOUT_KIND_WATT: u32 = 7;
 /// File 5 Law 1's continuous-tabular). The slot carries an
 /// incident-energy grid plus, for each incident energy, a list
 /// of equiprobable outgoing-energy bins. The sampler picks the
-/// incident-energy bracket (nearest-lower index, no
-/// interpolation -- matches CPU's `find_energy_index`), then
+/// incident energy at or below, with no interpolation, then
 /// picks one of the `n_x[i]` outgoing-energy bins uniformly:
 /// `idx = floor(xi · n_x[i])`, `E_out = x[idx]`. One RNG draw
 /// per sample, no rejection.

@@ -1264,8 +1264,7 @@ pub fn interp_lin(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 }
 
 /// Trapezoidal CDF from a `(x, p)` pair, used when the data file's
-/// `c` field wasn't populated. Mirrors yamc-nuclide's
-/// `cumulative_from_pdf` shape: linear-segment integration with the
+/// `c` field wasn't populated: linear-segment integration with the
 /// CDF starting at 0 and ending at the integral of `p` over `x`.
 /// Caller renormalises if a `[0, 1]` range is required.
 pub fn trapezoidal_cdf(x: &[f64], p: &[f64]) -> Vec<f64> {

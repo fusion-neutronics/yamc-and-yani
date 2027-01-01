@@ -1,23 +1,17 @@
 //! Tabulated continuous E_out sampler (the GPU kernel's
 //! `EOUT_KIND_CONTINUOUS_TABULAR` on the inelastic branch).
 //!
-//! Generalises the simpler `fission_eout_continuous` sampler:
-//!
-//! - Per-bracket `(x, p, c)` triplet (PDF column makes the quadratic
-//!   linlin inversion possible -- fission uses only linear-in-c).
-//! - Per-bracket interpolation flag (`linlin` or `histogram`).
-//! - Discrete portion at the start of each bracket (`n_discrete` of the
-//!   `n_x` table points are discrete delta lines; the rest are
-//!   continuous).
-//! - Global `histogram_outer` flag that suppresses both the stochastic
-//!   incident-energy bracket pick AND the bracket-bound stretch
-//!   (mirrors `ContinuousTabular`'s outer interp kind).
+//! The table of one of the two incident energies either side is drawn from, and
+//! the energy moved to the range between theirs ([`yamc_nuclide::tables`]). The
+//! global `histogram_outer` flag, for a histogram in incident energy, takes the
+//! lower table as it is.
 //!
 //! Returns `e_cm` in the laboratory units used by the kernel. Bit-
 //! identical to the cubecl kernel's `EOUT_KIND_CONTINUOUS_TABULAR`
 //! inelastic branch.
 
-use super::grid::locate_bracket;
+use super::packed::Packed;
+use yamc_nuclide::tables::Bracket;
 use yamc_rng::next_xi;
 
 /// Interpolation flag for the per-bracket `(x, p, c)` table --
@@ -72,126 +66,41 @@ pub fn sample_tabulated_continuous_eout(
     x_offset: &[u32],
     state: &mut u64,
 ) -> Option<f64> {
-    let n_e = energy_grid.len();
-    if n_e == 0 {
+    if energy_grid.is_empty() {
         return None;
     }
-    let (i_eb, r_eb) = locate_bracket(e_in, energy_grid);
-
-    // Always draw -- the kernel does, so the RNG schedule must too.
-    let xi_eeb = next_xi(state);
-    let bin_e = if !histogram_outer && r_eb > xi_eeb && i_eb + 1 < n_e {
-        i_eb + 1
-    } else {
-        i_eb
+    let tables = Packed {
+        x: x_table,
+        p: p_table,
+        c: c_table,
+        offset: x_offset,
+        len: n_x_per_i,
+        interp: interp_per_i,
+        n_lines: Some(n_discrete_per_i),
     };
-
-    let n_x = n_x_per_i[bin_e] as usize;
-    if n_x == 0 {
-        return None;
-    }
-    if n_x == 1 {
+    let bracket = Bracket::of(energy_grid, e_in);
+    // Always draw -- the kernel does, so the RNG schedule must too.
+    let xi_row = next_xi(state);
+    let drawn = if histogram_outer {
+        bracket.below
+    } else {
+        bracket.pick(xi_row)
+    };
+    let table = tables.table(drawn);
+    match table.x {
+        [] => return None,
         // One tabulated outgoing energy (e.g. a fixed gamma line stored as a
         // one-point row): all the probability is there. No draw.
-        return Some(x_table[x_offset[bin_e] as usize]);
+        [only] => return Some(*only),
+        _ => {}
     }
-    let x_off = x_offset[bin_e] as usize;
-    let n_disc = n_discrete_per_i[bin_e] as usize;
-    let interp_kind = interp_per_i[bin_e];
-
-    let xi_x = next_xi(state);
-
-    // Discrete-then-continuous CDF search, matching the CPU reference
-    // `sample_with_discrete_info`. The discrete head (the first
-    // `n_disc` points) is searched with `xi < c[k]` and selects the exact
-    // discrete line; the continuous tail is searched from `n_disc` with
-    // `xi <= c[k+1]`, carrying `c_j` across iterations as the CPU does. A
-    // single unified scan would collapse every discrete line onto index 0 and
-    // misattribute the first continuous bin's mass to the delta at x[0]. For
-    // `n_disc == 0` (no discrete head, the common case) this is a
-    // continuous-only scan (`c_j == c[j]`).
-    let mut j = 0usize;
-    let mut c_j = c_table[x_off];
-    let mut is_discrete = false;
-    let mut done = false;
-    for k in 0..n_disc {
-        if !done {
-            j = k;
-            c_j = c_table[x_off + k];
-            if xi_x < c_j {
-                is_discrete = true;
-                done = true;
-            }
-        }
-    }
-    for k in n_disc..n_x - 1 {
-        if !done {
-            j = k;
-            let c_k1 = c_table[x_off + k + 1];
-            if xi_x <= c_k1 {
-                done = true;
-            } else {
-                j = k + 1;
-                c_j = c_k1;
-            }
-        }
-    }
-    if !is_discrete && j >= n_x - 1 {
-        j = n_x - 2;
-    }
-    let x_j = x_table[x_off + j];
-    let x_j1 = x_table[x_off + j + 1];
-    let p_j = p_table[x_off + j];
-    let p_j1 = p_table[x_off + j + 1];
-    let dx = x_j1 - x_j;
-    let mut e_sampled = if interp_kind == INTERP_LINLIN && !is_discrete && dx > 0.0 {
-        let m = (p_j1 - p_j) / dx;
-        if m.abs() < 1e-30 {
-            if p_j > 0.0 {
-                x_j + (xi_x - c_j) / p_j
-            } else {
-                x_j
-            }
-        } else {
-            let disc = (p_j * p_j + 2.0 * m * (xi_x - c_j)).max(0.0);
-            x_j + (disc.sqrt() - p_j) / m
-        }
-    } else if !is_discrete && p_j > 0.0 {
-        x_j + (xi_x - c_j) / p_j
+    let landing = table.at(next_xi(state));
+    let e_out = if histogram_outer || landing.is_line {
+        landing.x
     } else {
-        x_j
+        bracket.on_unit_base(landing.x, drawn, |i| tables.table(i))
     };
-
-    // Bracket-bound stretch -- skipped when histogram_outer is set
-    // OR the sampled point is in the discrete head.
-    if !histogram_outer && !is_discrete && n_e >= 2 {
-        let n_x_i = n_x_per_i[i_eb] as usize;
-        let n_x_i1 = n_x_per_i[i_eb + 1] as usize;
-        if n_x_i >= 2 && n_x_i1 >= 2 {
-            let x_off_i = x_offset[i_eb] as usize;
-            let x_off_i1 = x_offset[i_eb + 1] as usize;
-            let e_i_1 = x_table[x_off_i];
-            let e_i_k = x_table[x_off_i + n_x_i - 1];
-            let e_i1_1 = x_table[x_off_i1];
-            let e_i1_k = x_table[x_off_i1 + n_x_i1 - 1];
-            let e_1 = e_i_1 + r_eb * (e_i1_1 - e_i_1);
-            let e_k = e_i_k + r_eb * (e_i1_k - e_i_k);
-            let (e_l_1, e_l_k) = if bin_e == i_eb {
-                (e_i_1, e_i_k)
-            } else {
-                (e_i1_1, e_i1_k)
-            };
-            let denom_l = e_l_k - e_l_1;
-            if denom_l > 0.0 {
-                e_sampled = e_1 + (e_sampled - e_l_1) * (e_k - e_1) / denom_l;
-            }
-        }
-    }
-
-    if e_sampled < 0.0 {
-        e_sampled = 0.0;
-    }
-    Some(e_sampled)
+    Some(e_out.max(0.0))
 }
 
 // ----------------------------- Tests -----------------------------
@@ -354,7 +263,7 @@ mod tests {
         }
     }
 
-    /// Parity vs the CPU reference `TabulatedProbability::sample_with_discrete_info`
+    /// Parity vs the CPU reference `TabulatedProbability::sample`
     /// over a MULTI-line discrete head. A single unified scan would collapse
     /// every discrete line onto index 0, so line 1+ would never be selected and
     /// the first continuous bin's mass would be misattributed to the delta at
@@ -363,7 +272,7 @@ mod tests {
     /// per-discrete-line probabilities and continuous spectrum (statistically;
     /// the two use different RNGs).
     #[test]
-    fn discrete_head_matches_cpu_sample_with_discrete_info() {
+    fn discrete_head_matches_the_scalar_sampler() {
         use rand::{rngs::StdRng, SeedableRng};
         use yamc_nuclide::reaction_product::{TabulatedInterp, TabulatedProbability};
 
@@ -389,9 +298,7 @@ mod tests {
             n_discrete,
         };
         let mut rng = StdRng::seed_from_u64(0x103_0103);
-        let cpu: Vec<f64> = (0..N)
-            .map(|_| cpu_dist.sample_with_discrete_info(&mut rng).0)
-            .collect();
+        let cpu: Vec<f64> = (0..N).map(|_| cpu_dist.sample(&mut rng)).collect();
 
         // Flat buffers: single bracket exercised via histogram_outer = true.
         let max_x = 8usize;

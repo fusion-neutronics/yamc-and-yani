@@ -16,6 +16,7 @@ use crate::common::sampling::eout_rejection::{
 };
 use crate::common::sampling::kalbach_mann::sample_kalbach_mann;
 use crate::common::sampling::nbody_phase_space::sample_nbody_phase_space;
+use crate::common::sampling::tabulated::bracket;
 use crate::neutron::xs::MT_INELASTIC_COUNT;
 
 /// The reaction that happened, a slot of `MT_SLOTS`, and the neutrons it gives
@@ -337,31 +338,22 @@ pub(super) fn outgoing_neutron(
             }
         }
     } else if kind == 8u32 && n_eout > 0u32 {
-        // Equally likely energies. The scan has no early exit, which one driver
-        // (RADV) miscompiled.
-        let eg_off_t = eout.ae_offset[row as usize];
-        let mut i_t = 0u32;
-        let mut k = 0u32;
-        while k + 1u32 < n_eout {
-            let e_k = eout.energy_grid[(eg_off_t + k) as usize];
-            let e_k1 = eout.energy_grid[(eg_off_t + k + 1u32) as usize];
-            if e_in >= e_k && e_in < e_k1 {
-                i_t = k;
-            }
-            k += 1u32;
-        }
-        let e_last_t = eout.energy_grid[(eg_off_t + n_eout - 1u32) as usize];
-        if e_in >= e_last_t {
-            i_t = n_eout - 1u32;
-        }
+        // Equally likely energies, of the incident energy at or below.
+        let grid_row = bracket(
+            &eout.energy_grid,
+            eout.ae_offset[row as usize],
+            n_eout,
+            e_in,
+        )
+        .below as usize;
         let xi_tx = draw(rng);
-        let n_x_t = eout.n_x[(eg_off_t + i_t) as usize];
+        let n_x_t = eout.n_x[grid_row];
         if n_x_t > 0u32 {
             let mut bin = (xi_tx * (n_x_t as f64)) as u32;
             if bin >= n_x_t {
                 bin = n_x_t - 1u32;
             }
-            let off_t = eout.x_offset[(eg_off_t + i_t) as usize] + bin;
+            let off_t = eout.x_offset[grid_row] + bin;
             let e_sampled = eout.x[off_t as usize];
             if e_sampled > 0.0 {
                 e_cm = e_sampled;

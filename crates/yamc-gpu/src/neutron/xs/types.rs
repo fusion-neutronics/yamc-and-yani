@@ -194,7 +194,7 @@ pub struct GpuNuclideXs {
     /// Per-point PDF for `corr_x` / `corr_cdf`, same shape as `corr_x`.
     /// Needed by the
     /// kernel's quadratic LinLin CDF inversion that mirrors CPU's
-    /// `Tabular::sample_with_discrete_info`. PDF values are pre-scaled
+    /// `yamc_nuclide::tables::Table::at`. PDF values are pre-scaled
     /// by `1 / cdf[last]` so the renormalised `(p, cdf)` pair stays
     /// consistent (`∫ p dx = c[last] = 1`).
     pub corr_p: Vec<f64>,

@@ -1,6 +1,7 @@
 //! Energy-dependent angular (scattering-cosine) distribution.
 
 use super::{Tabulated, TabulatedInterp};
+use crate::tables::Bracket;
 use rand::{Rng, RngExt};
 use serde::{Deserialize, Serialize};
 
@@ -216,99 +217,15 @@ impl AngleDistribution {
             || self.mu.iter().all(|t| t.is_uniform_cosine())
     }
 
-    /// Sample scattering cosine from angular distribution
-    /// Follows the AngleDistribution::sample() approach with stochastic interpolation
+    /// Draw a scattering cosine at an incident energy: from the table of one of
+    /// the two energies either side, with two random numbers. Even over
+    /// `[-1, 1]`, with one, when there are no tables.
     pub fn sample<R: Rng>(&self, incoming_energy: f64, rng: &mut R) -> f64 {
         if self.energy.is_empty() || self.mu.is_empty() {
-            // No distribution - return isotropic
             return 2.0 * rng.random::<f64>() - 1.0;
         }
-
-        let n = self.energy.len();
-
-        // Find energy bin and calculate interpolation factor
-        let (i, r) = if incoming_energy < self.energy[0] {
-            (0, 0.0)
-        } else if incoming_energy > self.energy[n - 1] {
-            (n - 2, 1.0)
-        } else {
-            let idx = self.find_energy_index(incoming_energy);
-            let interp = if idx + 1 < n && self.energy[idx + 1] > self.energy[idx] {
-                (incoming_energy - self.energy[idx]) / (self.energy[idx + 1] - self.energy[idx])
-            } else {
-                0.0
-            };
-            (idx, interp)
-        };
-
-        // Stochastic interpolation: sample between the ith and (i+1)th bin
-        let bin = if r > rng.random::<f64>() { i + 1 } else { i };
-
-        // Ensure bin is within bounds
-        let bin = bin.min(self.mu.len() - 1);
-
-        // Sample from the selected distribution
-        // The distribution uses the CDF directly if available (from the Arrow data)
-        let mu_sample = self.mu[bin].sample(rng);
-
-        // Make sure mu is in range [-1, 1]
-        let mu_clamped = if mu_sample.abs() > 1.0 {
-            1.0_f64.copysign(mu_sample)
-        } else {
-            mu_sample
-        };
-
-        #[cfg(feature = "debug_sampling")]
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static MU_SAMPLE_COUNT: AtomicU64 = AtomicU64::new(0);
-            let count = MU_SAMPLE_COUNT.fetch_add(1, Ordering::Relaxed);
-            if count < 100 || count.is_multiple_of(10000) {
-                eprintln!(
-                    "[DEBUG_SAMPLING] mu_cm: E_in={:.4e} eV, bin={}, mu={:+.6}",
-                    incoming_energy, bin, mu_clamped
-                );
-            }
-        }
-
-        mu_clamped
-    }
-
-    fn find_energy_index(&self, energy: f64) -> usize {
-        // Find lower bound index for interpolation
-        // Returns index i such that self.energy[i] <= energy < self.energy[i+1]
-
-        if self.energy.is_empty() {
-            return 0;
-        }
-
-        // Special case: if energy equals first grid point, return 0
-        // return 0`)
-        if energy == self.energy[0] {
-            return 0;
-        }
-
-        // Find first index where self.energy[i] >= energy (like std::lower_bound)
-        let mut left = 0;
-        let mut right = self.energy.len();
-
-        while left < right {
-            let mid = left + (right - left) / 2;
-            if self.energy[mid] < energy {
-                left = mid + 1;
-            } else {
-                right = mid;
-            }
-        }
-
-        // left now points to first element >= energy; subtract 1 to get the lower bound
-        if left > 0 {
-            let idx = left - 1;
-            // Clamp to [0, len-2] for valid interpolation range
-            idx.min(self.energy.len().saturating_sub(2))
-        } else {
-            0
-        }
+        let chosen = Bracket::of(&self.energy, incoming_energy).pick(rng.random::<f64>());
+        self.mu[chosen].sample(rng).clamp(-1.0, 1.0)
     }
 }
 

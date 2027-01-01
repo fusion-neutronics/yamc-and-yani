@@ -6,26 +6,16 @@
 //! `r(E_out)`, `a(E_out)` parameters. The angle is sampled by
 //! [`kalbach_mann_cosine`].
 //!
-//! Bit-identical to the cubecl kernel's KM branch. Four delicate code paths
-//! can make the CPU and GPU drift apart:
-//!
-//! 1. **Stochastic incident-energy bracket pick** -- `bin_k = i_kb` or
-//!    `i_kb + 1` with probability `r_kb`.
-//! 2. **Discrete + continuous CDF inversion** -- the chosen
-//!    bracket's `(x, p, c)` table holds `n_discrete` discrete lines
-//!    followed by the continuous tail; the energy-sampling branch
-//!    differs between the two regions, and the `(r, a)` parameters
-//!    are linearly interpolated using the pre-stretch sampled
-//!    energy on the continuous branch.
-//! 3. **Bracket-bound stretch** (continuous portion only) -- stretch
-//!    the sampled E_out from the chosen bracket's continuous-tail
-//!    endpoints to the interpolated endpoints at the actual
-//!    incident energy.
-//! 4. **The angle** -- two draws, `xi_side` then `xi_mu`, also when the slope
-//!    is zero and the first makes no difference.
+//! The spectrum of one of the two incident energies either side is drawn from,
+//! and the energy moved to the range between theirs ([`yamc_nuclide::tables`]).
+//! `r` and `a` are those of the energy as drawn, before it is moved. Matches the
+//! cubecl kernel's KM branch draw for draw: the row, the energy, and two for the
+//! angle, also when the slope is zero and the first of those makes no
+//! difference.
 
-use super::grid::locate_bracket;
+use super::packed::Packed;
 use yamc_nuclide::sampling::kalbach_mann_cosine;
+use yamc_nuclide::tables::Bracket;
 use yamc_rng::next_xi;
 
 /// Interpolation flag for the per-bracket `(x, p, c)` table -- `0`
@@ -79,134 +69,46 @@ pub fn sample_kalbach_mann(
     x_offset: &[u32],
     state: &mut u64,
 ) -> Option<(f64, f64)> {
-    let n_e = energy_grid.len();
-    if n_e == 0 {
+    if energy_grid.is_empty() {
         return None;
     }
-    let (i_kb, r_kb) = locate_bracket(e_in, energy_grid);
-
-    let xi_keb = next_xi(state);
-    let mut bin_k = i_kb;
-    if r_kb > xi_keb && bin_k + 1 < n_e {
-        bin_k = i_kb + 1;
-    }
-
-    let n_kx = n_x_per_i[bin_k] as usize;
-    if n_kx < 2 {
+    let tables = Packed {
+        x: x_table,
+        p: p_table,
+        c: c_table,
+        offset: x_offset,
+        len: n_x_per_i,
+        interp: interp_per_i,
+        n_lines: Some(n_discrete_per_i),
+    };
+    let bracket = Bracket::of(energy_grid, e_in);
+    let drawn = bracket.pick(next_xi(state));
+    let table = tables.table(drawn);
+    if table.x.len() < 2 {
         return None;
     }
-    let interp_k = interp_per_i[bin_k];
-    let n_disc = n_discrete_per_i[bin_k] as usize;
-    let x_off_k = x_offset[bin_k] as usize;
-
-    let xi_kx = next_xi(state);
-
-    // Discrete-then-continuous CDF search, matching the CPU reference
-    // `sample_with_discrete_info`. The discrete head (first
-    // `n_disc` points) is searched with `xi < c[k]` and selects the exact
-    // discrete line; the continuous tail is searched from `n_disc` with
-    // `xi <= c[k+1]` ("first match wins, else last"), carrying `c_kj` as the
-    // CPU does. A single unified scan would collapse every discrete line onto
-    // index 0. For `n_disc == 0` this is a continuous-only scan.
-    let mut kj = 0usize;
-    let mut c_kj = c_table[x_off_k];
-    let mut is_discrete = false;
-    let mut done = false;
-    for k in 0..n_disc {
-        if !done {
-            kj = k;
-            c_kj = c_table[x_off_k + k];
-            if xi_kx < c_kj {
-                is_discrete = true;
-                done = true;
-            }
-        }
-    }
-    for k in n_disc..n_kx - 1 {
-        if !done {
-            kj = k;
-            let c_k1 = c_table[x_off_k + k + 1];
-            if xi_kx <= c_k1 {
-                done = true;
-            } else {
-                kj = k + 1;
-                c_kj = c_k1;
-            }
-        }
-    }
-    if !is_discrete && kj >= n_kx - 1 {
-        kj = n_kx - 2;
-    }
-    let p_kj = p_table[x_off_k + kj];
-    let x_kj = x_table[x_off_k + kj];
-    let mut e_sampled = x_kj;
-    let mut km_r_sampled = r_table[x_off_k + kj];
-    let mut km_a_sampled = a_table[x_off_k + kj];
-
-    if interp_k == KM_INTERP_HISTOGRAM || kj < n_disc {
-        // Histogram OR within the discrete region. `r`, `a` stay at
-        // their kj-th values; energy uses linear-in-c on continuous,
-        // delta on discrete.
-        if p_kj > 0.0 && kj >= n_disc {
-            e_sampled = x_kj + (xi_kx - c_kj) / p_kj;
-        }
+    let landing = table.at(next_xi(state));
+    let e_out = if landing.is_line {
+        landing.x
     } else {
-        // Linear interp on the continuous tail. Quadratic energy
-        // sample plus linear interp of `r`, `a` on the actual
-        // pre-stretch sampled energy.
-        let p_kj1 = p_table[x_off_k + kj + 1];
-        let x_kj1 = x_table[x_off_k + kj + 1];
-        let de = x_kj1 - x_kj;
-        if de > 0.0 {
-            let frac = (p_kj1 - p_kj) / de;
-            if frac == 0.0 {
-                if p_kj > 0.0 {
-                    e_sampled = x_kj + (xi_kx - c_kj) / p_kj;
-                }
-            } else {
-                let disc = (p_kj * p_kj + 2.0 * frac * (xi_kx - c_kj)).max(0.0);
-                e_sampled = x_kj + (disc.sqrt() - p_kj) / frac;
-            }
-            let f = ((e_sampled - x_kj) / de).clamp(0.0, 1.0);
-            let r_kj1 = r_table[x_off_k + kj + 1];
-            let a_kj1 = a_table[x_off_k + kj + 1];
-            km_r_sampled += f * (r_kj1 - km_r_sampled);
-            km_a_sampled += f * (a_kj1 - km_a_sampled);
-        }
-    }
+        bracket.on_unit_base(landing.x, drawn, |i| tables.table(i))
+    };
 
-    // Bracket-bound stretch (continuous portion only). Need both
-    // adjacent brackets to carry a non-empty continuous tail
-    // (`n_x > n_discrete`); index `i_kb + 1` is safe because
-    // `r_kb == 1.0` is only reached when `n_e > 1` and
-    // `i_kb == n_e - 2`.
-    if kj >= n_disc && n_e >= 2 {
-        let n_x_i = n_x_per_i[i_kb] as usize;
-        let n_x_i1 = n_x_per_i[i_kb + 1] as usize;
-        let n_disc_i = n_discrete_per_i[i_kb] as usize;
-        let n_disc_i1 = n_discrete_per_i[i_kb + 1] as usize;
-        if n_x_i > n_disc_i && n_x_i1 > n_disc_i1 {
-            let x_off_i = x_offset[i_kb] as usize;
-            let x_off_i1 = x_offset[i_kb + 1] as usize;
-            let e_i_1 = x_table[x_off_i + n_disc_i];
-            let e_i_k = x_table[x_off_i + n_x_i - 1];
-            let e_i1_1 = x_table[x_off_i1 + n_disc_i1];
-            let e_i1_k = x_table[x_off_i1 + n_x_i1 - 1];
-            let e_1 = e_i_1 + r_kb * (e_i1_1 - e_i_1);
-            let e_k_top = e_i_k + r_kb * (e_i1_k - e_i_k);
-            let e_l_1 = if bin_k == i_kb { e_i_1 } else { e_i1_1 };
-            let e_l_k = if bin_k == i_kb { e_i_k } else { e_i1_k };
-            let denom_l = e_l_k - e_l_1;
-            if denom_l > 0.0 {
-                e_sampled = e_1 + (e_sampled - e_l_1) * (e_k_top - e_1) / denom_l;
-            }
+    // `r` and `a` where the spectrum landed, interpolated as its density is.
+    let point = x_offset[drawn] as usize + landing.lower;
+    let along = |parameter: &[f64]| {
+        if table.linear && !landing.is_line {
+            parameter[point] + landing.fraction * (parameter[point + 1] - parameter[point])
+        } else {
+            parameter[point]
         }
-    }
+    };
+    let (r, a) = (along(r_table), along(a_table));
 
     let xi_side = next_xi(state);
     let xi_mu = next_xi(state);
-    let mu_km = kalbach_mann_cosine(km_r_sampled, km_a_sampled, xi_side, xi_mu);
-    Some((e_sampled.max(0.0), mu_km))
+    let mu_km = kalbach_mann_cosine(r, a, xi_side, xi_mu);
+    Some((e_out.max(0.0), mu_km))
 }
 
 // ----------------------------- Tests -----------------------------

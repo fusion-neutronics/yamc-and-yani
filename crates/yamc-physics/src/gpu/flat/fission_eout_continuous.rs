@@ -2,36 +2,13 @@
 //! ContinuousTabular distribution (`EOUT_KIND_CONTINUOUS_TABULAR`
 //! on the fission branch).
 //!
-//! Implements three coupled steps, bit-identical to the cubecl
-//! kernel's fission branch:
-//!
-//! 1. **Stochastic incident-energy bracket pick.** Locate the bracket
-//!    `[E_i, E_{i+1}]` containing `E_in`, then pick `bin_e = i` or
-//!    `i+1` with probability `r_eb` (the linear fraction of `E_in`
-//!    within the bracket). This avoids the discontinuity at bracket
-//!    boundaries that pure interpolation would introduce.
-//!
-//! 2. **Interp-aware CDF inversion** within the chosen bracket's
-//!    `(x, p, c)` table: find `j` such that `ξ ≤ c[j+1]`, then invert
-//!    within the bin honouring the row's tabulated interpolation.
-//!    Lin-lin rows (`interp_per_i[bin] == 1`) use the quadratic
-//!    inversion off the PDF (`x_j + (√(p_j² + 2m(ξ − c_j)) − p_j)/m`
-//!    with `m = (p_{j+1} − p_j)/Δx`, same form as the inelastic
-//!    ContinuousTabular eout sampler); histogram / degenerate rows keep
-//!    the legacy linear-in-c form across `(c_j → c_{j+1}, x_j → x_{j+1})`
-//!    (identical for a consistent histogram table where `p_j = Δc/Δx`).
-//!
-//! 3. **Bracket-bound stretch** (the subtle bit). If both incident-
-//!    energy brackets `i` and `i+1` have valid data (`n_x ≥ 2`),
-//!    compute the interpolated CM-energy bounds
-//!    `e_1 = e_{i,1} + r·(e_{i+1,1} − e_{i,1})` and
-//!    `e_k = e_{i,k} + r·(e_{i+1,k} − e_{i,k})`,
-//!    then stretch the sample from the chosen bracket's actual
-//!    endpoints `(e_l,1, e_l,k)` to the interpolated `(e_1, e_k)`.
-//!    Without this, the sampled CM energy would be discontinuous
-//!    across the bracket boundary.
+//! The table of one of the two incident energies either side is drawn from, and
+//! the energy moved to the range between theirs ([`yamc_nuclide::tables`]), as
+//! `tabulated_continuous_eout` does but without discrete lines. Matches the
+//! cubecl kernel's fission branch draw for draw.
 
-use super::grid::locate_bracket;
+use super::packed::Packed;
+use yamc_nuclide::tables::Bracket;
 use yamc_rng::next_xi;
 
 /// Sample an outgoing CM-frame fission energy from a per-material
@@ -46,14 +23,12 @@ use yamc_rng::next_xi;
 /// * `x_table`, `cdf_table`, `p_table` -- flat tables packed
 ///   variable-length: row `i` occupies `x_offset[i] ..
 ///   x_offset[i] + n_x_per_i[i]`. Rows are stored back-to-back with no
-///   padding. `p_table` is the PDF normalized like `cdf_table`;
-///   zero-filled rows (no usable PDF) must carry `interp == 0` so the
-///   inversion falls back to linear-in-c.
+///   padding. `p_table` is the PDF normalized like `cdf_table`; it is not
+///   read in a histogram row, which can leave it at zero.
 /// * `x_offset` -- start index of each incident-energy row in the flat
 ///   `x_table` / `cdf_table` / `p_table`, length `n_e`.
 /// * `interp_per_i` -- per-row interpolation code, length `n_e`:
-///   `0` histogram (legacy linear-in-c inversion), `1` lin-lin
-///   (quadratic inversion off the PDF).
+///   `0` histogram, `1` lin-lin.
 /// * `state` -- inline PCG RNG state, advanced 2× (one for the
 ///   bracket pick `ξ_feeb`, one for the CDF inversion `ξ_fx`).
 ///
@@ -75,101 +50,26 @@ pub fn sample_fission_eout_continuous(
     interp_per_i: &[u32],
     state: &mut u64,
 ) -> Option<f64> {
-    let n_e = energy_grid.len();
-    if n_e == 0 {
+    if energy_grid.is_empty() {
         return None;
     }
-    let (i_eb, r_eb) = locate_bracket(e_in, energy_grid);
-
-    let xi_feeb = next_xi(state);
-    let mut bin_e = i_eb;
-    if r_eb > xi_feeb && bin_e + 1 < n_e {
-        bin_e = i_eb + 1;
-    }
-
-    let n_x = n_x_per_i[bin_e] as usize;
-    if n_x < 2 {
+    let tables = Packed {
+        x: x_table,
+        p: p_table,
+        c: cdf_table,
+        offset: x_offset,
+        len: n_x_per_i,
+        interp: interp_per_i,
+        n_lines: None,
+    };
+    let bracket = Bracket::of(energy_grid, e_in);
+    let drawn = bracket.pick(next_xi(state));
+    let table = tables.table(drawn);
+    if table.x.len() < 2 {
         return None;
     }
-    let x_off = x_offset[bin_e] as usize;
-    let xi_fx = next_xi(state);
-
-    // Linear scan for the first `j` with `ξ ≤ c[j+1]`. Match the
-    // kernel's "first match wins, else last" semantics -- replacing
-    // with binary search would change the RNG-correlated bias on
-    // platforms where `c` has plateaus.
-    let mut j = 0usize;
-    let mut j_found = false;
-    for k in 0..n_x - 1 {
-        let c_k1 = cdf_table[x_off + k + 1];
-        if !j_found && xi_fx <= c_k1 {
-            j = k;
-            j_found = true;
-        }
-    }
-    if !j_found {
-        j = n_x - 2;
-    }
-    let c_j = cdf_table[x_off + j];
-    let c_j1 = cdf_table[x_off + j + 1];
-    let x_j = x_table[x_off + j];
-    let x_j1 = x_table[x_off + j + 1];
-    let p_j = p_table[x_off + j];
-    let p_j1 = p_table[x_off + j + 1];
-    let dx = x_j1 - x_j;
-    let dc = c_j1 - c_j;
-    let mut e_sampled = x_j;
-    if interp_per_i[bin_e] == 1 && dx > 0.0 {
-        // Lin-lin row: quadratic inversion off the stored PDF -- same
-        // form as the inelastic ContinuousTabular eout sampler.
-        let m = (p_j1 - p_j) / dx;
-        if m.abs() < 1e-30 {
-            if p_j > 0.0 {
-                e_sampled = x_j + (xi_fx - c_j) / p_j;
-            }
-        } else {
-            let disc = (p_j * p_j + 2.0 * m * (xi_fx - c_j)).max(0.0);
-            e_sampled = x_j + (disc.sqrt() - p_j) / m;
-        }
-    } else if dc > 0.0 {
-        // Histogram / degenerate row: legacy linear-in-c form (identical
-        // to a histogram inversion when the table is consistent,
-        // p_j == dc/dx).
-        e_sampled = x_j + (xi_fx - c_j) / dc * (x_j1 - x_j);
-    }
-
-    // Bracket-bound stretch: only when both adjacent brackets carry
-    // ≥2 points so the interpolated endpoints `(e_1, e_k)` are
-    // well-defined. Index `i_eb + 1` is safe because `r_eb == 1` is
-    // only reached when `n_e > 1` and `i_eb == n_e − 2`.
-    if n_e >= 2 {
-        let n_x_i = n_x_per_i[i_eb] as usize;
-        let n_x_i1 = n_x_per_i[i_eb + 1] as usize;
-        if n_x_i >= 2 && n_x_i1 >= 2 {
-            let x_off_i = x_offset[i_eb] as usize;
-            let x_off_i1 = x_offset[i_eb + 1] as usize;
-            let e_i_1 = x_table[x_off_i];
-            let e_i_k = x_table[x_off_i + n_x_i - 1];
-            let e_i1_1 = x_table[x_off_i1];
-            let e_i1_k = x_table[x_off_i1 + n_x_i1 - 1];
-            let e_1 = e_i_1 + r_eb * (e_i1_1 - e_i_1);
-            let e_k = e_i_k + r_eb * (e_i1_k - e_i_k);
-            let (e_l_1, e_l_k) = if bin_e == i_eb {
-                (e_i_1, e_i_k)
-            } else {
-                (e_i1_1, e_i1_k)
-            };
-            let denom_l = e_l_k - e_l_1;
-            if denom_l > 0.0 {
-                e_sampled = e_1 + (e_sampled - e_l_1) * (e_k - e_1) / denom_l;
-            }
-        }
-    }
-
-    if e_sampled <= 0.0 {
-        e_sampled = 1.0e-6;
-    }
-    Some(e_sampled)
+    let e_out = bracket.on_unit_base(table.at(next_xi(state)).x, drawn, |i| tables.table(i));
+    Some(if e_out > 0.0 { e_out } else { 1.0e-6 })
 }
 
 // ----------------------------- Tests -----------------------------

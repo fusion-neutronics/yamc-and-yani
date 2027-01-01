@@ -1,32 +1,17 @@
 //! Shared tabulated angle-CDF inverter (ENDF `TabulatedAngleDistribution`).
 //!
-//! Given a picked incident-energy bracket's angular `(mu, cdf, pdf)` slice,
-//! draw one PCG-32 uniform, binary-search (linear walk) the CDF row for the
-//! bin containing the draw, then invert: histogram bins use
-//! `x_j + (xi - c_j)/p_j`, LinLin bins use the quadratic CDF inversion
-//! `x_j + (sqrt(p_j^2 + 2*m*(xi - c_j)) - p_j)/m` with
-//! `m = (p_{j+1} - p_j)/(x_{j+1} - x_j)`. Faithful to `yamc_nuclide`'s
-//! `TabulatedAngleDistribution::sample` (reaction_product.rs:128-139).
-//!
-//! One `#[cube]` helper serves the neutron transport kernel's three uses:
-//! the elastic angular table, the inelastic per-MT angular table, and the
-//! correlated angle-energy sub-table. They differ only in the default mu.
-//!
-//! The draw of the angular uniform happens INSIDE this helper, matching every
-//! call site's RNG draw order (the uniform is drawn right after the
-//! `n_mu >= 2` guard). When `n_mu < 2` no draw is made and the caller's
-//! `mu_default` is returned with the state unchanged, mirroring the kernel's
-//! `if n_mu >= 2` guard. Pure integer-PCG + f64 arithmetic apart from one
-//! `sqrt` in the LinLin inversion, so the `#[cube]` kernel matches the
-//! [`invert_angle_cdf_cpu`] twin to within a few ULPs
+//! A cosine from one table, with one draw, on [`super::tabulated::land()`]. It serves
+//! the elastic and inelastic angle tables, those of correlated outgoing energies
+//! and those of the photons neutrons produce, which differ only in the cosine
+//! they default to. Matches [`yamc_nuclide::tables::Table::at`] to a few ULPs
 //! (`gpu_invert_angle_cdf_matches_cpu`).
 
+use super::tabulated::{land, Row};
 #[cfg(test)]
 use crate::common::launch::Buffer;
+use crate::common::pcg32::draw_uniform;
 #[cfg(test)]
-use crate::common::pcg32::expand_seed;
-use crate::common::pcg32::pcg_out;
-use crate::common::rng::{PCG_INCR, PCG_MULT};
+use crate::common::pcg32::{draw_uniform_cpu, expand_seed};
 use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
 use cubecl::prelude::*;
 
@@ -65,53 +50,16 @@ pub fn invert_angle_cdf(
     let mut mu = mu_default;
 
     if n_mu >= 2u32 {
-        let d_xi = crate::common::pcg32::draw_uniform(state);
+        let d_xi = draw_uniform(state);
         state = d_xi.state;
-        let xi = d_xi.xi;
-
-        // Walk the CDF for `j` such that `cdf[j] <= xi < cdf[j + 1]`.
-        let mut j = 0u32;
-        let mut j_found = 0u32;
-        let mut k = 0u32;
-        while k + 1u32 < n_mu {
-            let c_k1 = angle_cdf[(mu_off + k + 1u32) as usize];
-            if j_found == 0u32 && xi <= c_k1 {
-                j = k;
-                j_found = 1u32;
-            }
-            k += 1u32;
-        }
-        if j_found == 0u32 {
-            j = n_mu - 2u32;
-        }
-        let c_j = angle_cdf[(mu_off + j) as usize];
-        let x_j = angle_mu[(mu_off + j) as usize];
-        let x_j1 = angle_mu[(mu_off + j + 1u32) as usize];
-        let p_j = angle_pdf[(mu_off + j) as usize];
-        let p_j1 = angle_pdf[(mu_off + j + 1u32) as usize];
-        let dx = x_j1 - x_j;
-        // Default: bracket lower endpoint `x_j`. The branches below overwrite
-        // this only when a meaningful sub-bin position can be computed; the
-        // degenerate `p_j == 0` and zero-slope LinLin cases fall through to
-        // `x_j` (mirrors the kernel's explicit `else { mu = x_j }`).
-        mu = x_j;
-        if interp_kind == ANGLE_INTERP_LINLIN && dx > 0.0 {
-            let m = (p_j1 - p_j) / dx;
-            let abs_m = if m < 0.0 { -m } else { m };
-            if abs_m < 1e-30 {
-                if p_j > 0.0 {
-                    mu = x_j + (xi - c_j) / p_j;
-                }
-            } else {
-                let mut disc = p_j * p_j + 2.0 * m * (xi - c_j);
-                if disc < 0.0 {
-                    disc = 0.0;
-                }
-                mu = x_j + (disc.sqrt() - p_j) / m;
-            }
-        } else if p_j > 0.0 {
-            mu = x_j + (xi - c_j) / p_j;
-        }
+        let table = Row {
+            first: mu_off,
+            n: n_mu,
+            n_lines: 0u32,
+            linear: interp_kind == ANGLE_INTERP_LINLIN,
+        };
+        let landing = land(angle_mu, angle_pdf, angle_cdf, &table, d_xi.xi);
+        mu = landing.x;
         if mu < -1.0 {
             mu = -1.0;
         }
@@ -123,10 +71,9 @@ pub fn invert_angle_cdf(
     AngleSample { mu, state }
 }
 
-/// CPU twin of [`invert_angle_cdf()`]. Same algorithm and same 64-bit-state PCG
-/// draw (via `wrapping_*`), so it matches the `#[cube]` kernel to within a few
-/// ULPs. Returns `(mu, state)`.
-#[allow(clippy::too_many_arguments, clippy::manual_clamp)]
+/// [`invert_angle_cdf()`] on the CPU, as `(mu, state)`.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn invert_angle_cdf_cpu(
     mu_default: f64,
     mu_off: u32,
@@ -135,64 +82,21 @@ pub fn invert_angle_cdf_cpu(
     angle_mu: &[f64],
     angle_cdf: &[f64],
     angle_pdf: &[f64],
-    state_in: u64,
+    state: u64,
 ) -> (f64, u64) {
-    let mut state = state_in;
-    let mut mu = mu_default;
-
-    if n_mu >= 2 {
-        let s = state;
-        let rand = pcg_out(s);
-        state = s.wrapping_mul(PCG_MULT).wrapping_add(PCG_INCR);
-        let xi = (rand as f64 + 1.0) * (1.0 / 4_294_967_297.0);
-
-        let mut j = 0u32;
-        let mut j_found = 0u32;
-        let mut k = 0u32;
-        while k + 1 < n_mu {
-            let c_k1 = angle_cdf[(mu_off + k + 1) as usize];
-            if j_found == 0 && xi <= c_k1 {
-                j = k;
-                j_found = 1;
-            }
-            k += 1;
-        }
-        if j_found == 0 {
-            j = n_mu - 2;
-        }
-        let c_j = angle_cdf[(mu_off + j) as usize];
-        let x_j = angle_mu[(mu_off + j) as usize];
-        let x_j1 = angle_mu[(mu_off + j + 1) as usize];
-        let p_j = angle_pdf[(mu_off + j) as usize];
-        let p_j1 = angle_pdf[(mu_off + j + 1) as usize];
-        let dx = x_j1 - x_j;
-        mu = x_j;
-        if interp_kind == ANGLE_INTERP_LINLIN && dx > 0.0 {
-            let m = (p_j1 - p_j) / dx;
-            let abs_m = if m < 0.0 { -m } else { m };
-            if abs_m < 1e-30 {
-                if p_j > 0.0 {
-                    mu = x_j + (xi - c_j) / p_j;
-                }
-            } else {
-                let mut disc = p_j * p_j + 2.0 * m * (xi - c_j);
-                if disc < 0.0 {
-                    disc = 0.0;
-                }
-                mu = x_j + (disc.sqrt() - p_j) / m;
-            }
-        } else if p_j > 0.0 {
-            mu = x_j + (xi - c_j) / p_j;
-        }
-        if mu < -1.0 {
-            mu = -1.0;
-        }
-        if mu > 1.0 {
-            mu = 1.0;
-        }
+    if n_mu < 2 {
+        return (mu_default, state);
     }
-
-    (mu, state)
+    let row = mu_off as usize..(mu_off + n_mu) as usize;
+    let table = yamc_nuclide::tables::Table {
+        x: &angle_mu[row.clone()],
+        p: &angle_pdf[row.clone()],
+        c: &angle_cdf[row],
+        linear: interp_kind == ANGLE_INTERP_LINLIN,
+        n_lines: 0,
+    };
+    let (xi, state) = draw_uniform_cpu(state);
+    (table.at(xi).x.clamp(-1.0, 1.0), state)
 }
 
 /// Test/validation kernel: one sample per thread, each with its own slice

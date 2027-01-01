@@ -7,8 +7,8 @@ use super::tables::*;
 use crate::common::pcg32::draw;
 use crate::common::polyfills::{cos_f64, ln_f64, sin_f64};
 use crate::common::sampling::angle_cdf_invert::invert_angle_cdf;
-use crate::common::sampling::energy_bracket::pick_energy_bracket;
 use crate::common::sampling::rotate_mu_phi::rotate_mu_phi;
+use crate::common::sampling::tabulated::{bracket, pick};
 use crate::neutron::thermal_sab::sample_bound;
 
 /// Boltzmann's constant, eV/K.
@@ -28,30 +28,12 @@ pub(super) fn tabulated_mu(
     let mut mu = isotropic;
     if n_energies > 0u32 {
         let base = angle.ae_offset[row as usize];
-        let mut below = 0u32;
-        let mut frac = 0.0_f64;
-        if energy >= angle.energy_grid[(base + n_energies - 1u32) as usize] {
-            if n_energies > 1u32 {
-                below = n_energies - 2u32;
-            }
-            frac = 1.0;
-        } else if energy > angle.energy_grid[base as usize] {
-            let mut k = 0u32;
-            while k + 1u32 < n_energies {
-                let lo = angle.energy_grid[(base + k) as usize];
-                let hi = angle.energy_grid[(base + k + 1u32) as usize];
-                if energy >= lo && energy < hi {
-                    below = k;
-                    if hi > lo {
-                        frac = (energy - lo) / (hi - lo);
-                    }
-                }
-                k += 1u32;
-            }
-        }
-        let pick = pick_energy_bracket(frac, below, n_energies, rng.read());
-        rng.store(pick.state);
-        let table = (base + pick.bin) as usize;
+        let picked = pick(
+            &bracket(&angle.energy_grid, base, n_energies, energy),
+            rng.read(),
+        );
+        rng.store(picked.state);
+        let table = picked.row as usize;
         let sampled = invert_angle_cdf(
             mu,
             angle.mu_offset[table],

@@ -3,13 +3,9 @@
 //! Samples one outgoing neutron energy from a chi row (one nuclide's spectrum
 //! for one fission channel, or its delayed spectrum), dispatching on the
 //! per-row `fission_eout_kind`:
-//!   - `1` ContinuousTabular: stochastic E_in bracket pick + interp-aware CDF
-//!     inversion + bracket-bound stretch (mirrors the inelastic ContinuousTabular
-//!     eout sampler and `yamc_physics::gpu::flat::fission_eout_continuous`).
-//!     The within-bin inversion honours each E_in row's tabulated interpolation
-//!     (`fission_eout_interp`: 0 histogram, 1 lin-lin): lin-lin rows use the
-//!     quadratic inversion off the stored PDF (`fission_eout_p`), histogram /
-//!     degenerate rows keep the legacy linear-in-c form.
+//!   - `1` ContinuousTabular: the kernel form of
+//!     `yamc_physics::gpu::flat::fission_eout_continuous`, on the steps in
+//!     [`super::tabulated`].
 //!   - `6` Maxwell (ENDF File 5, Law 7): theta(E_in) interpolation + 3-uniform
 //!     rejection (`maxwell_rejection_draw`), mirroring `sample_maxwell`.
 //!   - `4` Evaporation (Law 9): theta(E_in) interpolation + 2-uniform rejection
@@ -28,6 +24,9 @@
 //! (in the rejection branches) so it is parity-, not bit-, exact versus the CPU
 //! twin (same convention as `eout_rejection`).
 
+use super::tabulated::{bracket, land, on_unit_base, pick, Row};
+use crate::common::pcg32::draw_uniform;
+use crate::neutron::xs::constants::ANGLE_INTERP_LINLIN;
 use cubecl::prelude::*;
 
 /// Result of one prompt-fission chi draw: the sampled outgoing energy and the
@@ -36,6 +35,17 @@ use cubecl::prelude::*;
 pub struct FissionChiDraw {
     pub e_out: f64,
     pub state: u64,
+}
+
+/// Where one tabulated spectrum lies. A fission spectrum has no lines.
+#[cube]
+fn spectrum_row(offset: &[u32], n: &[u32], interp: &[u32], row: u32) -> Row {
+    Row {
+        first: offset[row as usize],
+        n: n[row as usize],
+        n_lines: 0u32,
+        linear: interp[row as usize] == ANGLE_INTERP_LINLIN,
+    }
 }
 
 /// Sample one fission outgoing energy from chi row `chi_row`.
@@ -79,122 +89,49 @@ pub fn sample_fission_chi(
         // ContinuousTabular fission spectrum.
         let n_fae = fission_eout_n_energies_per_material[chi_row as usize];
         if n_fae > 0u32 {
-            let eg_off_f = fission_eout_ae_offset[chi_row as usize];
-            let mut i_eb = 0u32;
-            let e_first = fission_eout_energy_grid_per_material[eg_off_f as usize];
-            let e_last = fission_eout_energy_grid_per_material[(eg_off_f + n_fae - 1u32) as usize];
-            let mut r_eb = 0.0_f64;
-            if energy >= e_last {
-                if n_fae > 1u32 {
-                    i_eb = n_fae - 2u32;
-                }
-                r_eb = 1.0;
-            } else if energy > e_first {
-                let mut k = 0u32;
-                while k + 1u32 < n_fae {
-                    let e_k = fission_eout_energy_grid_per_material[(eg_off_f + k) as usize];
-                    let e_k1 =
-                        fission_eout_energy_grid_per_material[(eg_off_f + k + 1u32) as usize];
-                    if energy >= e_k && energy < e_k1 {
-                        i_eb = k;
-                        let de = e_k1 - e_k;
-                        if de > 0.0 {
-                            r_eb = (energy - e_k) / de;
-                        }
-                    }
-                    k += 1u32;
-                }
-            }
-
-            // Stochastic E_in bracket pick -- same pattern as the inelastic
-            // eout sampler.
-            let pick_f = crate::common::sampling::energy_bracket::pick_energy_bracket(
-                r_eb, i_eb, n_fae, state,
+            let first = fission_eout_ae_offset[chi_row as usize];
+            let at = bracket(fission_eout_energy_grid_per_material, first, n_fae, energy);
+            let picked = pick(&at, state);
+            state = picked.state;
+            let table = spectrum_row(
+                fission_eout_x_offset,
+                fission_eout_n_x_per_material,
+                fission_eout_interp_per_material,
+                picked.row,
             );
-            state = pick_f.state;
-            let bin_e = pick_f.bin;
-
-            let n_x = fission_eout_n_x_per_material[(eg_off_f + bin_e) as usize];
-            if n_x >= 2u32 {
-                let x_off = fission_eout_x_offset[(eg_off_f + bin_e) as usize];
-                let d_xi_fx = crate::common::pcg32::draw_uniform(state);
-                state = d_xi_fx.state;
-                let xi_fx = d_xi_fx.xi;
-
-                let mut j = 0u32;
-                let mut j_found = 0u32;
-                let mut k = 0u32;
-                while k + 1u32 < n_x {
-                    let c_k1 = fission_eout_cdf_per_material[(x_off + k + 1u32) as usize];
-                    if j_found == 0u32 && xi_fx <= c_k1 {
-                        j = k;
-                        j_found = 1u32;
-                    }
-                    k += 1u32;
+            if table.n >= 2u32 {
+                let draw = draw_uniform(state);
+                state = draw.state;
+                let landing = land(
+                    fission_eout_x_per_material,
+                    fission_eout_p_per_material,
+                    fission_eout_cdf_per_material,
+                    &table,
+                    draw.xi,
+                );
+                let below = spectrum_row(
+                    fission_eout_x_offset,
+                    fission_eout_n_x_per_material,
+                    fission_eout_interp_per_material,
+                    at.below,
+                );
+                let above = spectrum_row(
+                    fission_eout_x_offset,
+                    fission_eout_n_x_per_material,
+                    fission_eout_interp_per_material,
+                    at.above,
+                );
+                energy = on_unit_base(
+                    landing.x,
+                    &at,
+                    picked.row,
+                    fission_eout_x_per_material,
+                    &below,
+                    &above,
+                );
+                if energy <= 0.0 {
+                    energy = 1.0e-6;
                 }
-                if j_found == 0u32 {
-                    j = n_x - 2u32;
-                }
-                let c_j = fission_eout_cdf_per_material[(x_off + j) as usize];
-                let c_j1 = fission_eout_cdf_per_material[(x_off + j + 1u32) as usize];
-                let x_j = fission_eout_x_per_material[(x_off + j) as usize];
-                let x_j1 = fission_eout_x_per_material[(x_off + j + 1u32) as usize];
-                let p_j = fission_eout_p_per_material[(x_off + j) as usize];
-                let p_j1 = fission_eout_p_per_material[(x_off + j + 1u32) as usize];
-                let interp_row = fission_eout_interp_per_material[(eg_off_f + bin_e) as usize];
-                let dx = x_j1 - x_j;
-                let dc = c_j1 - c_j;
-                let mut e_sampled = x_j;
-                if interp_row == 1u32 && dx > 0.0 {
-                    // Lin-lin row: quadratic inversion off the stored PDF --
-                    // same form as the inelastic ContinuousTabular eout path.
-                    let m = (p_j1 - p_j) / dx;
-                    let abs_m = if m < 0.0 { -m } else { m };
-                    if abs_m < 1e-30 {
-                        if p_j > 0.0 {
-                            e_sampled = x_j + (xi_fx - c_j) / p_j;
-                        }
-                    } else {
-                        let mut disc = p_j * p_j + 2.0 * m * (xi_fx - c_j);
-                        if disc < 0.0 {
-                            disc = 0.0;
-                        }
-                        e_sampled = x_j + (disc.sqrt() - p_j) / m;
-                    }
-                } else if dc > 0.0 {
-                    // Histogram / degenerate row: legacy linear-in-c form
-                    // (identical to a histogram inversion when the table is
-                    // consistent, p_j == dc/dx).
-                    e_sampled = x_j + (xi_fx - c_j) / dc * (x_j1 - x_j);
-                }
-
-                // Bracket-bound stretch -- mirrors the inelastic eout sampler.
-                if n_fae >= 2u32 {
-                    let n_x_i = fission_eout_n_x_per_material[(eg_off_f + i_eb) as usize];
-                    let n_x_i1 = fission_eout_n_x_per_material[(eg_off_f + i_eb + 1u32) as usize];
-                    if n_x_i >= 2u32 && n_x_i1 >= 2u32 {
-                        let x_off_i = fission_eout_x_offset[(eg_off_f + i_eb) as usize];
-                        let x_off_i1 = fission_eout_x_offset[(eg_off_f + i_eb + 1u32) as usize];
-                        let e_i_1 = fission_eout_x_per_material[x_off_i as usize];
-                        let e_i_k = fission_eout_x_per_material[(x_off_i + n_x_i - 1u32) as usize];
-                        let e_i1_1 = fission_eout_x_per_material[x_off_i1 as usize];
-                        let e_i1_k =
-                            fission_eout_x_per_material[(x_off_i1 + n_x_i1 - 1u32) as usize];
-                        let e_1 = e_i_1 + r_eb * (e_i1_1 - e_i_1);
-                        let e_k = e_i_k + r_eb * (e_i1_k - e_i_k);
-                        let e_l_1 = if bin_e == i_eb { e_i_1 } else { e_i1_1 };
-                        let e_l_k = if bin_e == i_eb { e_i_k } else { e_i1_k };
-                        let denom_l = e_l_k - e_l_1;
-                        if denom_l > 0.0 {
-                            e_sampled = e_1 + (e_sampled - e_l_1) * (e_k - e_1) / denom_l;
-                        }
-                    }
-                }
-
-                if e_sampled <= 0.0 {
-                    e_sampled = 1.0e-6;
-                }
-                energy = e_sampled;
                 sampled_from_table = 1u32;
             }
         }

@@ -1,18 +1,12 @@
 //! Shared Kalbach-Mann (ENDF File-6 Law-4) correlated outgoing-energy + angle
 //! sampler.
 //!
-//! Bracket the incident energy between two `km_energy_grid` points,
-//! stochastically pick one bracketing distribution (via the shared
-//! [`pick_energy_bracket`](crate::common::sampling::energy_bracket::pick_energy_bracket())),
-//! invert the chosen slice's outgoing-energy CDF (histogram / discrete-prefix
-//! or LinLin quadratic), stretch the result into the incident-energy
-//! interpolated bounds, then sample `mu` from the Kalbach-Mann angular formula
-//! using the per-`(E_in, E_out)` `r` (pre-equilibrium fraction) and `a`
-//! (slope) parameters. This is the kernel's `eout_kind ==
-//! EOUT_KIND_KALBACH_MANN (3)` branch, faithful to `yamc_nuclide`'s
-//! `KalbachMann::sample`.
+//! The kernel form of `yamc_physics::gpu::flat::kalbach_mann`, on the steps in
+//! [`super::tabulated`]: an outgoing energy, then a cosine from the Kalbach-Mann
+//! formula with the `r` (pre-equilibrium fraction) and `a` (slope) tabulated at
+//! that energy.
 //!
-//! RNG draw order (preserved exactly from the inline kernel):
+//! RNG draw order:
 //!   1. incident-energy bracket pick (one uniform, the shared helper),
 //!   2. E_out CDF inversion (one uniform), only when the chosen slice has
 //!      `>= 2` outgoing points,
@@ -31,8 +25,10 @@
 //! `state` and the `e_valid` / `mu_valid` flags stay bit-for-bit
 //! (`gpu_kalbach_mann_matches_flat`).
 
+use super::tabulated::{bracket, land, on_unit_base, pick, table_row};
 #[cfg(test)]
 use crate::common::launch::Buffer;
+use crate::common::pcg32::draw_uniform;
 #[cfg(test)]
 use crate::common::pcg32::expand_seed;
 use crate::common::polyfills::{exp_f64, ln_f64};
@@ -82,163 +78,34 @@ pub fn sample_kalbach_mann(
     km_a: &[f64],
     state_in: u64,
 ) -> KalbachMannSample {
-    let mut state = state_in;
     let mut e_out = 0.0_f64;
     let mut mu = 0.0_f64;
     let mut e_valid = 0u32;
     let mut mu_valid = 0u32;
-
-    let mut i_kb = 0u32;
-    let e_kfirst = km_energy_grid[eg_off_k as usize];
-    let e_klast = km_energy_grid[(eg_off_k + n_kae - 1u32) as usize];
-    let mut r_kb = 0.0_f64;
-    if energy >= e_klast {
-        if n_kae > 1u32 {
-            i_kb = n_kae - 2u32;
-        }
-        r_kb = 1.0;
-    } else if energy > e_kfirst {
-        let mut k = 0u32;
-        while k + 1u32 < n_kae {
-            let e_k = km_energy_grid[(eg_off_k + k) as usize];
-            let e_k1 = km_energy_grid[(eg_off_k + k + 1u32) as usize];
-            if energy >= e_k && energy < e_k1 {
-                i_kb = k;
-                let de = e_k1 - e_k;
-                if de > 0.0 {
-                    r_kb = (energy - e_k) / de;
-                }
+    let at = bracket(km_energy_grid, eg_off_k, n_kae, energy);
+    let picked = pick(&at, state_in);
+    let mut state = picked.state;
+    let table = table_row(km_x_offset, km_n_x, km_n_discrete, km_interp, picked.row);
+    if table.n >= 2u32 {
+        let draw = draw_uniform(state);
+        state = draw.state;
+        let landing = land(km_x, km_p, km_c, &table, draw.xi);
+        let mut energy_out = landing.x;
+        // `r` and `a` where the spectrum landed, interpolated as its density is.
+        let mut km_r_sampled = km_r[landing.lower as usize];
+        let mut km_a_sampled = km_a[landing.lower as usize];
+        if !landing.is_line {
+            if table.linear {
+                let upper = (landing.lower + 1u32) as usize;
+                km_r_sampled = km_r_sampled + landing.fraction * (km_r[upper] - km_r_sampled);
+                km_a_sampled = km_a_sampled + landing.fraction * (km_a[upper] - km_a_sampled);
             }
-            k += 1u32;
+            let below = table_row(km_x_offset, km_n_x, km_n_discrete, km_interp, at.below);
+            let above = table_row(km_x_offset, km_n_x, km_n_discrete, km_interp, at.above);
+            energy_out = on_unit_base(landing.x, &at, picked.row, km_x, &below, &above);
         }
-    }
-
-    // Stochastic incident-energy bracket pick: choose i_kb or i_kb+1 weighted
-    // by r_kb (shared helper draws one uniform).
-    let pick_k =
-        crate::common::sampling::energy_bracket::pick_energy_bracket(r_kb, i_kb, n_kae, state);
-    state = pick_k.state;
-    let bin_k = pick_k.bin;
-
-    let n_kx = km_n_x[(eg_off_k + bin_k) as usize];
-    if n_kx >= 2u32 {
-        let interp_k = km_interp[(eg_off_k + bin_k) as usize];
-        let n_disc = km_n_discrete[(eg_off_k + bin_k) as usize];
-        let x_off_k = km_x_offset[(eg_off_k + bin_k) as usize];
-        let d_xkx = crate::common::pcg32::draw_uniform(state);
-        state = d_xkx.state;
-        let xi_kx = d_xkx.xi;
-
-        // Discrete-then-continuous CDF inversion matching the CPU reference
-        // `sample_with_discrete_info`: discrete head (first
-        // `n_disc` points) searched with `xi < c[k]` (exact line), continuous
-        // tail from `n_disc` with `xi <= c[k+1]`, carrying `c_kj`. A single
-        // scan over both would collapse every discrete line onto index 0. For
-        // `n_disc == 0` the two agree.
-        let mut kj = 0u32;
-        let mut c_kj = km_c[x_off_k as usize];
-        let mut is_discrete = 0u32;
-        let mut done = 0u32;
-        let mut md = 0u32;
-        while md < n_disc {
-            if done == 0u32 {
-                kj = md;
-                c_kj = km_c[(x_off_k + md) as usize];
-                if xi_kx < c_kj {
-                    is_discrete = 1u32;
-                    done = 1u32;
-                }
-            }
-            md += 1u32;
-        }
-        let mut mk = n_disc;
-        while mk + 1u32 < n_kx {
-            if done == 0u32 {
-                kj = mk;
-                let c_mk1 = km_c[(x_off_k + mk + 1u32) as usize];
-                if xi_kx <= c_mk1 {
-                    done = 1u32;
-                } else {
-                    kj = mk + 1u32;
-                    c_kj = c_mk1;
-                }
-            }
-            mk += 1u32;
-        }
-        if is_discrete == 0u32 && kj >= n_kx - 1u32 {
-            kj = n_kx - 2u32;
-        }
-        let p_kj = km_p[(x_off_k + kj) as usize];
-        let x_kj = km_x[(x_off_k + kj) as usize];
-        let mut e_sampled_km = x_kj;
-        let mut km_r_sampled = km_r[(x_off_k + kj) as usize];
-        let mut km_a_sampled = km_a[(x_off_k + kj) as usize];
-
-        if interp_k == 0u32 || kj < n_disc {
-            // Histogram (or discrete prefix):
-            // E_out = e[kj] + (xi - c[kj]) / p[kj]
-            if p_kj > 0.0 && kj >= n_disc {
-                e_sampled_km = x_kj + (xi_kx - c_kj) / p_kj;
-            }
-        } else {
-            // LinLin: quadratic formula
-            // E_out = e[kj] + (sqrt(p_kj^2 + 2*frac*(xi - c_kj)) - p_kj) / frac
-            // where frac = (p[kj+1] - p[kj]) / (e[kj+1] - e[kj])
-            let p_kj1 = km_p[(x_off_k + kj + 1u32) as usize];
-            let x_kj1 = km_x[(x_off_k + kj + 1u32) as usize];
-            let de = x_kj1 - x_kj;
-            if de > 0.0 {
-                let frac = (p_kj1 - p_kj) / de;
-                if frac == 0.0 {
-                    if p_kj > 0.0 {
-                        e_sampled_km = x_kj + (xi_kx - c_kj) / p_kj;
-                    }
-                } else {
-                    let disc_l = p_kj * p_kj + 2.0 * frac * (xi_kx - c_kj);
-                    let mut disc_clamped = disc_l;
-                    if disc_l <= 0.0 {
-                        disc_clamped = 0.0_f64;
-                    }
-                    e_sampled_km = x_kj + (disc_clamped.sqrt() - p_kj) / frac;
-                }
-                // Interpolate r, a using the in-bracket fraction
-                // f = (E - e[kj]) / (e[kj+1] - e[kj]).
-                let f = ((e_sampled_km - x_kj) / de).clamp(0.0, 1.0);
-                let r_kj1 = km_r[(x_off_k + kj + 1u32) as usize];
-                let a_kj1 = km_a[(x_off_k + kj + 1u32) as usize];
-                km_r_sampled = km_r_sampled + f * (r_kj1 - km_r_sampled);
-                km_a_sampled = km_a_sampled + f * (a_kj1 - km_a_sampled);
-            }
-        }
-
-        // Bracket-bound stretch: map the sampled E_out from the picked
-        // bracket's domain into the incident-energy-interpolated bounds (only
-        // for continuous bins, kj >= n_disc).
-        if kj >= n_disc && n_kae >= 2u32 {
-            let n_x_i = km_n_x[(eg_off_k + i_kb) as usize];
-            let n_x_i1 = km_n_x[(eg_off_k + i_kb + 1u32) as usize];
-            let n_disc_i = km_n_discrete[(eg_off_k + i_kb) as usize];
-            let n_disc_i1 = km_n_discrete[(eg_off_k + i_kb + 1u32) as usize];
-            if n_x_i > n_disc_i && n_x_i1 > n_disc_i1 {
-                let x_off_i = km_x_offset[(eg_off_k + i_kb) as usize];
-                let x_off_i1 = km_x_offset[(eg_off_k + i_kb + 1u32) as usize];
-                let e_i_1 = km_x[(x_off_i + n_disc_i) as usize];
-                let e_i_k = km_x[(x_off_i + n_x_i - 1u32) as usize];
-                let e_i1_1 = km_x[(x_off_i1 + n_disc_i1) as usize];
-                let e_i1_k = km_x[(x_off_i1 + n_x_i1 - 1u32) as usize];
-                let e_1 = e_i_1 + r_kb * (e_i1_1 - e_i_1);
-                let e_k_top = e_i_k + r_kb * (e_i1_k - e_i_k);
-                let e_l_1 = if bin_k == i_kb { e_i_1 } else { e_i1_1 };
-                let e_l_k = if bin_k == i_kb { e_i_k } else { e_i1_k };
-                let denom_l = e_l_k - e_l_1;
-                if denom_l > 0.0 {
-                    e_sampled_km = e_1 + (e_sampled_km - e_l_1) * (e_k_top - e_1) / denom_l;
-                }
-            }
-        }
-
-        if e_sampled_km > 0.0 {
-            e_out = e_sampled_km;
+        if energy_out > 0.0 {
+            e_out = energy_out;
             e_valid = 1u32;
         }
 
