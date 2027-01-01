@@ -26,6 +26,7 @@ use endf::data::temperature_str;
 use endf::njoy::{Tape, ThermalRun, ThermrIncoherentGrid};
 use endf::thermal_scattering::{first_temperature_only, FirstTemperatureCut, SecondaryModel};
 use endf::{Material, ThermalAce, ThermalElastic, ThermalScattering};
+use rustjoy::thermr::terp;
 
 use crate::entry::Provenance;
 use crate::sections::{
@@ -169,7 +170,8 @@ fn rdelas_temperature(temperatures: &[f64], kelvin: f64) -> usize {
 /// NJOY's conventions. `None` when `e` is outside the PENDF grid.
 fn njoy_incoherent(grid: &ThermrIncoherentGrid, at_nodes: &[f64], e: f64) -> Option<f64> {
     let p = &grid.pendf_energy;
-    let thermr = |x: f64| thermr_lagrange(&grid.calcem_energy, at_nodes, x);
+    let nodes = grid.calcem_energy.len() as i32;
+    let thermr = |x: f64| terp(&grid.calcem_energy, at_nodes, nodes, x, 3);
     // ACE energies are MeV scaled to eV, so a grid point comes back a
     // rounding away from itself.
     let near = |x: f64| (x - e).abs() <= 1e-9 * e;
@@ -188,49 +190,6 @@ fn njoy_incoherent(grid: &ThermrIncoherentGrid, at_nodes: &[f64], e: f64) -> Opt
     let (a, b) = (p[j - 1], p[j]);
     let (fa, fb) = (thermr(a), thermr(b));
     Some(fa + (fb - fa) * (e - a) / (b - a))
-}
-
-/// THERMR's `terp(x, y, n, arg, 3)` for increasing `x`: Lagrange
-/// interpolation through three of the points, one at or below `arg` and two
-/// above where there are, with the same choice of points at either end.
-fn thermr_lagrange(x: &[f64], y: &[f64], arg: f64) -> f64 {
-    const ORDER: usize = 3;
-    let small = 1e-10 * arg;
-    let n = x.len();
-    let start = if n <= ORDER {
-        0
-    } else {
-        // `terp`'s ilow and ihi (one-based il/2 + 1 and n - il/2 - 1).
-        let (low, high) = (1, n - 3);
-        if (arg - x[low]).abs() < small {
-            return y[low];
-        }
-        if arg <= x[low] {
-            0
-        } else if (x[high] - arg).abs() < small {
-            return y[high];
-        } else if x[high] <= arg {
-            n - ORDER
-        } else {
-            match (low + 1..high).find(|&m| (x[m] - arg).abs() < small || x[m] > arg) {
-                Some(m) if (x[m] - arg).abs() < small => return y[m],
-                Some(m) => m - 1,
-                None => high - 1,
-            }
-        }
-    };
-    let points = start..start + n.min(ORDER);
-    points
-        .clone()
-        .map(|i| {
-            let weight: f64 = points
-                .clone()
-                .filter(|&k| k != i)
-                .map(|k| (arg - x[k]) / (x[i] - x[k]))
-                .product();
-            weight * y[i]
-        })
-        .sum()
 }
 
 impl Prepared {
@@ -1610,34 +1569,5 @@ mod tests {
         (ace.coherent, ace.incoherent) = elastic;
         l.temperatures = vec![20.0];
         assert!(Prepared::new("c", &[], "t", 1, vec![l], vec![vec![ace]], vec![vec![]]).is_err());
-    }
-
-    #[test]
-    fn thermr_lagrange_follows_njoy_terp() {
-        // Three points of a parabola are exact; the points used are one at or
-        // below the argument and two above, and the three end points within
-        // the last two intervals at either end.
-        let x = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let y: Vec<f64> = x.iter().map(|v| v * v).collect();
-        for arg in [0.5, 1.5, 2.0, 2.5, 4.5, 5.5, 7.0] {
-            assert!(
-                (thermr_lagrange(&x, &y, arg) - arg * arg).abs() < 1e-12,
-                "{arg}"
-            );
-        }
-        // 1/x is not a parabola, so which points are used shows: at 2.5 they
-        // are 2, 3 and 4 (not 1, 2 and 3).
-        let y: Vec<f64> = x.iter().map(|v| 1.0 / v).collect();
-        let through = |a: f64, b: f64, c: f64, t: f64| {
-            let f = |v: f64| 1.0 / v;
-            f(a) * (t - b) * (t - c) / ((a - b) * (a - c))
-                + f(b) * (t - a) * (t - c) / ((b - a) * (b - c))
-                + f(c) * (t - a) * (t - b) / ((c - a) * (c - b))
-        };
-        assert!((thermr_lagrange(&x, &y, 2.5) - through(2.0, 3.0, 4.0, 2.5)).abs() < 1e-15);
-        assert!((thermr_lagrange(&x, &y, 1.5) - through(1.0, 2.0, 3.0, 1.5)).abs() < 1e-15);
-        assert!((thermr_lagrange(&x, &y, 3.5) - through(3.0, 4.0, 5.0, 3.5)).abs() < 1e-15);
-        assert!((thermr_lagrange(&x, &y, 4.5) - through(4.0, 5.0, 6.0, 4.5)).abs() < 1e-15);
-        assert!((thermr_lagrange(&x, &y, 5.5) - through(4.0, 5.0, 6.0, 5.5)).abs() < 1e-15);
     }
 }

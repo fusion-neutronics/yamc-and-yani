@@ -4172,8 +4172,8 @@ dependencies = [
 
 [[package]]
 name = "rustjoy"
-version = "0.7.0"
-source = "git+https://github.com/nuclidahq/rustjoy?rev=10d565856fcc4dbfdf5a8f618501ba9118fed51a#10d565856fcc4dbfdf5a8f618501ba9118fed51a"
+version = "0.8.0"
+source = "git+https://github.com/shimwell/rustjoy?rev=b83b007822d92a4cc59f072f6edaf347e7b57c99#b83b007822d92a4cc59f072f6edaf347e7b57c99"
 
 [[package]]
 name = "rustls"
@@ -6178,6 +6178,7 @@ dependencies = [
  "arrow-schema",
  "endf",
  "nuclear-data-schema",
+ "rustjoy",
  "serde_json",
  "tempfile",
  "yamc-element",

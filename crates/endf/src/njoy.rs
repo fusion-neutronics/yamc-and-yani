@@ -52,7 +52,7 @@ pub fn library_name(nlib: i64) -> &'static str {
 /// commit follows the version, as rustjoy keeps its last release's version
 /// until the next one. Tests keep this in step with `Cargo.lock` and with
 /// rustjoy's version constants.
-pub const ENGINE: &str = "rustjoy 0.7.0+10d56585, NJOY2016 2016.80";
+pub const ENGINE: &str = "rustjoy 0.8.0+b83b0078, NJOY2016 2016.80";
 
 /// An evaluation file as the tape NJOY reads.
 pub fn read_tape(path: &Path) -> Result<Tape> {
@@ -685,7 +685,7 @@ mod tests {
         let source = field("source");
         let (repository, commit) = source.split_once('#').expect("a git source");
         assert!(
-            repository.starts_with("git+https://github.com/nuclidahq/rustjoy?rev="),
+            repository.starts_with("git+https://github.com/shimwell/rustjoy?rev="),
             "{source}"
         );
         let expected = format!("rustjoy {}+{}, ", field("version"), &commit[..8]);

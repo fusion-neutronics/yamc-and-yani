@@ -49,11 +49,13 @@
 
 use crate::error::{Error, Result};
 use crate::mf::mf2::{ReichMoore, ResonanceParameters, ResonanceRange};
+use rustjoy::endf::terp1;
+use rustjoy::reconr::{average_sigma, mlbw_terms, AverageWidths, MlbwResonance};
 
 /// `k = WAVE_NUMBER * A / (A + 1) * sqrt(E)`, `k` in 1/(1e-12 cm) for `E` in
 /// eV: `sqrt(2 m_n eV) 1e-12 cm / hbar` with the CODATA 2018 constants NJOY
 /// 2016 uses.
-pub const WAVE_NUMBER: f64 = 2.196_807_690_264e-3;
+pub const WAVE_NUMBER: f64 = 2.196_807_689_091_228e-3;
 
 /// The neutron mass in atomic mass units, as NJOY 2016 has it: the channel
 /// radius formula takes the target mass in amu, `AWRI` times this.
@@ -1695,28 +1697,6 @@ impl RangeReconstruction for RMatrixRange {
     }
 }
 
-/// One fluctuation integral, from rustjoy's `gnrl`: the average over the width
-/// distributions of `G_n^2 / G` (`id` 1, elastic), `G_n / G` (2, capture) or
-/// `G_n G_f / G` (3, fission), each in units of the average widths, for
-/// average neutron, fission, capture and competitive widths `alpha`, `beta`,
-/// `gamma` and `df` with `mu`, `nu` and `lambda` degrees of freedom. `gnrl` has
-/// tables for one to four; an evaluation may give 0 for a width it does not
-/// have, so each is brought into that range.
-#[allow(clippy::too_many_arguments)]
-fn fluctuation(
-    alpha: f64,
-    beta: f64,
-    gamma: f64,
-    mu: usize,
-    nu: usize,
-    lambda: usize,
-    df: f64,
-    id: i32,
-) -> f64 {
-    let dof = |m: usize| m.clamp(1, 4) as i32;
-    rustjoy::reconr::gnrl(alpha, beta, gamma, dof(mu), dof(nu), dof(lambda), df, id)
-}
-
 /// The average parameters of one `(l, J)`, tabulated in energy: a table of
 /// one row is energy independent.
 #[derive(Debug, Clone, PartialEq)]
@@ -1809,7 +1789,7 @@ fn interpolate(x1: f64, y1: f64, x2: f64, y2: f64, x: f64, law: i64) -> f64 {
     };
     let mut y = 0.0;
     // The last argument is a threshold only law 6 reads.
-    rustjoy::endf::terp1(x1, y1, x2, y2, x, &mut y, law, 0.0);
+    terp1(x1, y1, x2, y2, x, &mut y, law, 0.0);
     y
 }
 
@@ -1957,7 +1937,6 @@ impl UnresolvedAverages {
         for o in &self.orbitals {
             let ratio = o.awri / (o.awri + 1.0);
             let k = WAVE_NUMBER * ratio * energy.sqrt();
-            let constant = 2.0 * pi * pi / (WAVE_NUMBER * ratio).powi(2);
             let rho = k * self.channel_radius;
             let rhoc = k * self.scattering_radius;
             let r2 = rho * rho;
@@ -1975,18 +1954,26 @@ impl UnresolvedAverages {
                 let gf = if gf < 1e-8 { 0.0 } else { gf };
                 let gj = (2.0 * sp.aj + 1.0) / (4.0 * self.spin + 2.0);
                 let gn = gn0 * v * sp.mun as f64 * energy.sqrt();
-                let den = energy * d;
-                if den <= 0.0 {
+                if energy * d <= 0.0 {
                     continue;
                 }
-                let temp = constant * gj * gn / den;
-                let gs = fluctuation(gn, gf, gg, sp.mun, sp.muf, sp.mux, gx, 1) * temp * gn;
-                let gc = fluctuation(gn, gf, gg, sp.mun, sp.muf, sp.mux, gx, 2) * temp * gg;
-                let gff = fluctuation(gn, gf, gg, sp.mun, sp.muf, sp.mux, gx, 3) * temp * gf;
-                let interference = constant * gj * 2.0 * gn * phase.sin().powi(2) / den;
-                out.elastic += gs - interference;
-                out.capture += gc;
-                out.fission += gff;
+                // The tables are for one to four degrees of freedom; an
+                // evaluation may give 0 for a width it does not have.
+                let dof = |m: usize| m.clamp(1, 4) as i32;
+                let widths = AverageWidths {
+                    d,
+                    gn,
+                    gg,
+                    gf,
+                    gx,
+                    mu: dof(sp.mun),
+                    nu: dof(sp.muf),
+                    lamda: dof(sp.mux),
+                };
+                let [elastic, fission, capture] = average_sigma(&widths, gj, energy, o.awri, phase);
+                out.elastic += elastic;
+                out.capture += capture;
+                out.fission += fission;
             }
             out.elastic += 4.0 * pi * (2 * o.l + 1) as f64 * (phase.sin() / k).powi(2);
         }
@@ -2296,20 +2283,23 @@ impl BreitWignerRange {
     /// `a_r x_r`, and its capture and fission without `pi/k^2`.
     fn terms(r: &BwResonance, p: &[f64; 5], f: &BwFactors, gj: f64, energy: f64) -> [f64; 4] {
         let [er, gn, gg, gf, gc] = *p;
-        let rper = r.rper;
-        let erp = er + gn * (r.ser - f.se) * rper / 2.0;
-        let gne = gn * f.pe * rper;
-        let mut gtt = gne + gg + gf;
-        if gc != 0.0 && r.pex > 0.0 {
-            gtt += gc * f.pec / r.pex;
-        }
-        if gtt == 0.0 {
+        let gc = if r.pex > 0.0 { gc } else { 0.0 };
+        // Without a width there is no resonance, and the terms are 0 / 0.
+        if [gn * f.pe, gg, gf, gc] == [0.0; 4] {
             return [0.0; 4];
         }
-        let x = 2.0 * (energy - erp) / gtt;
-        let a = 2.0 * gne / gtt / (1.0 + x * x);
-        let common = a * gj / gtt;
-        [a, a * x, 2.0 * common * gg, 2.0 * common * gf]
+        let resonance = MlbwResonance {
+            er,
+            gn,
+            gg,
+            gf,
+            gc,
+            ser: r.ser,
+            rper: r.rper,
+            pex: r.pex,
+        };
+        let t = mlbw_terms(&resonance, gj, energy, f.se, f.pe, f.pec);
+        [t.a, t.ax, 2.0 * t.capture, 2.0 * t.fission]
     }
 
     /// The cross sections at `energy` (eV).
@@ -2583,6 +2573,13 @@ fn orbitals(rm: &ReichMoore, naps: i64) -> Result<Vec<RmOrbital>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The formulas here and the ones rustjoy has take the same wave number.
+    #[test]
+    fn the_wave_number_is_the_one_of_rustjoy() {
+        let njoy = rustjoy::reconr::cwaven();
+        assert!((WAVE_NUMBER / njoy - 1.0).abs() < 1e-15, "{njoy:e}");
+    }
     use crate::material::Material;
 
     const DY158: &[u8] = include_bytes!("../fixtures/n-066_Dy_158_mf2_mf32.endf.xz");
