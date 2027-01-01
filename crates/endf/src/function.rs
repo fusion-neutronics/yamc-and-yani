@@ -153,11 +153,6 @@ fn logarithmic_mean(a: f64, b: f64) -> f64 {
 /// The angular distributions of MF=4 are given this way. The coefficients are
 /// the series' own, not those of the equivalent power polynomial, so this is a
 /// different type from [`Polynomial`] rather than a conversion of it.
-///
-/// Evaluation and integration follow `numpy.polynomial.legendre` step for
-/// step: Clenshaw recurrence for the value, the three-term relation for the
-/// antiderivative. The goldens were made that way, so another order of
-/// operations would differ from them in the last bit.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Legendre {
     /// Coefficients in ascending order of degree.
@@ -165,48 +160,23 @@ pub struct Legendre {
 }
 
 impl Legendre {
-    /// A series with the given coefficients, kept exactly as passed.
-    ///
-    /// Trailing zeros are not dropped, matching `numpy.polynomial`, whose
-    /// constructor takes `trim=False`. It matters: the Clenshaw recurrence
-    /// takes one step per coefficient, so a trailing zero moves the last bits
-    /// of every value the series produces.
+    /// A series with the given coefficients, trailing zeros included.
     pub fn new(coefficients: Vec<f64>) -> Self {
         Legendre { coefficients }
     }
 
-    /// Evaluate the series at `x` by Clenshaw recurrence, as `legval` does.
-    ///
-    /// The two ratios are formed before they multiply `c1`, which is how
-    /// NumPy 2 spells the recurrence. Associating the other way, as NumPy 1
-    /// did, changes the last bit or two of the result.
+    /// The series at `x`, summed upwards from `P_0 = 1` with
+    /// `(l + 1) P_{l+1} = (2l + 1) x P_l - l P_{l-1}`, which loses no accuracy
+    /// for the cosines, `|x| <= 1`, that a series is evaluated at.
     pub fn eval(&self, x: f64) -> f64 {
-        legval(x, &self.coefficients)
-    }
-}
-
-/// `numpy.polynomial.legendre.legval`: a Legendre series at one point.
-///
-/// A free function because [`Legendre::integ`] has to evaluate coefficients
-/// that have not been trimmed yet, exactly as `legint` does.
-fn legval(x: f64, c: &[f64]) -> f64 {
-    match c.len() {
-        0 => 0.0,
-        1 => c[0],
-        2 => c[0] + c[1] * x,
-        len => {
-            let mut nd = len;
-            let mut c0 = c[len - 2];
-            let mut c1 = c[len - 1];
-            for i in 3..=len {
-                let tmp = c0;
-                nd -= 1;
-                let nd_f = nd as f64;
-                c0 = c[len - i] - c1 * ((nd_f - 1.0) / nd_f);
-                c1 = tmp + c1 * x * ((2.0 * nd_f - 1.0) / nd_f);
-            }
-            c0 + c1 * x
+        let (mut before, mut p) = (0.0, 1.0);
+        let mut sum = 0.0;
+        for (l, c) in self.coefficients.iter().enumerate() {
+            sum += c * p;
+            let l = l as f64;
+            (before, p) = (p, ((2.0 * l + 1.0) * x * p - l * before) / (l + 1.0));
         }
+        sum
     }
 }
 
@@ -329,12 +299,23 @@ mod tests {
         assert_eq!(l.eval(0.5), -0.125);
         assert_eq!(Legendre::new(vec![3.0]).eval(7.0), 3.0);
         assert_eq!(Legendre::new(vec![1.0, 2.0]).eval(0.25), 1.5);
+        assert_eq!(Legendre::new(Vec::new()).eval(0.5), 0.0);
+        // Every P_l is 1 at one, and (-1)^l at minus one.
+        let long = Legendre::new(vec![1.0; 65]);
+        assert_eq!(long.eval(1.0), 65.0);
+        assert_eq!(long.eval(-1.0), 1.0);
+        // The generating function: sum_l t^l P_l(x) = 1 / sqrt(1 - 2xt + t^2).
+        let t: f64 = 0.5;
+        let powers = Legendre::new((0..60).map(|l| t.powi(l)).collect());
+        for x in [-0.9, -0.3, 0.0, 0.4, 0.95] {
+            let want = 1.0 / (1.0 - 2.0 * x * t + t * t).sqrt();
+            assert!((powers.eval(x) / want - 1.0).abs() < 1e-14, "at x={x}");
+        }
     }
 
     #[test]
     fn legendre_keeps_trailing_zeros() {
-        // numpy's constructor does not trim, and the recurrence takes a step
-        // per coefficient, so the length is part of the answer.
+        // The number of coefficients an evaluation gives is kept as given.
         let l = Legendre::new(vec![1.0, 0.0, 0.0]);
         assert_eq!(l.coefficients.len(), 3);
     }
