@@ -26,8 +26,8 @@ use yamc::geometry::Geometry;
 use yamc::model::{Model, TrackingMode, TransportSettings, Verbose};
 use yamc_materials::Material;
 use yamc_source::source::ParticleSource;
-use yamc_source::stellarator::StellaratorShape;
-use yamc_source::tokamak::TokamakShape;
+use yamc_source::stellarator::{StellaratorPlasma, StellaratorShape};
+use yamc_source::tokamak::{ConfinementMode, FuelIon, PlasmaProfiles, TokamakShape};
 use yamc_tallies::filter::Filter;
 use yamc_tallies::tally::Tally;
 use yamc_tallies::CellFilter;
@@ -307,6 +307,57 @@ fn the_source_plasma_is_inside_the_plasma_surface() {
             "rho 1 at {x:?} is off the surface"
         );
     }
+}
+
+/// The page has no geometry of the plasma, so it is sent positions.
+#[test]
+fn a_plot_page_gets_positions_inside_the_plasma() {
+    let shape = Arc::new(shape());
+    let sources = StellaratorPlasma {
+        shape: Arc::clone(&shape),
+        profiles: PlasmaProfiles {
+            mode: ConfinementMode::L,
+            ion_density_centre: 1.0e20,
+            ion_density_peaking_factor: 1.0,
+            ion_density_pedestal: 1.0e20,
+            ion_density_separatrix: 1.0e20,
+            ion_temperature_centre: 20.0e3,
+            ion_temperature_peaking_factor: 1.0,
+            ion_temperature_beta: 2.0,
+            ion_temperature_pedestal: 1.0e3,
+            ion_temperature_separatrix: 1.0e3,
+            pedestal: 0.8,
+        },
+        fuel: vec![(FuelIon::Deuterium, 1.0)],
+        start_angle: 0.0,
+        rotation_angle: TAU,
+    }
+    .sources()
+    .unwrap();
+    let plasma = flux_surface(PlasmaShape::Stellarator(&shape), 1.0, None, None).unwrap();
+    let cell = Cell::new(Some(1), below(&Arc::new(plasma.clone())), None, None);
+    let sources: Vec<_> = sources.into_iter().map(ParticleSource::Neutron).collect();
+    let model = Model::new(Geometry::new(vec![cell], vec![]).unwrap(), sources, vec![]);
+
+    let page = model.source_distributions().unwrap();
+    let sources = page["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), model.sources.len());
+    let mut drawn = 0;
+    for source in sources {
+        let positions = source["spatial"]["Sampled"].as_array().unwrap();
+        let share = source["strength"].as_f64().unwrap() * 20_000.0;
+        assert!((positions.len() as f64 - share).abs() <= 1.0);
+        for p in positions {
+            let [x, y, z] = [0, 1, 2].map(|i| p[i].as_f64().unwrap());
+            // They are rounded to 0.01 cm.
+            assert!(
+                plasma.evaluate((x, y, z)) < 0.05,
+                "{p} is outside the plasma"
+            );
+        }
+        drawn += positions.len();
+    }
+    assert!((20_000..20_100).contains(&drawn), "{drawn} positions");
 }
 
 /// Small deterministic generator (xorshift64*).

@@ -33,7 +33,8 @@ function _samplePosition(s, r) {
     return [c.origin[0] + rad * Math.cos(phi), c.origin[1] + rad * Math.sin(phi), c.origin[2] + zv];
   }
   if (s.Mesh) return _sampleMesh(s.Mesh, r);
-  return [0, 0, 0];
+  if (s.Sampled) return s.Sampled[Math.floor(r() * s.Sampled.length)];
+  throw new Error(`no way to sample a source position of kind ${Object.keys(s)}`);
 }
 function _sampleMesh(m, r) {
   const cum = m.cumulative, t = r() * cum[cum.length - 1];
