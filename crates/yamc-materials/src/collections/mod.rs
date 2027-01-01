@@ -255,3 +255,18 @@ fn parse_table(data: &'static str, fraction: &'static str) -> Vec<CollectionEntr
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_have_no_stray_spaces() {
+        for collection in all() {
+            for e in collection.entries() {
+                let words: Vec<_> = e.name.split_whitespace().collect();
+                assert_eq!(e.name, words.join(" "), "entry {}", e.number);
+            }
+        }
+    }
+}

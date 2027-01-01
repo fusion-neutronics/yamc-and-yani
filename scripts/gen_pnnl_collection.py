@@ -18,7 +18,7 @@ FRACTION column, each in an "Isotopic" and an "Elemental" flavour. What gets
 written here is the ELEMENTAL atom fractions verbatim, so every number is
 quotable straight back to the report and no weight-to-atom conversion is done
 here. The two entries in ``CORRECTED``, which the report has wrong, are the
-exception.
+exception. Names are the report's too, except the one in ``CORRECTED_NAMES``.
 
 The isotopic table is consulted only to decide, element by element, whether
 that element is isotopically natural. Where it is, the ELEMENT SYMBOL is
@@ -76,6 +76,15 @@ CORRECTED = {
             ("Ni", 0.09318),
             ("Fe", 0.664917),
         ],
+    ),
+}
+
+# One name is wrong in the report. Entry 321 says 8 wt% lithium, but its
+# composition has 0.82 wt%, and the JSON file names it 0.8.
+CORRECTED_NAMES = {
+    321: (
+        "the report's name says 8 wt% Lithium, its composition has 0.8",
+        "Sodium Iodide with 0.8 wt% Lithium - 0.10 wt% Thalium doped",
     ),
 }
 
@@ -151,13 +160,24 @@ def extract_text(pdf: Path) -> str:
     return text.replace("\f", "\n")
 
 
+def full_name(lines: list[str], line_no: int, first: str) -> str:
+    """The heading on `line_no`, joined to the lines it wraps onto (up to the
+    "Formula =" line), with single spaces."""
+    parts = [first]
+    for ln in lines[line_no + 1 :]:
+        if "Formula =" in ln:
+            break
+        parts.append(ln)
+    return " ".join(" ".join(parts).split())
+
+
 def parse_entries(text: str) -> list[dict]:
     lines = text.split("\n")
     starts = []
     for i, ln in enumerate(lines):
         m = HEADER.match(ln)
         if m and "...." not in ln and "Formula =" in "\n".join(lines[i + 1 : i + 4]):
-            starts.append((i, int(m.group(1)), m.group(2)))
+            starts.append((i, int(m.group(1)), full_name(lines, i, m.group(2))))
 
     entries = []
     for idx, (line_no, number, name) in enumerate(starts):
@@ -271,8 +291,11 @@ def main() -> int:
     if len(entries) != 411:
         raise SystemExit(f"expected 411 entries in {REPORT}, got {len(entries)}")
 
-    rows, corrected = [], []
+    rows, corrected, renamed = [], [], []
     for e in entries:
+        if e["number"] in CORRECTED_NAMES:
+            renamed.append(e)
+            e["name"] = CORRECTED_NAMES[e["number"]][1]
         if e["density"] is None:
             raise SystemExit(f"{e['name']}: no density")
         if e["number"] in CORRECTED:
@@ -314,6 +337,9 @@ def main() -> int:
     for e in corrected:
         reason = CORRECTED[e["number"]][0]
         header.append(f"# Corrected: entry {e['number']} {e['name']!r}, {reason}")
+    for e in renamed:
+        reason = CORRECTED_NAMES[e["number"]][0]
+        header.append(f"# Renamed: entry {e['number']} {e['name']!r}, {reason}")
     header.append("#")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)

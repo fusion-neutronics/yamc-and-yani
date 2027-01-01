@@ -13,7 +13,9 @@
 //! most 0.03.
 //!
 //! Names are the report's own, verbatim, so an entry can be quoted straight
-//! back to it: `"Steel, Stainless 304"` is entry 331.
+//! back to it: `"Steel, Stainless 304"` is entry 331. The exception is entry
+//! 321, a lithium doped sodium iodide: the report's name says 8 wt% lithium,
+//! but its composition has 0.8.
 
 use super::Collection;
 
@@ -201,6 +203,42 @@ mod tests {
             err.contains("'Steel, Stainless 316'"),
             "unhelpful error: {err}"
         );
+    }
+
+    #[test]
+    fn names_that_wrap_in_the_report_are_complete() {
+        for (number, end) in [
+            (54, "0.3 wt% Cerium doped"),
+            (80, "with 95% Li6 Enrichment"),
+            (186, "0.10 wt% Strontium doped"),
+        ] {
+            let e = PNNL.entries().iter().find(|e| e.number == number);
+            let name = e.unwrap().name;
+            assert!(name.ends_with(end), "entry {number}: {name}");
+        }
+    }
+
+    #[test]
+    fn lithium_doped_sodium_iodide_is_named_after_its_composition() {
+        let e = PNNL
+            .entry("Sodium Iodide with 0.8 wt% Lithium - 0.10 wt% Thalium doped")
+            .expect("entry 321");
+        let (mut lithium, mut total) = (0.0, 0.0);
+        for (key, atoms) in &e.composition {
+            let atomic_mass = match *key {
+                "I" => 126.904,
+                "Na" => 22.990,
+                "Li6" => 6.015,
+                "Li7" => 7.016,
+                "Tl" => 204.38,
+                other => panic!("{other} is not in this crystal"),
+            };
+            total += atoms * atomic_mass;
+            if key.starts_with("Li") {
+                lithium += atoms * atomic_mass;
+            }
+        }
+        assert!((100.0 * lithium / total - 0.8).abs() < 0.05);
     }
 
     #[test]

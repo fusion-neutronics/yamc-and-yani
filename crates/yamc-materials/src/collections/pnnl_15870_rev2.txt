@@ -20,6 +20,7 @@
 #
 # Corrected: entry 173 'Iron Boride (Fe2B)', the report gives the composition of FeB2
 # Corrected: entry 332 'Steel, Stainless 304L', the report repeats the composition of entry 331, Stainless 304
+# Renamed: entry 321 'Sodium Iodide with 0.8 wt% Lithium - 0.10 wt% Thalium doped', the report's name says 8 wt% Lithium, its composition has 0.8
 #
 1|A-150 Tissue-Equivalent Plastic|1.127||H 0.58363 C 0.374869 N 0.014531 O 0.018984 F 0.005324 Ca 0.002662
 2|Acetone|0.7899|C3H6O|H 0.6 C 0.3 O 0.1
@@ -74,7 +75,7 @@
 51|Bronze (typical composition)|8.4||Al 0.065612 Si 0.007378 Mn 0.004016 Fe 0.011343 Ni 0.007103 Cu 0.853653 Zn 0.034205 Sn 0.012809 Pb 0.003881
 52|C-552 Air-Equivalent Plastic|1.76||H 0.268591 C 0.45814 O 0.003104 F 0.268613 Si 0.001552
 53|CELOTEX (Lignocellulosic Fiberboard)|0.25|C6H10O5|C 0.285714 H 0.47619 O 0.238095
-54|CLLB(Ce) - Cesium Lithium Lanthanum Bromide - 0.3 wt%|4.2||Cs 0.19994 Li 0.09997 La 0.09997 Br 0.599819 Ce 0.000301
+54|CLLB(Ce) - Cesium Lithium Lanthanum Bromide - 0.3 wt% Cerium doped|4.2||Cs 0.19994 Li 0.09997 La 0.09997 Br 0.599819 Ce 0.000301
 55|Cadmium|8.65|Cd|Cd 1
 56|Cadmium Nitrate Tetrahydrate|2.45|CdN2O10H8|H 0.380952 N 0.095238 O 0.47619 Cd 0.047619
 57|Cadmium Telluride|6.2|CdTe|Cd 0.5 Te 0.5
@@ -100,7 +101,7 @@
 77|Cesium Iodide - 1 wt% Sodium doped|4.51||Cs 0.497513 I 0.497512 Na 0.004975
 78|Cesium Iodide - 1 wt% Thalium doped|4.51||Cs 0.497512 I 0.497513 Tl 0.004975
 79|Cesium Lithium Yttrium Chloride (CLYC)|3.31|Cs2LiYCl6|Cs 0.2 Li 0.1 Y 0.1 Cl 0.6
-80|Cesium Lithium Yttrium Chloride (CLYC) with 95% Li6|3.31|Cs2LiYCl6|Cs 0.2 Li6 0.095682 Li7 0.004318 Y 0.1 Cl 0.6
+80|Cesium Lithium Yttrium Chloride (CLYC) with 95% Li6 Enrichment|3.31|Cs2LiYCl6|Cs 0.2 Li6 0.095682 Li7 0.004318 Y 0.1 Cl 0.6
 81|Chromium|7.18|Cr|Cr 1
 82|Clay|2.2||O 0.633298 Na 0.006923 Mg 0.009202 Al 0.094688 Si 0.219137 P 7.6e-05 K 0.01093 Ca 0.009895 Ti 0.00204 Mn 2.4e-05 Fe 0.013787
 83|Coal, Anthracite|0.84||H 0.228604 C 0.749029 N 0.006169 O 0.014402 S 0.001796
@@ -206,7 +207,7 @@
 183|Krypton|0.00347832|Kr|Kr 1
 184|Kynar|1.79|H2C2F2|H 0.333333 C 0.333333 F 0.333333
 185|Lanthanum Bromide - 0.5 wt% Cerium doped|5.08||Br 0.755995 Ce 0.001249 La 0.242756
-186|Lanthanum Bromide - 10 wt% Cerium and 0.10 wt% Strontium|5.08||Br 0.75 Ce 0.025 La 0.22475 Sr 0.00025
+186|Lanthanum Bromide - 10 wt% Cerium and 0.10 wt% Strontium doped|5.08||Br 0.75 Ce 0.025 La 0.22475 Sr 0.00025
 187|Lanthanum Bromide - 10 wt% Cerium doped|5.08||Br 0.748693 Ce 0.024741 La 0.226566
 188|Lanthanum Bromide - 5 wt% Cerium doped|5.08||Br 0.748531 Ce 0.012368 La 0.239101
 189|Lead|11.35|Pb|Pb 1
@@ -341,7 +342,7 @@
 318|Sodium Bismuth Tungstate (NBWO)|7.57|NaBiW2O8|O 0.666667 Na 0.083333 W 0.166667 Bi 0.083333
 319|Sodium Chloride|2.17|NaCl|Na 0.5 Cl 0.5
 320|Sodium Iodide - 0.2 wt% Thalium Doped|3.667||Na 0.4995 I 0.499501 Tl 0.000999
-321|Sodium Iodide with 8 wt% Lithium - 0.10 wt% Thalium doped|3.66||I 0.474211 Na 0.438678 Li6 0.028452 Li7 0.05822 Tl 0.000439
+321|Sodium Iodide with 0.8 wt% Lithium - 0.10 wt% Thalium doped|3.66||I 0.474211 Na 0.438678 Li6 0.028452 Li7 0.05822 Tl 0.000439
 322|Sodium Nitrate|2.261|NaNO3|N 0.2 O 0.6 Na 0.2
 323|Sodium Oxide|2.27|Na2O|O 0.333333 Na 0.666667
 324|Steel, Boron Stainless|7.87||Cr 0.196075 Ni 0.118895 B 0.056685 C 0.002181 N 0.000374 P 3.4e-05 S 4.9e-05 Co 0.000267 Si 0.012871 Mn 0.018214 Fe 0.594355
