@@ -4553,8 +4553,9 @@ dependencies = [
 
 [[package]]
 name = "springrep"
-version = "2.6.1"
-source = "git+https://github.com/springcraft-ai/springrep?rev=85490192529efa5f78f1225f2f22293d042d087b#85490192529efa5f78f1225f2f22293d042d087b"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67cd0c25bb7703749e2010c8c60342964e631d0e8f8ac4d243b4cc18adf90709"
 
 [[package]]
 name = "stable_deref_trait"
@@ -4993,9 +4994,9 @@ dependencies = [
 
 [[package]]
 name = "transport-mesher"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06733b7c88a06ad5778678a30338126bef59a9eeda8934e45b38e65504785dc2"
+checksum = "1f385f6b18b5231bceeb34f5e97df90fbc9644e7025be78e46056df713496652"
 dependencies = [
  "geometry-predicates",
  "log",
@@ -5003,16 +5004,7 @@ dependencies = [
  "rustc-hash 2.1.2",
  "smallvec",
  "spade",
-]
-
-[[package]]
-name = "transport-mesher-cad"
-version = "0.0.0-dev0"
-source = "git+https://github.com/fusion-energy/transport-mesher?rev=d88339862e34b39bdce9d9976211ac2990e1eca6#d88339862e34b39bdce9d9976211ac2990e1eca6"
-dependencies = [
- "rayon",
  "springrep",
- "transport-mesher",
 ]
 
 [[package]]
@@ -6317,7 +6309,6 @@ dependencies = [
  "rayon",
  "serde_json",
  "transport-mesher",
- "transport-mesher-cad",
  "yamc",
  "yamc-gpu",
  "yamc-materials",

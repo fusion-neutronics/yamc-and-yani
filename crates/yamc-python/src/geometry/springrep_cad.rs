@@ -1,5 +1,5 @@
-//! CAD meshing: the Python binding of transport-mesher-cad, which reads a STEP file with springrep,
-//! imprints it unless asked not to, and meshes and checks it.
+//! CAD meshing: the Python binding of transport-mesher's `cad` module, which reads a STEP file
+//! with springrep, imprints it unless asked not to, and meshes and checks it.
 //!
 //! STEP files are read in millimetres and yamc works in centimetres. `cm_per_file_mm` says how many
 //! cm a millimetre of the file is: 0.1 for a STEP file read as it is, and the unit the model was
@@ -11,12 +11,12 @@ use std::collections::{BTreeMap, HashMap};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use transport_mesher_cad::{CadModel, Imprint, MeshOptions, Overlap};
+use transport_mesher::cad::{CadModel, Imprint, MeshOptions, Overlap};
 use yani_python::stub::{gen_stub_pyclass, gen_stub_pymethods};
 
 use super::cad::{cad_mesh_to_arrow, on_threads};
 
-fn value_error(e: transport_mesher_cad::Error) -> PyErr {
+fn value_error(e: transport_mesher::cad::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
 
