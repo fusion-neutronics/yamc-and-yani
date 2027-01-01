@@ -18,9 +18,9 @@ use std::sync::Arc;
 
 use yamc_element::photon::{get_or_load_element, PhotonInteraction};
 use yamc_gpu::photon::xs::atomic_relaxation_xs::extract_atomic_relaxation_for_gpu;
-use yamc_gpu::photon::xs::incoherent_form_factor_xs::extract_incoherent_form_factor_for_gpu;
+use yamc_gpu::photon::xs::form_factors::{coherent_form_factors, incoherent_form_factors};
 use yamc_gpu::photon::xs::pair_production_xs::extract_pair_production_for_gpu;
-use yamc_gpu::photon::xs::photon_xs::{extract_photon_material_xs, MAX_RAYLEIGH_FF};
+use yamc_gpu::photon::xs::photon_xs::extract_photon_material_xs;
 use yamc_gpu::photon::xs::{dominant_element_for_reaction, ReactionChannel};
 
 /// The locally-cached fendl-3.2d photon directory, under `$HOME`.
@@ -158,7 +158,7 @@ fn extractors_pack_w_relaxation_and_form_factors_for_poly_w() {
     };
     let materials = vec![mat.clone()];
 
-    // The extractor packs ONE Rayleigh slab PER ELEMENT (element-major within a material,
+    // The extractor packs ONE Rayleigh table PER ELEMENT (element-major within a material,
     // concatenated material-major), so the per-collision element selection can
     // read whichever element the photon struck. This material is the only one,
     // so its element slabs start at slab 0 in the order (H, C, W); element `e`
@@ -172,14 +172,12 @@ fn extractors_pack_w_relaxation_and_form_factors_for_poly_w() {
     // Material 0's element-slab base is 0, so each element's slab index equals
     // its position within the material.
     let w_slab = w_idx;
-    let n_pts = xs.rayleigh_n_points[w_slab] as usize;
-    assert!(n_pts > 1, "W's Rayleigh slab should be populated");
-    let w_off = w_slab * MAX_RAYLEIGH_FF;
+    let coherent = coherent_form_factors(&materials);
+    let (x2, cdf) = coherent.element(w_slab);
+    assert!(x2.len() > 1, "W's Rayleigh table should be populated");
     let mut err_w = 0.0_f64;
     let mut err_h = 0.0_f64;
-    for j in 0..n_pts {
-        let x2 = xs.rayleigh_x2[w_off + j];
-        let packed = xs.rayleigh_cdf[w_off + j];
+    for (&x2, &packed) in x2.iter().zip(cdf) {
         err_w += (packed - coherent_cdf_at(&mat[w_idx].1, x2)).abs();
         err_h += (packed - coherent_cdf_at(&mat[h_idx].1, x2)).abs();
     }
@@ -247,8 +245,8 @@ fn extractors_pack_w_relaxation_and_form_factors_for_poly_w() {
 
     // Incoherent form factor + pair production must also be populated on W's
     // slab.
-    let iff = extract_incoherent_form_factor_for_gpu(&materials);
-    assert_eq!(iff.has_data[w_slab], 1);
+    let incoherent = incoherent_form_factors(&materials);
+    assert!(!incoherent.element(w_slab).0.is_empty());
     let pp = extract_pair_production_for_gpu(&materials);
     assert_eq!(
         pp.has_data[w_slab], 1,

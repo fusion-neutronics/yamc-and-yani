@@ -6,7 +6,7 @@
 pub mod atomic_relaxation_xs;
 pub mod bremsstrahlung_xs;
 pub mod compton_doppler_xs;
-pub mod incoherent_form_factor_xs;
+pub mod form_factors;
 pub mod pair_production_xs;
 pub mod photon_xs;
 
