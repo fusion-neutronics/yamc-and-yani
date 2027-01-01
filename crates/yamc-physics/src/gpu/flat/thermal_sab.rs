@@ -120,7 +120,7 @@ impl Outgoing<'_> {
 /// **The cosine.** The two distributions have nearly the same cosines there, so
 /// one of them is chosen, with the weight of its energy. It gives `n_mu` equally
 /// likely ones, each the mean of its share of the angular distribution. One is
-/// chosen, and stands for the range halfway to its neighbours. See [`spread`].
+/// chosen, and stands for the range halfway to its neighbours. See `spread`.
 ///
 /// Leaving out every second incident energy of seven tables and predicting it
 /// from its neighbours gives the left-out spectrum to 0.5% or better. Above 1 eV,
