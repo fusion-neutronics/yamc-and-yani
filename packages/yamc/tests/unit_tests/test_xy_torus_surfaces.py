@@ -1,6 +1,6 @@
 """X/Y torus surfaces.
 
-The X/Y tori share the ZTorus quartic with permuted axes (the exact
+The X/Y tori share the ZTorus code with permuted axes (the exact
 permutation identity is pinned by the rust unit tests). Here the
 end-to-end check is statistical: the same ring rotated onto each axis
 with the source moved along is physically identical, so the fluxes

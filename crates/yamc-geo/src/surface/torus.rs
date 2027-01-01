@@ -1,6 +1,5 @@
-//! Ray-torus intersection helpers shared by the X/Y/Z-torus surface arms.
-
-use super::roots::quartic_real_roots;
+//! The torus: its equation and where a ray crosses it, shared by the X/Y/Z arms.
+//! The GPU crate has the same arithmetic as a kernel and shares the constants.
 
 /// Implicit torus equation in axis-permuted coordinates:
 /// `(rho - a)^2 / c^2 + ax^2 / b^2 - 1`, with `t1, t2` the transverse
@@ -11,57 +10,66 @@ pub(super) fn torus_evaluate(t1: f64, t2: f64, ax: f64, a: f64, b: f64, c: f64) 
     (rho - a).powi(2) / (c * c) + ax * ax / (b * b) - 1.0
 }
 
-/// Crossings closer than this fraction of the torus size `a + c` to
-/// the point where a particle crossed the torus are that crossing and
-/// are dropped. The quartic is solved in units of `a + c`, where the
-/// factorising solver returns the root at the crossing point to a few
-/// ulps (1e-16) unless the ray is within about 1e-7 rad of tangent, so
-/// 1e-9 clears that error by orders of magnitude. It is also far below
-/// any length transport resolves: 1.4e-6 cm for a torus of major radius
-/// 907 cm and minor radius 468 cm. A genuine re-crossing that close
-/// needs a ray within about 1e-9 rad of tangent.
-const ON_SURFACE_TOLERANCE: f64 = 1e-9;
+/// A crossing closer than this to the one the particle has just made, as a
+/// fraction of the torus size `a + c`, is that same crossing. It is far below
+/// any length transport resolves: 1.4e-6 cm for a torus of major radius 907 cm
+/// and minor radius 468 cm. A genuine crossing that close needs a ray within
+/// about 1e-9 rad of tangent.
+pub const ON_SURFACE_TOLERANCE: f64 = 1e-9;
 
-/// Relative slack on the bounding-ball test, far above round-off.
-const BALL_SLACK: f64 = 1e-9;
+/// Relative slack on the ball around the torus, far above round-off.
+pub const BALL_SLACK: f64 = 1e-9;
 
-/// Roots below this distance (cm) are behind or at the particle, the
+/// Crossings below this distance (cm) are behind or at the particle, the
 /// floor every surface solver shares.
-const MIN_DISTANCE: f64 = 1e-12;
+pub const MIN_DISTANCE: f64 = 1e-12;
 
-/// Smallest positive ray-torus intersection in axis-permuted
-/// coordinates (`pt*`/`dt*` transverse, `pax`/`dax` axial, relative to
-/// the torus centre). Shared by X/Y/ZTorus.
+/// Newton's method stops when its step is this small. The error left is the
+/// square of the step times a curvature, so round-off for a crossing, and
+/// more than a turning point needs.
+pub const CROSSING_STEP: f64 = 1e-10;
+pub const TURNING_STEP: f64 = 1e-8;
+
+/// Halving a bracket this often leaves nothing of it.
+pub const MAX_STEPS: u32 = 60;
+
+/// Distance to the first crossing of a ray with a torus, in axis-permuted
+/// coordinates (`pt*`/`dt*` transverse, `pax`/`dax` axial, relative to the
+/// torus centre). Shared by X/Y/ZTorus and by the GPU crate's CPU path.
 ///
-/// The axial coordinate is scaled by `c/b`, which turns the elliptical
-/// cross-section into a circle of radius `c`, and lengths are divided
-/// by the torus size `a + c` so that the quartic's coefficients are of
-/// order one. The quartic in the ray parameter,
-/// `(|q|^2 + a^2 - c^2)^2 - 4 a^2 rho^2 = 0` with `q = p + t d`, is
-/// solved by Algorithm 1010 (see [`quartic_real_roots`]).
+/// **Coordinates.** The axial one is scaled by `c / b`, which makes the
+/// elliptical cross-section a circle, and lengths are divided by `a + c`, so
+/// that the torus fits in the unit ball. The position along the ray, `u`, is
+/// measured from the point closest to the torus centre, where the ray is
+/// perpendicular to the radius. So `|q|^2 = u^2 + h`, everything of interest
+/// has `|u| <= 1` however far away the particle is, and the numbers stay of
+/// order one.
 ///
-/// `on_surface` is `Some(offset)` when the particle has just crossed
-/// this torus and sits `offset` past the crossing along the ray
-/// (transport moves a crossing particle a small fixed distance past
-/// the surface; 0 for a particle exactly on it). The quartic is then
-/// built at the crossing point with its constant term, the torus
-/// function there, set to exactly zero, so the crossing just made is
-/// the exact root `t = 0` instead of a round-off-sized root of either
-/// sign; roots within [`ON_SURFACE_TOLERANCE`] of it are dropped, and
-/// the rest are measured from the particle. Building the quartic at the
-/// particle itself would not do: zeroing the constant term there moves
-/// the torus through the particle, which shifts the next crossing by
-/// up to the offset times the ratio of the torus function's slopes
-/// along the ray, enough to stop a particle short of a surface.
+/// **The torus** is where `F = |q|^2 + a^2 - c^2 - 2 a rho` is zero, with
+/// `rho` the distance to the axis. `F` is negative inside.
 ///
-/// Squaring the torus equation adds the roots of the mirror torus
-/// `(rho + a)^2 + z^2 = c^2`. On the torus
-/// `|q|^2 + a^2 - c^2 = 2 a rho >= 0` and on the mirror torus it is
-/// `-2 a rho <= 0`, so a root is kept only where
-/// `D s3^2 + s1^2 + s2^2 + a^2 - c^2 >= 0`, with `s` the hit point and
-/// `D = c^2 / b^2`. Mirror roots are real only when `c > a`.
+/// **Separating the crossings.** Multiplying `F` by the same with `+ 2 a rho`
+/// gives a quartic without a cubic term, which has all the zeros of `F`. A
+/// quartic has a turning point between any two of its zeros, so between
+/// neighbouring turning points `F` has one zero if its sign differs at the
+/// two ends, and none otherwise. The turning points are the zeros of a cubic,
+/// and are separated in the same way by its own two, which have a closed
+/// form. Working outwards from the particle, the first change of sign is the
+/// crossing, and nothing beyond it is computed. Each zero is found by
+/// Newton's method kept inside its bracket, so it cannot fail or find a
+/// different one.
+///
+/// **A particle on the torus.** `on_surface` is `Some(offset)` when the
+/// particle has just crossed this torus and sits `offset` past the crossing
+/// (transport moves it a small fixed distance past the surface; 0 for a
+/// particle exactly on it). `F` is then measured from its value at the
+/// crossing, at `u = s`, and the factor `u - s` is taken out by hand:
+/// `rho^2` is a quadratic, so
+/// `rho(u) - rho(s) = (u - s) (t (u + s) + 2 k) / (rho(u) + rho(s))`.
+/// The crossing itself is then no longer a zero, and the side the particle is
+/// on is right even for a ray that is all but tangent.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn torus_distance(
+pub fn torus_distance(
     pt1: f64,
     pt2: f64,
     pax: f64,
@@ -74,64 +82,126 @@ pub(super) fn torus_distance(
     on_surface: Option<f64>,
 ) -> Option<f64> {
     let offset = on_surface.unwrap_or(0.0);
-    let size = a + c;
-    let inv = 1.0 / size;
     let ax_scale = c / b;
-    // Start at the crossing point, in units of the torus size; the ray
-    // parameter is then in the same units, and the direction keeps its
-    // components.
+    // Lengths along the ray in the scaled coordinates, per cm.
+    let w = dax * ax_scale;
+    let stretch = (dt1 * dt1 + dt2 * dt2 + w * w).sqrt();
+    let per_cm = stretch / (a + c);
+    let (d1, d2, d3) = (dt1 / stretch, dt2 / stretch, w / stretch);
+
+    // The start (the crossing point, for a particle on the torus), and the
+    // point of the ray closest to the centre.
+    let inv = 1.0 / (a + c);
     let x = (pt1 - offset * dt1) * inv;
     let y = (pt2 - offset * dt2) * inv;
     let z = (pax - offset * dax) * ax_scale * inv;
-    let w = dax * ax_scale;
-    let ar = a * inv;
-    let cr = c * inv;
+    let start = x * d1 + y * d2 + z * d3;
+    let (x, y, z) = (x - start * d1, y - start * d2, z - start * d3);
+    // Once more for a far away particle, where the first pass leaves the
+    // round-off of a long distance.
+    let rest = x * d1 + y * d2 + z * d3;
+    let start = start + rest;
+    let (x, y, z) = (x - rest * d1, y - rest * d2, z - rest * d3);
+    let h = x * x + y * y + z * z;
 
-    let m = dt1 * dt1 + dt2 * dt2 + w * w;
-    let k = x * dt1 + y * dt2 + z * w;
-    let n = x * x + y * y + z * z;
-    let m_t = dt1 * dt1 + dt2 * dt2;
-    let k_t = x * dt1 + y * dt2;
-    let n_t = x * x + y * y;
-    let a2 = ar * ar;
-    let big_s = n + a2 - cr * cr;
-
-    let c4 = m * m;
-    if c4 == 0.0 {
-        return None;
-    }
-    // The torus lies in the ball |q| <= a + c, of radius 1 here: a ray
-    // starting outside it that moves away or whose line misses it
-    // cannot hit (the slack keeps points on the outer equator in).
-    if n > 1.0 + BALL_SLACK && (k >= 0.0 || n - k * k / m > 1.0 + BALL_SLACK) {
-        return None;
-    }
-    let c3 = 4.0 * m * k;
-    let c2 = 4.0 * k * k + 2.0 * m * big_s - 4.0 * a2 * m_t;
-    let c1 = 4.0 * k * big_s - 8.0 * a2 * k_t;
-    let c0 = if on_surface.is_some() {
-        0.0
-    } else {
-        big_s * big_s - 4.0 * a2 * n_t
-    };
-    let (roots, count) = quartic_real_roots(c3 / c4, c2 / c4, c1 / c4, c0 / c4);
-
-    // Roots are from the crossing point; keep those ahead of the
-    // particle, and past the tolerance when the crossing is its own.
-    let mut floor = (MIN_DISTANCE + offset) * inv;
+    // The part of the ray that is ahead of the particle and in the ball.
+    let half_chord = (1.0 + BALL_SLACK - h).max(0.0).sqrt();
+    let mut ahead = (MIN_DISTANCE + offset) * per_cm;
     if on_surface.is_some() {
-        floor = floor.max(ON_SURFACE_TOLERANCE);
+        ahead = ahead.max(ON_SURFACE_TOLERANCE);
     }
-    let mut min_t = f64::INFINITY;
-    for &t in &roots[..count] {
-        if t > floor && t < min_t {
-            let (sx, sy, sz) = (x + t * dt1, y + t * dt2, z + t * w);
-            if sx * sx + sy * sy + sz * sz + a2 - cr * cr >= 0.0 {
-                min_t = t;
-            }
+    let near = (start + ahead).max(-half_chord);
+    if near >= half_chord {
+        return None;
+    }
+
+    // F = u^2 + g - 2 a rho, rho^2 = t u^2 + 2 k u + n.
+    let a = a * inv;
+    let g = h + a - c * inv; // a^2 - c^2 = a - c, as a + c = 1
+    let (t, k, n) = (d1 * d1 + d2 * d2, x * d1 + y * d2, x * x + y * y);
+    let rho = |u: f64| (u * (t * u + 2.0 * k) + n).max(0.0).sqrt();
+    let rho_start = rho(start);
+    // A change of rho per length along the ray. It is at most one, which
+    // round-off could break where the ray meets the axis and both are zero.
+    let rate = |change: f64, length: f64| (change / (length + 1e-300)).clamp(-1.0, 1.0);
+    // F and its slope.
+    let torus = |u: f64| {
+        let r = rho(u);
+        let value = if on_surface.is_some() {
+            let sum = u + start;
+            (u - start) * (sum - 2.0 * a * rate(t * sum + 2.0 * k, r + rho_start))
+        } else {
+            u * u + g - 2.0 * a * r
+        };
+        let slope = 2.0 * (u - a * rate(t * u + k, r));
+        (value, slope)
+    };
+    // The slope of the quartic, over 4, and the slope of that.
+    let (p, q) = (g - 2.0 * a * a * t, -2.0 * a * a * k);
+    let turning = |u: f64| (u * (u * u + p) + q, 3.0 * u * u + p);
+
+    let distance = |u: f64| (u - start) / per_cm - offset;
+    let bend = (-p / 3.0).max(0.0).sqrt();
+    let mut from = near;
+    let inside = torus(near).0 < 0.0;
+    let mut left = near;
+    let mut left_rises = turning(left).0 > 0.0;
+    for right in [-bend, bend, half_chord] {
+        let right = right.clamp(left, half_chord);
+        let right_rises = turning(right).0 > 0.0;
+        // The next turning point, or the end of the ray.
+        let to = if left_rises != right_rises {
+            zero_between(left, right, right_rises, TURNING_STEP, turning)
+        } else {
+            right
+        };
+        if (torus(to).0 < 0.0) != inside {
+            return Some(distance(zero_between(
+                from,
+                to,
+                inside,
+                CROSSING_STEP,
+                torus,
+            )));
         }
+        (from, left, left_rises) = (to, right, right_rises);
     }
-    min_t.is_finite().then_some(min_t * size - offset)
+    // Past the last turning point. The ray leaves the ball outside the torus.
+    inside.then(|| distance(zero_between(from, half_chord, true, CROSSING_STEP, torus)))
+}
+
+/// The zero of a function between `lo` and `hi`, where its sign differs.
+/// `rises` is true if it goes from negative to positive; `f` gives the value
+/// and the slope. Newton's method, with a step that would leave the bracket
+/// replaced by halving it.
+#[inline(always)]
+fn zero_between(
+    mut lo: f64,
+    mut hi: f64,
+    rises: bool,
+    smallest_step: f64,
+    f: impl Fn(f64) -> (f64, f64),
+) -> f64 {
+    let mut u = 0.5 * (lo + hi);
+    for _ in 0..MAX_STEPS {
+        let (value, slope) = f(u);
+        if (value > 0.0) == rises {
+            hi = u;
+        } else {
+            lo = u;
+        }
+        let step = value / slope;
+        let next = u - step;
+        if step.abs() <= smallest_step {
+            return next;
+        }
+        u = if next > lo && next < hi {
+            next
+        } else {
+            0.5 * (lo + hi)
+        };
+    }
+    u
 }
 
 use super::{BoundaryType, Surface, SurfaceKind};
@@ -260,13 +330,10 @@ mod tests {
         Some(next)
     }
 
-    /// A ray perpendicular to the axis has a quartic symmetric about
-    /// its midpoint, whose `d2` is exactly zero and comes out as
-    /// round-off of either sign. Round-off past the paper's window made
-    /// the solver pick complex or wrong real factors, and the ray
-    /// missed the torus or stopped at a point not on it. Rays
-    /// from on and off the surface, along the plane (`dax = 0`) and as
-    /// near it as `cos(pi / 2)`, must find the exact next crossing.
+    /// A ray perpendicular to the axis has an exact answer to compare with.
+    /// Its quartic is symmetric about its middle, which made an earlier solver
+    /// miss the torus or stop at a point not on it. Rays from on and off the
+    /// surface, along the plane (`dax = 0`) and as near it as `cos(pi / 2)`.
     #[test]
     fn rays_perpendicular_to_the_axis_find_the_next_crossing() {
         let mut checked = 0;
@@ -327,6 +394,128 @@ mod tests {
             wrong[..wrong.len().min(5)].join("\n")
         );
     }
+
+    /// Tori with a hole, with none (`c > a`), and thin ones.
+    const TORI: [(f64, f64, f64); 6] = [
+        (3.0, 1.0, 1.0),
+        (3.0, 0.5, 0.8),
+        (1.0, 1.5, 1.5),
+        (0.2, 3.0, 2.0),
+        (907.2, 750.0, 467.7),
+        (600.0, 3.0, 2.0),
+    ];
+
+    fn uniform(state: &mut u64) -> f64 {
+        *state = state
+            .wrapping_mul(0x5851_F42D_4C95_7F2D)
+            .wrapping_add(0x1405_7B7E_F767_814F);
+        (*state >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    fn random_direction(state: &mut u64) -> [f64; 3] {
+        let mu = 2.0 * uniform(state) - 1.0;
+        let phi = std::f64::consts::TAU * uniform(state);
+        let s = (1.0 - mu * mu).sqrt();
+        [s * phi.cos(), s * phi.sin(), mu]
+    }
+
+    /// The first crossing is where the torus function first changes sign: it
+    /// has one sign up to there, by looking at 2,000 points, and the other
+    /// just past it. A ray that misses never changes sign.
+    #[test]
+    fn nothing_is_crossed_before_the_first_crossing() {
+        let state = &mut 7_u64;
+        let mut hits = 0;
+        for i in 0..6_000 {
+            let (a, b, c) = TORI[i % TORI.len()];
+            let size = a + c;
+            let p = [size, size, b].map(|l| 1.3 * l * (2.0 * uniform(state) - 1.0));
+            let d = random_direction(state);
+            let inside = |t: f64| {
+                let [x, y, z] = add(p, d, t);
+                super::torus_evaluate(x, y, z, a, b, c) < 0.0
+            };
+            let hit = super::torus_distance(p[0], p[1], p[2], d[0], d[1], d[2], a, b, c, None);
+            let end = hit.unwrap_or(6.0 * size.max(b));
+            for k in 0..2_000 {
+                let t = end * k as f64 / 2_000.0;
+                assert_eq!(inside(t), inside(0.0), "{p:?} {d:?} {hit:?} at {t}");
+            }
+            if hit.is_some() {
+                hits += 1;
+                // Short of a second crossing, unless the ray grazes the torus.
+                let past = end + 1e-9 * size;
+                assert_ne!(inside(past), inside(0.0), "{p:?} {d:?} {hit:?}");
+            }
+        }
+        assert!(hits > 1_500, "only {hits} rays hit");
+    }
+
+    /// The distance to a torus is as good from a thousand torus sizes away as
+    /// the coordinates allow.
+    #[test]
+    fn a_far_away_start_does_not_cost_accuracy() {
+        let state = &mut 11_u64;
+        let mut hits = 0;
+        for i in 0..20_000 {
+            let (a, b, c) = TORI[i % TORI.len()];
+            let size = a + c;
+            let d = random_direction(state);
+            let aim = [size, size, b].map(|l| l * (2.0 * uniform(state) - 1.0));
+            let p = add(aim, d, -1e3 * size);
+            let hit = super::torus_distance(p[0], p[1], p[2], d[0], d[1], d[2], a, b, c, None);
+            let Some(t) = hit else { continue };
+            hits += 1;
+            // The hit is within round-off of a change of sign, if the ray
+            // crosses the torus and does not graze it.
+            let f = |t: f64| {
+                let [x, y, z] = add(p, d, t);
+                super::torus_evaluate(x, y, z, a, b, c)
+            };
+            let margin = 1e-10 * size;
+            let slope = (f(t - margin) - f(t + margin)) / (2.0 * margin);
+            if slope * c > 1e-2 {
+                assert!(f(t - margin) > 0.0 && f(t + margin) < 0.0, "{p:?} {d:?}");
+            }
+        }
+        assert!(hits > 5_000, "only {hits} rays hit");
+    }
+
+    /// Entering a torus so close to tangent that the ray leaves it again
+    /// almost at once: the way out is found, not missed.
+    #[test]
+    fn a_ray_that_only_just_enters_finds_its_way_out() {
+        let (a, b, c) = (3.0, 1.0, 1.0);
+        for tilt in [1e-2, 1e-4, 1e-6, 1e-7, 1e-8] {
+            // From the outermost point, along the axis and slightly inwards.
+            // There the torus is a circle of radius `c`.
+            let d = unit([-tilt, 0.0, 1.0]);
+            let t = super::torus_distance(a + c, 0.0, 0.0, d[0], d[1], d[2], a, b, c, Some(0.0));
+            let chord = -2.0 * c * d[0];
+            assert!((t.unwrap() - chord).abs() < 1e-12, "{tilt}: {t:?}");
+            // Outwards, there is nothing.
+            let t = super::torus_distance(a + c, 0.0, 0.0, -d[0], d[1], d[2], a, b, c, Some(0.0));
+            assert_eq!(t, None);
+        }
+    }
+
+    /// With no major radius the torus is a sphere, and along the axis of one
+    /// without a hole the ray meets its two tips.
+    #[test]
+    fn a_sphere_and_the_axis() {
+        let along =
+            |a, z: f64, on| super::torus_distance(0.0, 0.0, z, 0.0, 0.0, 1.0, a, 2.0, 2.0, on);
+        assert!((along(0.0, -5.0, None).unwrap() - 3.0).abs() < 1e-14);
+        assert!((along(0.0, -2.0, Some(0.0)).unwrap() - 4.0).abs() < 1e-14);
+        assert_eq!(along(0.0, 2.0, Some(0.0)), None);
+        // rho = 0 is on the torus where z^2 = c^2 - a^2.
+        let tip = (4.0_f64 - 1.0).sqrt();
+        assert!((along(1.0, -5.0, None).unwrap() - (5.0 - tip)).abs() < 1e-7);
+        // Across the sphere, off its centre.
+        let t = super::torus_distance(-5.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 2.0, None);
+        assert!((t.unwrap() - (5.0 - 3.0_f64.sqrt())).abs() < 1e-14);
+    }
+
     fn direction_fan() -> Vec<[f64; 3]> {
         let mut dirs = Vec::new();
         for i in 0..8 {
@@ -467,7 +656,7 @@ mod tests {
     }
     #[test]
     fn xy_torus_permutation_oracle() {
-        // The shared quartic is the ZTorus solver with permuted axes,
+        // The three share one solver, called with permuted axes,
         // so X/YTorus must agree with ZTorus under coordinate
         // permutation EXACTLY (identical arithmetic): for XTorus the
         // axial coordinate is x (z's role) and the transverse pair is

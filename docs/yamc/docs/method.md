@@ -141,8 +141,9 @@ source particle and are scaled to an absolute rate afterwards.
 ### CSG
 
 Surfaces are planes, spheres, cylinders and cones on any axis, elliptical tori
-about x, y or z, and general quadrics. Distances to tori come from a
-closed-form quartic solve. A cell's region is a tree of half-spaces combined by
+about x, y or z, and general quadrics. The crossings of a ray with a torus are
+separated by the turning points along the ray, and each is found by Newton steps
+kept between them. A cell's region is a tree of half-spaces combined by
 intersection, union and complement. At setup it is compiled into a flat
 reverse-Polish program, so a point-in-cell test needs no recursion and no
 allocation.
