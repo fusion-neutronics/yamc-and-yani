@@ -306,7 +306,10 @@ a free scatter follows the free gas treatment above. A bound scatter chooses
 elastic or inelastic in proportion to their cross sections, coherent elastic
 from the Bragg edges, incoherent elastic from the Debye-Waller factor, and
 incoherent inelastic from the tabulated outgoing energy and angle
-distributions. Between two table temperatures the bound cross sections are
+distributions. Between two incident energies of the table, the outgoing energies
+at the same cumulative probability are interpolated, and the cosine is taken from
+one of the two there. The table's equally likely cosines are spread over the
+ranges between them, each keeping its mean. Between two table temperatures the bound cross sections are
 blended linearly in $T$ with the same weight as the neutron data, and each
 scatter samples its distributions from one of the two temperatures with that
 weight as its probability. The CPU and GPU share the sampler.

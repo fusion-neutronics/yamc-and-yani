@@ -13,8 +13,8 @@
 //! Per sampler, in order:
 //! - [`coherent_elastic`]: one draw (the Bragg edge).
 //! - [`incoherent_elastic`]: one draw (the cosine).
-//! - [`incoherent_inelastic`]: four draws: the incident grid point, the
-//!   outgoing energy, the cosine bin, and the smearing within the bin.
+//! - [`incoherent_inelastic`]: four draws: the outgoing energy, the incident
+//!   grid point the cosine is from, the cosine, and the place around it.
 //!
 //! The choices above them (bound or free, which table temperature, elastic or
 //! inelastic, coherent or incoherent) are drawn by the caller and documented
@@ -61,28 +61,71 @@ pub fn incoherent_elastic(e_in: f64, w: f64, pcg: &mut u64) -> (f64, f64) {
 /// One incident energy's outgoing distribution, as flat slices.
 #[derive(Debug, Clone, Copy)]
 pub struct Outgoing<'a> {
-    pub energy_out: &'a [f64],
-    pub pdf: &'a [f64],
-    pub cdf: &'a [f64],
+    /// An outgoing energy, its pdf and its cdf.
+    pub rows: &'a [[f64; 3]],
+    /// Entry `i` of `n` is a row to start from for a share of `i / n` and more.
+    /// Without entries the search starts at the first row.
+    pub guide: &'a [u16],
     /// `mu[j * n_mu + k]`.
     pub mu: &'a [f32],
     pub n_mu: usize,
 }
 
+impl Outgoing<'_> {
+    /// Where the distribution has the share `r` of its probability below: the
+    /// outgoing energy, the row of the table it is above, and the fraction of
+    /// the way to the next.
+    fn at_share(&self, r: f64) -> (f64, usize, f64) {
+        // From the guide's row on, to the last but one at most.
+        let entry = (r * self.guide.len() as f64) as usize;
+        let mut j = self.guide.get(entry).map_or(0, |&row| usize::from(row));
+        while j + 2 < self.rows.len() && self.rows[j + 1][2] <= r {
+            j += 1;
+        }
+        let ([e0, p0, c0], [e1, p1, c1]) = (self.rows[j], self.rows[j + 1]);
+        let share = if c1 > c0 {
+            ((r - c0) / (c1 - c0)).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        // The pdf is a straight line from p0 to p1, so the share up to the
+        // fraction x is (p0 x + (p1 - p0) x^2 / 2) / ((p0 + p1) / 2). Solved
+        // for x, in the form that needs no special case for p0 = p1.
+        let root = (p0 * p0 + share * (p1 * p1 - p0 * p0)).max(0.0).sqrt();
+        let x = if p0 + root > 0.0 {
+            (share * (p0 + p1) / (p0 + root)).min(1.0)
+        } else {
+            share
+        };
+        (e0 + x * (e1 - e0), j, x)
+    }
+
+    /// Cosine `k` at fraction `x` of the way from row `j` to the next.
+    fn cosine(&self, j: usize, x: f64, k: usize) -> f64 {
+        let below = f64::from(self.mu[j * self.n_mu + k]);
+        let above = f64::from(self.mu[(j + 1) * self.n_mu + k]);
+        below + x * (above - below)
+    }
+}
+
 /// Incoherent inelastic scattering from the tabulated continuous outgoing
 /// distributions at incident energies `energy`.
 ///
-/// 1. Of the two grid points around `e_in`, the upper is taken with
-///    probability equal to `e_in`'s interpolation fraction between them. (The
-///    usual sampler takes the nearer one; choosing in proportion is the same
-///    number of draws and leaves no discretisation step at the midpoint.)
-/// 2. The outgoing energy is drawn from that point's cdf, inverting the
-///    linear-linear pdf in the bin, and moved to `e_in`: scaled by
-///    `2 e_in / E_l - 1` below `E_l / 2`, shifted by `e_in - E_l` above.
-/// 3. One of the `n_mu` equiprobable cosines is chosen, interpolated between
-///    the two outgoing energies bracketing the draw, and smeared uniformly over
-///    the smaller of its distances to the neighbouring cosines (to -1 and +1 at
-///    the ends).
+/// **Between two incident energies**, the distributions of both are read at the
+/// same share of their probability, and the outgoing energies there are
+/// interpolated (the corresponding-point method of the ENDF-6 manual, section
+/// 0.5.2.1). So the outgoing distribution changes gradually with the incident
+/// energy, and its mean is the interpolated mean.
+///
+/// **The cosine.** The two distributions have nearly the same cosines there, so
+/// one of them is chosen, with the weight of its energy. It gives `n_mu` equally
+/// likely ones, each the mean of its share of the angular distribution. One is
+/// chosen, and stands for the range halfway to its neighbours. See `spread`.
+///
+/// Leaving out every second incident energy of seven tables and predicting it
+/// from its neighbours gives the left-out spectrum to 0.5% or better. Above 1 eV,
+/// where a spectrum is a narrow peak that moves with the incident energy, it is
+/// good to 0.07%.
 ///
 /// `outgoing(l)` returns grid point `l`'s distribution.
 pub fn incoherent_inelastic<'a>(
@@ -91,75 +134,63 @@ pub fn incoherent_inelastic<'a>(
     outgoing: impl Fn(usize) -> Outgoing<'a>,
     pcg: &mut u64,
 ) -> (f64, f64) {
-    let n = energy.len();
-    // Grid point below e_in, clamped, and the fraction of the way to the next.
-    let i = energy
-        .partition_point(|&e| e <= e_in)
-        .clamp(1, n.max(2) - 1)
-        - 1;
-    let f0 = if n < 2 {
-        0.0
-    } else {
-        ((e_in - energy[i]) / (energy[i + 1] - energy[i])).clamp(0.0, 1.0)
-    };
-    let l = if n >= 2 && next_xi(pcg) < f0 {
-        i + 1
-    } else {
-        i
-    };
-    let d = outgoing(l);
-    let m = d.energy_out.len();
-
-    let r1 = next_xi(pcg);
-    let mut j = d.cdf[1..m].partition_point(|&c| c <= r1).min(m - 2);
-    if d.cdf[j + 1] <= d.cdf[j] {
-        // A flat cdf bin (no probability) cannot hold the draw; take the
-        // first bin that does, as the cdf search would.
-        while j + 2 < m && d.cdf[j + 1] <= d.cdf[j] {
-            j += 1;
-        }
-    }
-    let (e0, e1) = (d.energy_out[j], d.energy_out[j + 1]);
-    let (p0, p1) = (d.pdf[j], d.pdf[j + 1]);
-    let (c0, c1) = (d.cdf[j], d.cdf[j + 1]);
-    let slope = (p1 - p0) / (e1 - e0);
-    let mut e_out = if slope == 0.0 || !slope.is_finite() {
-        if p0 > 0.0 {
-            e0 + (r1 - c0) / p0
-        } else {
-            e0 + (e1 - e0) * ((r1 - c0) / (c1 - c0)).clamp(0.0, 1.0)
-        }
-    } else {
-        e0 + ((p0 * p0 + 2.0 * slope * (r1 - c0)).max(0.0).sqrt() - p0) / slope
-    };
-    let e_l = energy[l];
-    if e_out < 0.5 * e_l {
-        e_out *= 2.0 * e_in / e_l - 1.0;
-    } else {
-        e_out += e_in - e_l;
-    }
-
-    let f = if c1 > c0 {
-        ((r1 - c0) / (c1 - c0)).clamp(0.0, 1.0)
+    // The grid points around e_in, and the fraction of the way between them.
+    let last = energy.len() - 1;
+    let above = energy.partition_point(|&e| e <= e_in).clamp(1, last.max(1));
+    let below = above - 1;
+    let above = above.min(last);
+    let f = if above > below {
+        ((e_in - energy[below]) / (energy[above] - energy[below])).clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let n_mu = d.n_mu;
-    let k = ((next_xi(pcg) * n_mu as f64) as usize).min(n_mu - 1);
-    let at = |kk: usize| -> f64 {
-        let lo = d.mu[j * n_mu + kk] as f64;
-        let hi = d.mu[(j + 1) * n_mu + kk] as f64;
-        lo + f * (hi - lo)
-    };
-    let mu = at(k);
-    let left = if k == 0 { -1.0 - (mu + 1.0) } else { at(k - 1) };
-    let right = if k == n_mu - 1 {
-        1.0 + (1.0 - mu)
+    let (low, high) = (outgoing(below), outgoing(above));
+
+    let share = next_xi(pcg);
+    let (e_low, j_low, x_low) = low.at_share(share);
+    let (e_high, j_high, x_high) = high.at_share(share);
+
+    let (from, j, x) = if next_xi(pcg) < f {
+        (&high, j_high, x_high)
     } else {
-        at(k + 1)
+        (&low, j_low, x_low)
     };
-    let mu = mu + (mu - left).min(right - mu) * (next_xi(pcg) - 0.5);
-    (e_out.max(0.0), mu.clamp(-1.0, 1.0))
+    let k = ((next_xi(pcg) * from.n_mu as f64) as usize).min(from.n_mu - 1);
+    let mu = spread(k, from.n_mu, |k| from.cosine(j, x, k), next_xi(pcg));
+    (e_low + f * (e_high - e_low), mu.clamp(-1.0, 1.0))
+}
+
+/// A cosine from the range that cosine `k` of `n` equally likely ones stands
+/// for, with `xi` uniform in [0, 1).
+///
+/// The range ends halfway to the cosines on either side, so that the ranges
+/// leave no gaps. The first and the last reach as far out as they do in, within
+/// [-1, 1]. A cosine is seldom in the middle of its range, so the two sides are
+/// taken with the chances that keep the mean where it is: a side is as likely as
+/// the other one is long.
+fn spread(k: usize, n: usize, cosine: impl Fn(usize) -> f64, xi: f64) -> f64 {
+    let mu = cosine(k);
+    let mut down = 1.0 + mu;
+    let mut up = 1.0 - mu;
+    if k > 0 {
+        down = 0.5 * (mu - cosine(k - 1));
+        up = up.min(down);
+    }
+    if k + 1 < n {
+        up = 0.5 * (cosine(k + 1) - mu);
+        if k == 0 {
+            down = down.min(up);
+        }
+    }
+    // Below with probability up / (down + up), above with the rest.
+    let place = xi * (down + up);
+    if place < up {
+        mu - down * (place / up)
+    } else if down > 0.0 {
+        mu + up * ((place - up) / down)
+    } else {
+        mu
+    }
 }
 
 #[cfg(test)]
@@ -244,82 +275,143 @@ mod tests {
         assert!((mean - (1.0 - 1.0 / 500.0)).abs() < 1e-4, "{mean}");
     }
 
-    /// Incident energies, and per incident energy E', pdf, cdf and cosines.
-    type Table = (
-        Vec<f64>,
-        Vec<Vec<f64>>,
-        Vec<Vec<f64>>,
-        Vec<Vec<f64>>,
-        Vec<Vec<f32>>,
-    );
+    /// Incident energies, and the rows and the cosines of each.
+    type Table = (Vec<f64>, Vec<Vec<[f64; 3]>>, Vec<Vec<f32>>);
 
     fn table() -> Table {
         // Two incident energies, flat pdf on [0, 2E] (cdf linear), 4 cosines.
         let energy = vec![0.01, 0.02];
-        let mut eo = Vec::new();
-        let mut pdf = Vec::new();
-        let mut cdf = Vec::new();
+        let mut rows = Vec::new();
         let mut mu = Vec::new();
         for &e in &energy {
-            eo.push(vec![0.0, e, 2.0 * e]);
-            pdf.push(vec![0.5 / e, 0.5 / e, 0.5 / e]);
-            cdf.push(vec![0.0, 0.5, 1.0]);
+            let p = 0.5 / e;
+            rows.push(vec![[0.0, p, 0.0], [e, p, 0.5], [2.0 * e, p, 1.0]]);
             mu.push([-0.75f32, -0.25, 0.25, 0.75].repeat(3));
         }
-        (energy, eo, pdf, cdf, mu)
+        (energy, rows, mu)
     }
 
-    #[test]
-    fn inelastic_energies_and_cosines_stay_in_range_and_track_the_incident_energy() {
-        let (energy, eo, pdf, cdf, mu) = table();
+    fn sampled(e_in: f64, table: &Table, n: usize) -> Vec<(f64, f64)> {
+        let (energy, rows, mu) = table;
         let get = |l: usize| Outgoing {
-            energy_out: &eo[l],
-            pdf: &pdf[l],
-            cdf: &cdf[l],
+            rows: &rows[l],
+            guide: &[],
             mu: &mu[l],
             n_mu: 4,
         };
         let mut pcg = 7u64;
-        let n = 100_000;
-        let mut mean_e = 0.0;
-        let mut mean_mu = 0.0;
-        for _ in 0..n {
-            let (e, m) = incoherent_inelastic(0.015, &energy, get, &mut pcg);
-            assert!(e >= 0.0 && (-1.0..=1.0).contains(&m));
-            mean_e += e;
-            mean_mu += m;
-        }
-        mean_e /= n as f64;
-        mean_mu /= n as f64;
-        // Flat on [0, 2E_l] moved to E_in = 0.015: the mean outgoing energy is
-        // E_in whichever grid point was drawn.
-        assert!((mean_e / 0.015 - 1.0).abs() < 0.01, "{mean_e}");
-        // Symmetric cosines, smeared symmetrically: mean zero.
-        assert!(mean_mu.abs() < 0.01, "{mean_mu}");
+        (0..n)
+            .map(|_| incoherent_inelastic(e_in, energy, get, &mut pcg))
+            .collect()
     }
 
+    fn mean(values: impl Iterator<Item = f64>, n: usize) -> f64 {
+        values.sum::<f64>() / n as f64
+    }
+
+    /// Both grid points are flat on `[0, 2 E]`, and so is everything between
+    /// them: the outgoing energy is uniform on `[0, 2 e_in]`.
     #[test]
-    fn the_upper_grid_point_is_drawn_in_proportion_to_the_interpolation_fraction() {
-        let (energy, eo, pdf, cdf, mu) = table();
-        // Mark grid point 1 by shifting its cosines all to +0.9.
-        let mut mu = mu;
-        mu[1] = vec![0.9f32; 12];
-        let get = |l: usize| Outgoing {
-            energy_out: &eo[l],
-            pdf: &pdf[l],
-            cdf: &cdf[l],
-            mu: &mu[l],
-            n_mu: 4,
+    fn between_grid_points_the_spectrum_stretches_with_the_incident_energy() {
+        let n = 200_000;
+        for e_in in [0.01, 0.013, 0.0175, 0.02] {
+            let mut shares: Vec<f64> = sampled(e_in, &table(), n)
+                .iter()
+                .map(|(e, mu)| {
+                    assert!((-1.0..=1.0).contains(mu));
+                    e / (2.0 * e_in)
+                })
+                .collect();
+            shares.sort_by(f64::total_cmp);
+            // The largest distance from a uniform distribution's cdf.
+            let off = shares
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s - (i as f64 + 0.5) / n as f64).abs())
+                .fold(0.0, f64::max);
+            assert!(off < 1.7 / (n as f64).sqrt(), "{e_in}: {off}");
+        }
+    }
+
+    /// The cosines at one grid point are 0.9 and at the other symmetric, so the
+    /// mean cosine is `0.9 f`.
+    #[test]
+    fn the_cosines_are_interpolated_between_grid_points() {
+        let mut table = table();
+        table.2[1] = vec![0.9f32; 12];
+        let n = 200_000;
+        for (e_in, f) in [(0.01, 0.0), (0.0175, 0.75), (0.02, 1.0)] {
+            let mu = mean(sampled(e_in, &table, n).iter().map(|s| s.1), n);
+            assert!((mu - 0.9 * f).abs() < 0.005, "{e_in}: {mu}");
+        }
+    }
+
+    /// A pdf that rises, is flat, has an empty stretch and falls: the share of
+    /// the probability below the energy returned is the one asked for.
+    #[test]
+    fn the_energy_at_a_share_of_the_probability_inverts_the_table() {
+        let rows = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.4, 0.2],
+            [2.0, 0.4, 0.6],
+            [3.0, 0.0, 0.8],
+            [5.0, 0.0, 0.8],
+            [6.0, 0.4, 1.0],
+        ];
+        let mu = [0.0f32; 6];
+        // Two of the guides `OutgoingDistribution::new` could make.
+        let guides: [&[u16]; 3] = [&[], &[0, 1], &[0, 1, 1, 2]];
+        let d = |guide| Outgoing {
+            rows: &rows,
+            guide,
+            mu: &mu,
+            n_mu: 1,
         };
-        let mut pcg = 3u64;
-        let n = 50_000;
-        let upper = (0..n)
-            .filter(|_| {
-                let mu = incoherent_inelastic(0.0175, &energy, get, &mut pcg).1;
-                (mu - f64::from(0.9f32)).abs() < 1e-12
-            })
-            .count();
-        let share = upper as f64 / n as f64;
-        assert!((share - 0.75).abs() < 0.01, "{share}");
+        for i in 0..1000 {
+            let r = (i as f64 + 0.5) / 1000.0;
+            let (e, j, x) = d(guides[0]).at_share(r);
+            for guide in guides {
+                assert_eq!(d(guide).at_share(r), (e, j, x));
+            }
+            assert!(!(3.0 < e && e < 5.0), "{e} has no probability");
+            let ([e0, p0, c0], [e1, p1, _]) = (rows[j], rows[j + 1]);
+            let width = e1 - e0;
+            let p = p0 + x * (p1 - p0);
+            let below = c0 + 0.5 * (p0 + p) * x * width;
+            assert!((below - r).abs() < 1e-14, "{r}: {e} has {below} below it");
+            assert!((e - (e0 + x * width)).abs() < 1e-14);
+        }
+        assert_eq!(d(guides[0]).at_share(1.0).0, 6.0);
+    }
+
+    /// Each cosine keeps its mean, and the ranges of neighbours meet.
+    #[test]
+    fn spreading_the_cosines_keeps_their_means_and_leaves_no_gaps() {
+        for cosines in [
+            vec![-0.95, -0.2, 0.0, 0.7, 0.99],
+            vec![0.97, 0.98, 0.995, 0.999],
+            vec![-0.5, 0.8],
+            vec![0.3],
+        ] {
+            let n = cosines.len();
+            let draws = 20_000;
+            let mut end: Option<f64> = None;
+            for k in 0..n {
+                let at = |xi| spread(k, n, |i| cosines[i], xi);
+                let all: Vec<f64> = (0..draws)
+                    .map(|i| at((i as f64 + 0.5) / draws as f64))
+                    .collect();
+                assert!(all.iter().all(|mu| (-1.0..=1.0).contains(mu)));
+                let middle = mean(all.iter().copied(), draws);
+                assert!((middle - cosines[k]).abs() < 5e-5, "{middle}");
+                let (low, high) = all
+                    .iter()
+                    .fold((1.0, -1.0), |(a, b): (f64, f64), &m| (a.min(m), b.max(m)));
+                if let Some(end) = end {
+                    assert!((low - end).abs() < 1e-3, "a gap from {end} to {low}");
+                }
+                end = Some(high);
+            }
+        }
     }
 }

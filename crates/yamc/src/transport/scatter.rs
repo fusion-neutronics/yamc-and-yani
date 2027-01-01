@@ -379,9 +379,8 @@ fn sample_bound(
         |l| {
             let d = &inelastic.distributions[l];
             thermal_sab::Outgoing {
-                energy_out: &d.energy_out,
-                pdf: &d.pdf,
-                cdf: &d.cdf,
+                rows: &d.rows,
+                guide: &d.guide,
                 mu: &d.mu,
                 n_mu: inelastic.n_mu,
             }

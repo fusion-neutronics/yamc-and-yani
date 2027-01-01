@@ -34,8 +34,8 @@
 //!   energy, first row, elastic kind, Bragg edge count, elastic `sab_f64`
 //!   offset (bound cross section, Debye-Waller integral, edges, factors);
 //! - row `r` at `row base + SAB_ROW_COLS r`, one per inelastic incident energy:
-//!   outgoing point count, its `sab_f64` offset (energies, pdf, cdf), its
-//!   `sab_mu` offset.
+//!   outgoing point count, its `sab_f64` offset (energy, pdf and cdf of each
+//!   point), its `sab_mu` offset.
 //!
 //! `sab_f64`: binding `b` at `SAB_BINDING_F64 b`: bound fraction, energy_max,
 //! upper-table weight, the nuclide's atom density; then the data the offsets
@@ -157,10 +157,8 @@ impl ThermalInputs {
             let row_first = (rows.len() / SAB_ROW_COLS) as u32;
             for d in &inel.distributions {
                 let out_off = sab_f64.len() as u32;
-                sab_f64.extend_from_slice(&d.energy_out);
-                sab_f64.extend_from_slice(&d.pdf);
-                sab_f64.extend_from_slice(&d.cdf);
-                rows.extend_from_slice(&[d.energy_out.len() as u32, out_off, sab_mu.len() as u32]);
+                sab_f64.extend_from_slice(d.rows.as_flattened());
+                rows.extend_from_slice(&[d.rows.len() as u32, out_off, sab_mu.len() as u32]);
                 sab_mu.extend_from_slice(&d.mu);
             }
             let el_off = sab_f64.len() as u32;
@@ -359,9 +357,8 @@ pub fn sample_bound_cpu(
             let r = row_base + SAB_ROW_COLS * (row_first + l);
             let (m, o, mo) = (u[r] as usize, u[r + 1] as usize, u[r + 2] as usize);
             thermal_sab::Outgoing {
-                energy_out: &f[o..o + m],
-                pdf: &f[o + m..o + 2 * m],
-                cdf: &f[o + 2 * m..o + 3 * m],
+                rows: f[o..o + 3 * m].as_chunks().0,
+                guide: &[],
                 mu: &sab_mu[mo..mo + m * n_mu],
                 n_mu,
             }
@@ -379,11 +376,9 @@ mod tests {
         let energy = vec![1e-5, 1.0];
         let distributions = energy
             .iter()
-            .map(|&e| OutgoingDistribution {
-                energy_out: vec![0.0, e],
-                pdf: vec![1.0 / e; 2],
-                cdf: vec![0.0, 1.0],
-                mu: vec![-0.5, 0.5, -0.5, 0.5],
+            .map(|&e| {
+                let rows = vec![[0.0, 1.0 / e, 0.0], [e, 1.0 / e, 1.0]];
+                OutgoingDistribution::new(rows, vec![-0.5, 0.5, -0.5, 0.5])
             })
             .collect();
         ThermalTemperature {
