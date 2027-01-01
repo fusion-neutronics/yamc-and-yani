@@ -185,7 +185,7 @@
 161|Gold|19.32|Au|Au 1
 162|Gypsum (Plaster of Paris)|2.32|Ca1S1O6H4|H 0.333333 O 0.5 S 0.083333 Ca 0.083333
 163|He-3 Proportional Gas|0.000125265|He|He3 1
-164|He-4 Gas Detector|0.03|He|He 1
+164|He-4 Gas Detector|0.03|He|He4 1
 165|Helium, Natural|0.000166322|He|He 1
 166|Hydrogen|8.3748e-05|H2|H 1
 167|Incoloy Alloy 800|7.94||C 0.002984 Al 0.007663 Si 0.012761 S 0.000167 Ti 0.00432 Cr 0.222684 Mn 0.009785 Fe 0.430102 Ni 0.305305 Cu 0.00423

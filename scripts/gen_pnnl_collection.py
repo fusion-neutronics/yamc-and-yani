@@ -250,7 +250,11 @@ def build_composition(entry, natural, yamc_names):
         z = int(zaid) // 1000
         sym = Z_TO_SYM[z]
         isos = iso_by_z.get(z, {})
-        if is_natural(sym, isos, natural):
+        # The elemental table has mass number 0 for a natural element, and that
+        # of the isotope for a pure one, such as 2004 for helium-4. Only the
+        # element's one isotope in nature is written that way as well.
+        pure = int(zaid) % 1000 and len(isos) == 1 and len(natural.get(sym, {})) > 1
+        if not pure and is_natural(sym, isos, natural):
             # The elemental table sometimes itemises one element across
             # several isotope rows (e.g. "Uranium, Natural"); those rows
             # accumulate into a single element key.

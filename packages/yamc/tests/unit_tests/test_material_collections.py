@@ -1,4 +1,11 @@
-"""Tests for the curated material collections (yamc.materials)."""
+"""Tests for the curated material collections (yamc.materials).
+
+The density and nuclides of every material are tested in Rust, against the
+reference in crates/yamc-materials/tests/collections_reference.txt.
+"""
+
+import re
+from pathlib import Path
 
 import pytest
 
@@ -199,6 +206,60 @@ def test_every_entry_builds_a_material():
         assert m.name == name
         assert m.nuclides, f"{name}: no nuclides"
         assert m.density > 0.0
+
+
+def test_entries_are_numbered_as_in_the_report():
+    assert [pnnl.entry(name)["number"] for name in pnnl] == list(range(1, 412))
+
+
+@pytest.mark.parametrize("key", yamc.materials.collections())
+def test_every_entry_has_every_field(key):
+    collection = getattr(yamc.materials, key)
+    for name in collection:
+        entry = collection.entry(name)
+        assert list(entry) == [
+            "name",
+            "number",
+            "density",
+            "formula",
+            "composition",
+            "fraction",
+            "source",
+            "citation",
+            "url",
+        ]
+        assert entry["name"] == name
+        assert entry["density"] == pytest.approx(collection[name].get_mass_density())
+        assert entry["citation"] == collection.citation
+        assert entry["url"] == collection.url
+
+
+@pytest.mark.parametrize("key", yamc.materials.collections())
+def test_a_density_changes_every_nuclide_by_as_much(key):
+    collection = getattr(yamc.materials, key)
+    for name in collection:
+        reference = collection[name].get_atoms_per_barn_cm()
+        density = 500 * collection.entry(name)["density"]
+        porous = collection.material(name, density=density, density_units="kg/m3")
+        halved = {nuclide: 0.5 * atoms for nuclide, atoms in reference.items()}
+        assert porous.get_atoms_per_barn_cm() == pytest.approx(halved), name
+
+
+def test_the_materials_that_the_docs_use_exist():
+    """The docs examples are type-checked but not run, which misses a wrong name."""
+    root = Path(__file__).parents[4]
+    keys = "|".join(yamc.materials.collections())
+    use = re.compile(rf"""\b({keys})(?:\.material\(|\.entry\(|\[)\s*(?:key=)?(["'])(.+?)\2""")
+    used = set()
+    for folder in ("docs", "examples", "online", "tools"):
+        for path in (root / folder).rglob("*"):
+            if path.suffix in (".md", ".py") and "node_modules" not in path.parts:
+                for key, _, name in use.findall(path.read_text(encoding="utf-8")):
+                    used.add((key, name))
+    assert len(used) > 15
+    used.remove(("pnnl", "Steel, Stainless 999"))  # shows the error message
+    missing = [(key, name) for key, name in used if name not in getattr(yamc.materials, key)]
+    assert missing == []
 
 
 def test_collection_repr_names_the_source():
