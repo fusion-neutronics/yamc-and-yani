@@ -401,6 +401,24 @@ the photon's energy from the cross section there. The photons start at the
 electron's position and direction and the rest of the energy is deposited
 locally. With `electron_treatment="local"` all of it is deposited locally.
 
+TTB gets the amount of bremsstrahlung about right, and its direction wrong.
+Compared with following electrons of 1 to 14 MeV through carbon, iron, tungsten
+and lead, and counting photons above 10 keV:
+
+- **Number of photons:** right to within 3% for the electron's own photons.
+- **Secondary electrons:** the photons of electrons that the first one knocks
+  free are left out. They are 3 to 12% of the photons, with 1 to 2% of the energy.
+- **Hard photons:** too few of them have more than half of the electron's energy,
+  by up to 14% in iron and 29% in tungsten and lead. TTB slows the electron down
+  by its average loss, where a real one keeps its energy until it happens to make
+  a hard photon. With the photons of secondary electrons, 2 to 10% of the radiated
+  energy is missing, and is deposited locally instead.
+- **Direction:** the largest error. TTB sends every photon the way the electron
+  started. That is roughly right in carbon at 14 MeV, but in tungsten and lead at
+  5 MeV and below the photons go almost evenly in all directions, around 40% of
+  them backward. The dose behind a heavy shield, and what the shield reflects,
+  take on this error.
+
 Photons below `photon_cutoff_energy` (default 1 keV) are killed.
 
 The photon data are read directly from the ENDF photo-atomic and atomic
