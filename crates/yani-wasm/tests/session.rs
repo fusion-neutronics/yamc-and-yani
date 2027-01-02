@@ -109,32 +109,79 @@ fn an_unknown_subsection_is_rejected() {
     assert!(err.contains("decays"), "got: {err}");
 }
 
+fn entries(library: &str) -> Vec<serde_json::Value> {
+    serde_json::from_str(&YaniSession::library_entries(library).unwrap()).unwrap()
+}
+
+/// The density in g/cm3 of the session's material.
+fn density(session: &YaniSession) -> f64 {
+    let json: serde_json::Value = serde_json::from_str(&session.material_json().unwrap()).unwrap();
+    assert_eq!(json["density_units"], "g/cm3");
+    json["density"].as_f64().unwrap()
+}
+
 #[test]
-fn the_pnnl_compendium_needs_no_data() {
+fn the_material_libraries_need_no_data() {
     let _exclusive = exclusive();
-    // Compiled in, so it works before a single byte is fetched -- which is what
+    // Compiled in, so they work before a single byte is fetched, which is what
     // lets the UI offer a material picker on first paint.
-    let names: Vec<String> = serde_json::from_str(&YaniSession::pnnl_names()).unwrap();
-    assert!(
-        names.iter().any(|n| n == "Steel, Stainless 316"),
-        "expected SS316",
-    );
-    assert!(
-        names.len() > 300,
-        "expected the full compendium, got {}",
-        names.len()
-    );
+    let (nmm, pnnl) = (entries("nmm"), entries("pnnl"));
+    assert_eq!((nmm.len(), pnnl.len()), (65, 411));
 
-    // The report's own names carry commas, which is why these come back as
-    // JSON: joining them on one would split "Steel, Stainless 316" in two.
-    assert!(
-        names.iter().any(|n| n.contains(',')),
-        "a joined-string API would be lossy here",
-    );
+    let steel = pnnl.iter().find(|e| e["name"] == "Steel, Stainless 316");
+    assert!(steel.unwrap()["source"].is_null(), "it is the report's own");
+    // Every nmm material says where it is from.
+    assert!(nmm.iter().all(|e| e["source"].is_string()));
 
-    let hits: Vec<String> = serde_json::from_str(&YaniSession::pnnl_search("stainless")).unwrap();
-    assert!(!hits.is_empty(), "search should find stainless steels");
-    assert!(hits.iter().all(|n| n.to_lowercase().contains("stainless")));
+    let err = YaniSession::library_entries("fusion").unwrap_err();
+    assert!(err.contains("nmm, pnnl"), "got: {err}");
+}
+
+#[test]
+fn every_library_material_builds_from_what_its_entry_asks_for() {
+    let _exclusive = exclusive();
+    let mut session = YaniSession::new();
+    for library in ["nmm", "pnnl"] {
+        for entry in entries(library) {
+            let name = entry["name"].as_str().unwrap();
+            let pressure = entry["needs_pressure"].as_bool().unwrap().then_some(1e5);
+            let enrichment = entry["enrichment_target"].as_str().map(|_| 60.0);
+            session
+                .library_material(library, name, 1.0, Some(600.0), pressure, enrichment)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(density(&session) > 0.0, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_library_material_takes_its_conditions() {
+    let _exclusive = exclusive();
+    let mut session = YaniSession::new();
+    let mut build = |name: &str, temperature: f64, pressure, enrichment| {
+        let warning =
+            session.library_material("nmm", name, 1.0, Some(temperature), pressure, enrichment)?;
+        Ok::<_, String>((density(&session), warning))
+    };
+
+    // Helium at these conditions is within 2% of an ideal gas.
+    let (helium, warning) = build("He", 673.0, Some(8e6), None).unwrap();
+    let ideal = 8e6 * 4.002602e-3 / (8.314462618 * 673.0) * 1e-3;
+    assert!((helium / ideal - 1.0).abs() < 0.02, "{helium} {ideal}");
+    assert_eq!(warning, None);
+    let err = build("He", 673.0, None, None).unwrap_err();
+    assert!(err.contains("a pressure is needed"), "got: {err}");
+
+    // Li6 is lighter than natural lithium.
+    let (natural, _) = build("Li4SiO4", 294.0, None, None).unwrap();
+    let (enriched, _) = build("Li4SiO4", 294.0, None, Some(90.0)).unwrap();
+    assert!(enriched < natural, "{enriched} {natural}");
+    assert!(build("Eurofer97", 294.0, None, Some(90.0)).is_err());
+
+    // The alloy is a solid at room temperature, and its fit is for the liquid.
+    let (_, warning) = build("Pb-17Li", 294.0, None, None).unwrap();
+    assert!(warning.unwrap().contains("extrapolated"));
+    assert_eq!(build("Pb-17Li", 600.0, None, None).unwrap().1, None);
 }
 
 #[test]

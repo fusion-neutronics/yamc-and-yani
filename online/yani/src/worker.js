@@ -44,8 +44,7 @@ const api = {
   // Everything the wasm answers in JSON is parsed here rather than on the main
   // thread: the result of a run is the largest thing that crosses, and parsing
   // it is the one part of it that need not be paid for in dropped frames.
-  pnnlNames: () => JSON.parse(YaniSession.pnnlNames()),
-  pnnlSearch: (query) => JSON.parse(YaniSession.pnnlSearch(query)),
+  libraryEntries: (library) => JSON.parse(YaniSession.libraryEntries(library)),
   groupStructure: (name) => JSON.parse(session.groupStructure(name)),
   requiredNuclides: () => JSON.parse(session.requiredNuclides()),
 
@@ -85,7 +84,7 @@ const api = {
   /// what "a" means without this file carrying a second copy of the table.
   durationsToSeconds: (steps) => steps.map((s) => durationToSeconds(s.value, s.unit)),
 
-  pnnlMaterial: (name, volume) => session.pnnlMaterial(name, volume),
+  libraryMaterial: (...args) => session.libraryMaterial(...args),
   setTemperature: (kelvin) => session.setTemperature(kelvin),
   /// The material as the solver built it: every nuclide the composition
   /// expanded to, with its atom density, and the density and volume it was

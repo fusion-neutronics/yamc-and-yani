@@ -65,12 +65,16 @@ function list(values, indent = 4) {
 /// should read the same one rather than the library's lowest, which is what
 /// the wheel settles on when a material names none.
 function materialSource(material, temperature) {
-  if (material.kind === "pnnl") {
+  if (material.kind === "library") {
     return [
-      `# ${material.name}, from the compendium compiled into yani.`,
-      `material = yani.materials.pnnl[${str(material.name)}]`,
-      `material.volume = ${num(material.volume)}  # cm^3, required for activity and decay heat`,
-      `material.temperature = ${num(temperature)}  # K, what the cross sections are read at`,
+      `# ${material.name}, from the ${material.library} library that comes with yani.`,
+      `material = yani.materials.${material.library}.material(`,
+      `    ${str(material.name)},`,
+      `    volume=${num(material.volume)},  # cm^3, required for activity and decay heat`,
+      `    temperature=${num(temperature)},  # K, what the cross sections are read at`,
+      ...(material.pressure === null ? [] : [`    pressure=${num(material.pressure)},  # Pa`]),
+      ...(material.enrichment === null ? [] : [`    enrichment=${num(material.enrichment)},  # atom percent`]),
+      ")",
     ].join("\n");
   }
   const composition = Object.entries(material.composition)
