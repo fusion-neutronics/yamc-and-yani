@@ -178,7 +178,7 @@ def collections() -> builtins.list[builtins.str]:
     """
 
 nmm: MaterialCollection
-r"""The fusion materials of neutronics_material_maker: structural, armour,
+r"""The materials of neutronics_material_maker: structural, armour,
 breeder, multiplier, coolant and magnet materials. Each entry has its own
 source."""
 pnnl: MaterialCollection

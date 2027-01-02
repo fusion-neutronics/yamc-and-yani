@@ -379,9 +379,9 @@ yamc.materials.pnnl["Steel, Stainless 999"]
 #           Did you mean 'Steel, Boron Stainless', 'Steel, HT9 Stainless', ...?
 ```
 
-#### Fusion materials
+#### The nmm materials
 
-`yamc.materials.nmm` holds the fusion materials of
+`yamc.materials.nmm` holds the materials of
 [neutronics_material_maker](https://github.com/fusion-energy/neutronics_material_maker):
 steels and other structural alloys, armour, breeders, multipliers, coolants, magnets
 and shielding. See the [full list](nmm_materials.md). Each entry has its own source,
@@ -457,7 +457,7 @@ yamc.materials.pnnl.entry("Steel, Stainless 304")
 
 #### How compositions are stored
 
-The PNNL values are the atom fractions in the JSON file that PNNL made for the compendium, so no weight-to-atom conversion is applied on the way in. The last digit can differ from the report's, which rounds them separately. The fusion materials have the amounts that their source gives: atoms, masses or a chemical formula. `entry(name)["fraction"]` says which.
+The PNNL values are the atom fractions in the JSON file that PNNL made for the compendium, so no weight-to-atom conversion is applied on the way in. The last digit can differ from the report's, which rounds them separately. The `nmm` materials have the amounts that their source gives: atoms, masses or a chemical formula. `entry(name)["fraction"]` says which.
 
 Where an element is isotopically natural the element symbol is stored, and yamc expands it with its own natural abundances instead of the report's. Where a material is not natural (enriched lithium and boron, uranium, plutonium, heavy water, He-3) the individual nuclides are stored instead.
 

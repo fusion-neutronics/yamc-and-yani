@@ -125,7 +125,7 @@ SUBMODULES: dict[str, list[str]] = {
 SUBMODULE_EXTRA: dict[str, str] = {
     "materials": (
         "nmm: MaterialCollection\n"
-        'r"""The fusion materials of neutronics_material_maker: structural, armour,\n'
+        'r"""The materials of neutronics_material_maker: structural, armour,\n'
         "breeder, multiplier, coolant and magnet materials. Each entry has its own\n"
         'source."""\n'
         "pnnl: MaterialCollection\n"

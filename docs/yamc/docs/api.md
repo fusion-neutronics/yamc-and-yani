@@ -44,10 +44,10 @@ See [Nuclear data](nuclear_data.md) for examples and data configuration.
 
 ## Material collections
 
-The bundled PNNL collection is available as `yamc.materials.pnnl` and the
-fusion materials as `yamc.materials.nmm`; see the
+The bundled PNNL collection is available as `yamc.materials.pnnl` and that of
+neutronics_material_maker as `yamc.materials.nmm`; see the
 [PNNL material list](pnnl_materials.md) and the
-[fusion material list](nmm_materials.md) for selecting a composition.
+[nmm material list](nmm_materials.md) for selecting a composition.
 
 ::: yamc.materials
     options:

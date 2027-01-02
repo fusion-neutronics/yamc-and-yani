@@ -1,6 +1,6 @@
-# Fusion material list
+# nmm material list
 
-Every material in `yamc.materials.nmm`, the fusion materials of
+Every material in `yamc.materials.nmm`, the materials of
 [neutronics_material_maker](https://github.com/fusion-energy/neutronics_material_maker).
 See [Material collections](materials.md#material-collections) for how to use them.
 
