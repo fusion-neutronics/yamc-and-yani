@@ -32,12 +32,11 @@
 //! # Constructed inputs, and where they begin
 //!
 //! The four tests in the first half of this file convert a vendored
-//! evaluation. The eight below the "A constructed element" divider hand
+//! evaluation. The seven below the "A constructed element" divider hand
 //! `yamc_convert::photon::write_photon` an `IncidentPhoton` this file builds,
-//! because hydrogen is Z = 1 with one subshell and one Compton shell and so
-//! cannot discriminate the Z squared divide, the subshell row order, the map
-//! of `compton_subshell_map`, `safe_log`'s floor or the relaxation
-//! cascade layout. Those eight are not evaluation parity and each says so in
+//! because hydrogen is Z = 1 with one subshell and so cannot discriminate the
+//! Z squared divide, the row order of the subshells and their Compton profiles,
+//! `safe_log`'s floor or the relaxation cascade layout. Those eight are not evaluation parity and each says so in
 //! its own doc comment.
 
 use crate::section_values;
@@ -47,9 +46,9 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use endf::function::Tabulated1D;
-use endf::incident_photon::{Bremsstrahlung, ComptonProfiles, Transition, SUBSHELLS};
+use endf::incident_photon::{Bremsstrahlung, Transition, SUBSHELLS};
 use endf::mf::atomic::Subshell;
-use endf::{IncidentPhoton, PhotonData};
+use endf::{ComptonProfile, IncidentPhoton, PhotonData};
 
 // ---------------------------------------------------------------------------
 // Running the real conversion.
@@ -84,7 +83,7 @@ struct Converted {
 /// `relaxation` decides whether `atom-001_H_000.endf` is supplied, which is
 /// what fills the subshell binding energy and occupancy. `tabulations`
 /// decides whether `compton.arrow` and `bremsstrahlung.arrow` are written at
-/// all: without them `compton_profiles` and `bremsstrahlung` are `None` and
+/// all: without them the element has neither and
 /// both writers return early having written nothing.
 fn convert(relaxation: bool, tabulations_on: bool) -> Converted {
     let scratch = scratch();
@@ -93,7 +92,7 @@ fn convert(relaxation: bool, tabulations_on: bool) -> Converted {
 
     let d = photon_tabulation_dir();
     let (compton, density, brems) = (
-        d.join("compton_profiles_biggs1975.txt"),
+        d.join("compton_profiles.txt"),
         d.join("density_effect_sternheimer1982.txt"),
         d.join("bremsstrahlung_seltzer_berger1986.txt"),
     );
@@ -129,8 +128,7 @@ fn convert(relaxation: bool, tabulations_on: bool) -> Converted {
         IncidentPhoton::from_endf(&photoatomic_material, relaxation.then_some(&relax_material))
             .expect("the photoatomic evaluation reads");
     if tabulations_on {
-        data.add_photon_data(tabulations())
-            .expect("hydrogen has its K edge");
+        data.add_photon_data(tabulations());
     }
 
     Converted {
@@ -704,194 +702,40 @@ fn subshell_rows_are_the_relaxation_shells_on_the_thresholded_grid() {
 ///
 /// The parsed side for these two sections is `endf::PhotonData` and the
 /// `IncidentPhoton` AFTER `add_photon_data`, not the ENDF material, because no
-/// evaluation carries them. Both shape columns are silently reshapeable: a
-/// transposed `[31, 1]` or `[30, 200]` has the same element count and the
-/// reader accepts it, so each shape is asserted element by element rather than
-/// by its product.
+/// evaluation carries them. The shape column of the DCS is silently reshapeable: a
+/// transposed `[30, 200]` has the same element count and the reader accepts it, so
+/// the shape is asserted element by element rather than by its product.
 ///
-/// `J_data` and `dcs_data` are compared against the parsed tabulation, which
-/// pins the slot and the ravel offset but not the spline that produced the
-/// DCS. `J_cdf_data` is the one column recomputed independently here.
+/// `dcs_data` is compared against the parsed tabulation, which pins the slot and
+/// the ravel offset but not the spline that produced the DCS.
 ///
-/// The CSR subshell map is WIRING ONLY on this element and cannot be anything
-/// else. Hydrogen has one Compton shell and one subshell, so
-/// `[0, 1] / [0] / [1.0]` is the only non-empty triple a one-shell element can
-/// produce, whatever the grouping algorithm. Same for the shell-major ravel of
-/// `J_data`: one row has one order. Both are discriminated by
-/// `constructed_compton_shells_map_onto_the_subshell_rows_by_name`.
+/// Hydrogen has one subshell, so the order of the Compton rows is checked by
+/// `constructed_compton_profiles_are_written_on_their_own_momenta` instead.
 #[test]
 fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
     let c = convert(true, true);
     let subshells = section(&c.dir, "subshells.arrow");
     let batch = section(&c.dir, "compton.arrow");
     assert_schema_is_declared(&batch, "compton.arrow");
-    assert_eq!(batch.num_rows(), 1, "compton.arrow is one row per element");
-
-    let profiles = c
-        .data
-        .compton_profiles
-        .as_ref()
-        .expect("add_photon_data attached the Biggs profiles");
-
-    let num_electrons = f64_list(&batch, "num_electrons", 0);
-    assert_f64_slice_eq(
-        "compton.num_electrons",
-        &num_electrons,
-        &profiles.num_electrons,
-    );
-    assert_eq!(num_electrons, vec![1.0]);
-    assert_eq!(num_electrons.len(), profiles.j.len());
-
+    let [profile] = &c.data.compton_profiles[..] else {
+        panic!("hydrogen has one subshell");
+    };
+    assert_eq!(batch.num_rows(), 1, "compton.arrow has a row per subshell");
+    assert_eq!(str_at(&batch, "designator", 0), "K");
+    assert_eq!(f64_at(&batch, "num_electrons", 0), 1.0);
     // The evaluation's own binding energy: Compton scattering and
     // photoabsorption remove the same electron.
-    let binding_energy = f64_list(&batch, "binding_energy", 0);
-    assert_f64_slice_eq(
-        "compton.binding_energy",
-        &binding_energy,
-        &profiles.binding_energy,
-    );
-    assert_eq!(binding_energy, vec![13.6]);
-    assert_eq!(
-        binding_energy[0],
-        f64_at(&subshells, "binding_energy", 0),
-        "the Compton binding energy is the relaxation one"
-    );
+    assert_eq!(f64_at(&batch, "binding_energy", 0), 13.6);
+    assert_eq!(f64_at(&subshells, "binding_energy", 0), 13.6);
+    assert_f64_slice_eq("compton.pz", &f64_list(&batch, "pz", 0), &profile.j.x);
+    let j = f64_list(&batch, "J", 0);
+    assert_f64_slice_eq("compton.J", &j, &profile.j.y);
+    // Hydrogen's J(0) is 8 / (3 pi), whoever tabulates it.
+    assert_close("J(0)", j[0], 8.0 / (3.0 * std::f64::consts::PI), 1e-3);
 
-    // Only the first shell's abscissa is written, so a ragged upstream would
-    // be dropped without a word. The loop below that would notice runs exactly
-    // once here, and `pz = first.x` against a last-shell source stays
-    // undiscriminated: every row of the Biggs tabulation is built from the
-    // same `data.pz`, so no input this writer can be handed is ragged.
-    let pz = f64_list(&batch, "pz", 0);
-    assert_f64_slice_eq("compton.pz", &pz, &profiles.j[0].x);
-    assert_eq!(pz.len(), 31);
-    assert_eq!(pz[0], 0.0);
-    assert_eq!(pz[30], 100.0);
-    for (s, row) in profiles.j.iter().enumerate() {
-        assert_f64_slice_eq(&format!("the momentum grid of shell {s}"), &row.x, &pz);
-        assert_eq!(row.y.len(), pz.len(), "shell {s} is ragged");
-    }
-
-    let j_data = f64_list(&batch, "J_data", 0);
-    let expected_j: Vec<f64> = profiles
-        .j
-        .iter()
-        .flat_map(|t| t.y.iter().copied())
-        .collect();
-    assert_f64_slice_eq("J_data", &j_data, &expected_j);
-    // Hydrogen has one Compton shell, so the comparison above is one row and
-    // the shell-major ravel ORDER cannot be tested here; the arithmetic is
-    // pinned instead against the literal first three of the Z=1 row of
-    // compton_profiles_biggs1975.txt.
-    assert_f64_slice_eq(
-        "the Z=1 row of the Biggs tabulation",
-        &j_data[..3],
-        &[0.849, 0.842, 0.824],
-    );
-
-    let j_shape = i32_list(&batch, "J_shape", 0);
-    assert_eq!(j_shape.len(), 2);
-    assert_eq!(j_shape[0], profiles.j.len() as i32);
-    assert_eq!(j_shape[1], pz.len() as i32);
-    assert_i32_slice_eq("J_shape", &j_shape, &[1, 31]);
-    assert_eq!((j_shape[0] * j_shape[1]) as usize, j_data.len());
-
-    // The trapezoid, accumulated here rather than by calling
-    // compton_profile_cdfs, which is the function the writer called. The
-    // factors are in the opposite order to the writer's, so the last bit can
-    // differ and this is the one column compared to a relative tolerance.
-    let cdf = f64_list(&batch, "J_cdf_data", 0);
-    let mut expected_cdf: Vec<f64> = Vec::with_capacity(cdf.len());
-    for row in &profiles.j {
-        let mut running = 0.0;
-        expected_cdf.push(0.0);
-        for i in 1..row.y.len() {
-            running += (pz[i] - pz[i - 1]) * (row.y[i - 1] + row.y[i]) / 2.0;
-            expected_cdf.push(running);
-        }
-    }
-    assert_f64_slice_close("J_cdf_data", &cdf, &expected_cdf, 1e-15);
-    assert_eq!(cdf[0], 0.0);
-    assert!(
-        cdf.windows(2).all(|w| w[1] >= w[0]),
-        "a cumulative distribution cannot decrease"
-    );
-    // Deliberately un-normalised: a profile is tabulated for positive momentum
-    // only, so this row ends at 0.5021940797600001 and normalising it to 1.0
-    // would be wrong. No separate assertion, because the element-wise
-    // comparison above is against the un-normalised trapezoid and already
-    // fails if the writer starts normalising.
-    let cdf_shape = i32_list(&batch, "J_cdf_shape", 0);
-    assert_i32_slice_eq(
-        "J_cdf_shape",
-        &cdf_shape,
-        &[profiles.j.len() as i32, profiles.j[0].y.len() as i32],
-    );
-    assert_eq!((cdf_shape[0] * cdf_shape[1]) as usize, cdf.len());
-
-    // The CSR map from Compton shells onto subshell rows.
-    let offsets = i32_list(&batch, "subshell_map_offsets", 0);
-    let indices = i32_list(&batch, "subshell_map_indices", 0);
-    let weights = f64_list(&batch, "subshell_map_weights", 0);
-    assert_eq!(offsets.len(), num_electrons.len() + 1);
-    assert_eq!(offsets[0], 0);
-    assert!(offsets.windows(2).all(|w| w[1] >= w[0]));
-    assert_eq!(*offsets.last().unwrap() as usize, indices.len());
-    assert_eq!(weights.len(), indices.len());
-    assert_i32_slice_eq("subshell_map_offsets", &offsets, &[0, 1]);
-    assert_i32_slice_eq("subshell_map_indices", &indices, &[0]);
-    assert_f64_slice_eq("subshell_map_weights", &weights, &[1.0]);
-    for &i in &indices {
-        assert!(
-            (i as usize) < subshells.num_rows(),
-            "index {i} is not a row of subshells.arrow"
-        );
-    }
-    // Checkable from the two written files alone: each group of subshell rows
-    // has to carry the Compton shell's own occupancy, which holds for hydrogen
-    // and not for every element. One iteration here, comparing 1.0 against
-    // 1.0; the multi-shell case is in the constructed test.
-    for shell in 0..num_electrons.len() {
-        let (lo, hi) = (offsets[shell] as usize, offsets[shell + 1] as usize);
-        if lo == hi {
-            continue;
-        }
-        let grouped: f64 = indices[lo..hi]
-            .iter()
-            .map(|&i| f64_at(&subshells, "num_electrons", i as usize))
-            .sum();
-        assert_close(
-            &format!("the occupancy of Compton shell {shell}"),
-            grouped,
-            num_electrons[shell],
-            1e-3,
-        );
-        let total: f64 = weights[lo..hi].iter().sum();
-        assert_close(
-            &format!("the weights of Compton shell {shell}"),
-            total,
-            1.0,
-            1e-12,
-        );
-    }
-
-    // The empty branch. Without the relaxation file every subshell occupancy
-    // is 0.0, so there is no cascade to map onto, and the binding energy is
-    // the photoelectric edge.
-    let bare = convert(false, true);
-    let bare_compton = section(&bare.dir, "compton.arrow");
-    assert_eq!(f64_list(&bare_compton, "binding_energy", 0), vec![13.6]);
-    assert_eq!(
-        f64_at(&section(&bare.dir, "subshells.arrow"), "num_electrons", 0),
-        0.0
-    );
-    assert_i32_slice_eq(
-        "subshell_map_offsets with no relaxation",
-        &i32_list(&bare_compton, "subshell_map_offsets", 0),
-        &[0, 0],
-    );
-    assert!(i32_list(&bare_compton, "subshell_map_indices", 0).is_empty());
-    assert!(f64_list(&bare_compton, "subshell_map_weights", 0).is_empty());
+    // Without the relaxation file the binding energy is the photoelectric edge.
+    let bare = section(&convert(false, true).dir, "compton.arrow");
+    assert_eq!(f64_at(&bare, "binding_energy", 0), 13.6);
 
     // bremsstrahlung.arrow.
     let brem_batch = section(&c.dir, "bremsstrahlung.arrow");
@@ -977,11 +821,11 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
 /// A hand-built `IncidentPhoton`. NOT A PARSED EVALUATION.
 ///
 /// `photoat-001_H_000.endf` is the only photoatomic file in the tree and it is
-/// Z = 1 with one subshell and one Compton shell. That leaves five writer
+/// Z = 1 with one subshell. That leaves five writer
 /// branches undiscriminated however the four tests above are written: the
 /// `(z as f64).powi(2)` divide is a divide by one; the subshell row order is
-/// the order of a single row; `compton_subshell_map` has one shell to map onto
-/// one row; `safe_log`'s floor is never reached because every K-shell
+/// the order of a single row, and so is that of the Compton profiles;
+/// `safe_log`'s floor is never reached because every K-shell
 /// value is positive; and NTR is zero, so the relaxation cascade table is
 /// never built. Each was measured to survive a source mutation with every
 /// vendored test still green.
@@ -1004,10 +848,8 @@ fn compton_and_bremsstrahlung_are_written_from_the_auxiliary_tabulations() {
 ///   changes under a reversal.
 /// * The K-shell cross section is exactly zero at its own threshold, which is
 ///   the only way to reach `safe_log`'s floor.
-/// * Two Compton shells, occupancies 2 and 8, that cover the three subshell
-///   rows as {K} and {L1, L2}.
-/// * Two Compton profile rows with different ordinates, so the shell-major
-///   ravel of `J_data` is observable.
+/// * A Compton profile for each subshell, with momenta, ordinates and electrons of
+///   its own, listed in another order than the subshells are.
 /// * MT 525 carries a cross section, which no vendored photoatomic file does.
 fn constructed_element() -> IncidentPhoton {
     fn table(x: &[f64], y: &[f64]) -> Tabulated1D {
@@ -1063,17 +905,16 @@ fn constructed_element() -> IncidentPhoton {
     // The order they are in does not matter: a row takes the subshell with its designator.
     data.subshells = vec![l2, k, l1];
 
-    data.compton_profiles = Some(ComptonProfiles {
-        subshells: vec![vec!["K"], vec!["L1", "L2"]],
-        num_electrons: vec![2.0, 8.0],
-        // Deliberately not the relaxation binding energies, so a column
-        // sourced from the wrong place is visible.
-        binding_energy: vec![51.0, 6.0],
-        j: vec![
-            Tabulated1D::new(vec![0.0, 1.0, 2.0], vec![0.9, 0.5, 0.1]),
-            Tabulated1D::new(vec![0.0, 1.0, 2.0], vec![0.8, 0.4, 0.2]),
-        ],
-    });
+    let profile = |subshell, num_electrons, pz: &[f64], j: &[f64]| ComptonProfile {
+        subshell,
+        num_electrons,
+        j: table(pz, j),
+    };
+    data.compton_profiles = vec![
+        profile("L2", 5.5, &[0.0, 1.0, 3.0], &[0.8, 0.4, 0.2]),
+        profile("K", 2.0, &[0.0, 5.0], &[0.1, 0.05]),
+        profile("L1", 2.5, &[0.0, 2.0, 4.0, 6.0], &[0.7, 0.3, 0.15, 0.025]),
+    ];
 
     data
 }
@@ -1238,7 +1079,7 @@ fn constructed_mt_525_writes_no_heating_column() {
 #[test]
 fn constructed_subshell_rows_are_written_most_bound_first() {
     let mut data = constructed_element();
-    data.compton_profiles = None;
+    data.compton_profiles.clear();
     let (_scratch, dir) = write_constructed(&data);
     let batch = section(&dir, "subshells.arrow");
     assert_schema_is_declared(&batch, "subshells.arrow");
@@ -1398,71 +1239,31 @@ fn constructed_subshell_cascade_is_a_row_major_table_of_subshell_indices() {
     }
 }
 
-/// A failure means the Compton subshell map groups the wrong way round, or the
-/// profile rows were ravelled in the wrong order.
+/// A failure means a column of `compton.arrow` was sourced from the wrong place, or
+/// the subshells no longer have momenta of their own.
 ///
-/// CONSTRUCTED INPUT, not an evaluation. On hydrogen the CSR triple can only be
-/// `[0, 1] / [0] / [1.0]`, which is the single answer a one-shell element can give. One Compton shell
-/// also makes every ravel order of `J_data` the same bytes. This element has
-/// two Compton shells over three subshell rows, with different occupancies and
-/// different profile ordinates.
+/// CONSTRUCTED INPUT, not an evaluation. Hydrogen's one row has one order, and its
+/// binding energy is the same number wherever it is taken from. This element has three
+/// profiles of different lengths, whose binding energies have to be found by name.
 #[test]
-fn constructed_compton_shells_map_onto_the_subshell_rows_by_name() {
+fn constructed_compton_profiles_are_written_on_their_own_momenta() {
     let data = constructed_element();
     let (_scratch, dir) = write_constructed(&data);
     let batch = section(&dir, "compton.arrow");
-    let subshells = section(&dir, "subshells.arrow");
     assert_schema_is_declared(&batch, "compton.arrow");
-
-    assert_f64_slice_eq(
-        "compton.num_electrons",
-        &f64_list(&batch, "num_electrons", 0),
-        &[2.0, 8.0],
-    );
-    assert_f64_slice_eq(
-        "compton.binding_energy",
-        &f64_list(&batch, "binding_energy", 0),
-        &[51.0, 6.0],
-    );
-
-    // Shell-major: row 0 then row 1, not the transpose.
-    assert_f64_slice_eq("compton.pz", &f64_list(&batch, "pz", 0), &[0.0, 1.0, 2.0]);
-    assert_f64_slice_eq(
-        "J_data",
-        &f64_list(&batch, "J_data", 0),
-        &[0.9, 0.5, 0.1, 0.8, 0.4, 0.2],
-    );
-    assert_i32_slice_eq("J_shape", &i32_list(&batch, "J_shape", 0), &[2, 3]);
-
-    // The trapezoid, in closed form: 0.5 * (0.9 + 0.5) * 1 then
-    // 0.5 * (0.5 + 0.1) * 1 on top of it, and the same for the second row.
-    assert_f64_slice_close(
-        "J_cdf_data",
-        &f64_list(&batch, "J_cdf_data", 0),
-        &[0.0, 0.7, 1.0, 0.0, 0.6, 0.9],
-        1e-15,
-    );
-    assert_i32_slice_eq("J_cdf_shape", &i32_list(&batch, "J_cdf_shape", 0), &[2, 3]);
-
-    // Compton shell 0 (2 electrons) is K alone; shell 1 (8 electrons) is
-    // L1 plus L2, weighted 2/8 and 6/8.
-    let offsets = i32_list(&batch, "subshell_map_offsets", 0);
-    assert_i32_slice_eq("subshell_map_offsets", &offsets, &[0, 1, 3]);
-    assert_i32_slice_eq(
-        "subshell_map_indices",
-        &i32_list(&batch, "subshell_map_indices", 0),
-        &[0, 1, 2],
-    );
-    assert_f64_slice_eq(
-        "subshell_map_weights",
-        &f64_list(&batch, "subshell_map_weights", 0),
-        &[1.0, 0.25, 0.75],
-    );
-    assert_eq!(
-        subshells.num_rows(),
-        3,
-        "the indices above are rows of subshells.arrow"
-    );
+    assert_eq!(batch.num_rows(), 3);
+    for (row, (profile, bound)) in data
+        .compton_profiles
+        .iter()
+        .zip([5.0, 50.0, 20.0])
+        .enumerate()
+    {
+        assert_eq!(str_at(&batch, "designator", row), profile.subshell);
+        assert_eq!(f64_at(&batch, "num_electrons", row), profile.num_electrons);
+        assert_eq!(f64_at(&batch, "binding_energy", row), bound);
+        assert_f64_slice_eq("pz", &f64_list(&batch, "pz", row), &profile.j.x);
+        assert_f64_slice_eq("J", &f64_list(&batch, "J", row), &profile.j.y);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1656,92 +1457,6 @@ fn constructed_element_columns_are_pairwise_distinct_so_no_permutation_is_invisi
     }
 }
 
-/// A failure means `compton.arrow` stopped taking its momentum grid from the
-/// first shell.
-///
-/// CONSTRUCTED INPUT, and a deliberately malformed one. No parser can produce
-/// a ragged `ComptonProfiles`: `IncidentPhoton::add_photon_data`
-/// builds every row as
-/// `Tabulated1D::new(data.pz.clone(), row)`, one shared abscissa, so on every
-/// input the writer can be handed through a parser `first.x` and `last.x` are
-/// the same values and `write_compton` could read either. Nothing here says an
-/// evaluation can be ragged; it says what the writer does when it is handed
-/// one, which is to use shell 0's abscissa for every shell and say nothing.
-///
-/// PINS TWO SUSPECTED DEFECTS, neither of them endorsed. `write_compton`
-/// validates nothing about the shape of `profiles.j`, so when the rows differ
-/// in length it writes a `J_shape` that describes the first row alone while
-/// `J_data` concatenates all of them, and `compton_profile_cdfs`
-/// stops each row at
-/// `pz.len()`, leaving the tail of a longer row at zero and the cumulative
-/// distribution decreasing. A writer that refused a ragged input, or that
-/// wrote the true row length, would turn this test red; see the assertions
-/// below before changing them.
-#[test]
-fn constructed_ragged_compton_profiles_are_written_on_the_first_shell_abscissa() {
-    let mut data = constructed_element();
-    data.compton_profiles = Some(ComptonProfiles {
-        subshells: vec![vec!["K"], vec!["L1", "L2"]],
-        num_electrons: vec![2.0, 8.0],
-        binding_energy: vec![51.0, 6.0],
-        j: vec![
-            Tabulated1D::new(vec![0.0, 1.0, 2.0], vec![0.9, 0.5, 0.1]),
-            // A different abscissa, of a different length, which is what no
-            // parser produces.
-            Tabulated1D::new(vec![0.0, 4.0, 8.0, 10.0], vec![0.8, 0.4, 0.2, 0.05]),
-        ],
-    });
-
-    let profiles = data.compton_profiles.as_ref().expect("just set");
-    assert_ne!(
-        profiles.j[0].x, profiles.j[1].x,
-        "the two shells have to disagree about the momentum grid for this test \
-         to discriminate between them"
-    );
-
-    let (_scratch, dir) = write_constructed(&data);
-    let batch = section(&dir, "compton.arrow");
-    assert_schema_is_declared(&batch, "compton.arrow");
-
-    // Shell 0's abscissa, not shell 1's.
-    let pz = f64_list(&batch, "pz", 0);
-    assert_f64_slice_eq("compton.pz", &pz, &[0.0, 1.0, 2.0]);
-    assert_f64_slice_eq("compton.pz", &pz, &profiles.j[0].x);
-
-    // Every ordinate is still written, so the flat array is longer than the
-    // shape says. DEFECT: `[2, 3]` describes six values and there are seven.
-    let j_data = f64_list(&batch, "J_data", 0);
-    assert_f64_slice_eq("J_data", &j_data, &[0.9, 0.5, 0.1, 0.8, 0.4, 0.2, 0.05]);
-    let j_shape = i32_list(&batch, "J_shape", 0);
-    assert_i32_slice_eq("J_shape", &j_shape, &[2, 3]);
-    assert_ne!(
-        (j_shape[0] * j_shape[1]) as usize,
-        j_data.len(),
-        "the shape and the data agreeing would mean the writer had learned to \
-         refuse or to describe a ragged profile set; read this test's doc \
-         comment before deleting the assertion"
-    );
-
-    // Shell 1's own abscissa is never used: its cumulative distribution is
-    // integrated against shell 0's spacing. With its own [0, 4, 8, 10] the
-    // first step would be 0.5 * (0.8 + 0.4) * 4 = 2.4, not 0.6. DEFECT: the
-    // trailing 0.0 is the tail `compton_profile_cdfs` never reaches, so the
-    // row falls from 0.9 back to zero.
-    let cdf = f64_list(&batch, "J_cdf_data", 0);
-    assert_f64_slice_close(
-        "J_cdf_data",
-        &cdf,
-        &[0.0, 0.7, 1.0, 0.0, 0.6, 0.9, 0.0],
-        1e-15,
-    );
-    assert!(
-        cdf[6] < cdf[5],
-        "the second row's tail is what makes this a defect rather than a \
-         curiosity: a cumulative distribution that decreases"
-    );
-    assert_i32_slice_eq("J_cdf_shape", &i32_list(&batch, "J_cdf_shape", 0), &[2, 3]);
-}
-
 /// A failure means a `bremsstrahlung.arrow` column was sourced from the wrong
 /// place.
 ///
@@ -1815,11 +1530,6 @@ fn constructed_bremsstrahlung_columns_come_from_the_attached_tabulation() {
             "{v} is a relaxation binding energy as well, so this element cannot \
              tell the two sources apart"
         );
-    }
-    let compton_bound = f64_list(&section(&dir, "compton.arrow"), "binding_energy", 0);
-    assert_f64_slice_eq("the Compton binding energies", &compton_bound, &[51.0, 6.0]);
-    for &v in &ionization {
-        assert!(!compton_bound.contains(&v));
     }
     assert_ne!(ionization, f64_list(&batch, "num_electrons", 0));
     assert!(!ionization.contains(&f64_at(&batch, "I", 0)));

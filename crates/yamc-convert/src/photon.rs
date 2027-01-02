@@ -21,7 +21,7 @@ use std::error::Error;
 use std::path::Path;
 
 use endf::function::Tabulated1D;
-use endf::incident_photon::{compton_profile_cdfs, compton_subshell_map, Transition, SUBSHELLS};
+use endf::incident_photon::{Transition, SUBSHELLS};
 use endf::IncidentPhoton;
 
 use crate::sections::*;
@@ -137,21 +137,8 @@ fn write_element(data: &IncidentPhoton, grid: &[f64], dir: &Path) -> Result<(), 
     )
 }
 
-/// One subshell's row, built while writing `subshells.arrow` and needed again
-/// by `compton.arrow` for the map from its profiles.
-struct Subshell {
-    designator: String,
-    num_electrons: f64,
-}
-
-/// Write `subshells.arrow`, returning the rows in the order written.
-///
-/// Written in MT order, which is most-bound-first.
-fn write_subshells(
-    data: &IncidentPhoton,
-    grid: &[f64],
-    dir: &Path,
-) -> Result<Vec<Subshell>, Box<dyn Error>> {
+/// Write `subshells.arrow`, in MT order, which is most-bound-first.
+fn write_subshells(data: &IncidentPhoton, grid: &[f64], dir: &Path) -> Result<(), Box<dyn Error>> {
     let mut designator = Vec::new();
     let mut binding_energy = Vec::new();
     let mut num_electrons = Vec::new();
@@ -160,7 +147,6 @@ fn write_subshells(
     let mut threshold_idx = Vec::new();
     let mut transitions_data = Vec::new();
     let mut transitions_shape = Vec::new();
-    let mut rows = Vec::new();
 
     let unknown = endf::mf::atomic::Subshell::default();
     for (subi, xs) in data.photoelectric() {
@@ -176,10 +162,6 @@ fn write_subshells(
         let subshell = subshell.unwrap_or(&unknown);
         let (table, shape) = transitions_table(&subshell.transitions);
 
-        rows.push(Subshell {
-            designator: SUBSHELLS[subi].to_string(),
-            num_electrons: subshell.eln,
-        });
         designator.push(SUBSHELLS[subi].to_string());
         binding_energy.push(subshell.ebi);
         num_electrons.push(subshell.eln);
@@ -190,8 +172,8 @@ fn write_subshells(
         transitions_shape.push(shape);
     }
 
-    if rows.is_empty() {
-        return Ok(rows);
+    if designator.is_empty() {
+        return Ok(());
     }
 
     write_section(
@@ -210,54 +192,34 @@ fn write_subshells(
             float_lists_or_null(&transitions_data),
             int_lists_or_null(&transitions_shape),
         ],
-    )?;
-    Ok(rows)
+    )
 }
 
-/// Write `compton.arrow`.
-fn write_compton(
-    data: &IncidentPhoton,
-    subshells: &[Subshell],
-    dir: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let Some(profiles) = &data.compton_profiles else {
+/// Write `compton.arrow`, a row for each subshell.
+fn write_compton(data: &IncidentPhoton, dir: &Path) -> Result<(), Box<dyn Error>> {
+    let profiles = &data.compton_profiles;
+    if profiles.is_empty() {
         return Ok(());
-    };
-    let Some(first) = profiles.j.first() else {
-        return Ok(());
-    };
-
-    let j: Vec<Vec<f64>> = profiles.j.iter().map(|t| t.y.clone()).collect();
-    let pz = first.x.clone();
-    let cdf = compton_profile_cdfs(&j, &pz);
-    let rows: Vec<(&str, f64)> = subshells
+    }
+    let electrons: Vec<f64> = profiles.iter().map(|p| p.num_electrons).collect();
+    let binding_energy: Vec<f64> = profiles
         .iter()
-        .map(|s| (s.designator.as_str(), s.num_electrons))
-        .collect();
-    let (offsets, indices, weights) = compton_subshell_map(&profiles.subshells, &rows);
-
-    let shape = |rows: &[Vec<f64>]| {
-        vec![
-            rows.len() as i32,
-            rows.first().map(Vec::len).unwrap_or(0) as i32,
-        ]
-    };
-    let flatten = |rows: &[Vec<f64>]| rows.concat();
-
+        .map(|p| data.binding_energy(p.subshell))
+        .collect::<Result<_, _>>()?;
+    let (pz, j): (Vec<_>, Vec<_>) = profiles
+        .iter()
+        .map(|p| (p.j.x.clone(), p.j.y.clone()))
+        .unzip();
+    let names: Vec<String> = profiles.iter().map(|p| p.subshell.to_string()).collect();
     write_section(
         &dir.join("compton.arrow"),
         "compton.arrow",
         vec![
-            float_list(&profiles.num_electrons),
-            float_list(&profiles.binding_energy),
-            float_list(&pz),
-            float_list(&flatten(&j)),
-            int_list(&shape(&j)),
-            float_list(&flatten(&cdf)),
-            int_list(&shape(&cdf)),
-            int_list(&offsets.iter().map(|&v| v as i32).collect::<Vec<_>>()),
-            int_list(&indices.iter().map(|&v| v as i32).collect::<Vec<_>>()),
-            float_list(&weights),
+            strings(&names),
+            floats(&electrons),
+            floats(&binding_energy),
+            float_lists(&pz),
+            float_lists(&j),
         ],
     )
 }
@@ -302,8 +264,8 @@ pub fn write_photon(data: &IncidentPhoton, dir: &Path) -> Result<(), Box<dyn Err
         .into());
     }
     write_element(data, &grid, dir)?;
-    let subshells = write_subshells(data, &grid, dir)?;
-    write_compton(data, &subshells, dir)?;
+    write_subshells(data, &grid, dir)?;
+    write_compton(data, dir)?;
     write_bremsstrahlung(data, dir)?;
     Ok(())
 }

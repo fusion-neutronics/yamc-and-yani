@@ -37,9 +37,7 @@ pub use photon::xs::atomic_relaxation_xs::{
     extract_atomic_relaxation_for_gpu, GpuAtomicRelaxation,
 };
 pub use photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
-pub use photon::xs::compton_doppler_xs::{
-    extract_compton_doppler_for_gpu, GpuComptonDoppler, MAX_COMPTON_PZ, MAX_COMPTON_SHELLS,
-};
+pub use photon::xs::compton_electrons::GpuComptonElectrons;
 pub use photon::xs::form_factors::{coherent_form_factors, incoherent_form_factors, ElementTables};
 pub use photon::xs::pair_production_xs::{extract_pair_production_for_gpu, GpuPairProduction};
 pub use photon::xs::photon_xs::{extract_photon_material_xs, GpuPhotonXs};

@@ -26,6 +26,7 @@
 //! and sampled from there.
 
 pub mod bremsstrahlung;
+pub mod compton;
 pub mod displacement;
 pub mod element;
 pub mod fast_exp;

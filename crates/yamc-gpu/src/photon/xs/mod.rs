@@ -1,11 +1,11 @@
 //! Photon cross-section / interaction-data preparation: macroscopic XS
-//! plus the per-channel tables (Compton Doppler broadening, incoherent
+//! plus the per-channel tables (electrons for Compton scattering, incoherent
 //! form factor, pair production, atomic relaxation, bremsstrahlung/TTB).
 //! Pure CPU data prep -- always built, no cubecl dependency.
 
 pub mod atomic_relaxation_xs;
 pub mod bremsstrahlung_xs;
-pub mod compton_doppler_xs;
+pub mod compton_electrons;
 pub mod form_factors;
 pub mod pair_production_xs;
 pub mod photon_xs;

@@ -2,7 +2,6 @@
 //! function the transport kernel calls, with a test that launches it alone and
 //! compares it with the CPU's.
 
-pub mod atomic_relaxation;
 pub mod compton_doppler;
 pub mod compton_scatter;
 pub mod element_table;
@@ -13,3 +12,4 @@ pub mod photon_select;
 pub mod rayleigh_scatter;
 pub mod sauter_direction;
 pub mod thick_target;
+pub mod weighted_pick;

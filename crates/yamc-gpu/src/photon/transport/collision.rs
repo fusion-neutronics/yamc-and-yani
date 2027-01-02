@@ -6,16 +6,17 @@ use cubecl::prelude::*;
 use super::cross_sections::{GridPoint, StepXs};
 use super::tables::*;
 use super::{
-    DOP_MAX_RELAX, DOP_MAX_SHELLS, MASS_ELECTRON_EV, PHOTON_CASCADE_STACK_CAP,
-    PHOTON_PARAM_AR_SHELL_STRIDE, PHOTON_PARAM_AR_TRANS_STRIDE, PHOTON_PARAM_CUTOFF, PLANCK_C_EVA,
+    MASS_ELECTRON_EV, PHOTON_CASCADE_STACK_CAP, PHOTON_PARAM_AR_SHELL_STRIDE,
+    PHOTON_PARAM_AR_TRANS_STRIDE, PHOTON_PARAM_CUTOFF, PLANCK_C_EVA,
 };
 use crate::common::launch::Paused;
 use crate::common::pcg32::draw;
 use crate::common::polyfills::{cos_f64, sin_f64};
 use crate::common::sampling::rotate_mu_phi::{rotate_mu_phi, RotatedDir};
 use crate::common::walk::{turn, Walk};
-use crate::photon::sampling::atomic_relaxation::pick_transition;
-use crate::photon::sampling::compton_doppler::{compton_doppler_sample, recoil_electron};
+use crate::photon::sampling::compton_doppler::{
+    recoil_electron, scatter_off_bound, BoundElectrons,
+};
 use crate::photon::sampling::compton_scatter::{klein_nishina, klein_nishina_try};
 use crate::photon::sampling::element_table::{value_at, PointTables};
 use crate::photon::sampling::pair_share::{pair_spectrum, pair_try};
@@ -25,7 +26,9 @@ use crate::photon::sampling::photon_select::select_photon_reaction;
 use crate::photon::sampling::rayleigh_scatter::{rayleigh_reach, rayleigh_try};
 use crate::photon::sampling::sauter_direction::sample_sauter_direction;
 use crate::photon::sampling::thick_target::{emitted_from, energy_at, photon_try, MOST_TRIES};
+use crate::photon::sampling::weighted_pick::pick_by_weight;
 use crate::photon::xs::atomic_relaxation_xs::PHOTON_LEAVES;
+use crate::photon::xs::compton_electrons::NO_VACANCY;
 
 /// Vacancies an atom may have waiting to be filled. Lead and tungsten have at
 /// most seven with everything followed, and four down to 1 keV.
@@ -143,7 +146,7 @@ pub(super) fn collide(
     materials: &PhotonMaterials,
     coherent: &PointTables,
     incoherent: &PointTables,
-    dop: &DopplerProfiles,
+    bound: &BoundElectrons,
     ar: &AtomicRelaxation,
     ttb: &ThickTarget,
     pair: &PairProduction,
@@ -197,7 +200,7 @@ pub(super) fn collide(
         pair_production(&photon, pair, ttb, stack);
         walk.alive.store(0u32);
     } else if interaction == 1u32 {
-        let out = compton(&photon, incoherent, dop, ar, ttb, run_params, stack);
+        let out = compton(&photon, incoherent, bound, ar, ttb, run_params, stack);
         walk.energy.store(out.energy);
         turn(walk, out.dx, out.dy, out.dz);
         walk.alive.store(out.alive);
@@ -416,7 +419,7 @@ fn relax(
             let mut emitted = 0.0_f64;
             if binding >= photon.cutoff {
                 if n_transitions > 0u32 {
-                    let transition = pick_transition(
+                    let transition = pick_by_weight(
                         photon.rng.read(),
                         row * trans_stride,
                         n_transitions,
@@ -585,7 +588,7 @@ fn pair_production(
 fn compton(
     photon: &Incoming,
     incoherent: &PointTables,
-    dop: &DopplerProfiles,
+    bound: &BoundElectrons,
     ar: &AtomicRelaxation,
     ttb: &ThickTarget,
     run_params: &[f64],
@@ -602,7 +605,6 @@ fn compton(
     }
 
     let free = klein_nishina(alpha);
-    let mut alpha_out = alpha;
     let mut mu = 1.0_f64;
     let mut accepted = false;
     let mut tries = 0u32;
@@ -611,7 +613,6 @@ fn compton(
         let proposal = klein_nishina_try(photon.rng.read(), &free);
         photon.rng.store(proposal.state);
         if proposal.accepted == 1u32 {
-            alpha_out = proposal.alpha_out;
             mu = proposal.mu;
             accepted = true;
             if s_max > 0.0 {
@@ -636,41 +637,13 @@ fn compton(
         dy = scattered.y;
         dz = scattered.z;
 
-        let e_out_kn = alpha_out * MASS_ELECTRON_EV;
-        let ds = compton_doppler_sample(
-            photon.rng.read(),
-            photon.energy,
-            mu,
-            e_out_kn,
-            photon.element,
-            &dop.n_shells,
-            &dop.has_data,
-            &dop.pz_grid,
-            &dop.electron_pdf,
-            &dop.binding_energy,
-            &dop.profile_pdf,
-            &dop.profile_cdf,
-            &dop.tail_slope,
-            &dop.negative_mass,
-        );
-        photon.rng.store(ds.state);
-        energy = ds.e_out;
-
-        if ds.shell < DOP_MAX_SHELLS && ar.has_data[photon.element as usize] == 1u32 {
-            // The (n, l) shell ionized is one or two (n, l, j) subshells.
-            let shell = photon.element * DOP_MAX_SHELLS + ds.shell;
-            let n_subshells = dop.subshell_cnt[shell as usize];
-            if n_subshells > 0u32 {
-                let mut slot = 0u32;
-                if n_subshells >= 2u32 && draw(&photon.rng) >= dop.subshell_w0[shell as usize] {
-                    slot = 1u32;
-                }
-                let subshell = dop.subshell_idx[(shell * DOP_MAX_RELAX + slot) as usize];
-                relax(photon, ar, ttb, run_params, subshell, stack);
-            }
+        let scatter = scatter_off_bound(&photon.rng, photon.energy, mu, photon.element, bound);
+        energy = scatter.energy;
+        if scatter.vacancy != NO_VACANCY && ar.has_data[photon.element as usize] == 1u32 {
+            relax(photon, ar, ttb, run_params, scatter.vacancy, stack);
         }
 
-        let recoil = recoil_electron(photon.energy, energy, mu, ds.binding);
+        let recoil = recoil_electron(photon.energy, energy, mu, scatter.binding);
         if radiates(photon, ttb, recoil.energy) {
             let direction = deflected(photon, recoil.mu, phi);
             bremsstrahlung(photon, ttb, 0u32, recoil.energy, &direction, stack);

@@ -402,8 +402,7 @@ pub struct PhotonTabulations<'a> {
 }
 
 /// The auxiliary photon tabulations compiled into the converter: Compton
-/// profiles (Biggs et al. 1975), the density effect (Sternheimer et al.
-/// 1982) and bremsstrahlung (Seltzer and Berger 1986). See
+/// profiles, the density effect and bremsstrahlung. Where each comes from is in
 /// `crates/yamc-convert/data/README.md`. Read once.
 pub fn bundled_tabulations() -> Result<&'static endf::PhotonData, String> {
     static BUNDLED: std::sync::OnceLock<Result<endf::PhotonData, String>> =
@@ -411,7 +410,7 @@ pub fn bundled_tabulations() -> Result<&'static endf::PhotonData, String> {
     BUNDLED
         .get_or_init(|| {
             endf::PhotonData::from_texts(
-                include_str!("../data/compton_profiles_biggs1975.txt"),
+                include_str!("../data/compton_profiles.txt"),
                 include_str!("../data/density_effect_sternheimer1982.txt"),
                 include_str!("../data/bremsstrahlung_seltzer_berger1986.txt"),
             )
@@ -477,7 +476,7 @@ pub fn convert_photon(
         let mut data =
             IncidentPhoton::from_endf(material, z.and_then(|z| relaxation_by_z.get(&z)).copied())?;
         if let Some(auxiliary) = &auxiliary {
-            data.add_photon_data(auxiliary)?;
+            data.add_photon_data(auxiliary);
         }
 
         let dir = output_dir.join(format!("{}.arrow", data.name()));

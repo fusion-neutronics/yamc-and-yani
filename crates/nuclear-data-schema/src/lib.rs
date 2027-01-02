@@ -149,9 +149,12 @@ pub fn flat_section_for_path(path: &std::path::Path) -> Option<String> {
 /// `Ok(())` for an unknown section, so a caller can validate opportunistically
 /// without knowing whether a path is declared.
 pub fn check_batch(section: &str, batch: &Schema) -> Result<(), String> {
-    let Some(declared) = self::section(section) else {
+    let Some(mut declared) = self::section(section) else {
         return Ok(());
     };
+    if section == "compton.arrow" && batch.field_with_name("J_data").is_ok() {
+        declared = compton_on_one_grid();
+    }
     let missing: Vec<&str> = declared
         .fields()
         .iter()
@@ -476,8 +479,27 @@ pub fn bremsstrahlung() -> Schema {
     ])
 }
 
-/// `compton.arrow`
+/// `compton.arrow`: the electrons that Compton scattering sees, a row for each
+/// subshell.
+///
+/// `J` is the Compton profile, the probability density of an electron's momentum
+/// along the scattering vector, at the momenta `pz` from zero up (both in atomic
+/// units) and linear between them. Each subshell has momenta of its own.
 pub fn compton() -> Schema {
+    Schema::new(vec![
+        utf8("designator", true),
+        f64("num_electrons", true),
+        f64("binding_energy", true),
+        f64s("pz", true),
+        f64s("J", true),
+    ])
+}
+
+/// What `compton.arrow` was before 2027: one row, with the same momenta for every
+/// subshell, and profiles that can cover two of them.
+///
+/// TODO: goes once the published photon data are converted again.
+pub fn compton_on_one_grid() -> Schema {
     Schema::new(vec![
         f64s("num_electrons", true),
         f64s("binding_energy", true),

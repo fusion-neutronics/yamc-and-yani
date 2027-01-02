@@ -15,9 +15,7 @@ use yamc_gpu::photon::xs::atomic_relaxation_xs::{
     extract_atomic_relaxation_for_gpu, GpuAtomicRelaxation,
 };
 use yamc_gpu::photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
-use yamc_gpu::photon::xs::compton_doppler_xs::{
-    extract_compton_doppler_for_gpu, GpuComptonDoppler,
-};
+use yamc_gpu::photon::xs::compton_electrons::GpuComptonElectrons;
 use yamc_gpu::photon::xs::form_factors::{coherent_form_factors, incoherent_form_factors};
 use yamc_gpu::photon::xs::pair_production_xs::{
     extract_pair_production_for_gpu, GpuPairProduction,
@@ -53,14 +51,7 @@ pub fn translate_photon_for_gpu(model: &Model) -> Result<PhotonTransportInputs, 
     // so the void row is never sampled.)
     let n_void = usize::from(has_void);
     let photon_xs = build_photon_xs(&geometry.materials, n_void);
-    // Total element-slab count: every per-element pack (form factors,
-    // Doppler, AR, pair) is keyed by this slab count, and the TTB-off
-    // empty packs must match so the kernel's `elem_slab` indexing is in bounds.
-    // Void slots contribute zero elements, so this equals the sum of real
-    // per-material element counts.
-    let n_slab: usize = photon_xs.elem_counts.iter().map(|&c| c as usize).sum();
     let ttb = build_ttb(model, &geometry.materials, n_void);
-    let doppler = build_doppler(&geometry.materials, n_void, n_slab);
     let elements = material_element_triples(&geometry.materials, n_void);
     let atomic_relaxation =
         build_atomic_relaxation(&geometry.materials, &photon_xs.log_energy_grid, n_void);
@@ -94,7 +85,7 @@ pub fn translate_photon_for_gpu(model: &Model) -> Result<PhotonTransportInputs, 
         coherent_form_factors: coherent_form_factors(&elements),
         element_select,
         ttb,
-        doppler,
+        compton_electrons: GpuComptonElectrons::new(&elements),
         incoherent_form_factors: incoherent_form_factors(&elements),
         atomic_relaxation,
         pair,
@@ -170,8 +161,7 @@ fn build_pair_production(materials: &[Arc<Material>], n_void: usize) -> GpuPairP
 }
 
 /// Pack per-material atomic-relaxation (fluorescence) tables for the kernel.
-/// Mirrors `build_doppler`'s dominant-element pattern. Atomic
-/// relaxation is emitted regardless of the electron treatment: LED vs TTB
+/// Atomic relaxation is emitted regardless of the electron treatment: LED vs TTB
 /// governs only how the electron's energy is handled (local deposition vs
 /// bremsstrahlung), not whether characteristic X-rays are produced. So the pack
 /// is built for both, matching the CPU path, which always relaxes an ionized
@@ -185,22 +175,6 @@ fn build_atomic_relaxation(
 ) -> GpuAtomicRelaxation {
     let per_mat = material_element_triples(materials, n_void);
     extract_atomic_relaxation_for_gpu(&per_mat, log_energy_grid)
-}
-
-/// Pack per-material Compton Doppler tables for the kernel. Returns a degenerate
-/// empty pack only when the global Compton-profile pz grid isn't set up (no
-/// element loaded photon data), where the kernel falls back to free-electron
-/// Klein-Nishina. Doppler broadening -- and the Compton-ionization fluorescence
-/// it drives via `dop_subshell_map` -- is independent of the electron
-/// treatment, so it is built under LED as well as TTB. Gating it on TTB would
-/// drop Compton fluorescence on the GPU under LED.
-fn build_doppler(materials: &[Arc<Material>], n_void: usize, n_slab: usize) -> GpuComptonDoppler {
-    let pz_grid = yamc_element::photon::compton_profile_pz();
-    if pz_grid.is_empty() {
-        return GpuComptonDoppler::empty_for_slabs(n_slab);
-    }
-    let per_mat = material_element_triples(materials, n_void);
-    extract_compton_doppler_for_gpu(&per_mat, &pz_grid)
 }
 
 /// The bremsstrahlung tables of every material (`Model::ensure_photon_data_for_gpu`
