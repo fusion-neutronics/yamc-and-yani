@@ -462,7 +462,7 @@ fn relax(
     }
 }
 
-/// Photoelectric absorption (CPU: `photon_photoelectric`): one shell loses an
+/// Photoelectric absorption (CPU: `photoelectric`): one shell loses an
 /// electron, which radiates, and the atom relaxes. `idx_lo`, `idx_hi` and `frac`
 /// are the photon's place on the energy grid of `n_grid` points.
 #[cube]
@@ -577,7 +577,7 @@ fn pair_production(
     emit(stack, photon, MASS_ELECTRON_EV, &opposite);
 }
 
-/// Compton scattering (CPU: `photon_incoherent`): Klein-Nishina with
+/// Compton scattering (CPU: `incoherent`): Klein-Nishina with
 /// the bound electrons' form factor and Doppler broadening. The recoil
 /// electron radiates and the shell it left relaxes.
 #[cube]

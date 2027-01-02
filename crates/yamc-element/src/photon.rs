@@ -99,8 +99,8 @@ pub(crate) fn compton_energy_transfer_fraction(alpha: f64) -> f64 {
 
 /// The mean fraction of the photon energy a Compton scatter transfers to the
 /// electron, at each point of the ln(E) grid `ln_energy`, for the
-/// distribution [`PhotonInteraction::compton_scatter`] samples without
-/// Doppler broadening: Klein-Nishina times the incoherent scattering function
+/// distribution [`PhotonInteraction::compton_angle`] samples, without Doppler
+/// broadening: Klein-Nishina times the incoherent scattering function
 /// `form_factor` `S(x, Z)`,
 ///
 /// ```text
@@ -582,10 +582,6 @@ pub(crate) const PLANCK_C: f64 = 1.2398419839593942e4;
 /// atom's K vacancy, so a collision that relaxes an atom does not allocate.
 pub type RelaxationProducts = smallvec::SmallVec<[(f64, [f64; 3], bool); 16]>;
 
-/// The Auger electrons of one relaxation cascade, `(energy, direction)`,
-/// inline like [`RelaxationProducts`].
-pub type AugerElectrons = smallvec::SmallVec<[(f64, [f64; 3]); 16]>;
-
 // ============================================================================
 // PHYSICS: helper functions
 // ============================================================================
@@ -955,58 +951,16 @@ impl PhotonInteraction {
         c * 0.5 * t_max * 0.5 * (1.0 + mu * mu) / kept
     }
 
-    /// Compton (incoherent) scattering -- sample outgoing energy and angle.
+    /// The cosine a Compton scatter turns the photon through, and the energy it would
+    /// then have off an electron at rest, over the electron rest mass: Klein-Nishina
+    /// with rejection on the incoherent scattering factor S(x, Z). The motion of a
+    /// bound electron shifts that energy: see [`Self::compton_doppler`].
     ///
-    /// Uses Klein-Nishina with rejection on the incoherent scattering factor
-    /// S(x, Z). When `doppler=true`, applies Compton Doppler broadening using
-    /// electron momentum profiles.
-    ///
-    /// # Arguments
-    /// * `alpha` - Ratio of photon energy to electron rest mass: E / m_e c^2
-    /// * `doppler` - Whether to apply Doppler broadening
-    /// * `rng` - Random number generator
-    ///
-    /// # Returns
-    /// `(alpha_out, mu, i_shell)` where:
-    /// - `alpha_out` is the outgoing energy / m_e c^2
-    /// - `mu` is the cosine of scattering angle
-    /// - `i_shell` is the Compton profile shell index (-1 when doppler=false)
-    pub fn compton_scatter<R: rand::Rng + ?Sized>(
-        &self,
-        alpha: f64,
-        doppler: bool,
-        rng: &mut R,
-    ) -> (f64, f64, i32) {
-        let (alpha_out, mu) = self.compton_angle(alpha, rng);
-        if doppler && !self.electron_pdf.is_empty() {
-            // Apply Compton Doppler broadening
-            let (e_out, i_shell) = self.compton_doppler(alpha, mu, rng);
-            return (e_out / MASS_ELECTRON_EV, mu, i_shell);
-        }
-        // No Doppler broadening
-        (alpha_out, mu, -1)
-    }
-
-    /// The scattering cosine of a Compton scatter and its outgoing energy
-    /// over the electron rest mass before Doppler broadening: Klein-Nishina
-    /// with rejection on the incoherent scattering factor S(x, Z), the
-    /// first step of [`Self::compton_scatter`] (which then draws the
-    /// Doppler shift for the cosine).
-    pub fn compton_angle<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> (f64, f64) {
-        let (alpha_out, mu, _) = self.compton_angle_counted(alpha, rng);
-        (alpha_out, mu)
-    }
-
-    /// [`Self::compton_angle`], with the number of Klein-Nishina trials its
-    /// rejection loop drew. The count is independent of the cosine kept and
-    /// averages to the inverse of the acceptance probability, so it turns
-    /// [`Self::compton_trial_density`] into the density of the cosine
-    /// without the acceptance probability being known.
-    pub fn compton_angle_counted<R: rand::Rng + ?Sized>(
-        &self,
-        alpha: f64,
-        rng: &mut R,
-    ) -> (f64, f64, u32) {
+    /// Returns `(alpha_out, mu, trials)`, `trials` the number of Klein-Nishina draws
+    /// it took. That is independent of the cosine kept and averages to the inverse of
+    /// the acceptance probability, so it turns [`Self::compton_trial_density`] into
+    /// the density of the cosine without the acceptance probability being known.
+    pub fn compton_angle<R: rand::Rng + ?Sized>(&self, alpha: f64, rng: &mut R) -> (f64, f64, u32) {
         let free = KleinNishina::new(alpha);
         // The most momentum a scatter can transfer, and the form factor there: zero
         // for an element without a table, whose electrons scatter as free ones.
@@ -1144,6 +1098,24 @@ impl PhotonInteraction {
         // fall back to the free-electron Compton energy for the last shell
         // proposed rather than loop forever.
         (e_out_kn, shell as i32)
+    }
+
+    /// The shell, of those the relaxation data know, that lost the electron a Compton
+    /// scatter took from shell `i` of the profile tables: one of its parts by their
+    /// electrons, and none where those data have no such shell.
+    pub fn compton_vacancy<R: rand::Rng + ?Sized>(&self, i: usize, rng: &mut R) -> Option<usize> {
+        let (last, others) = self.compton_relax_map.get(i)?.split_last()?;
+        // One part needs no draw.
+        let mut left = if others.is_empty() {
+            0.0
+        } else {
+            rng.random::<f64>()
+        };
+        let drawn = others.iter().find(|part| {
+            left -= part.weight;
+            left < 0.0
+        });
+        Some(drawn.unwrap_or(last).shell_index)
     }
 
     /// `K_i(pz)`, the normalised half-profile integral of shell `i_shell` from
@@ -2283,7 +2255,7 @@ mod tests {
             let mut trials = 0u64;
             let mut below = [0usize; 6];
             for _ in 0..samples {
-                let (_, mu, t) = fe.compton_angle_counted(alpha, &mut rng);
+                let (_, mu, t) = fe.compton_angle(alpha, &mut rng);
                 trials += u64::from(t);
                 for (b, &c) in below.iter_mut().zip(&cuts) {
                     *b += usize::from(mu < c);
@@ -2352,7 +2324,7 @@ mod tests {
     }
 
     #[test]
-    fn test_compton_scatter_fe() {
+    fn test_compton_angle_fe() {
         use rand::rngs::StdRng;
         use rand::SeedableRng;
         let mut rng = StdRng::seed_from_u64(42);
@@ -2366,14 +2338,13 @@ mod tests {
         let mut sum_alpha_out = 0.0;
 
         for _ in 0..n {
-            let (alpha_out, mu, i_shell) = fe.compton_scatter(alpha, false, &mut rng);
+            let (alpha_out, mu, _) = fe.compton_angle(alpha, &mut rng);
             assert!(alpha_out > 0.0, "alpha_out must be positive");
             assert!(
                 alpha_out <= alpha,
                 "Compton: E_out must be <= E_in ({alpha_out} > {alpha})"
             );
             assert!((-1.0..=1.0).contains(&mu), "mu ({mu}) out of range");
-            assert_eq!(i_shell, -1, "Shell should be -1 when doppler=false");
             sum_alpha_out += alpha_out;
         }
 
@@ -2392,7 +2363,7 @@ mod tests {
         let alpha_high = 10_000_000.0 / MASS_ELECTRON_EV;
         let mut forward_count = 0;
         for _ in 0..n {
-            let (_, mu, _) = fe.compton_scatter(alpha_high, false, &mut rng);
+            let (_, mu, _) = fe.compton_angle(alpha_high, &mut rng);
             if mu > 0.0 {
                 forward_count += 1;
             }
@@ -2538,11 +2509,10 @@ mod tests {
         // A cascade emits SEVERAL Auger electrons, not one: the K vacancy's
         // non-radiative transition leaves two new vacancies, each of which
         // relaxes in turn. Every one of them is a bremsstrahlung source, which
-        // is why `photon_photoelectric` loops `bank_ttb_photons` over the whole
-        // Auger list and why the GPU kernel TTBs every hop's Auger rather than
-        // just the first. Fe averages ~4.9 Augers per K-shell cascade; assert
-        // well clear of 1 so a consumer that keeps only the first is visibly
-        // wrong here.
+        // is why the collision stops them all, and why the GPU kernel TTBs every
+        // hop's Auger rather than just the first. Fe averages ~4.9 Augers per
+        // K-shell cascade; assert well clear of 1 so a consumer that keeps only
+        // the first is visibly wrong here.
         let mean_augers = total_electrons as f64 / n as f64;
         assert!(
             mean_augers > 2.0,
