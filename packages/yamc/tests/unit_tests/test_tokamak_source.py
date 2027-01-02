@@ -185,7 +185,7 @@ def test_sources_are_flux_shells_with_the_spectrum_of_their_reaction():
 
     # 50:50 D-T fuel emits D-T (~14.1 MeV), D-D (~2.5 MeV) and T-T neutrons,
     # which are spread from 0 to over 9 MeV.
-    means = [s.energy.mean for s in sources if isinstance(s.energy, yamc.sources.Normal)]
+    means = [s.energy.mean for s in sources if isinstance(s.energy, yamc.sources.NeutronPeak)]
     assert any(mean > 13e6 for mean in means)
     assert any(2e6 < mean < 3e6 for mean in means)
     spread = [s for s in sources if isinstance(s.energy, yamc.sources.Tabular)]

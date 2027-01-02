@@ -165,7 +165,8 @@ pub fn register_distribution_classes(
     use crate::distribution::PyCylindricalRing;
     use crate::distribution::{
         py_fusion_neutron_fractions, py_fusion_neutron_mean_energy, py_fusion_neutron_rate,
-        py_fusion_neutron_spectrum, PyDiscrete, PyHistogram, PyNormal, PyTabular, PyUniform,
+        py_fusion_neutron_spectrum, PyDiscrete, PyHistogram, PyNeutronPeak, PyNormal, PyTabular,
+        PyUniform,
     };
 
     parent_module.add_class::<PyHistogram>()?;
@@ -178,6 +179,7 @@ pub fn register_distribution_classes(
     parent_module.add_class::<PyUniform>()?;
     parent_module.add_class::<PyNormal>()?;
     parent_module.add_class::<PyTabular>()?;
+    parent_module.add_class::<PyNeutronPeak>()?;
     parent_module.add_class::<PyCylindricalRing>()?;
     parent_module.add_function(wrap_pyfunction!(py_fusion_neutron_spectrum, parent_module)?)?;
     parent_module.add_function(wrap_pyfunction!(py_fusion_neutron_rate, parent_module)?)?;

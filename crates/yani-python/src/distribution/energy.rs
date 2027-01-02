@@ -7,7 +7,7 @@ use std::sync::Arc;
 use yamc_source::distribution::energy::{Discrete, Histogram, Normal, Uniform};
 use yamc_source::plasma::{
     fusion_neutron_fractions, fusion_neutron_mean_energy, fusion_neutron_rate,
-    fusion_neutron_spectrum, TabulatedEnergy,
+    fusion_neutron_spectrum, NeutronPeak, TabulatedEnergy,
 };
 
 use super::source::source_energy_distribution_into_py;
@@ -464,9 +464,86 @@ pub(crate) fn tabular_repr(table: &TabulatedEnergy) -> String {
     )
 }
 
+/// The energies of D-T or D-D neutrons from a plasma.
+///
+/// The speed that the reaction gives a neutron adds to the thermal speed of the
+/// ions, so the speed of these neutrons is a Gaussian and not their energy. That
+/// makes the peak slightly lopsided: more neutrons are far above the mean than far
+/// below it. `fusion_neutron_spectrum` gives the peak for an ion temperature.
+#[gen_stub_pyclass]
+#[pyclass(name = "NeutronPeak", frozen, from_py_object)]
+#[derive(Clone)]
+pub struct PyNeutronPeak {
+    pub inner: NeutronPeak,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyNeutronPeak {
+    /// Create the peak with a mean and standard deviation.
+    ///
+    /// Args:
+    ///     mean: Mean energy in eV.
+    ///     standard_deviation: Standard deviation in eV, above 0 and less than the mean.
+    ///
+    /// Raises:
+    ///     ValueError: If the standard deviation is not above 0 and less than the mean.
+    ///
+    /// Examples:
+    ///     >>> import yamc
+    ///     >>> energy_dist = yamc.sources.NeutronPeak(14.1e6, 0.3e6)
+    #[new]
+    pub fn new(mean: f64, standard_deviation: f64) -> PyResult<Self> {
+        let inner =
+            NeutronPeak::from_mean_and_std_dev(mean, standard_deviation).map_err(value_error)?;
+        Ok(Self { inner })
+    }
+
+    /// Sample an energy value from the distribution.
+    ///
+    /// Returns:
+    ///     float: Sampled energy in eV.
+    pub fn sample(&self) -> f64 {
+        let mut rng = rand::rng();
+        self.inner.sample(|| rng.random())
+    }
+
+    /// Probability density (1/eV) at an energy, which integrates to 1.
+    ///
+    /// Args:
+    ///     energy: Energy in eV.
+    pub fn density(&self, energy: f64) -> f64 {
+        self.inner.density(energy)
+    }
+
+    /// Mean energy in eV.
+    #[getter]
+    pub fn mean(&self) -> f64 {
+        self.inner.mean()
+    }
+
+    /// Standard deviation in eV.
+    #[getter]
+    pub fn standard_deviation(&self) -> f64 {
+        self.inner.std_dev()
+    }
+
+    pub fn __repr__(&self) -> String {
+        neutron_peak_repr(&self.inner)
+    }
+}
+
+pub(crate) fn neutron_peak_repr(peak: &NeutronPeak) -> String {
+    format!(
+        "NeutronPeak(mean={}, standard_deviation={})",
+        peak.mean(),
+        peak.std_dev()
+    )
+}
+
 /// The energies of the neutrons from a fusion reaction in a plasma.
 ///
-/// D-T and D-D neutrons have a Gaussian peak, with the mean and width of
+/// D-T and D-D neutrons have a slightly lopsided peak, with the mean and width of
 /// Ballabio et al. (Nucl. Fusion 38, 1998). T-T makes two neutrons that share
 /// its energy with the alpha particle, so theirs is a continuum up to about
 /// 9.4 MeV.
@@ -476,8 +553,8 @@ pub(crate) fn tabular_repr(table: &TabulatedEnergy) -> String {
 ///     reactants: Fusion reactants, 'DD', 'DT' or 'TT' (default: 'DT').
 ///
 /// Returns:
-///     Normal | Tabular: The neutron energy distribution (in eV), a Normal
-///             for 'DD' and 'DT' and a Tabular for 'TT'.
+///     NeutronPeak | Tabular: The neutron energy distribution (in eV), a
+///             NeutronPeak for 'DD' and 'DT' and a Tabular for 'TT'.
 ///
 /// Raises:
 ///     ValueError: If ion_temp is not above 0 and at most 100 keV, or reactants
@@ -492,7 +569,7 @@ pub(crate) fn tabular_repr(table: &TabulatedEnergy) -> String {
 #[gen_stub_pyfunction]
 #[pyfunction]
 #[pyo3(name = "fusion_neutron_spectrum", signature = (ion_temp, reactants="DT"))]
-#[gen_stub(override_return_type(type_repr = "Normal | Tabular"))]
+#[gen_stub(override_return_type(type_repr = "NeutronPeak | Tabular"))]
 pub fn py_fusion_neutron_spectrum(
     py: Python<'_>,
     ion_temp: f64,

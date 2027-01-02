@@ -51,6 +51,7 @@ SOURCES_TRANSPORT_ONLY = [
     "Isotropic",
     "MeshDistribution",
     "Monodirectional",
+    "NeutronPeak",
     "Normal",
     "StellaratorShape",
     "Tabular",

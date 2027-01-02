@@ -13,7 +13,7 @@ name = "yamc_source"
 path = "src/lib.rs"
 
 [dependencies]
-fusion-neutron-utils = { version = "0.7", features = ["serde"] }
+fusion-neutron-utils = { version = "0.8", features = ["serde"] }
 rand.workspace = true
 serde.workspace = true
 yamc-particle = { path = "../yamc-particle" }
