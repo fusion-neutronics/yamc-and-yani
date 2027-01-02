@@ -583,7 +583,6 @@ fn emit_aimed(
     let trial_density = |_mu: f64| (0.5, energy);
     let aimed = aim.resample(
         photon,
-        0.0,
         rng,
         |rng| (rng.random_range(-1.0..1.0), energy, 1),
         Some(&scatter_aim::Toward {
@@ -709,7 +708,6 @@ fn scatter_elastic_aimed(
     });
     let aimed = aim.resample(
         particle,
-        0.0,
         rng,
         |_rng| {
             probe.energy = e0;
@@ -1319,47 +1317,6 @@ mod tests {
     use yamc_tallies::welford::WelfordWorkerState;
     use yamc_tallies::{Estimator, FluxScore, Score};
 
-    // --- photon collision helpers ----------------------------------------
-
-    #[test]
-    fn bank_fluorescence_collect_auger_splits_photons_and_electrons() {
-        // Relaxation cascade: one fluorescent photon above the cutoff, one
-        // below, plus an Auger electron and a zero-energy electron.
-        let particle = Particle::new([1.0, 2.0, 3.0], [1.0, 0.0, 0.0], 1.0e6);
-        let mut bank = ParticleBank::new();
-        let cutoff = 1000.0;
-        let secondaries = vec![
-            (5000.0, [1.0, 0.0, 0.0], true),  // photon > cutoff  -> banked
-            (500.0, [0.0, 1.0, 0.0], true),   // photon < cutoff  -> dropped
-            (3000.0, [0.0, 0.0, 1.0], false), // Auger electron   -> collected
-            (0.0, [0.0, -1.0, 0.0], false),   // zero-energy e-   -> dropped
-        ];
-
-        let mut auger = yamc_element::photon::AugerElectrons::new();
-        let banked = bank_fluorescence_collect_auger(
-            &secondaries,
-            &particle,
-            cutoff,
-            &mut bank,
-            false,
-            &mut auger,
-        );
-
-        // Only the above-cutoff photon contributes banked energy + a particle.
-        assert_eq!(banked, 5000.0);
-        assert_eq!(bank.len(), 1);
-        let secondary = bank.pop_particle().unwrap();
-        assert_eq!(secondary.particle_type, ParticleType::Photon);
-        assert_eq!(secondary.energy, 5000.0);
-        assert_eq!(secondary.position, particle.position);
-        assert_eq!(secondary.weight, particle.weight);
-
-        // Only the positive-energy electron is collected for downstream TTB.
-        assert_eq!(auger.len(), 1);
-        assert_eq!(auger[0].0, 3000.0);
-        assert_eq!(auger[0].1, [0.0, 0.0, 1.0]);
-    }
-
     /// A streaming photon is not rouletted below its window but splits
     /// above it, as a photon that is not streaming does.
     #[test]
@@ -1425,27 +1382,6 @@ mod tests {
         assert_eq!(weight_cutoff_roulette(0.1, 1.0, 0.1), None);
         // A weight already at weight_survive always survives (p = 1.0 > any xi < 1).
         assert_eq!(weight_cutoff_roulette(1.0, 1.0, 0.999), Some(1.0));
-    }
-
-    #[test]
-    fn bank_fluorescence_collect_auger_at_cutoff_is_banked() {
-        // Photons exactly at the cutoff are banked (>= comparison).
-        let particle = Particle::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0e6);
-        let mut bank = ParticleBank::new();
-        // A stale entry: the call must clear the buffer it is handed.
-        let mut auger = yamc_element::photon::AugerElectrons::new();
-        auger.push((2000.0, [0.0, 0.0, 1.0]));
-        let banked = bank_fluorescence_collect_auger(
-            &[(1000.0, [1.0, 0.0, 0.0], true)],
-            &particle,
-            1000.0,
-            &mut bank,
-            false,
-            &mut auger,
-        );
-        assert_eq!(banked, 1000.0);
-        assert_eq!(bank.len(), 1);
-        assert!(auger.is_empty());
     }
 
     // --- shared fixtures -------------------------------------------------

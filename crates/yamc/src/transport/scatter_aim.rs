@@ -312,7 +312,6 @@ fn choose<R: rand::Rng + ?Sized>(
     targets: &[Target],
     pos: [f64; 3],
     u: [f64; 3],
-    offset: f64,
     pair: bool,
     rng: &mut R,
     mut draw: impl FnMut(&mut R) -> (f64, f64, u32),
@@ -355,7 +354,7 @@ fn choose<R: rand::Rng + ?Sized>(
         let (mu, energy, t) = draw(rng);
         trials += u64::from(t);
         let phi: f64 = rng.random_range(0.0..std::f64::consts::TAU);
-        let dir = rotate_direction_fast(ux, uy, uz, mu, phi + offset);
+        let dir = rotate_direction_fast(ux, uy, uz, mu, phi);
         drawn[k] = (mu, phi, energy, 0);
         // The directions into a box are left to the outcomes drawn toward
         // the boxes, or shared with them by the balance heuristic.
@@ -469,7 +468,7 @@ fn choose<R: rand::Rng + ?Sized>(
                 density / (box_density * TOWARD as f64)
             };
             let (i, streams) = importance(dir, energy);
-            drawn[k] = (mu, azimuth_of(u, mu, dir) - offset, energy, streams);
+            drawn[k] = (mu, azimuth_of(u, mu, dir), energy, streams);
             imp[k] = i;
         }
     }
@@ -2167,7 +2166,7 @@ pub(crate) struct ScatterAim<'a> {
 /// The outcome a [`ScatterAim`] kept.
 pub(crate) struct Aimed {
     pub(crate) mu: f64,
-    /// The azimuth drawn with it (the particle heads at azimuth + offset).
+    /// The azimuth drawn with it.
     pub(crate) phi: f64,
     /// Its energy (eV) as `draw` gave it.
     pub(crate) energy: f64,
@@ -2241,8 +2240,7 @@ impl ScatterAim<'_> {
     /// physical sampler `draw`, [`CANDIDATES_WITH_TOWARD`] of them, or
     /// [`CANDIDATES`] if `toward` is balanced, or
     /// [`CANDIDATES_WITHOUT_TOWARD`] if it is `None`, each with an even
-    /// azimuth (the particle heading at azimuth + `offset`), and keeps one
-    /// (see [`pick`]).
+    /// azimuth, and keeps one (see [`pick`]).
     ///
     /// With `toward`, from outside the targets' boxes it also draws
     /// [`TOWARD`] outcomes
@@ -2259,7 +2257,6 @@ impl ScatterAim<'_> {
     pub(crate) fn resample<R: rand::Rng + ?Sized>(
         &self,
         particle: &Particle,
-        offset: f64,
         rng: &mut R,
         draw: impl FnMut(&mut R) -> (f64, f64, u32),
         toward: Option<&Toward>,
@@ -2270,7 +2267,6 @@ impl ScatterAim<'_> {
             &self.setup.targets,
             pos,
             particle.direction,
-            offset,
             false,
             rng,
             draw,
@@ -2329,7 +2325,6 @@ impl ScatterAim<'_> {
             &self.setup.targets,
             pos,
             particle.direction,
-            0.0,
             true,
             rng,
             |rng| (rng.random_range(-1.0..1.0), energy, 1),
@@ -2429,7 +2424,6 @@ mod tests {
         draw: impl Fn(&mut rand::rngs::StdRng) -> (f64, f64, u32) + Copy,
         trial_density: &dyn Fn(f64) -> (f64, f64),
         balanced: bool,
-        offset: f64,
         samples: usize,
     ) -> ((f64, f64), (f64, f64), usize) {
         use rand::SeedableRng;
@@ -2467,14 +2461,13 @@ mod tests {
                 std::slice::from_ref(&target),
                 pos,
                 u,
-                offset,
                 false,
                 &mut rng,
                 draw,
                 Some(&toward),
                 |dir, _| (if in_box(dir) { 1e3 } else { 1.0 }, 0),
             );
-            let dir = rotate_direction_fast(u[0], u[1], u[2], aimed.mu, aimed.phi + offset);
+            let dir = rotate_direction_fast(u[0], u[1], u[2], aimed.mu, aimed.phi);
             kept_in_box += usize::from(in_box(dir));
             let x = aimed.factor * f(dir);
             sum += x;
@@ -2498,8 +2491,7 @@ mod tests {
     /// direction unchanged: against direct physical sampling, for a
     /// function large in the box's narrow cone and an importance that
     /// favours it, both for a Klein-Nishina sampler with a rejection step
-    /// of unknown acceptance (the photon heading at azimuth + pi) and for
-    /// even emission.
+    /// of unknown acceptance and for even emission.
     #[test]
     fn outcomes_toward_a_target_leave_expectations_unchanged() {
         use yamc_element::photon::{klein_nishina_density, KleinNishina};
@@ -2534,25 +2526,19 @@ mod tests {
         for (name, result) in [
             (
                 "compton",
-                aimed_and_physical(
-                    compton,
-                    &compton_density,
-                    false,
-                    std::f64::consts::PI,
-                    samples,
-                ),
+                aimed_and_physical(compton, &compton_density, false, samples),
             ),
             (
                 "even",
-                aimed_and_physical(even, &even_density, false, 0.0, samples),
+                aimed_and_physical(even, &even_density, false, samples),
             ),
             (
                 "even, balanced",
-                aimed_and_physical(even, &even_density, true, 0.0, samples),
+                aimed_and_physical(even, &even_density, true, samples),
             ),
             (
                 "peaked, balanced",
-                aimed_and_physical(peaked, &peaked_density, true, 0.0, samples),
+                aimed_and_physical(peaked, &peaked_density, true, samples),
             ),
         ] {
             let ((aimed, aimed_err), (physical, physical_err), kept_in_box) = result;
@@ -2607,7 +2593,6 @@ mod tests {
                 std::slice::from_ref(&target),
                 [0.0; 3],
                 [0.0, 0.0, 1.0],
-                0.0,
                 false,
                 &mut rng,
                 |rng: &mut rand::rngs::StdRng| {
@@ -2668,7 +2653,6 @@ mod tests {
                 std::slice::from_ref(&target),
                 pos,
                 u,
-                0.0,
                 true,
                 &mut rng,
                 |rng| (rng.random_range(-1.0..1.0), 0.0, 1),
@@ -3204,7 +3188,6 @@ mod tests {
                 std::slice::from_ref(&target),
                 pos,
                 [0.0, 0.0, 1.0],
-                0.0,
                 false,
                 &mut rng,
                 even,
