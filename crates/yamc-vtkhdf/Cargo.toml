@@ -9,9 +9,9 @@ license.workspace = true
 [dependencies]
 # Pure Rust, so the wheel needs no HDF5 C library and still builds for Pyodide.
 # `deflate` is left off: nothing is written compressed, and it would pull in a
-# compression crate. 0.49 is the first release with `with_data_producer` and
-# `CreationOrder`.
-hdf5-pure = { version = "0.49", default-features = false, features = ["std"] }
+# compression crate. This commit is the first with `create_soft_link`, which no
+# release has yet. Go back to crates.io with 0.50.0.
+hdf5-pure = { git = "https://github.com/hdf5-pure/hdf5-pure", rev = "41db5ad564403c9cec12abfecbab5875067f6d29", default-features = false, features = ["std"] }
 # Views the arrays as the little-endian bytes the HDF5 writer reads.
 bytemuck.workspace = true
 

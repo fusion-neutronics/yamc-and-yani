@@ -55,28 +55,25 @@ pub fn write_tracks(path: &Path, tracks: &TrackStorage, length_unit: &str) -> Re
                 "Lines" => (lines.offsets.clone(), n_points),
                 _ => (vec![0], 0),
             };
-            let mut group = root.create_group(kind);
-            add_count(&mut group, "NumberOfCells", offsets.len() - 1)?;
-            add_count(&mut group, "NumberOfConnectivityIds", n_points)?;
-            column(&mut group, "Offsets", offsets)?;
-            column(&mut group, "Connectivity", (0..n_points as i64).collect())?;
-            root.add_group(group.finish());
+            let group = root.create_group(kind);
+            add_count(group, "NumberOfCells", offsets.len() - 1)?;
+            add_count(group, "NumberOfConnectivityIds", n_points)?;
+            column(group, "Offsets", offsets)?;
+            column(group, "Connectivity", (0..n_points as i64).collect())?;
         }
 
-        let mut points = root.create_group("PointData");
-        column(&mut points, "energy", lines.energy)?;
-        column(&mut points, "weight", lines.weight)?;
-        column(&mut points, "event_type", integers(lines.event_type))?;
-        column(&mut points, "cell_id", lines.cell_id)?;
-        root.add_group(points.finish());
+        let points = root.create_group("PointData");
+        column(points, "energy", lines.energy)?;
+        column(points, "weight", lines.weight)?;
+        column(points, "event_type", integers(lines.event_type))?;
+        column(points, "cell_id", lines.cell_id)?;
 
-        let mut cells = root.create_group("CellData");
-        column(&mut cells, "particle_type", integers(lines.particle_type))?;
-        column(&mut cells, "particle_id", integers(lines.particle_id))?;
-        column(&mut cells, "parent_id", lines.parent_id)?;
-        column(&mut cells, "generation", integers(lines.generation))?;
-        column(&mut cells, "history", integers(lines.history))?;
-        root.add_group(cells.finish());
+        let cells = root.create_group("CellData");
+        column(cells, "particle_type", integers(lines.particle_type))?;
+        column(cells, "particle_id", integers(lines.particle_id))?;
+        column(cells, "parent_id", lines.parent_id)?;
+        column(cells, "generation", integers(lines.generation))?;
+        column(cells, "history", integers(lines.history))?;
         Ok(())
     })
 }

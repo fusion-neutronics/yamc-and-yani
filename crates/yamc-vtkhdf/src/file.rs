@@ -93,7 +93,7 @@ pub(crate) fn dataset<'a, T: Pod + Send + Sync + H5Element>(
     let block = NonZeroU64::new((BLOCK_BYTES / size_of::<T>()) as u64)
         .expect("a value is smaller than a block");
     let dataset = group.create_dataset(name);
-    dataset.with_data_producer(T::datatype()?, &shape, block, Box::new(Values(values)))?;
+    dataset.with_data_producer(T::datatype()?, &shape, block, Box::new(Values(values)));
     Ok(dataset)
 }
 
@@ -111,17 +111,16 @@ pub(crate) fn data_group(
     kind: &str,
     arrays: impl IntoIterator<Item = Array>,
 ) -> Result<()> {
-    let mut group = parent.create_group(kind);
+    let group = parent.create_group(kind);
     let mut names = HashSet::new();
     for array in arrays {
         if names.insert(array.name.clone()) {
-            let dataset = dataset(&mut group, &array.name, &array.shape, array.values)?;
+            let dataset = dataset(group, &array.name, &array.shape, array.values)?;
             for (name, value) in array.attrs {
                 dataset.set_attr(name, value);
             }
         }
     }
-    parent.add_group(group.finish());
     Ok(())
 }
 
@@ -154,9 +153,7 @@ pub(crate) fn write(
         scale: yamc_geo::length_unit_scale("length_unit", length_unit)?,
     };
     let mut file = FileBuilder::new();
-    let mut root = file.create_group("VTKHDF");
-    fill(&mut root, unit)?;
-    file.add_group(root.finish());
+    fill(file.create_group("VTKHDF"), unit)?;
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory).map_err(Error::Io)?;
     }

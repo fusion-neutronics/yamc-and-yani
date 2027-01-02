@@ -1,4 +1,4 @@
-use hdf5_pure::{AttrValue, File, Group};
+use hdf5_pure::{AttrValue, File, Group, LinkOrder, LinkTarget, SoftLink};
 use tempfile::TempDir;
 use yamc::geo::{BoundingBox, VoxelGrid};
 use yamc_source::source::{ParticleSource, Source};
@@ -272,4 +272,49 @@ fn source_points_are_shared_out_by_strength() {
     let ids = file.dataset("VTKHDF/PointData/source_id").unwrap();
     assert_eq!(ids.read::<i32>().unwrap(), [1; 50]);
     assert!(Block::source(&sources[..1], 5).is_err());
+}
+
+#[test]
+fn a_collection_links_to_its_blocks_in_the_order_given() {
+    let bounds = BoundingBox::new([0.0; 3], [2.0; 3]);
+    let geometry = || Block::ids("Cell", &bounds, 8, None, |_| [1, 2]).unwrap();
+    let source = || Block::source(&[ParticleSource::Neutron(Source::new())], 5).unwrap();
+    for (blocks, order) in [
+        (vec![geometry(), source()], ["geometry", "source"]),
+        (vec![source(), geometry()], ["source", "geometry"]),
+    ] {
+        let (_directory, file) = written(|path| write_blocks(path, blocks, "cm"));
+        let root = file.group("VTKHDF").unwrap();
+        let assembly = root.group("Assembly").unwrap();
+        let links = assembly.links_in_order(LinkOrder::CreationOrder);
+        let links: Vec<_> = links.unwrap().map(|link| link.unwrap()).collect();
+        let expected = order.map(|name| {
+            let target = SoftLink::new(&format!("/VTKHDF/{name}")).unwrap();
+            (name.to_string(), LinkTarget::Soft(target))
+        });
+        let found = links
+            .iter()
+            .map(|link| (link.name().to_string(), link.target().clone()));
+        assert_eq!(found.collect::<Vec<_>>(), expected);
+        // A link leads to the block's own data.
+        let ids: Vec<i32> = (file
+            .dataset("VTKHDF/Assembly/geometry/CellData/cell_id")
+            .unwrap())
+        .read()
+        .unwrap();
+        assert_eq!(ids, [1; 8]);
+    }
+}
+
+#[test]
+fn no_blocks_and_two_of_a_kind_are_refused() {
+    let bounds = BoundingBox::new([0.0; 3], [1.0; 3]);
+    let region = || Block::region(&bounds, 8, |_| true).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("refused.vtkhdf");
+    for blocks in [vec![], vec![region(), region()]] {
+        let message = error(write_blocks(&path, blocks, "cm"));
+        assert!(message.contains("one block or more"), "{message}");
+        assert!(!path.exists());
+    }
 }
