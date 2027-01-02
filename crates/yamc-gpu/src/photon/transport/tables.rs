@@ -8,7 +8,6 @@ use crate::common::tallies::TalliesPack;
 use crate::photon::transport_inputs::{PhotonSource, PhotonTransportInputs};
 use crate::photon::xs::atomic_relaxation_xs::GpuAtomicRelaxation;
 use crate::photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
-use crate::photon::xs::compton_doppler_xs::GpuComptonDoppler;
 use crate::photon::xs::pair_production_xs::GpuPairProduction;
 
 kernel_tables! {
@@ -35,24 +34,6 @@ kernel_tables! {
         heating: [f64] = inputs.xs_heating,
         elem_total: [f64] = inputs.element_select.elem_macro_total,
         elem_meta: [u32] = inputs.element_select.mat_elem_meta,
-    }
-}
-
-kernel_tables! {
-    /// Compton profiles, per element and shell ([`GpuComptonDoppler`]).
-    pub struct DopplerProfiles(doppler: &GpuComptonDoppler) {
-        pz_grid: [f64] = doppler.pz_grid,
-        electron_pdf: [f64] = doppler.electron_pdf,
-        binding_energy: [f64] = doppler.binding_energy,
-        profile_pdf: [f64] = doppler.profile_pdf,
-        profile_cdf: [f64] = doppler.profile_cdf,
-        tail_slope: [f64] = doppler.profile_tail_slope,
-        negative_mass: [f64] = doppler.profile_negative_mass,
-        n_shells: [u32] = doppler.n_shells,
-        has_data: [u32] = doppler.has_data,
-        subshell_idx: [u32] = doppler.subshell_idx,
-        subshell_w0: [f64] = doppler.subshell_w0,
-        subshell_cnt: [u32] = doppler.subshell_cnt,
     }
 }
 

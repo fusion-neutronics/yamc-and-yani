@@ -1,123 +1,141 @@
-//! Per-mechanism GPU-vs-CPU test for the Compton Doppler broadening sampler
-//! extracted into `kernels::compton_doppler`. Builds Fe's Compton-profile
-//! tables (reusing `extract_compton_doppler_for_gpu`) and checks the GPU
-//! helper's broadened-E_out distribution matches the CPU
-//! `PhotonInteraction::compton_doppler` at a fixed incident energy + mu.
-//!
-//!   cargo test -p yamc-gpu --release --test integration gpu_compton_doppler:: -- --test-threads=1 --nocapture
+//! Scatters off bound electrons on the GPU against the CPU's.
 
 #![cfg(not(target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::Arc;
 
-use super::run_compton_doppler;
-use crate::extract_compton_doppler_for_gpu;
-use crate::{GpuContext, GpuInitError};
 use rand::SeedableRng;
-use yamc_element::photon::compton_profile_pz;
+use yamc_element::photon::{PhotonInteraction, MASS_ELECTRON_EV};
 use yamc_element::photon_arrow::read_photon_interaction_from_arrow;
 
-const MASS_ELECTRON_EV: f64 = 0.510_998_950_00e6;
+use super::run_scatter_off_bound;
+use crate::photon::xs::compton_electrons::NO_VACANCY;
+use crate::{GpuComptonElectrons, GpuContext, GpuInitError};
 
-#[test]
-fn gpu_compton_doppler_matches_cpu_distribution() {
-    let ctx = match GpuContext::new() {
-        Ok(c) => c,
+const N: usize = 200_000;
+
+fn context() -> Option<GpuContext> {
+    match GpuContext::new() {
+        Ok(context) => Some(context),
         Err(GpuInitError::NoF64Adapter) => {
             println!("no Vulkan f64 adapter -- skipping");
-            return;
+            None
         }
+    }
+}
+
+fn element(name: &str) -> Arc<PhotonInteraction> {
+    let dir = format!("../yamc/tests/{name}.arrow");
+    Arc::new(read_photon_interaction_from_arrow(Path::new(&dir)).expect("photon fixture"))
+}
+
+fn seeds() -> Vec<u32> {
+    (0..N as u32)
+        .map(|i| i.wrapping_mul(2_654_435_761).wrapping_add(13))
+        .collect()
+}
+
+/// The photons' energies and the shells that lost the electron are spread as the CPU's,
+/// from photons that can hardly free the inner electrons to ones that hit them hard.
+#[test]
+fn gpu_scatters_are_spread_as_the_cpus() {
+    let Some(ctx) = context() else { return };
+    let (fe, w) = (element("Fe"), element("W"));
+    let material = |elements: &[&Arc<PhotonInteraction>]| {
+        elements
+            .iter()
+            .map(|e| (e.name.clone(), Arc::clone(e), 1.0))
+            .collect::<Vec<_>>()
     };
-
-    let fe = Arc::new(
-        read_photon_interaction_from_arrow(Path::new("../yamc/tests/Fe.arrow"))
-            .expect("load Fe.arrow photon data"),
+    // Tungsten is there twice, with one copy of its points.
+    let electrons = GpuComptonElectrons::new(&[material(&[&fe, &w]), material(&[&w])]);
+    assert_eq!(electrons.range[2..4], electrons.range[4..6]);
+    assert_eq!(
+        electrons.momentum.len(),
+        fe.compton.points().len() + w.compton.points().len()
     );
-    let pz_grid = compton_profile_pz();
-    let materials = vec![vec![("Fe".to_string(), fe.clone(), 1.0_f64)]];
-    let dop = extract_compton_doppler_for_gpu(&materials, &pz_grid);
-    assert_eq!(dop.n_shells.len(), 1);
-    assert!(dop.n_shells[0] >= 1, "Fe has no Compton shells");
 
-    let n = 200_000usize;
-    // Doppler broadening matters at moderate energy + large scattering angle.
-    for &(e_ev, mu) in &[(1.0e5_f64, -0.5_f64), (5.0e4, -0.8), (3.0e5, 0.0)] {
-        let alpha = e_ev / MASS_ELECTRON_EV;
-        let e_out_kn = alpha / (1.0 + alpha * (1.0 - mu)) * MASS_ELECTRON_EV;
+    let cases = [(8.0e3, 0.3), (5.0e4, -0.8), (1.5e5, 0.7), (3.0e6, -0.2)];
+    for (place, on_cpu) in [(0, &fe), (2, &w)] {
+        for (energy, mu) in cases {
+            let (samples, vacancies) =
+                run_scatter_off_bound(&ctx, &seeds(), energy, mu, place, &electrons);
+            let mut rng = rand::rngs::StdRng::seed_from_u64(0xD0FF);
+            let cpu: Vec<_> = (0..N)
+                .map(|_| on_cpu.compton.scatter(energy, mu, &mut rng))
+                .collect();
 
-        let seeds: Vec<u32> = (0..n)
-            .map(|i| (i as u32).wrapping_mul(2_654_435_761).wrapping_add(13))
-            .collect();
-        let (samples, shells) = run_compton_doppler(
-            &ctx,
-            &seeds,
-            e_ev,
-            mu,
-            &dop.pz_grid,
-            dop.n_shells[0],
-            &dop.electron_pdf,
-            &dop.binding_energy,
-            &dop.profile_pdf,
-            &dop.profile_cdf,
-            &dop.profile_tail_slope,
-            &dop.profile_negative_mass,
-        );
+            // The electron gets the energy left after its shell's binding, and the
+            // photon's lost momentum along and across the incident direction.
+            for (&[left, electron, electron_mu], &vacancy) in samples.iter().zip(&vacancies) {
+                let bound_by = energy - left - electron;
+                let from = Some(vacancy)
+                    .filter(|&v| v != NO_VACANCY)
+                    .map(|v| v as usize);
+                assert!(
+                    on_cpu.compton.shells().iter().any(|s| {
+                        s.vacancy == from && (s.binding_energy - bound_by).abs() < 1e-9 * energy
+                    }),
+                    "{} {energy} eV, mu {mu}: no shell {from:?} binds by {bound_by} eV",
+                    on_cpu.name
+                );
+                let (along, across) = (energy - left * mu, left * (1.0 - mu * mu).sqrt());
+                assert!((electron_mu - along / along.hypot(across)).abs() < 1e-12);
+            }
 
-        // The electron gets the energy left after its shell's binding, and the
-        // photon's lost momentum along and across the incident direction.
-        for (&[e_out, energy, electron_mu], &shell) in samples.iter().zip(&shells) {
-            let left = e_ev - e_out - fe.binding_energy[shell as usize];
-            assert!((energy - left.max(0.0)).abs() < 1e-9 * e_ev);
-            let along = e_ev - e_out * mu;
-            let across = e_out * (1.0 - mu * mu).sqrt();
-            assert!((electron_mu - along / along.hypot(across)).abs() < 1e-12);
+            // Of two samples of N, each share differs by less than this.
+            let agree = |gpu: usize, cpu: usize, what: &str| {
+                let p = (gpu + cpu) as f64 / (2 * N) as f64;
+                let sigma = (2.0 * p * (1.0 - p) / N as f64).sqrt().max(2.0 / N as f64);
+                let apart = (gpu as f64 - cpu as f64) / N as f64;
+                assert!(
+                    apart.abs() < 4.8 * sigma,
+                    "{} {energy} eV, mu {mu}, {what}: {gpu} on the GPU, {cpu} on the CPU",
+                    on_cpu.name
+                );
+            };
+            let mut energies: Vec<f64> = cpu.iter().map(|(left, _)| *left).collect();
+            energies.sort_by(f64::total_cmp);
+            for part in [1, 10, 50, 200, 400, 600, 800, 950, 990, 999] {
+                let edge = energies[N * part / 1000];
+                let gpu = samples.iter().filter(|s| s[0] < edge).count();
+                let cpu = energies.iter().filter(|&&e| e < edge).count();
+                agree(gpu, cpu, &format!("below {edge} eV"));
+            }
+            for shell in 0..on_cpu.shells.len() {
+                let gpu = vacancies.iter().filter(|&&v| v as usize == shell).count();
+                let from_shell = |s: &yamc_element::compton::ComptonShell| s.vacancy == Some(shell);
+                let cpu = cpu
+                    .iter()
+                    .filter(|(_, s)| s.as_ref().is_some_and(from_shell));
+                agree(gpu, cpu.count(), &format!("shell {shell}"));
+            }
         }
-        // Some electrons leave the K shell, so the binding is seen to count.
-        assert!(shells.contains(&0));
-        let gpu_e: Vec<f64> = samples.iter().map(|s| s[0]).collect();
+    }
+}
 
-        let mut rng = rand::rngs::StdRng::seed_from_u64(0xD0FF);
-        let mut cpu_sum = 0.0_f64;
-        let mut cpu_sq = 0.0_f64;
-        for _ in 0..n {
-            let (e_out, _shell) = fe.compton_doppler(alpha, mu, &mut rng);
-            cpu_sum += e_out;
-            cpu_sq += e_out * e_out;
+/// An electron out of reach, and one of an element without profiles, is at rest.
+#[test]
+fn gpu_electrons_without_profiles_are_at_rest() {
+    let Some(ctx) = context() else { return };
+    let mut bare = (*element("Fe")).clone();
+    bare.compton = Default::default();
+    let materials = [vec![
+        ("bare".to_string(), Arc::new(bare), 1.0),
+        ("Fe".to_string(), element("Fe"), 1.0),
+    ]];
+    let electrons = GpuComptonElectrons::new(&materials);
+    assert_eq!(electrons.range[1], 0);
+    for (place, energy) in [(0, 1.0e6), (1, 0.5)] {
+        let mu = -0.4;
+        let (samples, vacancies) =
+            run_scatter_off_bound(&ctx, &seeds()[..1000], energy, mu, place, &electrons);
+        let left = energy / (1.0 + energy / MASS_ELECTRON_EV * (1.0 - mu));
+        for ([photon, electron, _], vacancy) in samples.into_iter().zip(vacancies) {
+            assert!((photon / left - 1.0).abs() < 1e-14, "{photon}, not {left}");
+            assert!((electron - (energy - left)).abs() < 1e-12 * energy);
+            assert_eq!(vacancy, NO_VACANCY);
         }
-        let cpu_mean = cpu_sum / n as f64;
-        let cpu_std = (cpu_sq / n as f64 - cpu_mean * cpu_mean).max(0.0).sqrt();
-
-        let gpu_mean = gpu_e.iter().sum::<f64>() / n as f64;
-        let gpu_sq: f64 = gpu_e.iter().map(|&e| e * e).sum::<f64>() / n as f64;
-        let gpu_std = (gpu_sq - gpu_mean * gpu_mean).max(0.0).sqrt();
-        for (i, &e) in gpu_e.iter().enumerate() {
-            assert!(
-                e.is_finite() && e > 0.0,
-                "GPU E_out={e} at i={i} non-physical"
-            );
-        }
-
-        // Compare the broadened distribution: mean and width (std), each
-        // relative to the KN energy. Doppler is a ~few-% broadening; a 3%
-        // window on mean and 20% on the (small) std catches a real
-        // discrepancy without flaking on MC noise.
-        let mean_rel = (gpu_mean - cpu_mean).abs() / e_out_kn;
-        let std_rel = if cpu_std > 0.0 {
-            (gpu_std - cpu_std).abs() / cpu_std
-        } else {
-            0.0
-        };
-        println!(
-            "E={e_ev:.2e} mu={mu}: E_out_kn={e_out_kn:.4e} | mean GPU={gpu_mean:.4e} CPU={cpu_mean:.4e} (rel {mean_rel:.4}) | std GPU={gpu_std:.3e} CPU={cpu_std:.3e} (rel {std_rel:.3})"
-        );
-        assert!(
-            mean_rel < 0.03,
-            "E={e_ev:.2e} mu={mu}: Doppler mean E_out GPU {gpu_mean:.4e} vs CPU {cpu_mean:.4e} differs ({mean_rel:.4} of KN)"
-        );
-        assert!(
-            std_rel < 0.20,
-            "E={e_ev:.2e} mu={mu}: Doppler width GPU {gpu_std:.3e} vs CPU {cpu_std:.3e} differs ({std_rel:.3})"
-        );
     }
 }

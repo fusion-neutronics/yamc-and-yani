@@ -7,13 +7,12 @@
 //! ├── version.json
 //! ├── element.arrow       # Z, energy grid, all XS (raw + ln), form factors
 //! ├── subshells.arrow     # per-subshell photoionization + transitions
-//! ├── compton.arrow       # Compton profiles + pre-computed CDFs
+//! ├── compton.arrow       # a Compton profile per subshell
 //! └── bremsstrahlung.arrow # DCS tables (already truncated at cutoff)
 //! ```
 
-use crate::photon::{
-    ComptonRelaxTarget, ElectronSubshell, PhotonInteraction, ShellCrossSections, SUBSHELLS,
-};
+use crate::compton::{ComptonElectrons, ComptonProfile, ComptonShell};
+use crate::photon::{ElectronSubshell, PhotonInteraction, ShellCrossSections, SUBSHELLS};
 use crate::photon_log::log_transform_xs;
 use crate::relaxation::{Emitted, Transition, Transitions};
 use yamc_nuclide::arrow_helpers::{
@@ -37,9 +36,9 @@ use std::path::Path;
 /// that matters to a caller holding a directory up for inspection rather than
 /// loading a library to simulate with: it publishes none of the process-wide
 /// grids. Those are first-write-wins, so an ordinary read of a candidate
-/// directory installs its Compton momentum grid and TTB grids over the ones
-/// every later element load and every photon collision in the process uses, and
-/// a same-length grid with different values does it with no error at all.
+/// directory installs its TTB grids over the ones every later element load in
+/// the process uses, and a same-length grid with different values does it with
+/// no error at all.
 ///
 /// The returned data is identical either way. Nothing in the read path reads
 /// those grids back; they are consumed later, by transport.
@@ -131,39 +130,14 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         vec![0.0; shells.len()]
     };
 
-    // 3. Read compton.arrow, including the Compton-profile-shell -> relaxation-
-    // subshell map. The association is computed at data-generation time by
-    // subshell name (a Compton (n, l) shell maps to its constituent (n, l, j)
-    // subshells, weighted by occupancy) and shipped in compton.arrow, so the load
-    // path does not re-derive it from binding energies. Compton shells with no
-    // clean counterpart (outer/valence) carry an empty target list and bank no
-    // fluorescence.
-    let (
-        electron_pdf,
-        binding_energy_cp,
-        profile_pdf,
-        profile_cdf,
-        compton_relax_map,
-        profile_tail_slope,
-        profile_negative_mass,
-        profile_pz,
-    ) = read_compton(dir)?;
-
-    // Expected fluorescence energy banked per Compton event: the event ionizes
-    // the shell sampled from `electron_pdf` (Doppler broadening) and relaxes one
-    // of its constituent subshells (chosen by occupancy weight), so this is the
-    // electron_pdf- and occupancy-weighted per-shell radiative energy. Constant
-    // (energy-independent). See PhotonInteraction::compton_radiative_energy.
-    let compton_radiative_energy: f64 = electron_pdf
-        .iter()
-        .zip(&compton_relax_map)
-        .map(|(&pdf, targets)| {
-            pdf * targets
-                .iter()
-                .map(|t| t.weight * subshell_radiative_energy[t.shell_index])
-                .sum::<f64>()
-        })
-        .sum();
+    // 3. Read compton.arrow
+    let compton = read_compton(dir, &shells)?;
+    let electrons: f64 = compton.shells().iter().map(|s| s.electrons).sum();
+    let radiated = |s: &ComptonShell| {
+        s.vacancy
+            .map(|vacancy| s.electrons / electrons * subshell_radiative_energy[vacancy])
+    };
+    let compton_radiative_energy = compton.shells().iter().filter_map(radiated).sum();
 
     // The Compton transfer fraction over the scatters transport samples, for
     // the heating coefficient.
@@ -188,7 +162,7 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
             z,
             n_energy,
             shells.len(),
-            profile_pdf.len()
+            compton.shells().len()
         );
     }
 
@@ -207,19 +181,12 @@ pub fn read_photon_interaction_from_arrow(dir: &Path) -> Result<PhotonInteractio
         pair_production_electron_xs,
         coherent_int_form_factor,
         incoherent_form_factor,
-        electron_pdf,
-        binding_energy: binding_energy_cp,
-        profile_pz,
-        profile_pdf,
-        profile_cdf,
-        profile_tail_slope,
-        profile_negative_mass,
+        compton,
         shells,
         shell_cross_sections,
         subshell_radiative_energy,
         compton_radiative_energy,
         compton_transfer_fraction,
-        compton_relax_map,
         has_atomic_relaxation,
         dcs,
         ionization_energy,
@@ -329,144 +296,117 @@ fn read_transitions_from_arrow(
 // Compton profile reader
 // =============================================================================
 
-#[allow(clippy::type_complexity)]
+/// The electrons a Compton scatter can hit, from `compton.arrow`: none without one.
+///
+/// A row is the profile of a subshell on momenta of its own. Data published before 2027
+/// have one row for the element instead (see [`profiles_on_one_grid`]).
 fn read_compton(
     dir: &Path,
-) -> Result<
-    (
-        Vec<f64>,
-        Vec<f64>,
-        Vec<Vec<f64>>,
-        Vec<Vec<f64>>,
-        Vec<Vec<ComptonRelaxTarget>>,
-        Vec<f64>,
-        Vec<f64>,
-        Vec<f64>,
-    ),
-    Box<dyn Error>,
-> {
+    shells: &[ElectronSubshell],
+) -> Result<ComptonElectrons, Box<dyn Error>> {
     let path = dir.join("compton.arrow");
     if !path.exists() {
-        return Ok((
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        ));
+        return Ok(ComptonElectrons::default());
     }
-
     let batch = read_arrow_file(&path)?;
-
-    // Read momentum grid and set global. Kept locally too: the profile
-    // normalisation below needs it whether or not the shared grid is being
-    // published (inspection loads suppress it).
-    let pz = get_f64_list(&batch, "pz", 0)?;
-    if !pz.is_empty() {
-        crate::photon::set_compton_profile_pz(pz.clone());
-    }
-
-    // Read per-shell data
-    let mut num_electrons = get_f64_list(&batch, "num_electrons", 0)?;
-    let binding_energy = get_f64_list(&batch, "binding_energy", 0)?;
-
-    // Compton-profile shell -> constituent relaxation subshells (CSR layout).
-    // Shipped by the data generator. Absent on pre-map data,
-    // in which case the map is empty and no Compton fluorescence is banked (the
-    // conservative behaviour).
-    let map_offsets = get_i32_list(&batch, "subshell_map_offsets", 0).unwrap_or_default();
-    let map_indices = get_i32_list(&batch, "subshell_map_indices", 0).unwrap_or_default();
-    let map_weights = get_f64_list(&batch, "subshell_map_weights", 0).unwrap_or_default();
-    let compton_relax_map: Vec<Vec<ComptonRelaxTarget>> = if map_offsets.len() >= 2 {
-        (0..map_offsets.len() - 1)
-            .map(|c| {
-                let lo = map_offsets[c] as usize;
-                let hi = map_offsets[c + 1] as usize;
-                (lo..hi)
-                    .map(|k| ComptonRelaxTarget {
-                        shell_index: map_indices[k] as usize,
-                        weight: map_weights[k],
-                    })
-                    .collect()
-            })
-            .collect()
+    let mut profiles = if batch.column_by_name("designator").is_some() {
+        (0..batch.num_rows())
+            .map(|row| read_profile(&batch, row, shells))
+            .collect::<Result<_, _>>()?
     } else {
-        Vec::new()
+        profiles_on_one_grid(&batch, shells)?
     };
+    profiles.iter_mut().for_each(continue_profile);
+    Ok(ComptonElectrons::new(&profiles).map_err(|e| format!("{}: {e}", path.display()))?)
+}
 
-    // Normalize electron_pdf so it sums to 1.0
-    let total_electrons: f64 = num_electrons.iter().sum();
-    if total_electrons > 0.0 {
-        for v in &mut num_electrons {
-            *v /= total_electrons;
+/// The profile of one subshell.
+fn read_profile(
+    batch: &RecordBatch,
+    row: usize,
+    shells: &[ElectronSubshell],
+) -> Result<ComptonProfile, Box<dyn Error>> {
+    let designator = get_str(batch, "designator", row)?;
+    let index = SUBSHELLS.iter().position(|&s| s == designator);
+    let index = index.ok_or_else(|| format!("compton.arrow has a subshell {designator:?}"))?;
+    Ok(ComptonProfile {
+        shell: ComptonShell {
+            electrons: get_f64(batch, "num_electrons", row)?,
+            binding_energy: get_f64(batch, "binding_energy", row)?,
+            vacancy: shells
+                .iter()
+                .position(|s| s.index_subshell == index as i32 + 1),
+        },
+        pz: get_f64_list(batch, "pz", row)?,
+        j: get_f64_list(batch, "J", row)?,
+    })
+}
+
+/// The profiles of an element whose `compton.arrow` is a single row, with one momentum
+/// grid for all subshells. Two that differ only in the spin of their electrons can share
+/// a profile there, which says how its electrons are divided.
+///
+/// TODO: goes once the published photon data are converted again.
+fn profiles_on_one_grid(
+    batch: &RecordBatch,
+    shells: &[ElectronSubshell],
+) -> Result<Vec<ComptonProfile>, Box<dyn Error>> {
+    let pz = get_f64_list(batch, "pz", 0)?;
+    let electrons = get_f64_list(batch, "num_electrons", 0)?;
+    let binding_energy = get_f64_list(batch, "binding_energy", 0)?;
+    let j = get_f64_list(batch, "J_data", 0)?;
+    let parts_end = get_i32_list(batch, "subshell_map_offsets", 0)?;
+    let parts = get_i32_list(batch, "subshell_map_indices", 0)?;
+    let weights = get_f64_list(batch, "subshell_map_weights", 0)?;
+    let mut profiles = Vec::new();
+    for (i, j) in j.chunks(pz.len().max(1)).enumerate() {
+        let mut push = |electrons, binding_energy, vacancy| {
+            profiles.push(ComptonProfile {
+                shell: ComptonShell {
+                    electrons,
+                    binding_energy,
+                    vacancy,
+                },
+                pz: pz.clone(),
+                j: j.to_vec(),
+            });
+        };
+        let parts_of_i = parts_end[i] as usize..parts_end[i + 1] as usize;
+        if parts_of_i.is_empty() {
+            push(electrons[i], binding_energy[i], None);
+        }
+        for k in parts_of_i {
+            let shell = parts[k] as usize;
+            let bound_by = shells[shell].binding_energy;
+            push(electrons[i] * weights[k], bound_by, Some(shell));
         }
     }
+    Ok(profiles)
+}
 
-    // Read J (PDF) -- stored as flat array with shape
-    let j_data = get_f64_list(&batch, "J_data", 0)?;
-    let j_shape = get_i32_list(&batch, "J_shape", 0)?;
-    let (n_shells, n_pz) = if j_shape.len() >= 2 {
-        (j_shape[0] as usize, j_shape[1] as usize)
-    } else {
-        return Ok((
-            num_electrons,
-            binding_energy,
-            Vec::new(),
-            Vec::new(),
-            compton_relax_map,
-            Vec::new(),
-            Vec::new(),
-            pz,
-        ));
+/// Continues a profile whose table ends before it has fallen to a billionth of its
+/// height, along the exponential through its last two points. The tables of Biggs,
+/// Mendelsohn and Mann all end at 100 atomic units, where the inner subshells of heavy
+/// elements still have some of their electrons.
+///
+/// TODO: goes with those tables. Others can end where there is nothing left.
+fn continue_profile(profile: &mut ComptonProfile) {
+    let (pz, j) = (&mut profile.pz, &mut profile.j);
+    let [.., (pz_1, j_1), (pz_2, j_2)] = pz.iter().zip(&*j).collect::<Vec<_>>()[..] else {
+        return;
     };
-
-    let mut profile_pdf: Vec<Vec<f64>> = Vec::with_capacity(n_shells);
-    for i in 0..n_shells {
-        let start = i * n_pz;
-        let end = start + n_pz;
-        profile_pdf.push(j_data[start..end].to_vec());
+    let fall = (j_1 / j_2).ln() / (pz_2 - pz_1);
+    if !(fall > 0.0 && fall.is_finite()) {
+        return;
     }
-
-    // Read pre-computed CDF
-    let cdf_data = get_f64_list(&batch, "J_cdf_data", 0)?;
-    let cdf_shape = get_i32_list(&batch, "J_cdf_shape", 0)?;
-    let mut profile_cdf = if !cdf_data.is_empty() && cdf_shape.len() >= 2 {
-        let n_s = cdf_shape[0] as usize;
-        let n_p = cdf_shape[1] as usize;
-        let mut cdf = Vec::with_capacity(n_s);
-        for i in 0..n_s {
-            let start = i * n_p;
-            let end = start + n_p;
-            cdf.push(cdf_data[start..end].to_vec());
-        }
-        cdf
-    } else {
-        Vec::new()
-    };
-
-    // The shipped cdf is the raw trapezoid sum over the tabulated half-profile.
-    // Normalise both tables over the extrapolated whole profile and fit the
-    // tail the sampler extends each shell with.
-    let (profile_tail_slope, profile_negative_mass) = if profile_cdf.is_empty() {
-        (Vec::new(), Vec::new())
-    } else {
-        crate::photon::finalize_compton_profiles(&mut profile_pdf, &mut profile_cdf, &pz)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-    };
-
-    Ok((
-        num_electrons,
-        binding_energy,
-        profile_pdf,
-        profile_cdf,
-        compton_relax_map,
-        profile_tail_slope,
-        profile_negative_mass,
-        pz,
-    ))
+    // Straight lines between points this close are within 0.13% of the exponential.
+    const STEP: f64 = 0.1;
+    let (last, at_last, height) = (*pz_2, *j_2, j[0]);
+    let steps = ((1e9 * at_last / height).ln() / STEP).ceil().max(0.0) as usize;
+    for i in 1..=steps {
+        pz.push(last + i as f64 * STEP / fall);
+        j.push(at_last * (-(i as f64) * STEP).exp());
+    }
 }
 
 // =============================================================================
@@ -530,4 +470,106 @@ fn read_bremsstrahlung(
         electron_energy,
         photon_energy,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow_array::types::{Float64Type, Int32Type};
+    use arrow_array::{ArrayRef, Float64Array, ListArray, StringArray};
+    use std::sync::Arc;
+
+    fn floats(rows: &[&[f64]]) -> ArrayRef {
+        let rows = rows.iter().map(|r| Some(r.iter().map(|&v| Some(v))));
+        Arc::new(ListArray::from_iter_primitive::<Float64Type, _, _>(rows))
+    }
+
+    fn ints(row: &[i32]) -> ArrayRef {
+        let rows = [Some(row.iter().map(|&v| Some(v)))];
+        Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>(rows))
+    }
+
+    /// A layout with one momentum grid for the element, where one profile covers two
+    /// subshells and another a subshell the relaxation data do not have, gives the
+    /// electrons that a row for each subshell gives.
+    #[test]
+    fn both_layouts_of_the_profiles_have_the_same_electrons() {
+        let shells: Vec<ElectronSubshell> = [(1, 50.0, 2.0), (3, 7.0, 2.0), (4, 5.0, 4.0)]
+            .map(
+                |(index_subshell, binding_energy, num_electrons)| ElectronSubshell {
+                    index_subshell,
+                    binding_energy,
+                    num_electrons,
+                    threshold: 0,
+                    cross_section: Vec::new(),
+                    transitions: Transitions::default(),
+                },
+            )
+            .to_vec();
+        let pz = [0.0, 1.0, 3.0];
+        let (k, l, m) = ([0.2, 0.15, 0.1], [0.5, 0.25, 0.1], [0.9, 0.3, 0.05]);
+        let old = RecordBatch::try_from_iter([
+            ("num_electrons", floats(&[&[2.0, 6.0, 1.0]])),
+            ("binding_energy", floats(&[&[50.0, 17.0 / 3.0, 4.0]])),
+            ("pz", floats(&[&pz])),
+            ("J_data", floats(&[&[k, l, m].concat()])),
+            ("subshell_map_offsets", ints(&[0, 1, 3, 3])),
+            ("subshell_map_indices", ints(&[0, 1, 2])),
+            (
+                "subshell_map_weights",
+                floats(&[&[1.0, 1.0 / 3.0, 2.0 / 3.0]]),
+            ),
+        ])
+        .unwrap();
+        let of_each = |values: &[f64]| Arc::new(Float64Array::from(values.to_vec())) as ArrayRef;
+        let designators = StringArray::from(vec!["K", "L2", "L3", "M1"]);
+        let new = RecordBatch::try_from_iter([
+            ("designator", Arc::new(designators) as ArrayRef),
+            ("num_electrons", of_each(&[2.0, 2.0, 4.0, 1.0])),
+            ("binding_energy", of_each(&[50.0, 7.0, 5.0, 4.0])),
+            ("pz", floats(&[&pz, &pz, &pz, &pz])),
+            ("J", floats(&[&k, &l, &l, &m])),
+        ])
+        .unwrap();
+
+        let from_old = profiles_on_one_grid(&old, &shells).unwrap();
+        let from_new: Vec<_> = (0..4)
+            .map(|row| read_profile(&new, row, &shells).unwrap())
+            .collect();
+        let vacancies: Vec<_> = from_new.iter().map(|p| p.shell.vacancy).collect();
+        assert_eq!(vacancies, [Some(0), Some(1), Some(2), None]);
+        assert_eq!(from_old.len(), from_new.len());
+        for (old, new) in from_old.iter().zip(&from_new) {
+            assert_eq!((old.shell, &old.pz, &old.j), (new.shell, &new.pz, &new.j));
+        }
+    }
+
+    /// A profile that ends while it is still high goes on along an exponential until
+    /// hardly anything is left, and one that ends low enough stays as it is.
+    #[test]
+    fn a_profile_that_ends_early_is_continued() {
+        let shell = ComptonShell {
+            electrons: 2.0,
+            binding_energy: 50.0,
+            vacancy: None,
+        };
+        let mut early = ComptonProfile {
+            shell,
+            pz: vec![0.0, 10.0, 20.0],
+            j: vec![1.0, 0.1, 0.01],
+        };
+        continue_profile(&mut early);
+        let (&last, &at_last) = (early.pz.last().unwrap(), early.j.last().unwrap());
+        assert!((0.9e-9..=1e-9).contains(&at_last), "{at_last}");
+        let exponential = 0.01 * (-(last - 20.0) * 10f64.ln() / 10.0).exp();
+        assert!((at_last / exponential - 1.0).abs() < 1e-9);
+
+        let mut whole = ComptonProfile {
+            j: vec![1.0, 1e-5, 1e-10],
+            pz: vec![0.0, 10.0, 20.0],
+            shell,
+        };
+        continue_profile(&mut whole);
+        assert_eq!(whole.pz, [0.0, 10.0, 20.0]);
+    }
 }

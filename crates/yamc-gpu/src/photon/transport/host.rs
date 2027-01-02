@@ -12,6 +12,7 @@ use crate::common::launch::{
 };
 use crate::common::tallies::{TalliesPack, TallyVarianceMode};
 use crate::neutron::variance_reduction::{VarianceReductionInputs, VR_WW_ON};
+use crate::photon::sampling::compton_doppler::BoundElectrons;
 use crate::photon::sampling::element_table::PointTables;
 use crate::photon::transport_inputs::{PhotonSource, PhotonTransportInputs};
 use crate::GpuContext;
@@ -25,7 +26,7 @@ const BINDINGS: u32 = PhotonSourceTables::BINDINGS
     + Geometry::BINDINGS
     + PhotonMaterials::BINDINGS
     + 2 * PointTables::BINDINGS
-    + DopplerProfiles::BINDINGS
+    + BoundElectrons::BINDINGS
     + AtomicRelaxation::BINDINGS
     + PairProduction::BINDINGS
     + ThickTarget::BINDINGS
@@ -62,7 +63,7 @@ pub fn run_multi_cell_photon_transport(
     let tally_tables = Tallies::upload(client, tallies);
     let parents = ParentBins::upload(client, tallies);
     let ttb = ThickTarget::upload(client, &inputs.ttb);
-    let dop = DopplerProfiles::upload(client, &inputs.doppler);
+    let bound = BoundElectrons::upload(client, &inputs.compton_electrons);
     let incoherent = PointTables::upload(client, &inputs.incoherent_form_factors);
     let ar = AtomicRelaxation::upload(client, &inputs.atomic_relaxation);
     let pair = PairProduction::upload(client, &inputs.pair);
@@ -85,7 +86,7 @@ pub fn run_multi_cell_photon_transport(
             tally_tables.args(),
             parents.args(),
             ttb.args(),
-            dop.args(),
+            bound.args(),
             incoherent.args(),
             ar.args(),
             pair.args(),
@@ -161,6 +162,11 @@ fn check(source: &PhotonSource, inputs: &PhotonTransportInputs) {
         "incoherent_form_factors",
         inputs.incoherent_form_factors.n_elements(),
         n_slab,
+    );
+    same(
+        "compton_electrons",
+        inputs.compton_electrons.range.len(),
+        2 * n_slab,
     );
     same(
         "mat_elem_meta",

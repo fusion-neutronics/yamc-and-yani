@@ -3,12 +3,11 @@
 None of this is ENDF. The photoatomic sublibrary carries no Compton profiles,
 no bremsstrahlung cross sections and no density effect correction, so a
 transport code that needs them takes them from separate tabulations. Each file
-here is one tabulation, named for what it holds and for the measurement it came
-from.
+here is one tabulation, named for what it holds.
 
 | file | contents | primary source |
 | --- | --- | --- |
-| `compton_profiles_biggs1975.txt` | Compton profiles J(pz) per subshell, subshell occupancies | Biggs, Mendelsohn and Mann, *At. Data Nucl. Data Tables* **16** (1975) 201 |
+| `compton_profiles.txt` | Compton profiles J(pz) per subshell, subshell occupancies | Biggs, Mendelsohn and Mann, *At. Data Nucl. Data Tables* **16** (1975) 201 |
 | `density_effect_sternheimer1982.txt` | Mean excitation energy I, subshell occupancies, ionization energies (eV) | NIST ESTAR mean excitation energies; Sternheimer, Seltzer and Berger (1982) |
 | `bremsstrahlung_seltzer_berger1986.txt` | Scaled bremsstrahlung differential cross sections, 57 electron energies by 30 reduced photon energies, per element | Seltzer and Berger, *At. Data Nucl. Data Tables* **35** (1986) 345 |
 
@@ -21,6 +20,8 @@ README to explain itself.
 
 ### Compton profiles: fetched
 
+The file has a line for each subshell, on the momenta of the last `pz` line before
+it, so that each subshell can have its own. Biggs has the same 31 for all of them.
 `tools/fetch_photon_data.py` downloads the DABAX file `ComptonProfiles.dat` from
 a tagged xraylib release, verifies it against a pinned SHA-256, and names each
 profile's subshell as ENDF does:
@@ -42,7 +43,31 @@ scattering or photoabsorption removes it. Biggs and EADL disagree on the ground
 state of cerium and iridium: the 5d electron and the 6s pair that only Biggs has
 take the energy of EADL's least bound electron.
 
+Up to Z = 35 Biggs gives one profile for the two subshells of a spin-orbit pair, 2p
+say. Both get it here, with their share of the electrons of a full pair, which is
+also how EADL divides them.
+
 The profiles come with no uncertainties.
+
+#### Switching to other profiles
+
+Nothing in the code depends on whose profiles these are, so others need no change
+to it:
+
+1. `python tools/write_compton_profiles.py <folder> --source "<what to cite>"`
+   writes `compton_profiles.txt` from a folder of relativistic profiles, one JSON
+   file for each element. It says how many momenta it kept and what that does to
+   the distribution of the electrons.
+2. `cargo test -p endf -p yamc-convert` checks the file: that every electron is
+   there and in the right subshell, and that hydrogen's profile is the exact one.
+3. Name the new tables in the table above, in this section and in
+   `docs/yamc/docs/method.md`.
+4. Convert and publish the photon data, then fetch the test fixtures again and
+   regenerate the stored results of the photon tests.
+
+`tools/fetch_photon_data.py` can then go, and with it `continue_profile` in
+`crates/yamc-element/src/photon_arrow.rs`, which carries Biggs's profiles on past
+the 100 atomic units where his tables end.
 
 ### Density effect: vendored, no primary path
 

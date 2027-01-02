@@ -6542,12 +6542,11 @@ def read_element_from_arrow(path: builtins.str) -> typing.Any:
         false pass.
     
         Publishes none of the process-wide photon grids either. An ordinary
-        read installs the Compton momentum grid and the two TTB grids on first
-        use, so inspecting a candidate directory in an interpreter that also
-        runs transport would hand that candidate's grids to every later element
-        load and every photon collision. The sampler reads the profile tables
-        against whichever grid is installed, so a different grid changes every
-        Doppler sample and says nothing about it.
+        read installs the two TTB grids on first use, so inspecting a candidate
+        directory in an interpreter that also runs transport would hand that
+        candidate's grids to every later element load. Bremsstrahlung is sampled
+        against whichever grids are installed, so different ones change every
+        such photon and say nothing about it.
     
     Returns
     -------

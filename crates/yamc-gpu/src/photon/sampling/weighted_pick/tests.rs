@@ -1,11 +1,12 @@
-//! The GPU's picks of a transition against the probabilities the CPU picks by.
+//! The GPU's picks, of the transitions that fill a vacancy, against the probabilities
+//! the CPU picks by.
 
 #![cfg(not(target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::Arc;
 
-use super::run_pick_transition;
+use super::run_pick_by_weight;
 use crate::extract_atomic_relaxation_for_gpu;
 use crate::{GpuContext, GpuInitError};
 use yamc_element::photon_arrow::read_photon_interaction_from_arrow;
@@ -41,7 +42,7 @@ fn gpu_transitions_are_picked_by_probability() {
             continue;
         }
         let first = row * ar.trans_stride;
-        let picked = run_pick_transition(
+        let picked = run_pick_by_weight(
             &ctx,
             &seeds,
             first as u32,

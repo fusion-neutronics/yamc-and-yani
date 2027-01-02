@@ -5,17 +5,17 @@ them with the total profile the paper prints beside each element's subshells,
 and xraylib distributes that file. The totals are what checks the subshells:
 each is the occupancy-weighted sum of its row.
 
-Writes `crates/yamc-convert/data/compton_profiles_biggs1975.txt`:
+Writes `crates/yamc-convert/data/compton_profiles.txt`, a line for each subshell:
 
     COMPTON
-    pz <count> <values...>
-    Z <z> <nss> <subshells...> <num_electrons...> <J row-major...>
+    pz <values...>
+    Z <z> <subshell> <electrons> <J...>
 
-A profile's subshells are named as ENDF names them, `K` or `N7`. Biggs does not
-split the spin-orbit pairs up to Z = 35, so a profile there can cover two,
-written `L2,L3`. There are no binding energies: they come by name from the
-evaluation being converted. The ones in the DABAX file are not Biggs's, and are
-zero for the outer shells.
+The subshells are named as ENDF names them, `K` or `N7`. Biggs does not split the
+spin-orbit pairs up to Z = 35: the two subshells of a pair get the same profile
+there, and share its electrons as they would in a full pair. There are no binding
+energies: they come by name from the evaluation being converted. The ones in the
+DABAX file are not Biggs's, and are zero for the outer shells.
 
 Floats are written with `repr`, the shortest string that round-trips.
 
@@ -35,7 +35,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUTPUT = ROOT / "crates" / "yamc-convert" / "data" / "compton_profiles_biggs1975.txt"
+OUTPUT = ROOT / "crates" / "yamc-convert" / "data" / "compton_profiles.txt"
 
 URL = (
     "https://raw.githubusercontent.com/tschoonj/xraylib/xraylib-4.1.5/"
@@ -83,18 +83,19 @@ HOLDS = {
     "Q1": range(87, 101),
 }
 
-#: The same for the elements with unsplit pairs, by the first that holds it.
+#: The same for the columns of the elements with unsplit pairs, by the first that
+#: holds the pair.
 UNSPLIT = {
-    "K": (2, 1), "L1": (2, 3), "L2,L3": (6, 5), "M1": (2, 11),
-    "M2,M3": (6, 13), "M4,M5": (10, 21), "N1": (2, 19), "N2,N3": (6, 31),
+    ("K",): 1, ("L1",): 3, ("L2", "L3"): 5, ("M1",): 11,
+    ("M2", "M3"): 13, ("M4", "M5"): 21, ("N1",): 19, ("N2", "N3"): 31,
 }  # fmt: skip
 
 
-def capacities(z: int) -> dict[str, int]:
-    """The subshells element `z` has profiles for, and the electrons each holds."""
+def columns(z: int) -> list[tuple[str, ...]]:
+    """The subshells that each profile of element `z` covers."""
     if z <= 35:
-        return {name: n for name, (n, first) in UNSPLIT.items() if z >= first}
-    return {name: n for name, n in CAPACITY.items() if z in HOLDS.get(name, (z,))}
+        return [names for names, first in UNSPLIT.items() if z >= first]
+    return [(name,) for name in CAPACITY if z in HOLDS.get(name, (z,))]
 
 
 def read(text: str) -> dict[int, tuple[list[float], list[list[float]]]]:
@@ -111,14 +112,12 @@ def read(text: str) -> dict[int, tuple[list[float], list[list[float]]]]:
     return elements
 
 
-def element(z: int, occupancies: list[float], rows: list[list[float]]) -> str:
-    """The line of element `z`, its subshells named and its totals checked."""
-    shells = capacities(z)
-    names = list(shells)
-    if len(names) != len(occupancies) or any(
-        n > shells[name] for name, n in zip(names, occupancies)
-    ):
-        raise SystemExit(f"Z={z}: occupancies {occupancies} do not fit subshells {names}")
+def element(z: int, occupancies: list[float], rows: list[list[float]]) -> list[str]:
+    """The lines of element `z`, its subshells named and its totals checked."""
+    covered = columns(z)
+    holds = [sum(CAPACITY[name] for name in names) for names in covered]
+    if len(holds) != len(occupancies) or any(n > most for n, most in zip(occupancies, holds)):
+        raise SystemExit(f"Z={z}: occupancies {occupancies} do not fit subshells {covered}")
     if sum(occupancies) != z:
         raise SystemExit(f"Z={z}: {sum(occupancies)} electrons")
     if len(rows) != N_PZ:
@@ -126,8 +125,8 @@ def element(z: int, occupancies: list[float], rows: list[list[float]]) -> str:
 
     profiles = []
     for pz, total, *values in rows:
-        for i, name in enumerate(names):
-            printed, right = MISPRINTS.get((z, name, pz), (None, None))
+        for i, names in enumerate(covered):
+            printed, right = MISPRINTS.get((z, names[0], pz), (None, None))
             if values[i] == printed:
                 values[i] = right
         # The totals are printed to two figures at high momentum.
@@ -135,8 +134,11 @@ def element(z: int, occupancies: list[float], rows: list[list[float]]) -> str:
         if abs(summed / total - 1.0) > 0.055:
             raise SystemExit(f"Z={z} pz={pz}: subshells sum to {summed}, total is {total}")
         profiles.append(values)
-    j = [v for shell in zip(*profiles) for v in shell]
-    return f"Z {z} {len(names)} {' '.join(names)} {floats(occupancies)} {floats(j)}"
+    return [
+        f"Z {z} {name} {floats([n * CAPACITY[name] / most])} {floats(j)}"
+        for names, n, most, j in zip(covered, occupancies, holds, zip(*profiles))
+        for name in names
+    ]
 
 
 def floats(values) -> str:
@@ -150,8 +152,9 @@ def build(source: bytes) -> str:
     elements = read(source.decode())
     pz = [row[0] for row in elements[1][1]]
     lines = [
-        "# Compton profiles J(pz) per subshell, with subshell occupancies.",
-        "# Z = 1 to 100 on a 31-point momentum grid.",
+        "# Compton profiles J(pz) per subshell, with subshell occupancies. Z = 1 to 100,",
+        "# on one grid of 31 momenta. The pairs Biggs leaves unsplit (Z < 36) have the",
+        "# same profile twice.",
         "#",
         "# Biggs, Mendelsohn and Mann, At. Data Nucl. Data Tables 16 (1975) 201,",
         "# from the DABAX file ComptonProfiles.dat distributed with xraylib.",
@@ -160,9 +163,10 @@ def build(source: bytes) -> str:
         f"# {URL}",
         f"# sha256 {SHA256}",
         "COMPTON",
-        f"pz {len(pz)} {floats(pz)}",
+        f"pz {floats(pz)}",
     ]
-    lines += [element(z, *elements[z]) for z in range(1, MAX_Z + 1)]
+    for z in range(1, MAX_Z + 1):
+        lines += element(z, *elements[z])
     return "\n".join(lines) + "\n"
 
 

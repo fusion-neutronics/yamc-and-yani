@@ -68,7 +68,7 @@ fn options<'a>(particles: &'a [Particle], tabulations: &'a Path) -> Options<'a> 
 fn tabulations_in(dir: &Path) -> PhotonTabulations<'static> {
     let leak = |name: &str| -> &'static Path { Box::leak(dir.join(name).into_boxed_path()) };
     PhotonTabulations {
-        compton_profiles: leak("compton_profiles_biggs1975.txt"),
+        compton_profiles: leak("compton_profiles.txt"),
         density_effect: leak("density_effect_sternheimer1982.txt"),
         bremsstrahlung: leak("bremsstrahlung_seltzer_berger1986.txt"),
     }

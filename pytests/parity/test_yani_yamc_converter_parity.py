@@ -182,7 +182,7 @@ def test_photon_is_identical_with_the_bundled_tabulations(tmp_path):
     assert any(f.endswith("compton.arrow") for f in files)
 
     tabulations = {
-        "compton_profiles": PHOTON_DATA / "compton_profiles_biggs1975.txt",
+        "compton_profiles": PHOTON_DATA / "compton_profiles.txt",
         "density_effect": PHOTON_DATA / "density_effect_sternheimer1982.txt",
         "bremsstrahlung": PHOTON_DATA / "bremsstrahlung_seltzer_berger1986.txt",
     }
@@ -250,7 +250,7 @@ def test_a_partial_set_of_tabulations_is_refused(tmp_path, module):
         {"yamc": yamc, "yani": yani}[module].convert_photon(
             photoatomic_path=str(photoatomic),
             output_dir=str(tmp_path / "out"),
-            compton_profiles=str(PHOTON_DATA / "compton_profiles_biggs1975.txt"),
+            compton_profiles=str(PHOTON_DATA / "compton_profiles.txt"),
         )
 
 

@@ -237,15 +237,8 @@ fn incoherent<R: rand::Rng + ?Sized>(
     });
     // That is off an electron at rest. The motion of a bound one shifts the energy, for
     // the angle kept.
-    let (mut energy, mut binding, mut vacancy) = (kept.energy, 0.0, None);
-    if !element.electron_pdf.is_empty() {
-        let (shifted, shell) = element.compton_doppler(alpha, kept.mu, rng);
-        energy = shifted;
-        if let Ok(shell) = usize::try_from(shell) {
-            binding = element.binding_energy[shell];
-            vacancy = element.compton_vacancy(shell, rng);
-        }
-    }
+    let (energy, shell) = element.compton.scatter(photon.energy, kept.mu, rng);
+    let (binding, vacancy) = shell.map_or((0.0, None), |s| (s.binding_energy, s.vacancy));
     let direction = turned(photon.direction, kept.mu, kept.phi);
     let electron = Charged {
         energy: (photon.energy - energy - binding).max(0.0),

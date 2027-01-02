@@ -380,7 +380,9 @@ interaction from its cross sections (interpolated log-log):
   scattering function. Doppler broadening is applied using the relativistic
   impulse approximation of [Kaltiaisenaho 2016](#references), with the Compton
   profiles of [Biggs et al. 1975](#references) and the binding energies of the
-  evaluation's own subshells. The vacancy left in the struck shell is relaxed.
+  evaluation's own subshells. The electron's subshell and momentum are drawn
+  together, from one table for the whole atom. The vacancy left in the struck
+  subshell is relaxed.
 - **Photoelectric:** the subshell is chosen from the subshell cross sections,
   the photoelectron gets $E - E_b$ and leaves at a Sauter angle about the
   photon's direction, and the vacancy is relaxed.

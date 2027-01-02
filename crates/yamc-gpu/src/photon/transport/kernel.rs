@@ -24,6 +24,7 @@ use crate::common::weight_windows::{
     apply_window, next_copy, no_splits, window_stop, Splits, WW_DUE_COLLISION,
 };
 use crate::neutron::variance_reduction::WW_STACK;
+use crate::photon::sampling::compton_doppler::BoundElectrons;
 use crate::photon::sampling::element_table::PointTables;
 use cubecl::prelude::*;
 
@@ -66,20 +67,6 @@ pub const PHOTON_RUN_PARAMS_LEN: usize = 4;
 /// blowing register pressure at workgroup size 128.
 pub const PHOTON_CASCADE_STACK_CAP: u32 = 16;
 
-/// Inverse fine-structure constant. Used by the Compton Doppler
-/// sampler (same convention as CPU `yamc-element::photon`).
-pub const FINE_STRUCTURE: f64 = 137.035_999_084;
-
-/// Per-material shell-table stride for Doppler. Must match
-/// `yamc_gpu::MAX_COMPTON_SHELLS` exactly.
-pub const DOP_MAX_SHELLS: u32 = 32;
-/// Per-(material, shell) pz-table stride. Must match
-/// `yamc_gpu::MAX_COMPTON_PZ`.
-pub const DOP_MAX_PZ: u32 = 64;
-/// Per-(material, shell) relaxation-subshell stride. Must match
-/// `yamc_gpu::MAX_COMPTON_RELAX` (the j = l +/- 1/2 doublet, so 2).
-pub const DOP_MAX_RELAX: u32 = 2;
-
 /// What a paused history keeps besides what both kernels do: its photon's parent
 /// nuclide and generation, then the stack of secondaries.
 pub(super) const PAUSED_LAYOUT: PausedLayout = PausedLayout {
@@ -113,7 +100,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
     tallies: Tallies,
     parents: ParentBins,
     ttb: ThickTarget,
-    dop: DopplerProfiles,
+    bound: BoundElectrons,
     incoherent: PointTables,
     ar: AtomicRelaxation,
     pair: PairProduction,
@@ -334,7 +321,7 @@ pub(super) fn multi_cell_photon_transport_kernel(
                         &materials,
                         &coherent,
                         &incoherent,
-                        &dop,
+                        &bound,
                         &ar,
                         &ttb,
                         &pair,

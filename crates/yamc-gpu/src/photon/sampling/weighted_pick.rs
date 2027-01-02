@@ -1,6 +1,4 @@
-//! How a vacancy is filled on the GPU: the pick of one transition, tested on its
-//! own against the probabilities the CPU picks by. The transport kernel follows the
-//! vacancies that opens.
+//! Picking one of many by weight on the GPU, with one look-up however many there are.
 
 #[cfg(test)]
 use crate::common::launch::Buffer;
@@ -11,25 +9,19 @@ use crate::common::pcg32::expand_seed;
 use crate::GpuContext;
 use cubecl::prelude::*;
 
-/// A picked transition, with the state after its draw.
+/// What was picked, with the state after its draw.
 #[derive(CubeType)]
-pub struct PickedTransition {
+pub struct Picked {
     /// Advanced PCG-32 state.
     pub state: u64,
     /// Its place in the tables.
     pub at: u32,
 }
 
-/// Pick one of the `n` transitions from place `first` on (CPU:
-/// `yamc_rng::alias::AliasTable::pick`).
+/// Pick one of the `n` entries from place `first` on, whose table says what part of its
+/// column each keeps and which has the rest (CPU: `yamc_rng::alias::AliasTable::pick`).
 #[cube]
-pub fn pick_transition(
-    state: u64,
-    first: u32,
-    n: u32,
-    keep: &[f64],
-    other: &[u32],
-) -> PickedTransition {
+pub fn pick_by_weight(state: u64, first: u32, n: u32, keep: &[f64], other: &[u32]) -> Picked {
     let drawn = draw_uniform(state);
     let place = drawn.xi * n as f64;
     // `drawn.xi` is below 1, so this is one of the `n`.
@@ -38,13 +30,13 @@ pub fn pick_transition(
     if place - column as f64 >= keep[at as usize] {
         at = first + other[at as usize];
     }
-    PickedTransition {
+    Picked {
         state: drawn.state,
         at,
     }
 }
 
-/// Per-thread test launcher: the transition of one shell picked for each seed.
+/// Per-thread test launcher: the entry picked for each seed.
 #[cfg(test)]
 #[cube(launch)]
 fn pick_kernel(seeds: &[u32], first: u32, n: u32, keep: &[f64], other: &[u32], out_at: &mut [u32]) {
@@ -52,12 +44,12 @@ fn pick_kernel(seeds: &[u32], first: u32, n: u32, keep: &[f64], other: &[u32], o
         terminate!();
     }
     let state = expand_seed(seeds[ABSOLUTE_POS]);
-    out_at[ABSOLUTE_POS] = pick_transition(state, first, n, keep, other).at;
+    out_at[ABSOLUTE_POS] = pick_by_weight(state, first, n, keep, other).at;
 }
 
-/// The place of a transition for each seed, out of the `n` from `first` on.
+/// The place picked for each seed, out of the `n` from `first` on.
 #[cfg(test)]
-pub fn run_pick_transition(
+pub fn run_pick_by_weight(
     ctx: &GpuContext,
     seeds: &[u32],
     first: u32,

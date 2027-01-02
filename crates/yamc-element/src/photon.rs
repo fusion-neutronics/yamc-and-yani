@@ -7,6 +7,7 @@ use std::sync::{Arc, RwLock};
 
 use yamc_nuclide::reaction_product::Tabulated1D;
 
+use crate::compton::ComptonElectrons;
 use crate::relaxation::{Emitted, Transitions};
 
 // ============================================================================
@@ -385,25 +386,6 @@ impl ShellCrossSections {
     }
 }
 
-/// One constituent atomic-relaxation subshell of a Compton-profile shell, with
-/// its occupancy weight.
-///
-/// A Compton-profile shell is a Biggs Hartree-Fock subshell, whose spin-orbit
-/// pairs are not split up to Z = 35; the atomic relaxation data splits them
-/// all, so a single Compton shell maps to one or two relaxation subshells. When a Compton
-/// event ionizes the (n, l) shell, the vacancy lands in one of the constituent
-/// subshells with probability `weight` (its occupancy fraction). The mapping is
-/// computed at data-generation time from the subshells' names and shipped in
-/// compton.arrow, so the load path does not guess it from binding energies.
-#[derive(Debug, Clone)]
-pub struct ComptonRelaxTarget {
-    /// Index of the relaxation subshell in [`PhotonInteraction::shells`].
-    pub shell_index: usize,
-    /// Occupancy weight (constituent electrons / Compton-shell electrons); the
-    /// weights of a Compton shell's targets sum to 1.
-    pub weight: f64,
-}
-
 // ============================================================================
 // PHOTON INTERACTION (main element data)
 // ============================================================================
@@ -453,41 +435,9 @@ pub struct PhotonInteraction {
     /// Incoherent scattering factor S(x, Z).
     pub incoherent_form_factor: Tabulated1D,
 
-    // ------------------------------------------------------------------
-    // Compton profile data
-    // ------------------------------------------------------------------
-    /// Number of electrons per Compton profile shell (from compton_profiles/num_electrons).
-    pub electron_pdf: Vec<f64>,
-    /// Binding energy per Compton profile shell in eV (from compton_profiles/binding_energy).
-    pub binding_energy: Vec<f64>,
-    /// Momentum grid `pz` (atomic units) the Compton profiles below are
-    /// tabulated on. Each element holds its own and the sampler reads it in
-    /// place: the process-wide copy behind [`compton_profile_pz`] sits behind
-    /// a lock and an `Arc`, whose counts every thread would write at every
-    /// Compton scatter, and that contention halved the speed of 16 threads.
-    pub profile_pz: Vec<f64>,
-    /// Compton profile PDF J(pz) for each shell. `profile_pdf[shell][pz_index]`.
-    pub profile_pdf: Vec<Vec<f64>>,
-    /// Compton profile CDF (computed by trapezoidal integration). `profile_cdf[shell][pz_index]`.
-    ///
-    /// Both `profile_pdf` and `profile_cdf` are normalised at load by
-    /// [`finalize_compton_profiles`] so that the tabulated half-profile plus
-    /// its extrapolated tail integrate to 1/2 (the mass of one half of the
-    /// symmetric profile); the raw trapezoid sums in the data files end near
-    /// but not at 1/2.
-    pub profile_cdf: Vec<Vec<f64>>,
-    /// Slope `a_i` of the log-linear tail fitted to the last two tabulated
-    /// points of each shell's profile, `ln(J_N / J_{N-1}) / (pz_N - pz_{N-1})`
-    /// (negative). Past the grid `J_i(pz) = J_N exp(a_i (pz - pz_N))`, which is
-    /// what lets the sampler cover the whole kinematically allowed momentum
-    /// interval, down to `-1/alpha`, rather than only the tabulated range. One
-    /// per shell.
-    pub profile_tail_slope: Vec<f64>,
-    /// `K_i(FINE_STRUCTURE)`: the half-profile mass between `pz = 0` and
-    /// `1/alpha_fs` (about 137), which by symmetry is the mass of the whole
-    /// negative-momentum branch the impulse approximation allows, whose lower
-    /// bound is `-1/alpha_fs`. One per shell.
-    pub profile_negative_mass: Vec<f64>,
+    /// The electrons a Compton scatter can hit, by subshell and momentum. Empty
+    /// without Compton profiles.
+    pub compton: ComptonElectrons,
 
     // ------------------------------------------------------------------
     // Subshell data
@@ -512,19 +462,14 @@ pub struct PhotonInteraction {
     pub subshell_radiative_energy: Vec<f64>,
 
     /// Expected radiative (fluorescence) photon energy emitted per Compton
-    /// (incoherent) scattering event, in eV: `sum_c electron_pdf[c] *
-    /// sum_k w[c][k] * subshell_radiative_energy[compton_relax_map[c][k]]` over
-    /// Compton-profile shells `c` and their constituent relaxation subshells `k`
-    /// (occupancy weights `w`). A Compton event ionizes the shell sampled from
-    /// `electron_pdf` (Doppler broadening) and then relaxes, banking +
-    /// transporting that fluorescence, so the local Compton heating is
-    /// `E*f_KN - R_compton`; subtracting `incoherent(E) * compton_radiative_energy`
-    /// from the Compton heating term avoids double-counting that transported
-    /// fluorescence (the Compton analogue of `subshell_radiative_energy`).
-    /// Energy-independent because `electron_pdf`/`compton_relax_map` are, and
-    /// because the transport relaxation guard is defeated by the `+ binding_energy`
-    /// energy argument so every Compton event banks the full cascade. Zero when
-    /// there is no Compton-profile or relaxation data.
+    /// scatter, in eV: the mean of `subshell_radiative_energy` over the electrons of
+    /// the atom. A scatter leaves a vacancy where its electron was, whose cascade is
+    /// transported as photons of their own, so this part of the energy is not
+    /// deposited locally (the Compton analogue of `subshell_radiative_energy`).
+    ///
+    /// It counts every electron, also those a photon has too little energy to free.
+    /// That changes the heating coefficient by less than 0.1%, because photons of so
+    /// little energy are nearly all absorbed. Zero without profiles or relaxation data.
     pub compton_radiative_energy: f64,
 
     /// Mean fraction of the photon energy a Compton scatter transfers, per
@@ -535,13 +480,6 @@ pub struct PhotonInteraction {
     /// fraction, by several percent in light elements at tens of keV. Empty
     /// falls back to the free-electron fraction.
     pub compton_transfer_fraction: Vec<f64>,
-
-    /// Mapping from Compton-profile shell index to its constituent atomic
-    /// relaxation subshells (with occupancy weights). Computed at data-generation
-    /// time by subshell name (see [`ComptonRelaxTarget`]) and read from
-    /// compton.arrow. An empty entry means the Compton shell has no relaxation
-    /// counterpart (outer/valence shells), so it banks no fluorescence.
-    pub compton_relax_map: Vec<Vec<ComptonRelaxTarget>>,
 
     /// Whether atomic relaxation (transition) data is present.
     pub has_atomic_relaxation: bool,
@@ -823,7 +761,7 @@ impl PhotonInteraction {
             };
 
             // Subtract the fluorescence banked when the Compton event ionizes a
-            // bound shell (sampled from electron_pdf, then relaxed + transported),
+            // bound shell (which then relaxes, its photons being transported),
             // so this coefficient equals the expected local charged-particle
             // deposit `E*f_KN - R_compton` per event rather than double-counting
             // that separately-transported fluorescence. Mirrors the photoelectric
@@ -994,328 +932,6 @@ impl PhotonInteraction {
         free * self.incoherent_form_factor.evaluate(x) / s_max
     }
 
-    /// Compton Doppler broadening: sample the outgoing photon energy from the
-    /// bound-electron momentum distribution.
-    ///
-    /// Implements the relativistic-impulse-approximation procedure of
-    /// Kaltiaisenaho (2016, Sec. 3.4.8). It differs from the LA-UR-04-0487
-    /// algorithm in three
-    /// ways:
-    ///
-    /// 1. Shell selection is weighted by occupancy AND by the fraction of the
-    ///    shell's profile that is kinematically accessible, not by occupancy
-    ///    alone. A shell whose `p_z,max` is deep in the negative tail is
-    ///    rarely the one that scatters, and is rarely picked.
-    /// 2. `p_z` is sampled over the whole allowed interval
-    ///    `-1/alpha_fs <= p_z <= p_z,max` (`alpha_fs` the fine-structure
-    ///    constant, so the lower bound is `-FINE_STRUCTURE`, about -137,
-    ///    in atomic momentum units), signed, with the profile extrapolated
-    ///    log-linearly past the tabulated grid. Integrating `[0, p_z,max]`
-    ///    only would leave nothing to sample whenever `p_z,max` is negative,
-    ///    which is exactly the forward-scattering and near-threshold regime
-    ///    where Doppler broadening matters most.
-    /// 3. The sign of `p_z` picks the branch of the kinematics quadratic
-    ///    (`p_z < 0` gives `E' < E_C`, the free-electron Compton energy;
-    ///    `p_z > 0` gives `E' > E_C`) instead of a coin flip, and the
-    ///    `E'/E` factor of the approximate RIA double-differential cross
-    ///    section is applied as a rejection.
-    ///
-    /// The shell is first proposed by occupancy and accepted with its
-    /// accessible profile mass, twice; if neither attempt lands, the
-    /// equivalent conditional shell PMF is formed once and sampled directly,
-    /// which bounds the work for near-forward scattering where almost no mass
-    /// is accessible. A run of rejections on the `E'/E` factor is bounded too;
-    /// past it the free-electron Compton energy is returned rather than
-    /// looping.
-    ///
-    /// # Arguments
-    /// * `alpha` - Ratio of photon energy to electron rest mass: E / m_e c^2
-    /// * `mu` - Cosine of scattering angle (from Klein-Nishina)
-    /// * `rng` - Random number generator
-    ///
-    /// # Returns
-    /// `(E_out, i_shell)` where E_out is the outgoing photon energy in eV
-    /// and i_shell is the Compton profile shell index.
-    /// Public for GPU cross-validation (`yamc-gpu` tests compare the GPU
-    /// Doppler sampler against this). Given an incident `alpha` and a sampled
-    /// `mu`, returns the Doppler-broadened `(E_out, shell_index)`.
-    pub fn compton_doppler<R: rand::Rng + ?Sized>(
-        &self,
-        alpha: f64,
-        mu: f64,
-        rng: &mut R,
-    ) -> (f64, i32) {
-        const N_FAST_SAMPLES: usize = 2;
-        let e_in = alpha * MASS_ELECTRON_EV;
-        let n_shells = self
-            .electron_pdf
-            .len()
-            .min(self.binding_energy.len())
-            .min(self.profile_pdf.len())
-            .min(self.profile_cdf.len())
-            .min(self.profile_tail_slope.len())
-            .min(self.profile_negative_mass.len());
-        let e_out_kn = alpha / (1.0 + alpha * (1.0 - mu)) * MASS_ELECTRON_EV;
-        if n_shells == 0 {
-            return (e_out_kn, -1);
-        }
-
-        let mut shell = 0usize;
-        for _attempt in 0..N_FAST_SAMPLES {
-            // Propose the shell by occupancy (the first step of Kaltiaisenaho
-            // Eq. 3.119).
-            let xi = rng.random::<f64>();
-            let mut cumsum = 0.0;
-            shell = n_shells - 1;
-            for (i, &pdf) in self.electron_pdf.iter().take(n_shells).enumerate() {
-                cumsum += pdf;
-                if xi < cumsum {
-                    shell = i;
-                    break;
-                }
-            }
-            let kin = self.compton_shell_kinematics(alpha, mu, e_in, shell);
-            if kin.profile_mass <= 0.0 {
-                continue;
-            }
-            // Accept with the accessible profile mass (Eq. 3.119).
-            if rng.random::<f64>() >= kin.profile_mass {
-                continue;
-            }
-            if let Some(e_out) = self.sample_compton_momentum(alpha, mu, e_in, shell, &kin, rng) {
-                return (e_out, shell as i32);
-            }
-        }
-
-        if let Some((e_out, i_shell)) =
-            self.compton_doppler_conditional(alpha, mu, e_in, n_shells, rng)
-        {
-            return (e_out, i_shell as i32);
-        }
-
-        // No shell and momentum sample was accepted within the budget (or no
-        // shell is accessible at all, e.g. `E` below every binding energy):
-        // fall back to the free-electron Compton energy for the last shell
-        // proposed rather than loop forever.
-        (e_out_kn, shell as i32)
-    }
-
-    /// The shell, of those the relaxation data know, that lost the electron a Compton
-    /// scatter took from shell `i` of the profile tables: one of its parts by their
-    /// electrons, and none where those data have no such shell.
-    pub fn compton_vacancy<R: rand::Rng + ?Sized>(&self, i: usize, rng: &mut R) -> Option<usize> {
-        let (last, others) = self.compton_relax_map.get(i)?.split_last()?;
-        // One part needs no draw.
-        let mut left = if others.is_empty() {
-            0.0
-        } else {
-            rng.random::<f64>()
-        };
-        let drawn = others.iter().find(|part| {
-            left -= part.weight;
-            left < 0.0
-        });
-        Some(drawn.unwrap_or(last).shell_index)
-    }
-
-    /// `K_i(pz)`, the normalised half-profile integral of shell `i_shell` from
-    /// `0` to `pz >= 0` (Kaltiaisenaho Eq. 3.117), using the tabulated
-    /// trapezoid cdf inside the grid and the log-linear tail past it. Zero for
-    /// `pz <= 0`, capped at 1/2.
-    pub fn compton_profile_cdf(&self, i_shell: usize, pz: f64) -> f64 {
-        if pz <= 0.0 {
-            return 0.0;
-        }
-        let grid = &self.profile_pz;
-        let profile = &self.profile_pdf[i_shell];
-        let cdf = &self.profile_cdf[i_shell];
-        let n = grid.len().min(profile.len()).min(cdf.len());
-        if n < 2 {
-            return 0.0;
-        }
-        let pz_last = grid[n - 1];
-        let c = if pz >= pz_last {
-            cdf[n - 1]
-                + compton_profile_tail_integral(
-                    pz,
-                    pz_last,
-                    profile[n - 1],
-                    self.profile_tail_slope[i_shell],
-                )
-        } else {
-            let i = bracket_index(&grid[..n], pz);
-            let pz_l = grid[i];
-            let pz_r = grid[i + 1];
-            let p_l = profile[i];
-            let p_r = profile[i + 1];
-            let slope = (p_r - p_l) / (pz_r - pz_l);
-            let delta = pz - pz_l;
-            cdf[i] + p_l * delta + 0.5 * slope * delta * delta
-        };
-        c.min(0.5)
-    }
-
-    /// Inverse of [`Self::compton_profile_cdf`]: the `pz >= 0` at which the
-    /// half-profile integral of shell `i_shell` reaches `c`. Inverts the
-    /// piecewise-linear tabulated profile inside the grid (Kaltiaisenaho
-    /// Eq. 3.126, in the rationalised form that stays well conditioned when the
-    /// local slope is small) and the log-linear tail past it (Eq. 3.123).
-    pub fn invert_compton_profile_cdf(&self, i_shell: usize, c: f64) -> f64 {
-        let grid = &self.profile_pz;
-        let profile = &self.profile_pdf[i_shell];
-        let cdf = &self.profile_cdf[i_shell];
-        let n = grid.len().min(profile.len()).min(cdf.len());
-        if n < 2 {
-            return 0.0;
-        }
-        let c_last = cdf[n - 1];
-        if c >= c_last {
-            return invert_compton_profile_tail(
-                c - c_last,
-                grid[n - 1],
-                profile[n - 1],
-                self.profile_tail_slope[i_shell],
-            );
-        }
-        let i = bracket_index(&cdf[..n], c);
-        let pz_l = grid[i];
-        let pz_r = grid[i + 1];
-        let p_l = profile[i];
-        let p_r = profile[i + 1];
-        let c_l = cdf[i];
-        if p_l == p_r {
-            return pz_l + (c - c_l) / p_l;
-        }
-        let slope = (p_r - p_l) / (pz_r - pz_l);
-        let delta_c = c - c_l;
-        let discriminant = p_l * p_l + 2.0 * slope * delta_c;
-        let denominator = p_l + discriminant.max(0.0).sqrt();
-        pz_l + 2.0 * delta_c / denominator
-    }
-
-    /// The kinematic bounds of shell `i_shell` for incident `E = alpha m_e c^2`
-    /// scattering through `mu`: `p_z,max` (Kaltiaisenaho Eq. 3.73), the
-    /// half-profile integral at `|p_z,max|`, and the accessible profile mass
-    /// between `-FINE_STRUCTURE` (the `-1/alpha_fs` lower bound; `alpha` here
-    /// is E / m_e c^2 as everywhere else in this file) and `p_z,max`
-    /// (Eq. 3.118). All zero when the shell is closed (`E <= E_b`) or `p_z,max`
-    /// lies at or below `-FINE_STRUCTURE`.
-    fn compton_shell_kinematics(
-        &self,
-        alpha: f64,
-        mu: f64,
-        e_in: f64,
-        i_shell: usize,
-    ) -> ShellKinematics {
-        let mut kin = ShellKinematics::default();
-        let e_b = self.binding_energy[i_shell];
-        if e_in <= e_b {
-            return kin;
-        }
-        kin.pz_max = -FINE_STRUCTURE * (e_b - (e_in - e_b) * alpha * (1.0 - mu))
-            / (2.0 * e_in * (e_in - e_b) * (1.0 - mu) + e_b * e_b).sqrt();
-        if kin.pz_max <= -FINE_STRUCTURE {
-            return kin;
-        }
-        let c_negative = self.profile_negative_mass[i_shell];
-        kin.c_limit = self.compton_profile_cdf(i_shell, kin.pz_max.abs());
-        kin.profile_mass = c_negative + kin.c_limit.copysign(kin.pz_max);
-        kin
-    }
-
-    /// Sample a signed `p_z` for the selected shell, conditional on the allowed
-    /// interval, and turn it into `E'` (Kaltiaisenaho Eqs. 3.120 to 3.127).
-    /// `None` means the sample was rejected: the momentum gave no physical
-    /// root, or the outgoing energy exceeded `E - E_b`, or it failed the
-    /// `E'/E` rejection.
-    fn sample_compton_momentum<R: rand::Rng + ?Sized>(
-        &self,
-        alpha: f64,
-        mu: f64,
-        e_in: f64,
-        i_shell: usize,
-        kin: &ShellKinematics,
-        rng: &mut R,
-    ) -> Option<f64> {
-        let c_negative = self.profile_negative_mass[i_shell];
-        // The tabulated profile is symmetric, so the negative branch is the
-        // reflected half-profile cdf.
-        let pz = if kin.pz_max < 0.0 {
-            let c = kin.c_limit + rng.random::<f64>() * kin.profile_mass;
-            -self.invert_compton_profile_cdf(i_shell, c)
-        } else {
-            let c = rng.random::<f64>() * kin.profile_mass;
-            if c < c_negative {
-                -self.invert_compton_profile_cdf(i_shell, c_negative - c)
-            } else {
-                self.invert_compton_profile_cdf(i_shell, c - c_negative)
-            }
-        };
-
-        let energy_ratio = compton_energy_ratio(alpha, mu, pz)?;
-        let max_energy_ratio = 1.0 - self.binding_energy[i_shell] / e_in;
-        if energy_ratio <= 0.0 {
-            return None;
-        }
-        let tolerance = 16.0 * f64::EPSILON * max_energy_ratio.max(1.0);
-        if energy_ratio > max_energy_ratio + tolerance {
-            return None;
-        }
-        let energy_ratio = energy_ratio.min(max_energy_ratio);
-        // Eq. 3.127: the E'/E factor of the approximate RIA DDCS, applied as a
-        // rejection once E' is known.
-        if rng.random::<f64>() <= energy_ratio {
-            Some(energy_ratio * e_in)
-        } else {
-            None
-        }
-    }
-
-    /// Sample the shell from the conditional PMF of Kaltiaisenaho Eq. 3.116,
-    /// `f_i` times the accessible profile mass, evaluated once for every shell,
-    /// then draw the momentum. Algebraically equivalent to repeating the
-    /// occupancy-propose-and-accept step, without its cost when almost no
-    /// profile mass is accessible. `None` when no shell is open at all, or when
-    /// the momentum sampling budget runs out.
-    fn compton_doppler_conditional<R: rand::Rng + ?Sized>(
-        &self,
-        alpha: f64,
-        mu: f64,
-        e_in: f64,
-        n_shells: usize,
-        rng: &mut R,
-    ) -> Option<(f64, usize)> {
-        const MAX_SAMPLES: usize = 100_000;
-        let mut shell_data = Vec::with_capacity(n_shells);
-        let mut shell_cdf = Vec::with_capacity(n_shells);
-        let mut norm = 0.0;
-        for i in 0..n_shells {
-            let kin = self.compton_shell_kinematics(alpha, mu, e_in, i);
-            norm += self.electron_pdf[i] * kin.profile_mass;
-            shell_data.push(kin);
-            shell_cdf.push(norm);
-        }
-        if norm <= 0.0 {
-            return None;
-        }
-        for _attempt in 0..MAX_SAMPLES {
-            let rn = rng.random::<f64>() * norm;
-            let mut shell = n_shells - 1;
-            for (i, &c) in shell_cdf.iter().enumerate() {
-                if rn < c {
-                    shell = i;
-                    break;
-                }
-            }
-            if let Some(e_out) =
-                self.sample_compton_momentum(alpha, mu, e_in, shell, &shell_data[shell], rng)
-            {
-                return Some((e_out, shell));
-            }
-        }
-        None
-    }
-
     // ====================================================================
     // Photoelectric Effect and Pair Production
     // ====================================================================
@@ -1362,10 +978,6 @@ static ELEMENT_MAP: Lazy<RwLock<ElementCache>> = Lazy::new(|| RwLock::new(Elemen
 
 /// Global storage for loaded photon element data.
 static ELEMENTS: Lazy<RwLock<Vec<Arc<PhotonInteraction>>>> = Lazy::new(|| RwLock::new(Vec::new()));
-
-/// Shared Compton profile momentum grid (same for all elements).
-/// Wrapped in Arc to allow cheap cloning from the hot path.
-static COMPTON_PROFILE_PZ: Lazy<RwLock<Option<Arc<Vec<f64>>>>> = Lazy::new(|| RwLock::new(None));
 
 /// Global TTB electron energy grid (eV). Set once, when the first element with
 /// bremsstrahlung data loads.
@@ -1528,9 +1140,9 @@ thread_local! {
 
 /// Stops reads on this thread from publishing the shared grids, until dropped.
 ///
-/// The three grids below are process-wide and first-write-wins, so the FIRST
-/// element read in a process decides the Compton momentum grid and the two TTB
-/// grids that every later element load and every photon collision then uses.
+/// The two grids below are process-wide and first-write-wins, so the FIRST
+/// element read in a process decides the TTB grids that every later element
+/// load and every photon collision then uses.
 /// That is right for a simulation, where one library is loaded and shared, and
 /// wrong for anything that reads a directory to LOOK at it: a candidate
 /// conversion held to one side would install its grids over the library's, and
@@ -1565,231 +1177,6 @@ impl Drop for SharedGridsSuppressed {
 
 fn shared_grids_suppressed() -> bool {
     SHARED_GRIDS_SUPPRESSED.with(|f| f.get())
-}
-
-/// Kinematic bounds of one Compton-profile shell for a given collision, from
-/// `PhotonInteraction::compton_shell_kinematics`.
-#[derive(Clone, Copy, Debug, Default)]
-struct ShellKinematics {
-    /// Upper bound of the allowed momentum interval (Kaltiaisenaho Eq. 3.73).
-    pz_max: f64,
-    /// Half-profile integral `K_i(|pz_max|)` (Eq. 3.117).
-    c_limit: f64,
-    /// Accessible profile mass between `-1/alpha` and `pz_max` (Eq. 3.118).
-    profile_mass: f64,
-}
-
-/// Index `i` of the tabulated interval `[grid[i], grid[i + 1])` holding `x`,
-/// clamped to the last interval. `grid` must be non-decreasing with at least
-/// two entries.
-fn bracket_index(grid: &[f64], x: f64) -> usize {
-    match grid.partition_point(|&v| v <= x) {
-        0 => 0,
-        i => (i - 1).min(grid.len() - 2),
-    }
-}
-
-/// Integral of the log-linear Compton-profile tail
-/// `J_N exp(slope (u - pz_last))` from `pz_last` to `pz`.
-pub fn compton_profile_tail_integral(pz: f64, pz_last: f64, profile_last: f64, slope: f64) -> f64 {
-    profile_last * (slope * (pz - pz_last)).exp_m1() / slope
-}
-
-/// Inverse of [`compton_profile_tail_integral`]: the `pz` past `pz_last` at
-/// which the tail integral reaches `integral` (Kaltiaisenaho Eq. 3.123).
-pub fn invert_compton_profile_tail(
-    integral: f64,
-    pz_last: f64,
-    profile_last: f64,
-    slope: f64,
-) -> f64 {
-    pz_last + (slope * integral / profile_last).ln_1p() / slope
-}
-
-/// Outgoing-to-incident energy ratio `E'/E` for a bound electron with signed
-/// longitudinal momentum `pz` (atomic units), from the impulse-approximation
-/// kinematics (LA-UR-04-0487 Eq. 39 solved for `E'`). The quadratic has two
-/// positive roots either side of the free-electron ratio `1 / (1 + alpha (1 -
-/// mu))`; `pz < 0` selects the lower and `pz > 0` the upper, so the sign of the
-/// electron's momentum along the scattering vector decides whether the photon
-/// loses more or less energy than a free electron would take. `None` when
-/// there is no physical root on that branch.
-pub fn compton_energy_ratio(alpha: f64, mu: f64, pz: f64) -> Option<f64> {
-    let f = 1.0 + alpha * (1.0 - mu);
-    if pz == 0.0 {
-        return Some(1.0 / f);
-    }
-    let momentum = pz / FINE_STRUCTURE;
-    let momentum_sq = momentum * momentum;
-    let a = momentum_sq - f * f;
-    let b = 2.0 * (f - momentum_sq * mu);
-    let c = momentum_sq - 1.0;
-    let mut discriminant = b * b - 4.0 * a * c;
-    let discriminant_tolerance = 16.0 * f64::EPSILON * (b * b + (4.0 * a * c).abs());
-    if discriminant < -discriminant_tolerance {
-        return None;
-    }
-    discriminant = discriminant.max(0.0);
-
-    let (root1, root2) = if a.abs() < 1.0e-14 * (b.abs() + c.abs()) {
-        if b == 0.0 {
-            return None;
-        }
-        (-c / b, -c / b)
-    } else {
-        let sqrt_discriminant = discriminant.sqrt();
-        let q = -0.5 * (b + sqrt_discriminant.copysign(b));
-        let root1 = q / a;
-        let root2 = if q == 0.0 {
-            (-b + sqrt_discriminant) / (2.0 * a)
-        } else {
-            c / q
-        };
-        (root1, root2)
-    };
-
-    let mut root_min = f64::INFINITY;
-    let mut root_max = f64::NEG_INFINITY;
-    if root1.is_finite() && root1 > 0.0 {
-        root_min = root1;
-        root_max = root1;
-    }
-    if root2.is_finite() && root2 > 0.0 {
-        root_min = root_min.min(root2);
-        root_max = root_max.max(root2);
-    }
-    if !root_min.is_finite() {
-        return None;
-    }
-    let energy_ratio = if pz < 0.0 { root_min } else { root_max };
-    let free_electron_ratio = 1.0 / f;
-    let tolerance = 16.0 * f64::EPSILON * free_electron_ratio.max(1.0);
-    if (pz < 0.0 && energy_ratio > free_electron_ratio + tolerance)
-        || (pz > 0.0 && energy_ratio < free_electron_ratio - tolerance)
-    {
-        return None;
-    }
-    Some(energy_ratio)
-}
-
-/// Normalise a set of Compton profiles over the whole momentum axis and fit
-/// the log-linear tail each needs past the tabulated grid.
-///
-/// The tabulated `J_i(pz)` cover `pz >= 0` only (the profile is symmetric) and
-/// end at a finite `pz_N`, while the kinematically allowed interval of the
-/// impulse approximation runs from `-1/alpha_fs` (`-FINE_STRUCTURE`, about
-/// -137, in atomic momentum units) up to `p_z,max`,
-/// well past any grid. Following Kaltiaisenaho (2016), each
-/// profile is extrapolated as
-/// `J_N exp(a_i (pz - pz_N))` with `a_i` from its last two points, and the pdf
-/// and trapezoid cdf are rescaled so that the tabulated part plus the tail
-/// integrate to 1/2. Returns `(tail_slope, negative_mass)` per shell, where
-/// `negative_mass` is `K_i(FINE_STRUCTURE)`, the mass of the negative branch.
-///
-/// Shells whose last two points cannot carry the extrapolation (fewer than two
-/// grid points, a non-positive value, or a non-decreasing tail) are an error:
-/// the data would make the sampler silently wrong.
-pub fn finalize_compton_profiles(
-    profile_pdf: &mut [Vec<f64>],
-    profile_cdf: &mut [Vec<f64>],
-    pz: &[f64],
-) -> Result<(Vec<f64>, Vec<f64>), String> {
-    let n_shells = profile_pdf.len().min(profile_cdf.len());
-    let mut slopes = Vec::with_capacity(n_shells);
-    let mut negative_mass = Vec::with_capacity(n_shells);
-    for i in 0..n_shells {
-        let n = pz.len().min(profile_pdf[i].len()).min(profile_cdf[i].len());
-        if n < 2 {
-            return Err(format!(
-                "Compton profile shell {i} has {n} momentum points; at least two are needed"
-            ));
-        }
-        let (pz_last, pz_prev) = (pz[n - 1], pz[n - 2]);
-        let (j_last, j_prev) = (profile_pdf[i][n - 1], profile_pdf[i][n - 2]);
-        // Spelled with `partial_cmp` so a NaN in the data fails here too, which
-        // `<=` on its own would let through.
-        let increasing = pz_last.partial_cmp(&pz_prev) == Some(std::cmp::Ordering::Greater);
-        let positive = |v: f64| v.partial_cmp(&0.0) == Some(std::cmp::Ordering::Greater);
-        if !increasing || !positive(j_last) || !positive(j_prev) {
-            return Err(format!(
-                "Compton profile shell {i}: the last two points (pz {pz_prev}, {pz_last}; \
-                 J {j_prev}, {j_last}) cannot be extrapolated"
-            ));
-        }
-        let slope = (j_last / j_prev).ln() / (pz_last - pz_prev);
-        if !slope.is_finite() || slope >= 0.0 {
-            return Err(format!(
-                "Compton profile shell {i}: the last two values do not form a decreasing tail \
-                 (slope {slope})"
-            ));
-        }
-        let norm = 2.0 * (profile_cdf[i][n - 1] - j_last / slope);
-        if !norm.is_finite() || norm <= 0.0 {
-            return Err(format!(
-                "Compton profile shell {i} has an invalid normalisation ({norm})"
-            ));
-        }
-        for v in profile_pdf[i].iter_mut().take(n) {
-            *v /= norm;
-        }
-        for v in profile_cdf[i].iter_mut().take(n) {
-            *v /= norm;
-        }
-        slopes.push(slope);
-        // K_i(FINE_STRUCTURE), the negative-branch mass, on the normalised
-        // tables and through the same bracketing the sampler uses.
-        let k = half_profile_integral(
-            &profile_pdf[i][..n],
-            &profile_cdf[i][..n],
-            &pz[..n],
-            slope,
-            FINE_STRUCTURE,
-        );
-        negative_mass.push(k);
-    }
-    Ok((slopes, negative_mass))
-}
-
-/// `K_i(pz)` on explicit tables (the free-function form of
-/// `PhotonInteraction::compton_profile_cdf`, used at load before the struct
-/// exists).
-fn half_profile_integral(profile: &[f64], cdf: &[f64], pz: &[f64], slope: f64, x: f64) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    let n = pz.len();
-    let pz_last = pz[n - 1];
-    let c = if x >= pz_last {
-        cdf[n - 1] + compton_profile_tail_integral(x, pz_last, profile[n - 1], slope)
-    } else {
-        let i = bracket_index(pz, x);
-        let local_slope = (profile[i + 1] - profile[i]) / (pz[i + 1] - pz[i]);
-        let delta = x - pz[i];
-        cdf[i] + profile[i] * delta + 0.5 * local_slope * delta * delta
-    };
-    c.min(0.5)
-}
-
-/// Set the shared Compton profile momentum grid.
-/// Called once during the first element load.
-pub fn set_compton_profile_pz(pz: Vec<f64>) {
-    if shared_grids_suppressed() {
-        return;
-    }
-    if let Ok(mut stored) = COMPTON_PROFILE_PZ.write()
-        && stored.is_none()
-    {
-        *stored = Some(Arc::new(pz));
-    }
-}
-
-/// Get a cheap Arc clone of the shared Compton profile momentum grid.
-pub fn compton_profile_pz() -> Arc<Vec<f64>> {
-    COMPTON_PROFILE_PZ
-        .read()
-        .ok()
-        .and_then(|opt| opt.as_ref().map(Arc::clone))
-        .unwrap_or_else(|| Arc::new(Vec::new()))
 }
 
 /// Set the shared TTB electron energy grid (eV).
@@ -2037,55 +1424,14 @@ mod tests {
         );
         assert!(k.num_electrons > 0.0, "K shell should have electrons");
 
-        // Compton profile data
-        assert!(
-            !fe.electron_pdf.is_empty(),
-            "Compton profile electron PDF should not be empty"
-        );
-        assert!(
-            !fe.binding_energy.is_empty(),
-            "Compton profile binding energy should not be empty"
-        );
-        assert!(
-            !fe.profile_pdf.is_empty(),
-            "Compton profile PDF should not be empty"
-        );
-        assert!(
-            !fe.profile_cdf.is_empty(),
-            "Compton profile CDF should not be empty"
-        );
-        // CDF should start near 0 and be monotonically increasing
-        for (i, cdf) in fe.profile_cdf.iter().enumerate() {
-            if !cdf.is_empty() {
-                assert!(
-                    cdf[0].abs() < 1e-10,
-                    "CDF for shell {} should start at ~0, got {}",
-                    i,
-                    cdf[0]
-                );
-                assert!(
-                    *cdf.last().unwrap() > 0.0,
-                    "CDF for shell {} should end at a positive value, got {}",
-                    i,
-                    cdf.last().unwrap()
-                );
-            }
+        // Compton profiles: all 26 electrons, each subshell leaving its vacancy in
+        // the relaxation data.
+        let electrons: f64 = fe.compton.shells().iter().map(|s| s.electrons).sum();
+        assert!((electrons - 26.0).abs() < 1e-9, "{electrons} electrons");
+        for shell in fe.compton.shells() {
+            let vacancy = shell.vacancy.expect("the relaxation data have it");
+            assert_eq!(shell.binding_energy, fe.shells[vacancy].binding_energy);
         }
-
-        // electron_pdf should sum to ~1.0 (normalized)
-        let pdf_sum: f64 = fe.electron_pdf.iter().sum();
-        assert!(
-            (pdf_sum - 1.0).abs() < 1e-10,
-            "electron_pdf should sum to ~1.0, got {}",
-            pdf_sum
-        );
-
-        // compton_relax_map should have same length as electron_pdf
-        assert_eq!(
-            fe.compton_relax_map.len(),
-            fe.electron_pdf.len(),
-            "compton_relax_map should have same length as electron_pdf"
-        );
 
         // Every shell is closed up to the point it opens at, and has its own cross
         // section from there on.
@@ -2102,10 +1448,6 @@ mod tests {
                 assert_eq!(xs, crate::fast_exp::exp(s.cross_section[i - s.threshold]));
             }
         }
-
-        // Global pz grid should have been set
-        let pz = compton_profile_pz();
-        assert!(!pz.is_empty(), "Compton profile pz grid should be set");
 
         // Test caching: loading again should return the same data
         let fe2 = get_or_load_element("Fe", path).unwrap();
@@ -2936,58 +2278,15 @@ mod tests {
     }
 
     #[test]
-    fn compton_relax_map_splits_lumped_shells_by_occupancy() {
-        // The Compton->relaxation map is read from compton.arrow (paired by
-        // subshell name). Each Compton shell maps to 0, 1, or 2 relaxation
-        // subshells whose weights sum to 1; a lumped (n, l) Compton shell splits
-        // across its two j-subshells by occupancy (Fe's 2p shell -> L2, L3 at
-        // 1/3, 2/3).
-        let fe = get_or_load_element("Fe", yamc_test_path("Fe.arrow").as_str()).unwrap();
-        for targets in &fe.compton_relax_map {
-            if targets.is_empty() {
-                continue;
-            }
-            let wsum: f64 = targets.iter().map(|t| t.weight).sum();
-            assert!(
-                (wsum - 1.0).abs() < 1e-9,
-                "Compton shell weights should sum to 1, got {}",
-                wsum
-            );
-            for t in targets {
-                assert!(t.shell_index < fe.shells.len(), "target index out of range");
-            }
-        }
-        // Fe has lumped Compton shells (2p, 3p, 3d); the first one (2p) splits 1/3, 2/3.
-        let two_target: Vec<&Vec<ComptonRelaxTarget>> = fe
-            .compton_relax_map
-            .iter()
-            .filter(|t| t.len() == 2)
-            .collect();
-        assert!(
-            !two_target.is_empty(),
-            "Fe should have lumped (two-target) Compton shells"
-        );
-        let mut ws: Vec<f64> = two_target[0].iter().map(|t| t.weight).collect();
-        ws.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        assert!(
-            (ws[0] - 1.0 / 3.0).abs() < 1e-6 && (ws[1] - 2.0 / 3.0).abs() < 1e-6,
-            "Fe's first lumped Compton shell (2p) should split 1/3, 2/3, got {:?}",
-            ws
-        );
-    }
-
-    #[test]
     fn compton_heating_subtracts_shell_fluorescence() {
-        // A Compton event ionizes the shell sampled from electron_pdf, then
-        // relaxes + transports its fluorescence, so the Compton KERMA term must
-        // subtract that fluorescence (the Compton analogue of the photoelectric
-        // correction).
+        // A Compton event ionizes a shell, then relaxes + transports its
+        // fluorescence, so the Compton KERMA term must subtract that fluorescence
+        // (the Compton analogue of the photoelectric correction).
         let fe = get_or_load_element("Fe", yamc_test_path("Fe.arrow").as_str()).unwrap();
         assert!(fe.has_atomic_relaxation);
 
-        // compton_radiative_energy is the electron_pdf- and occupancy-weighted
-        // per-shell R_s (reached via compton_relax_map). Positive for Fe (has K
-        // fluorescence) and bounded by the K binding energy.
+        // compton_radiative_energy is the mean per-shell R_s over the electrons.
+        // Positive for Fe (has K fluorescence) and bounded by the K binding energy.
         assert!(
             fe.compton_radiative_energy > 0.0,
             "Fe should have positive Compton fluorescence energy"
@@ -3000,16 +2299,9 @@ mod tests {
         assert!(fe.compton_radiative_energy <= k_binding + 1.0);
 
         // Independently recompute and confirm it matches the loader.
-        let expected: f64 = fe
-            .electron_pdf
-            .iter()
-            .zip(&fe.compton_relax_map)
-            .map(|(&pdf, targets)| {
-                pdf * targets
-                    .iter()
-                    .map(|t| t.weight * fe.subshell_radiative_energy[t.shell_index])
-                    .sum::<f64>()
-            })
+        let shells = fe.compton.shells().iter();
+        let expected: f64 = shells
+            .map(|s| s.electrons / 26.0 * fe.subshell_radiative_energy[s.vacancy.unwrap()])
             .sum();
         assert!(
             (fe.compton_radiative_energy - expected).abs() < 1e-12,

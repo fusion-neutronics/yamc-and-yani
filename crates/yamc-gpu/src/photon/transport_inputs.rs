@@ -5,7 +5,7 @@ use crate::neutron::transport_inputs::GeometryInputs;
 use crate::photon::element_select_inputs::PhotonElementSelectInputs;
 use crate::photon::xs::atomic_relaxation_xs::GpuAtomicRelaxation;
 use crate::photon::xs::bremsstrahlung_xs::GpuBremsstrahlung;
-use crate::photon::xs::compton_doppler_xs::GpuComptonDoppler;
+use crate::photon::xs::compton_electrons::GpuComptonElectrons;
 use crate::photon::xs::form_factors::ElementTables;
 use crate::photon::xs::pair_production_xs::GpuPairProduction;
 
@@ -72,21 +72,17 @@ pub struct PhotonTransportInputs {
     /// `[offset, count]` meta. The kernel samples the interacting element by
     /// macro-XS contribution (mirroring CPU `Material::sample_element`), then
     /// indexes that element's form-factor / relaxation / pair slab in
-    /// the form factors, `doppler`, `atomic_relaxation`, and `pair` -- all keyed
+    /// the form factors, `compton_electrons`, `atomic_relaxation`, and `pair` -- all keyed
     /// by element slab rather than material.
     pub element_select: PhotonElementSelectInputs,
     /// Thick-target bremsstrahlung: the secondary photons of electrons freed in
     /// Compton, photoelectric and pair events. `has_data = 0` where the
     /// electrons deposit their energy locally instead.
     pub ttb: GpuBremsstrahlung,
-    /// Compton Doppler-broadening tables (per-element shell binding
-    /// energies, occupancies, and `J(p_z)` profiles). Used by the
-    /// kernel's Compton path to replace free-electron Klein-Nishina
-    /// E_out with the bound-electron Doppler-shifted value -- matches
-    /// CPU's `compton_doppler` sampler. Empty pack (has_data = 0)
-    /// when `electron_treatment` is `Local` or no element has
-    /// Compton profile data loaded.
-    pub doppler: GpuComptonDoppler,
+    /// Per element, the bound electrons a Compton scatter can hit, whose motion spreads
+    /// the energy of the scattered photon. Those of an element without profiles are at
+    /// rest.
+    pub compton_electrons: GpuComptonElectrons,
     /// Per element, the incoherent form factor `S(x)`. A Klein-Nishina try is kept
     /// with `S(x) / S(x_max)`, as on the CPU. The electrons of an element without
     /// a table scatter as free ones.

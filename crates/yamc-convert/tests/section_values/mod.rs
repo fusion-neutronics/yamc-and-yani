@@ -172,7 +172,7 @@ pub fn bare_photon_nuclide() -> IncidentNeutron {
 pub fn photon_tabulations() -> endf::PhotonData {
     let d = photon_tabulation_dir();
     endf::PhotonData::from_files(
-        d.join("compton_profiles_biggs1975.txt"),
+        d.join("compton_profiles.txt"),
         d.join("density_effect_sternheimer1982.txt"),
         d.join("bremsstrahlung_seltzer_berger1986.txt"),
     )
@@ -317,31 +317,6 @@ pub fn assert_i32_slice_eq(what: &str, written: &[i32], expected: &[i32]) {
         written, expected,
         "{what}: wrote {written:?}, the evaluation has {expected:?}"
     );
-}
-
-/// Element-for-element comparison to a relative tolerance, for the columns
-/// that are recomputed rather than copied.
-///
-/// `rel` is a fraction, not a count of ulps. Zero on both sides passes; zero
-/// on one side alone does not, since that is exactly the threshold-shift
-/// mistake these tests are looking for.
-#[track_caller]
-pub fn assert_f64_slice_close(what: &str, written: &[f64], expected: &[f64], rel: f64) {
-    assert_eq!(
-        written.len(),
-        expected.len(),
-        "{what}: wrote {} values, expected {}",
-        written.len(),
-        expected.len()
-    );
-    for (i, (&w, &e)) in written.iter().zip(expected).enumerate() {
-        let tol = rel * e.abs();
-        assert!(
-            (w - e).abs() <= tol,
-            "{what}[{i}]: wrote {w:e}, expected {e:e}, off by {:e} which is more than {rel:e} relative",
-            (w - e).abs()
-        );
-    }
 }
 
 #[track_caller]

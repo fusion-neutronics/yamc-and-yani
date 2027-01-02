@@ -903,8 +903,8 @@ fn a_nuclide_with_fission_partials_still_gets_its_total_nu() {
 /// A photoatomic evaluation needs no NJOY, so this one runs everywhere, on
 /// ENDF/B-VIII.1's Fe from `tests/fixtures`. It checks the two things a column
 /// comparison does not: that the auxiliary tabulations shipped in the wheel
-/// are found and parsed, and that `compton.arrow` is written, which depends on
-/// the subshell rows being in most-bound-first order.
+/// are found and parsed, and that the electrons of `compton.arrow` are those of
+/// `subshells.arrow`.
 #[test]
 fn the_photon_route_writes_every_section() {
     let (_photoatomic_dir, photoatomic) = whole_evaluation("photoat-026_Fe_000.endf");
@@ -912,7 +912,7 @@ fn the_photon_route_writes_every_section() {
 
     // The tabulations that ship in the wheel. No evaluation carries them.
     let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
-    let compton = data.join("compton_profiles_biggs1975.txt");
+    let compton = data.join("compton_profiles.txt");
     let density = data.join("density_effect_sternheimer1982.txt");
     let brem = data.join("bremsstrahlung_seltzer_berger1986.txt");
     assert!(
@@ -976,19 +976,16 @@ fn the_photon_route_writes_every_section() {
         fe.has_atomic_relaxation && !fe.shells[0].transitions.list().is_empty(),
         "the relaxation file's transitions did not reach the K shell"
     );
-    // Biggs's seven Compton shells, 1s to 4s, whose shares of the 26 electrons
-    // add up to all of them.
-    assert_eq!(
-        fe.binding_energy.len(),
-        7,
-        "Compton shells {:?}",
-        fe.binding_energy
-    );
-    let electrons: f64 = fe.electron_pdf.iter().sum();
-    assert!(
-        (electrons - 1.0).abs() < 1e-12,
-        "Compton shell occupancy sums to {electrons}"
-    );
+    // Compton scattering sees the electrons of the same ten subshells, and the vacancy
+    // it leaves is in the subshell it took the electron from.
+    let compton = fe.compton.shells();
+    assert_eq!(compton.len(), 10);
+    for (i, (shell, subshell)) in compton.iter().zip(&fe.shells).enumerate() {
+        assert_eq!(shell.vacancy, Some(i));
+        assert_eq!(shell.binding_energy, subshell.binding_energy);
+    }
+    let electrons: f64 = compton.iter().map(|shell| shell.electrons).sum();
+    assert!((electrons - 26.0).abs() < 1e-3, "{electrons} electrons");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

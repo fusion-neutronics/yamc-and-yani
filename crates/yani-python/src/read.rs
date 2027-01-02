@@ -252,12 +252,11 @@ pub fn read_nuclide_from_arrow(py: Python, path: &str, scope: &str) -> PyResult<
 ///     false pass.
 ///
 ///     Publishes none of the process-wide photon grids either. An ordinary
-///     read installs the Compton momentum grid and the two TTB grids on first
-///     use, so inspecting a candidate directory in an interpreter that also
-///     runs transport would hand that candidate's grids to every later element
-///     load and every photon collision. The sampler reads the profile tables
-///     against whichever grid is installed, so a different grid changes every
-///     Doppler sample and says nothing about it.
+///     read installs the two TTB grids on first use, so inspecting a candidate
+///     directory in an interpreter that also runs transport would hand that
+///     candidate's grids to every later element load. Bremsstrahlung is sampled
+///     against whichever grids are installed, so different ones change every
+///     such photon and say nothing about it.
 ///
 /// Returns
 /// -------
@@ -293,7 +292,7 @@ pub fn read_element_from_arrow(py: Python, path: &str) -> PyResult<Py<PyAny>> {
     dict.set_item("n_energy_points", element.energy.len())?;
     dict.set_item("n_subshells", element.shells.len())?;
     dict.set_item("has_atomic_relaxation", element.has_atomic_relaxation)?;
-    dict.set_item("has_compton_profiles", !element.profile_pdf.is_empty())?;
+    dict.set_item("has_compton_profiles", !element.compton.shells().is_empty())?;
     dict.set_item("has_bremsstrahlung", !element.dcs.is_empty())?;
     Ok(dict.into())
 }

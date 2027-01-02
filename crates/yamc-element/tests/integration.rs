@@ -11,8 +11,6 @@
 // Files written as crate roots wrap their tests in `mod <file name>`.
 #![allow(clippy::module_inception)]
 
-#[path = "compton_doppler_synthetic.rs"]
-mod compton_doppler_synthetic;
 #[path = "element.rs"]
 mod element;
 
